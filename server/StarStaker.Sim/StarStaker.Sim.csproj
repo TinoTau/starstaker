@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 权威战斗模拟与联网公共代码（纯 C#，不依赖 Unity）。源码放在 Unity 包 packages/com.starstaker.sim 里，
+       服务器和 Unity 客户端编译的是同一份文件，客户端预测因此与服务器逐位一致。 -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <RootNamespace>StarStaker.Sim</RootNamespace>
+    <Optimize>true</Optimize>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../packages/com.starstaker.sim/Runtime/**/*.cs" LinkBase="Sim" />
+  </ItemGroup>
+</Project>

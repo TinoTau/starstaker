@@ -1,0 +1,14 @@
+{
+    "name": "StarStaker.P0a",
+    "rootNamespace": "StarStaker.P0a",
+    "references": [ "StarStaker.P0a.Core" ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

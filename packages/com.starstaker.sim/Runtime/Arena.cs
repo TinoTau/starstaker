@@ -1,0 +1,190 @@
+// 八角笼的进出、回合、金边与地形轮换（V0.25.4–V0.25.6）。
+// 这些行为全部由规则集里的数据开关控制（TDD-05 A2），不按模式名分支；计时在服务器（A10）。
+using System;
+
+namespace StarStaker.Sim
+{
+    public sealed partial class Simulation
+    {
+        public int RoundIndex = 1;        // 当前回合序号，从 1 开始
+        public int RoundTicksLeft;        // 当前回合剩余 tick
+        public int TerrainIndex;          // 当前地形模板序号
+        public int RoundsUntilTerrain;    // 距下次地形轮换还有几个回合（含当前回合）
+        bool[] prevRoundGolden;
+
+        public const int RemovedConsecutiveGolden = 1;
+
+        void InitArena()
+        {
+            prevRoundGolden = new bool[Count];
+            RoundTicksLeft = Rules.RoundSec > 0f ? Ticks(Rules.RoundSec) : 0;
+            RoundsUntilTerrain = Rules.RoundsPerTerrain;
+        }
+
+        /// <summary>距离下次地形轮换的 tick 数；不轮换时为 -1。计分牌提前 30 秒预告用（MAP-04）。</summary>
+        public int TicksUntilTerrainChange
+        {
+            get
+            {
+                if (Rules.RoundsPerTerrain <= 0 || Rules.RoundSec <= 0f) return -1;
+                return RoundTicksLeft + (RoundsUntilTerrain - 1) * Ticks(Rules.RoundSec);
+            }
+        }
+
+        Vec2 SpawnPoint(int i)
+        {
+            int f = E[i].Faction;
+            // 有安全区则在己方安全区内（ARE-04）
+            for (int z = 0; z < Rules.Zones.Count; z++)
+            {
+                var zv = Rules.Zones[z];
+                if ((zv.Flags & ZoneFlags.SafeZone) == 0 || zv.Owner != f) continue;
+                for (int k = 0; k < 32; k++)
+                {
+                    var p = new Vec2(rng.Range(zv.Min.X + 0.8f, zv.Max.X - 0.8f), rng.Range(zv.Min.Z + 0.8f, zv.Max.Z - 0.8f));
+                    if (!Terrain.CircleBlocked(p.X, p.Z, 0.6f)) return p;
+                }
+            }
+            return FindFree(Rules.Factions[f].Spawn, 5f);
+        }
+
+        void ResetPlayerCombatState(int i)
+        {
+            E[i].Shield = Rules.Units[E[i].Unit].MaxShield;
+            E[i].Vel = new Vec2(0, 0);
+            E[i].DodgeCd = 0; E[i].InvulnLeft = 0; E[i].DashLeft = 0; E[i].AttackCd = 0; E[i].Heat = 0;
+            E[i].StallLeft = 0; E[i].LungeCd = 0; E[i].PendLeft = 0; E[i].Ammo = 0;
+            E[i].SafeLeft = Ticks(Rules.SafeInvulnSec);
+            E[i].Target = -1;
+        }
+
+        /// <summary>
+        /// 加入一个阵营的空席位（ARE-02：有空位即可加入，不强制人数平衡）。faction 为 -1 时进人少的一方。
+        /// 返回实体编号；没有空位返回 -1。
+        /// </summary>
+        public int JoinPlayer(int faction, int unit)
+        {
+            if (faction < 0)
+            {
+                int best = -1, bestN = int.MaxValue;
+                for (int f = 0; f < Rules.Factions.Length; f++)
+                {
+                    int present = 0, free = 0;
+                    for (int q = 0; q < SlotEntity.Length; q++)
+                    {
+                        int e = SlotEntity[q];
+                        if (E[e].Faction != f) continue;
+                        if (E[e].Deployed) present++; else free++;
+                    }
+                    if (free > 0 && present < bestN) { bestN = present; best = f; }
+                }
+                faction = best;
+                if (faction < 0) return -1;
+            }
+            for (int q = 0; q < SlotEntity.Length; q++)
+            {
+                int i = SlotEntity[q];
+                if (E[i].Faction != faction || E[i].Deployed) continue;
+                E[i].Unit = (short)unit;
+                E[i].Deployed = true; E[i].Alive = true;
+                E[i].Kills = E[i].Deaths = E[i].RoundKills = E[i].RoundDeaths = 0; // 再次进入重新统计（ARE-10）
+                E[i].Golden = false; prevRoundGolden[i] = false;
+                ResetPlayerCombatState(i);
+                E[i].Pos = SpawnPoint(i);
+                inCount[q] = 0; LastInput[q] = default(InputCmd); LastSeq[q] = 0; LastClientTime[q] = 0;
+                Emit(MatchEventType.Joined, i, faction, E[i].Pos);
+                return i;
+            }
+            return -1;
+        }
+
+        /// <summary>退出：立即移除计分牌记录、统计与战斗状态，并重新判定金边（ARE-10）。</summary>
+        public void LeavePlayer(int i)
+        {
+            if ((uint)i >= (uint)Count || SlotOf[i] < 0 || !E[i].Deployed) return;
+            E[i].Deployed = false; E[i].Alive = false;
+            E[i].Kills = E[i].Deaths = E[i].RoundKills = E[i].RoundDeaths = 0;
+            E[i].Golden = false; prevRoundGolden[i] = false;
+            inCount[SlotOf[i]] = 0;
+            Emit(MatchEventType.Left, i, 0, E[i].Pos);
+            if (Rules.RoundSec > 0f) UpdateGolden();
+        }
+
+        /// <summary>金边：当前回合击杀最高且至少一次击杀；并列共享；实时转移（ARE-07）。</summary>
+        void UpdateGolden()
+        {
+            int max = 0;
+            for (int q = 0; q < SlotEntity.Length; q++)
+            {
+                int i = SlotEntity[q];
+                if (E[i].Deployed && E[i].RoundKills > max) max = E[i].RoundKills;
+            }
+            for (int q = 0; q < SlotEntity.Length; q++)
+            {
+                int i = SlotEntity[q];
+                E[i].Golden = E[i].Deployed && max > 0 && E[i].RoundKills == max;
+            }
+        }
+
+        void UpdateArenaClock()
+        {
+            if (Rules.RoundSec <= 0f) return;
+            // 回合时钟不因空场暂停（ARE-17）
+            if (--RoundTicksLeft > 0) return;
+
+            // 回合结束。先判定连续金边（ARE-29、ARE-30、ARE-31），再清除回合统计
+            for (int q = 0; q < SlotEntity.Length; q++)
+            {
+                int i = SlotEntity[q];
+                bool golden = E[i].Deployed && E[i].Golden;
+                if (golden && prevRoundGolden[i] && Rules.RemoveOnConsecutiveGolden)
+                {
+                    // 强制移出按 ARE-10 处理。保留金边、体型增大等主城内的效果（ARE-22、ARE-23）由大厅实例负责，此处只发事件。
+                    Emit(MatchEventType.Removed, i, RemovedConsecutiveGolden, E[i].Pos);
+                    LeavePlayer(i);
+                    continue;
+                }
+                prevRoundGolden[i] = golden;
+            }
+
+            bool rotate = false;
+            if (Rules.RoundsPerTerrain > 0 && --RoundsUntilTerrain <= 0)
+            {
+                RoundsUntilTerrain = Rules.RoundsPerTerrain;
+                rotate = Rules.TerrainTemplates != null && Rules.TerrainTemplates.Length > 0;
+            }
+            if (rotate) RotateTerrain();
+
+            for (int q = 0; q < SlotEntity.Length; q++)
+            {
+                int i = SlotEntity[q];
+                E[i].RoundKills = 0; E[i].RoundDeaths = 0; E[i].Golden = false; // ARE-06、MAP-06
+            }
+            RoundIndex++;
+            RoundTicksLeft = Ticks(Rules.RoundSec);
+            Emit(MatchEventType.RoundStart, RoundIndex, 0, new Vec2(0, 0));
+        }
+
+        /// <summary>地形轮换（MAP-02、MAP-05、MAP-06、MAP-11、ARE-27）。</summary>
+        public void RotateTerrain()
+        {
+            var tpl = Rules.TerrainTemplates;
+            // 随机轮换，不连续重复（MAP-02）
+            int next = TerrainIndex;
+            if (tpl.Length > 1) { next = rng.Range(0, tpl.Length - 1); if (next >= TerrainIndex) next++; }
+            TerrainIndex = next;
+            Terrain.LoadArenaTemplate(tpl[next], Rules.Octagon, Rules.Zones);
+            ProjCount = 0; // 清除残留弹道
+            for (int q = 0; q < SlotEntity.Length; q++)
+            {
+                int i = SlotEntity[q];
+                if (!E[i].Deployed) continue;
+                // 全员满状态回到己方安全区；复活倒计时中的玩家取消倒计时，不计额外死亡（MAP-11）；视同复活，重新获得无敌（ARE-27）
+                E[i].Alive = true;
+                ResetPlayerCombatState(i);
+                E[i].Pos = SpawnPoint(i);
+            }
+            Emit(MatchEventType.TerrainChanged, next, 0, new Vec2(0, 0));
+        }
+    }
+}

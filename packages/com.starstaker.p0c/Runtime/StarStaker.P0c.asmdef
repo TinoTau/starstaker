@@ -1,0 +1,14 @@
+{
+    "name": "StarStaker.P0c",
+    "rootNamespace": "StarStaker.P0c",
+    "references": [ "StarStaker.Sim", "Unity.InputSystem" ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

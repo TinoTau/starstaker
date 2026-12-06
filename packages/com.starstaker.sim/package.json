@@ -1,0 +1,7 @@
+{
+  "name": "com.starstaker.sim",
+  "version": "0.1.0",
+  "displayName": "StarStaker Sim",
+  "description": "权威战斗模拟与联网公共代码（纯 C#）。服务器与客户端共用。",
+  "unity": "6000.0"
+}

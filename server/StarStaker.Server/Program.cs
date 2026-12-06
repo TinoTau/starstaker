@@ -1,0 +1,228 @@
+// 八角笼服务器（P0c）。一个进程一个八角笼实例：
+//   /ws           对局的 WebSocket
+//   /status       运行状态（JSON）
+//   /p0c-result   客户端上传测量结果（POST），存到 results/
+//   其余路径      托管网页构建（带跨域隔离响应头，支持 Unity 的 .br/.gz 压缩文件）
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Net.WebSockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using StarStaker.Sim;
+using StarStaker.Sim.Net;
+
+static class Program
+{
+    sealed class WsOutbox : IOutbox
+    {
+        public readonly BlockingCollection<byte[]> Queue = new BlockingCollection<byte[]>(new ConcurrentQueue<byte[]>());
+        public void Send(byte[] data, int len)
+        {
+            var copy = new byte[len];
+            Buffer.BlockCopy(data, 0, copy, 0, len);
+            if (Queue.Count < 2048) Queue.Add(copy); // 客户端收不动时不无限堆积
+        }
+    }
+
+    static readonly object gate = new object();
+    static ArenaHost host;
+    static readonly Stopwatch clock = Stopwatch.StartNew();
+    static double tickMsSum, tickMsMax; static long tickCount;
+    static double Now { get { return clock.Elapsed.TotalMilliseconds; } }
+
+    static int Main(string[] args)
+    {
+        CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+        int port = 8080, bots = 7; float lagComp = -1f /* 小于 0：用规则集的默认值 */, roundSec = -1; int roundsPerTerrain = -1;
+        string www = null, results = "results";
+        for (int i = 0; i < args.Length; i++)
+        {
+            string a = args[i], v = i + 1 < args.Length ? args[i + 1] : null;
+            if (a == "--port") { port = int.Parse(v); i++; }
+            else if (a == "--bots") { bots = int.Parse(v); i++; }
+            else if (a == "--lagcomp") { lagComp = float.Parse(v, CultureInfo.InvariantCulture); i++; }
+            else if (a == "--round") { roundSec = float.Parse(v, CultureInfo.InvariantCulture); i++; }
+            else if (a == "--rounds-per-terrain") { roundsPerTerrain = int.Parse(v); i++; }
+            else if (a == "--www") { www = v; i++; }
+            else if (a == "--results") { results = v; i++; }
+            else if (a == "--help" || a == "-h")
+            {
+                Console.WriteLine("StarStaker.Server [--port 8080] [--bots 7] [--www <网页构建目录>] [--lagcomp 300]");
+                Console.WriteLine("                  [--round 180] [--rounds-per-terrain 10] [--results results]");
+                Console.WriteLine("  --bots   陪练机器人数量（0-8）。有玩家进来时自动让出席位。");
+                Console.WriteLine("  --round  回合秒数。测试地形轮换时可以调短，例如 --round 20 --rounds-per-terrain 2");
+                return 0;
+            }
+        }
+
+        var rules = MatchRuleSet.PublicArena();
+        if (lagComp >= 0f) rules.LagCompMaxMs = lagComp;
+        if (roundSec > 0) rules.RoundSec = roundSec;
+        if (roundsPerTerrain > 0) rules.RoundsPerTerrain = roundsPerTerrain;
+        host = new ArenaHost(rules, Math.Max(0, Math.Min(8, bots)));
+
+        var loop = new Thread(GameLoop) { IsBackground = true, Name = "arena" };
+        loop.Start();
+
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+        builder.WebHost.UseUrls("http://0.0.0.0:" + port);
+        var app = builder.Build();
+        app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(15) });
+
+        string wwwRoot = www != null ? Path.GetFullPath(www) : null;
+        string resultsDir = Path.GetFullPath(results);
+
+        app.Run(async ctx =>
+        {
+            string path = ctx.Request.Path.Value ?? "/";
+            if (path == "/ws")
+            {
+                if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
+                using (var ws = await ctx.WebSockets.AcceptWebSocketAsync()) await Serve(ws);
+                return;
+            }
+            if (path == "/status")
+            {
+                ctx.Response.ContentType = "application/json";
+                string json;
+                lock (gate)
+                {
+                    json = "{\"tick\":" + host.Sim.Tick + ",\"sessions\":" + host.SessionCount + ",\"players\":" + host.Sim.AliveCount()
+                        + ",\"round\":" + host.Sim.RoundIndex + ",\"terrain\":\"" + host.Rules.TerrainTemplates[host.Sim.TerrainIndex] + "\""
+                        + ",\"tickMsAvg\":" + (tickCount > 0 ? tickMsSum / tickCount : 0).ToString("0.###", CultureInfo.InvariantCulture)
+                        + ",\"tickMsMax\":" + tickMsMax.ToString("0.###", CultureInfo.InvariantCulture)
+                        + ",\"lagCompMaxMs\":" + host.Rules.LagCompMaxMs.ToString(CultureInfo.InvariantCulture) + "}";
+                }
+                await ctx.Response.WriteAsync(json);
+                return;
+            }
+            if (path == "/p0c-result" && ctx.Request.Method == "POST")
+            {
+                using (var ms = new MemoryStream())
+                {
+                    await ctx.Request.Body.CopyToAsync(ms);
+                    if (ms.Length > 4 * 1024 * 1024) { ctx.Response.StatusCode = 413; return; }
+                    Directory.CreateDirectory(resultsDir);
+                    string name = "p0c_client_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".json";
+                    await File.WriteAllBytesAsync(Path.Combine(resultsDir, name), ms.ToArray());
+                    Console.WriteLine("saved result: " + name);
+                    await ctx.Response.WriteAsync("ok " + name);
+                }
+                return;
+            }
+            await ServeFile(ctx, wwwRoot, path);
+        });
+
+        Console.WriteLine("StarStaker arena server");
+        Console.WriteLine("  ws://localhost:" + port + "/ws    status: http://localhost:" + port + "/status");
+        Console.WriteLine("  bots " + host.WantedBots + "  |  " + (rules.ElasticHit ? "elastic hit, " : "") + "rewind cap " + rules.LagCompMaxMs + " ms  |  protocol v" + StarStaker.Sim.Net.Proto.Version + "  |  round " + rules.RoundSec + " s  |  terrain every " + rules.RoundsPerTerrain + " rounds");
+        Console.WriteLine(wwwRoot != null ? "  web build: " + wwwRoot + "  ->  http://localhost:" + port + "/" : "  no --www given: only the game socket is served");
+        app.Run();
+        return 0;
+    }
+
+    static void GameLoop()
+    {
+        double dt = 1000.0 / host.Rules.TickHz;
+        double next = Now + dt;
+        while (true)
+        {
+            double now = Now;
+            if (now >= next)
+            {
+                long t0 = Stopwatch.GetTimestamp();
+                lock (gate) host.Tick(now);
+                double ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+                tickMsSum += ms; tickCount++; if (ms > tickMsMax) tickMsMax = ms;
+                next += dt;
+                if (now - next > 250) next = now + dt; // 进程被挂起过：不追帧
+            }
+            else
+            {
+                lock (gate) host.Pump(now); // 放行到时间的模拟延迟数据
+                Thread.Sleep(1);
+            }
+        }
+    }
+
+    static async Task Serve(WebSocket ws)
+    {
+        var box = new WsOutbox();
+        int id;
+        lock (gate) id = host.Connect(box);
+        var cts = new CancellationTokenSource();
+        var sender = Task.Run(async () =>
+        {
+            try
+            {
+                foreach (var msg in box.Queue.GetConsumingEnumerable(cts.Token))
+                    await ws.SendAsync(new ArraySegment<byte>(msg), WebSocketMessageType.Binary, true, cts.Token);
+            }
+            catch { }
+        });
+        var buf = new byte[4096];
+        try
+        {
+            while (ws.State == WebSocketState.Open)
+            {
+                var r = await ws.ReceiveAsync(new ArraySegment<byte>(buf), cts.Token);
+                if (r.MessageType == WebSocketMessageType.Close) break;
+                if (r.MessageType != WebSocketMessageType.Binary || !r.EndOfMessage) continue;
+                lock (gate) host.Receive(id, buf, r.Count, Now);
+            }
+        }
+        catch { }
+        lock (gate) host.Disconnect(id);
+        cts.Cancel();
+        box.Queue.CompleteAdding();
+        try { await sender; } catch { }
+        try { if (ws.State == WebSocketState.Open) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
+    }
+
+    static string Mime(string ext)
+    {
+        switch (ext)
+        {
+            case ".html": return "text/html; charset=utf-8";
+            case ".js": return "application/javascript";
+            case ".wasm": return "application/wasm";
+            case ".json": return "application/json";
+            case ".css": return "text/css";
+            case ".png": return "image/png";
+            case ".jpg": return "image/jpeg";
+            case ".ico": return "image/x-icon";
+            case ".svg": return "image/svg+xml";
+            default: return "application/octet-stream";
+        }
+    }
+
+    static async Task ServeFile(HttpContext ctx, string root, string path)
+    {
+        if (root == null) { ctx.Response.StatusCode = 404; await ctx.Response.WriteAsync("no web build configured (--www)"); return; }
+        if (path.EndsWith("/")) path += "index.html";
+        string full = Path.GetFullPath(Path.Combine(root, path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar)));
+        if (!full.StartsWith(root, StringComparison.Ordinal) || !File.Exists(full)) { ctx.Response.StatusCode = 404; return; }
+        string ext = Path.GetExtension(full).ToLowerInvariant();
+        if (ext == ".br" || ext == ".gz")
+        {
+            ctx.Response.Headers["Content-Encoding"] = ext == ".br" ? "br" : "gzip";
+            ext = Path.GetExtension(Path.GetFileNameWithoutExtension(full)).ToLowerInvariant();
+        }
+        ctx.Response.ContentType = Mime(ext);
+        // 跨域隔离：多线程网页构建需要
+        ctx.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
+        ctx.Response.Headers["Cross-Origin-Embedder-Policy"] = "require-corp";
+        ctx.Response.Headers["Cache-Control"] = "no-cache";
+        await ctx.Response.SendFileAsync(full);
+    }
+}

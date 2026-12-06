@@ -1,0 +1,2 @@
+id,verdict,frames,avgFps,p50Ms,p95Ms,p99Ms,maxMs,driftP95,maxSpikeMs,drawCallsAvg,trianglesAvg,unityAllocPeakMB,wasmHeapPeakMB,units,pieces,variety,camera,presentation,anim
+B,PASS,107337,59.6,17.00,17.00,20.00,68.0,0.056,22.0,188,233511,56.5,149.3,212,1000,20,Moba,LowPoly3D,Skinned

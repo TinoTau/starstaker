@@ -1,0 +1,8 @@
+{
+  "name": "com.starstaker.p0a",
+  "version": "0.1.0",
+  "displayName": "StarStaker P0a Client Stress Test",
+  "description": "P0a 客户端压力测试原型：程序化场景、脚本驱动单位、基准测试框架。规格见 docs/design/prototype/P0a-CLIENT-STRESS.md。",
+  "unity": "6000.0",
+  "author": { "name": "StarStaker" }
+}

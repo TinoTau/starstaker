@@ -1,0 +1,8 @@
+<Project>
+  <!-- 对仓库里所有 .NET 工程生效。
+       关闭 SourceLink 读取 git 信息：本仓库的 git 对象格式（objectformat 扩展）它读不了，会导致构建直接失败。 -->
+  <PropertyGroup>
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+</Project>

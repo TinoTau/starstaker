@@ -1,0 +1,128 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using StarStaker.NetBench;
+using StarStaker.Sim;
+using StarStaker.Sim.Net;
+using System.Net.WebSockets;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Diagnostics;
+
+static class Program
+{
+    static int Main(string[] args)
+    {
+        CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+        System.Threading.Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+        double seconds = 600; int clients = 8, interp = 100, seed = 1; float lagComp = -1f; bool datagram = false, lead = true, elastic = true; string connect = null; int tierArg = -1; string outDir = "results", label = "sim";
+        for (int i = 0; i < args.Length; i++)
+        {
+            string a = args[i], v = i + 1 < args.Length ? args[i + 1] : null;
+            if (a == "--seconds") { seconds = double.Parse(v, CultureInfo.InvariantCulture); i++; }
+            else if (a == "--clients") { clients = int.Parse(v); i++; }
+            else if (a == "--interp") { interp = int.Parse(v); i++; }
+            else if (a == "--lagcomp") { lagComp = float.Parse(v, CultureInfo.InvariantCulture); i++; }
+            else if (a == "--datagram") datagram = true;
+            else if (a == "--connect") { connect = v; i++; }
+            else if (a == "--tier") { tierArg = int.Parse(v) - 1; i++; }
+            else if (a == "--nolead") lead = false;
+            else if (a == "--noelastic") elastic = false;
+            else if (a == "--seed") { seed = int.Parse(v); i++; }
+            else if (a == "--out") { outDir = v; i++; }
+            else if (a == "--label") { label = v; i++; }
+        }
+        if (connect != null) return RealClient(connect, seconds, tierArg, interp).GetAwaiter().GetResult();
+        Console.WriteLine("P0c netcode  |  " + clients + " clients  |  " + seconds + " s per tier (virtual time)  |  interpolation delay " + interp + " ms  |  " + (elastic ? "elastic hit" : "no elastic hit") + ", rewind cap " + (lagComp < 0 ? "default" : lagComp + " ms") + (datagram ? "  |  DATAGRAM downlink (hit/dodge columns not valid)" : "") + (lead ? "" : "  |  projectile lead off"));
+        Console.WriteLine();
+        Console.WriteLine("tier            corr/min  >50cm/min  mean cm  max cm | confirm p50  p95   max | snap gap p95  p99   max | frozen% | shot dispute% (client-only/server-only) dodged% cover% | dodge agree% disagree% unseen% phantom% | kbps down/up");
+        var rs = new List<TierResult>();
+        for (int t = -1; t < NetTier.All.Length; t++)
+        {
+            var r = NetHarness.Run(t, clients, seconds, seed, interp, lagComp, datagram, lead, elastic);
+            rs.Add(r);
+            Console.WriteLine(r.Tier.PadRight(15)
+                + r.CorrectionsPerMin.ToString("F1").PadLeft(9) + r.LargeCorrectionsPerMin.ToString("F1").PadLeft(11) + r.CorrectionMeanCm.ToString("F0").PadLeft(9) + r.CorrectionMaxCm.ToString("F0").PadLeft(8)
+                + " |" + r.RttP50.ToString("F0").PadLeft(12) + r.RttP95.ToString("F0").PadLeft(5) + r.RttMax.ToString("F0").PadLeft(6)
+                + " |" + r.SnapGapP95.ToString("F0").PadLeft(13) + r.SnapGapP99.ToString("F0").PadLeft(5) + r.SnapGapMax.ToString("F0").PadLeft(6)
+                + " |" + r.StarvedPct.ToString("F2").PadLeft(8)
+                + " |" + (r.ShotDisputePct.ToString("F1") + " (" + r.ShotClientOnlyPct.ToString("F1") + "/" + r.ShotServerOnlyPct.ToString("F1") + ")").PadLeft(40) + r.ShotDodgedPct.ToString("F1").PadLeft(8) + r.ShotBlockedPct.ToString("F1").PadLeft(7)
+                + " |" + r.DodgeAgreePct.ToString("F1").PadLeft(13) + r.DodgeDisagreePct.ToString("F1").PadLeft(10) + r.IncomingUnseenPct.ToString("F1").PadLeft(8) + r.IncomingPhantomPct.ToString("F1").PadLeft(9)
+                + " |" + (" " + r.KbpsDown.ToString("F0") + "/" + r.KbpsUp.ToString("F0")).PadRight(8)
+                + " | rifle K/D " + r.KillsRifle + "/" + r.DeathsRifle + "  sword K/D " + r.KillsSword + "/" + r.DeathsSword);
+        }
+        Directory.CreateDirectory(outDir);
+        string name = Path.Combine(outDir, "p0c_net_" + label + (elastic ? "_elastic" : "_plain") + "_cap" + (lagComp < 0 ? "default" : ((int)lagComp).ToString()) + (datagram ? "_datagram" : "") + (lead ? "" : "_nolead") + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+        var sb = new StringBuilder("tier,rttMs,loss,clients,seconds,interpDelayMs,lagCompMaxMs,correctionsPerMin,largeCorrectionsPerMin,correctionMeanCm,correctionMaxCm,confirmP50Ms,confirmP95Ms,confirmMaxMs,snapGapP95Ms,snapGapP99Ms,snapGapMaxMs,frozenPct,shots,shotDisputePct,shotClientOnlyPct,shotServerOnlyPct,shotDodgedPct,shotBlockedByCoverPct,shotTargetGonePct,incoming,dodgeAgreePct,dodgeDisagreePct,incomingUnseenPct,incomingPhantomPct,kbpsDown,kbpsUp,killsRifle,deathsRifle,killsSword,deathsSword,kills,inputUnderruns,inputCatchups,stalls\n");
+        foreach (var r in rs)
+            sb.Append(string.Join(",", new object[] { r.Tier, r.RttMs, r.Loss, r.Clients, r.Seconds, interp, lagComp, F(r.CorrectionsPerMin), F(r.LargeCorrectionsPerMin), F(r.CorrectionMeanCm), F(r.CorrectionMaxCm),
+                F(r.RttP50), F(r.RttP95), F(r.RttMax), F(r.SnapGapP95), F(r.SnapGapP99), F(r.SnapGapMax), F(r.StarvedPct), r.Shots, F(r.ShotDisputePct), F(r.ShotClientOnlyPct), F(r.ShotServerOnlyPct), F(r.ShotDodgedPct), F(r.ShotBlockedPct), F(r.ShotGonePct),
+                r.Incoming, F(r.DodgeAgreePct), F(r.DodgeDisagreePct), F(r.IncomingUnseenPct), F(r.IncomingPhantomPct), F(r.KbpsDown), F(r.KbpsUp), r.KillsRifle, r.DeathsRifle, r.KillsSword, r.DeathsSword, r.Kills, r.Underruns, r.Catchups, r.Stalls })).Append('\n');
+        File.WriteAllText(name + ".csv", sb.ToString());
+        Console.WriteLine();
+        Console.WriteLine("saved: " + name + ".csv");
+        return 0;
+    }
+    /// <summary>用真实的 WebSocket 连一台正在运行的服务器，由模拟玩家操作，检查端到端是否联通。</summary>
+    static async Task<int> RealClient(string url, double seconds, int tier, int interp)
+    {
+        var bot = new ScreenBot(42);
+        bot.Core.InterpDelayMs = interp;
+        var core = bot.Core;
+        using (var ws = new ClientWebSocket())
+        {
+            await ws.ConnectAsync(new Uri(url), CancellationToken.None);
+            var clock = Stopwatch.StartNew();
+            var gate = new object();
+            var buf = new byte[256];
+            int n = core.WriteHello(buf, Proto.SideAuto, 0, tier < 0 ? Proto.TierNone : tier, "headless");
+            await ws.SendAsync(new ArraySegment<byte>(buf, 0, n), WebSocketMessageType.Binary, true, CancellationToken.None);
+            var recv = Task.Run(async () =>
+            {
+                var rb = new byte[65536];
+                try
+                {
+                    while (ws.State == WebSocketState.Open)
+                    {
+                        var r = await ws.ReceiveAsync(new ArraySegment<byte>(rb), CancellationToken.None);
+                        if (r.MessageType == WebSocketMessageType.Close) break;
+                        lock (gate) core.OnMessage(rb, r.Count, clock.Elapsed.TotalMilliseconds);
+                    }
+                }
+                catch { }
+            });
+            double next = 0, dt = 1000.0 / 30.0;
+            while (clock.Elapsed.TotalSeconds < seconds)
+            {
+                double now = clock.Elapsed.TotalMilliseconds;
+                if (now < next) { await Task.Delay(1); continue; }
+                next += dt;
+                int len;
+                lock (gate)
+                {
+                    Vec2 mv; float aim; byte btn;
+                    bot.Think(now, out mv, out aim, out btn);
+                    len = core.Tick(now, mv, aim, btn, buf);
+                    core.SampleRender(now, dt);
+                    core.Events.Clear();
+                }
+                if (len > 0) await ws.SendAsync(new ArraySegment<byte>(buf, 0, len), WebSocketMessageType.Binary, true, CancellationToken.None);
+            }
+            try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
+        }
+        var m = core.M;
+        Console.WriteLine("connected: " + core.Welcomed + "  entity " + core.Entity + "  faction " + core.Faction + "  rules " + (core.Rules != null ? core.Rules.Name : "-"));
+        Console.WriteLine("inputs " + m.Inputs + "  snapshots " + m.Snapshots + "  corrections " + m.Corrections + " (large " + m.LargeCorrections + ")");
+        Console.WriteLine("confirm ms p50 " + NetMetrics.Pct(m.RttMs, 0.5).ToString("F0") + "  p95 " + NetMetrics.Pct(m.RttMs, 0.95).ToString("F0")
+            + "  |  snapshot gap p95 " + NetMetrics.Pct(m.SnapGapMs, 0.95).ToString("F0") + "  max " + NetMetrics.Pct(m.SnapGapMs, 1.0).ToString("F0")
+            + "  |  frozen " + (m.RenderSamples > 0 ? 100.0 * m.RenderStarved / m.RenderSamples : 0).ToString("F2") + "%");
+        Console.WriteLine("shots " + m.Shots + "  agree " + m.ShotAgree + "  client-only " + m.ShotClientOnly + "  server-only " + m.ShotServerOnly + "  |  kills " + m.Kills + "  deaths " + m.Deaths);
+        bool ok = core.Welcomed && m.Snapshots > seconds * 20 && core.Entity >= 0;
+        Console.WriteLine(ok ? "RESULT: OK" : "RESULT: FAIL");
+        return ok ? 0 : 1;
+    }
+
+    static string F(double v) { return v.ToString("0.###", CultureInfo.InvariantCulture); }
+}

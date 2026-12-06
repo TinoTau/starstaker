@@ -1,0 +1,14 @@
+{
+    "name": "StarStaker.P0c.Editor",
+    "rootNamespace": "StarStaker.P0c.EditorTools",
+    "references": [ "StarStaker.P0c", "StarStaker.Sim" ],
+    "includePlatforms": [ "Editor" ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
