@@ -125,7 +125,11 @@ namespace StarStaker.Sim
         /// 目标之后跑开也算命中。闪避优先于命中；弹道到达前被掩体挡住则不算。回退量受 LagCompMaxMs 限制。
         /// </summary>
         public bool ElasticHit;
-        public float ElasticPad = 0.35f;           // 占位：瞄准判定在目标半径之外放宽的距离
+        public float ElasticPad = 0.6f;            // 占位：瞄准判定在目标半径之外放宽的距离（米）
+        public float ElasticAngle = 0.06f;         // 占位：再按距离放宽，每米多放宽这么多米（约 3.4 度）。远处的目标更难点准
+
+        /// <summary>瞄准线离目标多近算瞄中。服务器与客户端共用。</summary>
+        public float ElasticTolerance(float targetRadius, float distance) { return targetRadius + ElasticPad + distance * ElasticAngle; }
         /// <summary>玩家之间是否互相挤占。关闭后自己的角色不会因为别人挤过来而被服务器纠正（NET-01）。</summary>
         public bool PlayerBodiesCollide = true;
         public int KillTarget = 0;
@@ -230,7 +234,7 @@ namespace StarStaker.Sim
             r.RoundsPerTerrain = 10;     // MAP-04
             r.RemoveOnConsecutiveGolden = true; // ARE-21
             r.ElasticHit = true;         // NET-02
-            r.LagCompMaxMs = 300f;       // 占位：弹性命中的回退上限
+            r.LagCompMaxMs = 350f;       // 占位：弹性命中的回退上限
             r.PlayerBodiesCollide = false; // NET-01
             // 平面模拟只能表达不含高低差的模板；中央高台、沟壑、阶梯平台待有高度后补（MAP-02）
             r.TerrainTemplates = new[] { "staggered", "pillars", "ring" };

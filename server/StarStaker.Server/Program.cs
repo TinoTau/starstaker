@@ -19,11 +19,23 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using StarStaker.Sim;
 using StarStaker.Sim.Net;
+using SIPSorcery.Net;
 
 static class Program
 {
-    sealed class WsOutbox : IOutbox
+    sealed class WsOutbox : IUnreliableOutbox
     {
+        public volatile RTCDataChannel Dc;
+        public bool UnreliableReady { get { var d = Dc; return d != null && d.readyState == RTCDataChannelState.open; } }
+        public void SendUnreliable(byte[] data, int len)
+        {
+            var d = Dc;
+            if (d == null) return;
+            var copy = new byte[len];
+            Buffer.BlockCopy(data, 0, copy, 0, len);
+            try { d.send(copy); } catch { }
+        }
+
         public readonly BlockingCollection<byte[]> Queue = new BlockingCollection<byte[]>(new ConcurrentQueue<byte[]>());
         public void Send(byte[] data, int len)
         {
@@ -91,6 +103,16 @@ static class Program
                 using (var ws = await ctx.WebSockets.AcceptWebSocketAsync()) await Serve(ws);
                 return;
             }
+            if (path == "/shutdown")
+            {
+                // 只接受本机请求：Unity 菜单重启服务器时用它让旧进程退出
+                var ip = ctx.Connection.RemoteIpAddress;
+                if (ip == null || !System.Net.IPAddress.IsLoopback(ip)) { ctx.Response.StatusCode = 403; return; }
+                await ctx.Response.WriteAsync("bye");
+                Console.WriteLine("shutdown requested");
+                _ = Task.Run(async () => { await Task.Delay(200); Environment.Exit(0); });
+                return;
+            }
             if (path == "/status")
             {
                 ctx.Response.ContentType = "application/json";
@@ -101,6 +123,7 @@ static class Program
                         + ",\"round\":" + host.Sim.RoundIndex + ",\"terrain\":\"" + host.Rules.TerrainTemplates[host.Sim.TerrainIndex] + "\""
                         + ",\"tickMsAvg\":" + (tickCount > 0 ? tickMsSum / tickCount : 0).ToString("0.###", CultureInfo.InvariantCulture)
                         + ",\"tickMsMax\":" + tickMsMax.ToString("0.###", CultureInfo.InvariantCulture)
+                        + ",\"protocol\":" + Proto.Version + ",\"dataChannels\":" + openChannels
                         + ",\"lagCompMaxMs\":" + host.Rules.LagCompMaxMs.ToString(CultureInfo.InvariantCulture) + "}";
                 }
                 await ctx.Response.WriteAsync(json);
@@ -170,7 +193,8 @@ static class Program
             }
             catch { }
         });
-        var buf = new byte[4096];
+        var buf = new byte[32768];
+        RTCPeerConnection pc = null;
         try
         {
             while (ws.State == WebSocketState.Open)
@@ -178,15 +202,55 @@ static class Program
                 var r = await ws.ReceiveAsync(new ArraySegment<byte>(buf), cts.Token);
                 if (r.MessageType == WebSocketMessageType.Close) break;
                 if (r.MessageType != WebSocketMessageType.Binary || !r.EndOfMessage) continue;
+                if (r.Count >= 3 && buf[0] == Proto.CRtcOffer)
+                {
+                    // 客户端请求建立不可靠通道：这是传输层的事，不进对局逻辑
+                    int n = buf[1] | (buf[2] << 8);
+                    if (n > 0 && n <= r.Count - 3)
+                    {
+                        if (pc != null) { try { pc.close(); } catch { } }
+                        pc = await StartRtc(box, id, Encoding.UTF8.GetString(buf, 3, n));
+                    }
+                    continue;
+                }
                 lock (gate) host.Receive(id, buf, r.Count, Now);
             }
         }
         catch { }
         lock (gate) host.Disconnect(id);
+        if (pc != null) { box.Dc = null; try { pc.close(); } catch { } }
         cts.Cancel();
         box.Queue.CompleteAdding();
         try { await sender; } catch { }
         try { if (ws.State == WebSocketState.Open) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
+    }
+
+    static int openChannels;
+
+    static async Task<RTCPeerConnection> StartRtc(WsOutbox box, int id, string offerSdp)
+    {
+        try
+        {
+            var pc = new RTCPeerConnection(new RTCConfiguration());
+            pc.ondatachannel += dc =>
+            {
+                dc.onmessage += (c, proto, data) => { lock (gate) host.Receive(id, data, data.Length, Now, true); };
+                Interlocked.Increment(ref openChannels);
+                dc.onclose += () => { if (box.Dc == dc) box.Dc = null; Interlocked.Decrement(ref openChannels); };
+                box.Dc = dc;
+            };
+            var res = pc.setRemoteDescription(new RTCSessionDescriptionInit { type = RTCSdpType.offer, sdp = offerSdp });
+            if (res != SetDescriptionResultEnum.OK) { Console.WriteLine("rtc: bad offer: " + res); pc.close(); return null; }
+            var answer = pc.createAnswer(null);
+            await pc.setLocalDescription(answer);
+            var sdp = Encoding.UTF8.GetBytes(pc.localDescription.sdp.ToString());
+            var msg = new byte[3 + sdp.Length];
+            msg[0] = Proto.SRtcAnswer; msg[1] = (byte)sdp.Length; msg[2] = (byte)(sdp.Length >> 8);
+            Buffer.BlockCopy(sdp, 0, msg, 3, sdp.Length);
+            box.Send(msg, msg.Length);
+            return pc;
+        }
+        catch (Exception e) { Console.WriteLine("rtc: " + e.Message); return null; }
     }
 
     static string Mime(string ext)

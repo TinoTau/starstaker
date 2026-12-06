@@ -25,8 +25,36 @@ namespace StarStaker.P0c
         public State Status { get { return (State)P0cWs_State(); } }
         public void Send(byte[] data, int len) { P0cWs_Send(data, len); }
         public int Receive(byte[] buf) { int n = P0cWs_Recv(buf, buf.Length); return n < 0 ? 0 : n; }
-        public void Close() { P0cWs_Close(); }
+        public void Close() { P0cWs_Close(); P0cRtc_Close(); }
+
+        // ---- 不可靠通道（WebRTC 数据通道）----
+        [DllImport("__Internal")] static extern void P0cRtc_Start();
+        [DllImport("__Internal")] static extern int P0cRtc_State();
+        [DllImport("__Internal")] static extern int P0cRtc_GetOffer(byte[] buf, int max);
+        [DllImport("__Internal")] static extern void P0cRtc_SetAnswer(string sdp);
+        [DllImport("__Internal")] static extern int P0cRtc_Send(byte[] data, int len);
+        [DllImport("__Internal")] static extern int P0cRtc_Recv(byte[] buf, int max);
+        [DllImport("__Internal")] static extern void P0cRtc_Close();
+        public const bool RtcSupported = true;
+        /// <summary>0 未开始 1 准备中 2 offer 就绪 3 已打开 4 失败或关闭</summary>
+        public int RtcState { get { return P0cRtc_State(); } }
+        public void RtcStart() { P0cRtc_Start(); }
+        public int RtcGetOffer(byte[] buf) { return P0cRtc_GetOffer(buf, buf.Length); }
+        public void RtcSetAnswer(string sdp) { P0cRtc_SetAnswer(sdp); }
+        public void RtcSend(byte[] data, int len) { P0cRtc_Send(data, len); }
+        public int RtcReceive(byte[] buf) { int n = P0cRtc_Recv(buf, buf.Length); return n < 0 ? 0 : n; }
+        public void RtcClose() { P0cRtc_Close(); }
 #else
+        // 编辑器和桌面版没有接不可靠通道，只走 WebSocket
+        public const bool RtcSupported = false;
+        public int RtcState { get { return 0; } }
+        public void RtcStart() { }
+        public int RtcGetOffer(byte[] buf) { return 0; }
+        public void RtcSetAnswer(string sdp) { }
+        public void RtcSend(byte[] data, int len) { }
+        public int RtcReceive(byte[] buf) { return 0; }
+        public void RtcClose() { }
+
         ClientWebSocket ws;
         CancellationTokenSource cts;
         readonly ConcurrentQueue<byte[]> inbox = new ConcurrentQueue<byte[]>();

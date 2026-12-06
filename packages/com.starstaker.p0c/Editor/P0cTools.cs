@@ -61,9 +61,18 @@ namespace StarStaker.P0c.EditorTools
         }
 
         /// <summary>在一个命令行窗口里启动本机的八角笼服务器（需要 .NET 8 SDK）。关掉那个窗口即停止。</summary>
-        [MenuItem("StarStaker/P0c/0 Start local server (port 8080)")]
+        [MenuItem("StarStaker/P0c/0 Start or restart local server (port 8080)")]
         public static void StartServer()
         {
+            // 先让正在运行的旧服务器退出（否则端口被占、文件被锁，新的编译不过）。旧版本没有这个接口时请手动关掉它的窗口
+            try
+            {
+                var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create("http://localhost:8080/shutdown");
+                req.Timeout = 800;
+                using (req.GetResponse()) { }
+                System.Threading.Thread.Sleep(700);
+            }
+            catch { }
             string repo = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", ".."));
             string proj = Path.Combine(repo, "server", "StarStaker.Server");
             if (!Directory.Exists(proj)) { Debug.LogError("[P0c] server project not found: " + proj); return; }

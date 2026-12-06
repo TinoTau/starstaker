@@ -7,6 +7,16 @@ namespace StarStaker.Sim.Net
 {
     public interface IOutbox { void Send(byte[] data, int len); }
 
+    /// <summary>
+    /// 另有一条不可靠通道的连接（WebRTC 数据通道这一类：丢了就丢了，不重传，也不卡住后面的数据）。
+    /// 通道就绪后，状态快照走不可靠通道，不能丢的消息（握手、地形、事件）仍走可靠通道。
+    /// </summary>
+    public interface IUnreliableOutbox : IOutbox
+    {
+        bool UnreliableReady { get; }
+        void SendUnreliable(byte[] data, int len);
+    }
+
     public sealed class Session
     {
         public int Id;
@@ -16,11 +26,17 @@ namespace StarStaker.Sim.Net
         public bool Hello;
         public string Name = "";
         public int Unit;
-        public readonly LinkEmulator Up, Down; // 上行（客户端到服务器）、下行
+        public readonly LinkEmulator Up, Down; // 可靠通道的上行（客户端到服务器）、下行
+        public readonly LinkEmulator UpD, DownD; // 不可靠通道的上行、下行
+        public uint LastInSeq;       // 已收下的最新输入序号（不可靠通道上每个包带多条输入，靠它去重）
         public long BytesDown, BytesUp;
         public int Snapshots;
         public int Epoch;            // 每次入场加一。客户端在输入里带回，用来丢弃上一次入场时还在路上的输入
-        public Session(int id) { Id = id; Up = new LinkEmulator(id * 2 + 1); Down = new LinkEmulator(id * 2 + 2); }
+        public Session(int id)
+        {
+            Id = id; Up = new LinkEmulator(id * 4 + 1); Down = new LinkEmulator(id * 4 + 2);
+            UpD = new LinkEmulator(id * 4 + 3) { Datagram = true }; DownD = new LinkEmulator(id * 4 + 4) { Datagram = true };
+        }
     }
 
     public sealed class ArenaHost : IEventSink
@@ -35,8 +51,6 @@ namespace StarStaker.Sim.Net
         readonly List<Bot> bots = new List<Bot>();
         readonly BotDifficulty botDiff = new BotDifficulty();
         public int WantedBots;
-        /// <summary>仅用于对照测试：下行快照按不可靠传输模拟。</summary>
-        public bool DatagramDownlink;
 
         readonly List<MatchEvent> tickEvents = new List<MatchEvent>(64);
         public readonly int[] EventCounts = new int[16];
@@ -73,14 +87,18 @@ namespace StarStaker.Sim.Net
         }
 
         /// <summary>传输层收到客户端数据时调用。先进上行模拟器，到时间才交给模拟。</summary>
-        public void Receive(int id, byte[] data, int len, double nowMs)
+        public void Receive(int id, byte[] data, int len, double nowMs) { Receive(id, data, len, nowMs, false); }
+
+        /// <summary>unreliable：这条数据是从不可靠通道来的（模拟网络条件时按丢包而不是卡顿处理）。</summary>
+        public void Receive(int id, byte[] data, int len, double nowMs, bool unreliable)
         {
             var s = GetSession(id);
             if (s == null || len < 1) return;
             s.BytesUp += len;
             // 握手不经过模拟器：网络档位就是握手里指定的
-            if (data[0] == Proto.CHello || !s.Up.Enabled) Handle(s, data, len, nowMs);
-            else s.Up.Enqueue(data, len, nowMs);
+            var em = unreliable ? s.UpD : s.Up;
+            if (data[0] == Proto.CHello || !em.Enabled) Handle(s, data, len, nowMs);
+            else em.Enqueue(data, len, nowMs);
         }
 
         void Handle(Session s, byte[] data, int len, double nowMs)
@@ -96,7 +114,7 @@ namespace StarStaker.Sim.Net
                     if (ver != Proto.Version) return;
                     s.Name = r.Ok(1) ? r.Str() : "";
                     s.Unit = unit <= 1 ? unit : 0;
-                    if (tier < NetTier.All.Length) { s.Up.Configure(NetTier.All[tier]); s.Down.Configure(NetTier.All[tier]); s.Down.Datagram = DatagramDownlink; }
+                    if (tier < NetTier.All.Length) { s.Up.Configure(NetTier.All[tier]); s.Down.Configure(NetTier.All[tier]); s.UpD.Configure(NetTier.All[tier]); s.DownD.Configure(NetTier.All[tier]); }
                     s.Hello = true;
                     if (side != Proto.SideSpectator) Join(s, side == Proto.SideAuto ? -1 : (side <= 1 ? side : -1));
                     SendWelcome(s, nowMs);
@@ -104,14 +122,24 @@ namespace StarStaker.Sim.Net
                 }
                 case Proto.CInput:
                 {
-                    if (!r.Ok(19) || s.Entity < 0) return;
-                    uint seq = r.U32(), ct = r.U32();
-                    float view = r.F32();
-                    if (float.IsNaN(view)) view = -1f;
-                    var c = new InputCmd { MoveX = (sbyte)r.U8(), MoveZ = (sbyte)r.U8(), Aim = (ushort)r.U16(), Buttons = (byte)r.U8() };
-                    c.Lunge = (byte)r.U8();
+                    // 一个包里带最近的若干条输入（旧的在前）。可靠通道上只带一条；不可靠通道上带多条，丢了的包由后面的包补上
+                    if (!r.Ok(10) || s.Entity < 0) return;
                     if (r.U8() != (s.Epoch & 255)) return;
-                    Sim.SubmitInput(s.Entity, c, seq, ct, view);
+                    uint ct = r.U32(), lastSeq = r.U32();
+                    int count = r.U8();
+                    if (count < 1 || count > 16 || !r.Ok(count * 10)) return;
+                    int tickMs = 1000 / Rules.TickHz;
+                    for (int k = 0; k < count; k++)
+                    {
+                        float view = r.F32();
+                        if (float.IsNaN(view)) view = -1f;
+                        var c = new InputCmd { MoveX = (sbyte)r.U8(), MoveZ = (sbyte)r.U8(), Aim = (ushort)r.U16(), Buttons = (byte)r.U8() };
+                        c.Lunge = (byte)r.U8();
+                        uint seq = lastSeq - (uint)(count - 1 - k);
+                        if (seq <= s.LastInSeq || seq > lastSeq) continue; // 已经收过
+                        s.LastInSeq = seq;
+                        Sim.SubmitInput(s.Entity, c, seq, ct - (uint)((count - 1 - k) * tickMs), view);
+                    }
                     break;
                 }
                 case Proto.CPing:
@@ -147,7 +175,7 @@ namespace StarStaker.Sim.Net
                 if (pick >= 0) { Sim.LeavePlayer(bots[pick].Entity); bots.RemoveAt(pick); e = Sim.JoinPlayer(faction, s.Unit); }
             }
             if (e < 0) { var w = new W(buf); w.U8(Proto.SFull); SendTo(s, w.N, 0); return; }
-            s.Entity = e; s.Faction = Sim.E[e].Faction; s.Epoch++;
+            s.Entity = e; s.Faction = Sim.E[e].Faction; s.Epoch++; s.LastInSeq = 0;
         }
 
         void SendWelcome(Session s, double nowMs)
@@ -157,7 +185,7 @@ namespace StarStaker.Sim.Net
             w.U16(s.Entity >= 0 ? s.Entity : Proto.NoEntity);
             w.U8(s.Faction >= 0 ? s.Faction : 255);
             w.U8(Rules.TickHz); w.F32(Rules.ArenaSize); w.U8(Rules.Octagon ? 1 : 0);
-            w.U8(Rules.ElasticHit ? 1 : 0); w.F32(Rules.ElasticPad); w.F32(Rules.LagCompMaxMs);
+            w.U8(Rules.ElasticHit ? 1 : 0); w.F32(Rules.ElasticPad); w.F32(Rules.LagCompMaxMs); w.F32(Rules.ElasticAngle);
             w.U32((uint)Sim.Tick); w.Str(Rules.Name);
             w.U8(Rules.Zones.Count);
             for (int i = 0; i < Rules.Zones.Count; i++)
@@ -177,12 +205,21 @@ namespace StarStaker.Sim.Net
             SendTo(s, w.N, nowMs);
         }
 
-        void SendTo(Session s, int len, double nowMs)
+        void SendTo(Session s, int len, double nowMs) { SendTo(s, len, nowMs, false); }
+
+        void SendTo(Session s, int len, double nowMs, bool unreliable)
         {
             s.BytesDown += len;
-            if (s.Down.Enabled) s.Down.Enqueue(buf, len, nowMs);
+            if (unreliable)
+            {
+                if (s.DownD.Enabled) s.DownD.Enqueue(buf, len, nowMs);
+                else ((IUnreliableOutbox)s.Out).SendUnreliable(buf, len);
+            }
+            else if (s.Down.Enabled) s.Down.Enqueue(buf, len, nowMs);
             else s.Out.Send(buf, len);
         }
+
+        static bool HasUnreliable(Session s) { var u = s.Out as IUnreliableOutbox; return u != null && u.UnreliableReady; }
 
         /// <summary>把到了时间的上行、下行数据放行。可以比 Tick 调得更密，放行时间更准。</summary>
         public void Pump(double nowMs)
@@ -192,7 +229,9 @@ namespace StarStaker.Sim.Net
             {
                 var s = sessionList[i];
                 while (s.Up.TryDequeue(nowMs, out d)) Handle(s, d, d.Length, nowMs);
+                while (s.UpD.TryDequeue(nowMs, out d)) Handle(s, d, d.Length, nowMs);
                 while (s.Down.TryDequeue(nowMs, out d)) s.Out.Send(d, d.Length);
+                while (s.DownD.TryDequeue(nowMs, out d)) { var u = s.Out as IUnreliableOutbox; if (u != null && u.UnreliableReady) u.SendUnreliable(d, d.Length); }
             }
         }
 
@@ -227,7 +266,18 @@ namespace StarStaker.Sim.Net
                 var s = sessionList[i];
                 if (!s.Hello) continue;
                 if (terrainChanged) SendTerrain(s, nowMs);
-                if (Sim.Tick % Rules.SnapshotEveryTicks == 0) { SendTo(s, WriteSnapshot(s), nowMs); s.Snapshots++; }
+                if (Sim.Tick % Rules.SnapshotEveryTicks == 0)
+                {
+                    if (HasUnreliable(s))
+                    {
+                        // 状态走不可靠通道；事件不能丢，单独走可靠通道
+                        SendTo(s, WriteSnapshot(s, false), nowMs, true);
+                        int el = WriteEvents(s);
+                        if (el > 0) SendTo(s, el, nowMs, false);
+                    }
+                    else SendTo(s, WriteSnapshot(s, true), nowMs);
+                    s.Snapshots++;
+                }
             }
             Pump(nowMs);
         }
@@ -246,7 +296,7 @@ namespace StarStaker.Sim.Net
             }
         }
 
-        int WriteSnapshot(Session s)
+        int WriteSnapshot(Session s, bool withEvents)
         {
             var w = new W(buf);
             var sim = Sim;
@@ -305,7 +355,14 @@ namespace StarStaker.Sim.Net
             }
             buf[countAt] = (byte)n;
 
-            countAt = w.N; w.U8(0); n = 0;
+            if (withEvents) AppendEvents(ref w, me); else w.U8(0);
+            return w.N;
+        }
+
+        int AppendEvents(ref W w, int me)
+        {
+            int countAt = w.N; w.U8(0);
+            int n = 0;
             for (int k = 0; k < tickEvents.Count && n < 255; k++)
             {
                 var e = tickEvents[k];
@@ -315,7 +372,15 @@ namespace StarStaker.Sim.Net
                 n++;
             }
             buf[countAt] = (byte)n;
-            return w.N;
+            return n;
+        }
+
+        /// <summary>单独的事件消息（可靠通道）。没有事件时返回 0。</summary>
+        int WriteEvents(Session s)
+        {
+            var w = new W(buf);
+            w.U8(Proto.SEvents); w.U32((uint)Sim.Tick);
+            return AppendEvents(ref w, s.Entity) > 0 ? w.N : 0;
         }
     }
 }

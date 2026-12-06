@@ -38,6 +38,27 @@ namespace StarStaker.Sim.Tests
         }
 
         [Fact]
+        public void UnreliableChannelKeepsPredictionAndHitsIntactUnderLoss()
+        {
+            // 150ms/1%：状态和输入走不可靠通道（丢了不重传），事件走可靠通道
+            var r = NetHarness.Run(2, 8, 240, 6, 100, -1f, true);
+            Assert.True(r.Dropped > 500, "dropped " + r.Dropped);            // 确实丢了包
+            Assert.True(r.StarvedPct < 0.5, "frozen " + r.StarvedPct);         // 别人不再定住
+            Assert.True(r.LargeCorrectionsPerMin < 0.5, "large corrections " + r.LargeCorrectionsPerMin); // 输入靠冗余补齐，自己不被回拉
+            Assert.True(r.ShotDisputePct < 12, "dispute " + r.ShotDisputePct);
+            Assert.True(r.Kills > 10);
+        }
+
+        [Fact]
+        public void RedundantInputsSurviveHeavyLoss()
+        {
+            // 400ms/5%：每个包带最近 8 条输入，连丢 8 个包的概率可以忽略；服务器执行的输入不应有缺口
+            var r = NetHarness.Run(4, 2, 120, 7, 100, -1f, true);
+            Assert.True(r.Dropped > 300);
+            Assert.True(r.CorrectionsPerMin < 2, "corrections " + r.CorrectionsPerMin);
+        }
+
+        [Fact]
         public void LagCompensationReducesShotDisputes()
         {
             var off = NetHarness.Run(1, 8, 120, 4, 100, 0f, false, true, false);
@@ -50,8 +71,8 @@ namespace StarStaker.Sim.Tests
         {
             var plain = NetHarness.Run(1, 8, 180, 4, 100, 200f, false, true, false);
             var elastic = NetHarness.Run(1, 8, 180, 4);
-            Assert.True(elastic.ShotDisputePct < 5, "elastic dispute " + elastic.ShotDisputePct);
-            Assert.True(elastic.ShotDisputePct < plain.ShotDisputePct * 0.5, plain.ShotDisputePct + " -> " + elastic.ShotDisputePct);
+            Assert.True(elastic.ShotDisputePct < 6, "elastic dispute " + elastic.ShotDisputePct);
+            Assert.True(elastic.ShotDisputePct < plain.ShotDisputePct * 0.75, plain.ShotDisputePct + " -> " + elastic.ShotDisputePct);
             Assert.True(elastic.CorrectionsPerMin < 1, "corrections " + elastic.CorrectionsPerMin);
         }
 

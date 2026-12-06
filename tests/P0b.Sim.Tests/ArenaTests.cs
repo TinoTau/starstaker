@@ -370,9 +370,20 @@ namespace StarStaker.Sim.Tests
         {
             int a, b; var s = Range(out a, out b);
             var log = new EventLog(); s.Events = log;
-            In(s, a, new Vec2(0, 0), 0.2f, InputCmd.Light); // 偏了约 11 度：20 米外偏出近 4 米
+            In(s, a, new Vec2(0, 0), 0.35f, InputCmd.Light); // 偏了约 20 度：20 米外偏出 7 米，远超容许范围
             for (int k = 0; k < 30; k++) s.Step();
             Assert.Equal(0, HitsOn(log, b, HitVerdict.Hit));
+        }
+
+        [Fact]
+        public void SlightlyOffAimStillLocksAndFartherTargetsGetMoreLeeway() // 弹性范围随距离放宽
+        {
+            int a, b; var s = Range(out a, out b); // 相距 20 米
+            var log = new EventLog(); s.Events = log;
+            In(s, a, new Vec2(0, 0), 0.08f, InputCmd.Light); // 偏了约 4.6 度：20 米外偏出 1.6 米，仍在容许范围 2.25 米内
+            for (int k = 0; k < 30; k++) s.Step();
+            Assert.Equal(1, HitsOn(log, b, HitVerdict.Hit));
+            Assert.True(s.Rules.ElasticTolerance(0.45f, 25f) > s.Rules.ElasticTolerance(0.45f, 5f) + 1f);
         }
 
         [Fact]
@@ -389,12 +400,12 @@ namespace StarStaker.Sim.Tests
             for (int k = 0; k < 30; k++) { In(s, b, new Vec2(0, 1), 0f, 0); s.Step(); }
             Assert.Equal(1, HitsOn(log, b, HitVerdict.Hit));
 
-            // 同样的事，但画面晚了 20 个 tick（667 毫秒），超过 300 毫秒的上限：不补偿
+            // 同样的事，但画面晚了 45 个 tick（1.5 秒），远超 350 毫秒的上限：超出的部分不补偿
             log.Recent.Clear();
-            for (int k = 0; k < 40; k++) { In(s, b, new Vec2(0, -1), 0f, 0); s.Step(); seen.Add(s.E[b].Pos); }
-            old = seen[seen.Count - 21];
+            for (int k = 0; k < 60; k++) { In(s, b, new Vec2(0, -1), 0f, 0); s.Step(); seen.Add(s.E[b].Pos); }
+            old = seen[seen.Count - 46];
             aim = (float)Math.Atan2(old.Z - s.E[a].Pos.Z, old.X - s.E[a].Pos.X);
-            s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), aim, InputCmd.Light), 9002, 0, s.Tick - 20f);
+            s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), aim, InputCmd.Light), 9002, 0, s.Tick - 45f);
             for (int k = 0; k < 30; k++) { In(s, b, new Vec2(0, -1), 0f, 0); s.Step(); }
             Assert.Equal(0, HitsOn(log, b, HitVerdict.Hit));
         }

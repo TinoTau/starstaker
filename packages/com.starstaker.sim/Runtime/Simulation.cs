@@ -746,10 +746,12 @@ namespace StarStaker.Sim
                 if (!PastPos(q, rewind, out p)) continue;
                 float t = Vec2.Dot(p - a, dir);
                 if (t < 0f || t > range) continue;
-                float r = Rules.Units[E[j].Unit].Radius + Rules.ElasticPad;
-                if (Vec2.DistSq(a + dir * t, p) > r * r || t >= bestT) continue;
+                // 选瞄得最准的那个：瞄准线到目标的距离占容许范围的比例最小
+                float tol = Rules.ElasticTolerance(Rules.Units[E[j].Unit].Radius, t);
+                float off = (float)Math.Sqrt(Vec2.DistSq(a + dir * t, p)) / tol;
+                if (off > 1f || off >= bestT) continue;
                 if (!Terrain.Los(a, p)) continue;
-                bestT = t; best = j;
+                bestT = off; best = j;
             }
             return best;
         }

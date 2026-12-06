@@ -6,11 +6,13 @@ namespace StarStaker.Sim.Net
 {
     public static class Proto
     {
-        public const byte Version = 4;
+        public const byte Version = 6;
         // 客户端 -> 服务器
         public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5;
+        // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
+        public const byte CRtcOffer = 6, SRtcAnswer = 8;
         // 服务器 -> 客户端
-        public const byte SWelcome = 1, SSnapshot = 2, STerrain = 3, SPong = 4, SRemoved = 5, SFull = 6;
+        public const byte SWelcome = 1, SSnapshot = 2, STerrain = 3, SPong = 4, SRemoved = 5, SFull = 6, SEvents = 7;
         public const byte SideAuto = 255, SideSpectator = 254;
         public const byte TierNone = 255;
         public const int NoEntity = 0xFFFF;

@@ -22,6 +22,9 @@ namespace StarStaker.P0c
         // 菜单选项
         string url = "ws://localhost:8080/ws";
         int side = Proto.SideAuto, unit = 0, tier = Proto.TierNone;
+        bool wantRtc = NetSocket.RtcSupported; // 网页版默认同时开不可靠通道；编辑器里没有
+        int rtcPhase;   // 0 未开始 1 已启动，等 offer 2 offer 已发出
+        readonly byte[] sdpBuf = new byte[16384];
         bool touchUi;
 
         readonly NetSocket sock = new NetSocket();
@@ -80,6 +83,7 @@ namespace StarStaker.P0c
                 else if (k == "weapon") unit = v == "sword" ? 1 : 0;
                 else if (k == "tier") { int t; if (int.TryParse(v, out t) && t >= 1 && t <= 5) tier = t - 1; }
                 else if (k == "touch") touchUi = v == "1";
+                else if (k == "rtc") wantRtc = v == "1" && NetSocket.RtcSupported;
                 else if (k == "auto") auto = v == "1";
             }
             if (auto) Connect();
@@ -118,6 +122,7 @@ namespace StarStaker.P0c
             phase = Phase.Connecting;
             status = "connecting " + url;
             helloSent = false;
+            rtcPhase = 0;
         }
 
         bool helloSent;
@@ -146,7 +151,18 @@ namespace StarStaker.P0c
             int len;
             Vec2 before = core.Predicted.Pos;
             int corrBefore = core.M.Corrections;
-            while ((len = sock.Receive(recvBuf)) > 0) core.OnMessage(recvBuf, len, clockMs);
+            while ((len = sock.Receive(recvBuf)) > 0)
+            {
+                if (len >= 3 && recvBuf[0] == Proto.SRtcAnswer)
+                {
+                    int sn = recvBuf[1] | (recvBuf[2] << 8);
+                    if (sn > 0 && sn <= len - 3) sock.RtcSetAnswer(Encoding.UTF8.GetString(recvBuf, 3, sn));
+                    continue;
+                }
+                core.OnMessage(recvBuf, len, clockMs);
+            }
+            while ((len = sock.RtcReceive(recvBuf)) > 0) core.OnMessage(recvBuf, len, clockMs);
+            PumpRtc();
             if (core.M.Corrections != corrBefore)
             {
                 Vec2 d = before - core.Predicted.Pos;
@@ -181,7 +197,7 @@ namespace StarStaker.P0c
                 if (dodgeLatch) { b |= InputCmd.Dodge; dodgeLatch = false; }
                 prevPos = core.Predicted.Pos;
                 int n = core.Tick(clockMs, inMove, inAim, b, sendBuf);
-                if (n > 0) sock.Send(sendBuf, n);
+                if (n > 0) { if (core.Unreliable) sock.RtcSend(sendBuf, n); else sock.Send(sendBuf, n); }
                 currPos = core.Predicted.Pos;
                 if (!wasAlive || Vec2.DistSq(prevPos, currPos) > 4f) prevPos = currPos;
                 if (core.LastResult.FiredLight || core.LastResult.FiredHeavy) swingTimer = 0.18f;
@@ -200,6 +216,27 @@ namespace StarStaker.P0c
 
             Render();
         }
+
+        /// <summary>建立不可靠通道：握手完成后启动，offer 准备好就通过 WebSocket 发给服务器；通道打开后输入改走它。</summary>
+        void PumpRtc()
+        {
+            if (!wantRtc || !NetSocket.RtcSupported || !core.Welcomed) { core.Unreliable = false; return; }
+            int st = sock.RtcState;
+            if (rtcPhase == 0) { sock.RtcStart(); rtcPhase = 1; }
+            else if (rtcPhase == 1 && st == 2)
+            {
+                int n = sock.RtcGetOffer(sdpBuf);
+                if (n > 0 && n + 3 <= sendBuf2.Length)
+                {
+                    sendBuf2[0] = Proto.CRtcOffer; sendBuf2[1] = (byte)n; sendBuf2[2] = (byte)(n >> 8);
+                    Buffer.BlockCopy(sdpBuf, 0, sendBuf2, 3, n);
+                    sock.Send(sendBuf2, n + 3);
+                }
+                rtcPhase = 2;
+            }
+            core.Unreliable = st == 3; // 通道断了就退回 WebSocket
+        }
+        readonly byte[] sendBuf2 = new byte[16384 + 3];
 
         void DrawIdle()
         {
@@ -395,6 +432,9 @@ namespace StarStaker.P0c
             GUILayout.Label("simulated network (server side)");
             tier = Choice(new[] { "none", "T1 20ms", "T2 80ms 0.5%", "T3 150ms 1%" }, new[] { (int)Proto.TierNone, 0, 1, 2 }, tier);
             tier = Choice(new[] { "T4 250ms 3%", "T5 400ms 5%" }, new[] { 3, 4 }, tier);
+            GUILayout.Label("transport");
+            if (NetSocket.RtcSupported) wantRtc = Choice(new[] { "websocket only", "websocket + unreliable channel" }, new[] { 0, 1 }, wantRtc ? 1 : 0) == 1;
+            else GUILayout.Label("websocket only (the unreliable channel exists in the web build)", small);
             GUILayout.Label("controls");
             touchUi = Choice(new[] { "keyboard + mouse", "touch" }, new[] { 0, 1 }, touchUi ? 1 : 0) == 1;
             GUILayout.Space(10);
@@ -464,16 +504,16 @@ namespace StarStaker.P0c
             var m = c.M;
             float frozen = m.RenderSamples > 0 ? 100f * m.RenderStarved / m.RenderSamples : 0f;
             int contact = m.ShotAgree + m.ShotClientOnly + m.ShotServerOnly;
-            string net = "confirm " + NetMetrics.Pct(m.RttMs, 0.5).ToString("F0") + " ms (p95 " + NetMetrics.Pct(m.RttMs, 0.95).ToString("F0") + ")\n"
+            string net = (core.Unreliable ? "transport: unreliable channel\n" : (wantRtc && NetSocket.RtcSupported ? "transport: websocket (channel " + (sock.RtcState == 4 ? "FAILED" : "connecting") + ")\n" : "transport: websocket\n")) + "confirm " + NetMetrics.Pct(m.RttMs, 0.5).ToString("F0") + " ms (p95 " + NetMetrics.Pct(m.RttMs, 0.95).ToString("F0") + ")\n"
                 + "corrections " + m.Corrections + " (large " + m.LargeCorrections + ")\n"
                 + "others frozen " + frozen.ToString("F1") + "%\n"
                 + "dodged " + m.ShotDodged + "  cover " + m.ShotBlocked + "\n"
                 + "shots " + m.Shots + "  disputed " + (contact > 0 ? (100f * (m.ShotClientOnly + m.ShotServerOnly) / contact).ToString("F0") : "0") + "%\n"
                 + "K " + m.Kills + "  D " + m.Deaths;
-            GUI.Label(new Rect(w - 250, 6, 244, 116), net, small);
-            if (GUI.Button(new Rect(w - 250, 120, 116, 26), "save stats")) SaveStats();
-            if (GUI.Button(new Rect(w - 128, 120, 116, 26), "leave")) { SaveStats(); sock.Close(); phase = Phase.Menu; status = ""; return; }
-            if (lastSaved.Length > 0) GUI.Label(new Rect(w - 250, 148, 244, 22), lastSaved, small);
+            GUI.Label(new Rect(w - 250, 6, 244, 132), net, small);
+            if (GUI.Button(new Rect(w - 250, 136, 116, 26), "save stats")) SaveStats();
+            if (GUI.Button(new Rect(w - 128, 136, 116, 26), "leave")) { SaveStats(); sock.Close(); phase = Phase.Menu; status = ""; return; }
+            if (lastSaved.Length > 0) GUI.Label(new Rect(w - 250, 164, 244, 22), lastSaved, small);
 
             // 击杀信息
             for (int i = 0; i < feed.Count; i++) GUI.Label(new Rect(14, 40 + i * 20, 600, 22), feed[i], small);
@@ -531,7 +571,7 @@ namespace StarStaker.P0c
             int contact = m.ShotAgree + m.ShotClientOnly + m.ShotServerOnly;
             var sb = new StringBuilder();
             sb.Append("{\"test\":\"P0c\",\"device\":\"").Append((SystemInfo.deviceModel ?? "").Replace("\"", "'")).Append("\",\"platform\":\"").Append(Application.platform)
-              .Append("\",\"tier\":\"").Append(tier == Proto.TierNone ? "none" : NetTier.All[tier].Name).Append("\",\"touch\":").Append(touchUi ? "true" : "false")
+              .Append("\",\"tier\":\"").Append(tier == Proto.TierNone ? "none" : NetTier.All[tier].Name).Append("\",\"transport\":\"").Append(core.Unreliable ? "unreliable" : "websocket").Append("\",\"touch\":").Append(touchUi ? "true" : "false")
               .Append(",\"seconds\":").Append(N(sec)).Append(",\"inputs\":").Append(m.Inputs).Append(",\"snapshots\":").Append(m.Snapshots)
               .Append(",\"corrections\":").Append(m.Corrections).Append(",\"largeCorrections\":").Append(m.LargeCorrections)
               .Append(",\"correctionMeanCm\":").Append(N(m.Corrections > 0 ? m.CorrectionSum / m.Corrections * 100 : 0)).Append(",\"correctionMaxCm\":").Append(N(m.CorrectionMax * 100))

@@ -86,20 +86,22 @@ namespace StarStaker.NetBench
         public int Shots; public double ShotDisputePct, ShotClientOnlyPct, ShotServerOnlyPct;
         public int Incoming; public double DodgeAgreePct, DodgeDisagreePct, IncomingUnseenPct, IncomingPhantomPct;
         public double KbpsDown, KbpsUp;
-        public int Kills, Underruns, Catchups, Stalls;
+        public int Kills, Underruns, Catchups, Stalls, Dropped;
         public int KillsRifle, KillsSword, DeathsRifle, DeathsSword; // 按持有武器统计（unit 0 步枪，1 剑）
     }
 
     public static class NetHarness
     {
-        sealed class Pipe : IOutbox
+        sealed class Pipe : IUnreliableOutbox
         {
-            public ClientCore Core; public double Now;
+            public ClientCore Core; public double Now; public bool Datagram;
             public void Send(byte[] data, int len) { Core.OnMessage(data, len, Now); }
+            public bool UnreliableReady { get { return Datagram; } }
+            public void SendUnreliable(byte[] data, int len) { Core.OnMessage(data, len, Now); }
         }
 
         /// <summary>tier 为 -1 表示不加任何网络条件。</summary>
-        public static TierResult Run(int tier, int clients, double seconds, int seed, int interpDelayMs = 100, float lagCompMs = -1f, bool datagram = false, bool projLead = true, bool elastic = true, Action<MatchRuleSet> tweak = null)
+        public static TierResult Run(int tier, int clients, double seconds, int seed, int interpDelayMs = 66, float lagCompMs = -1f, bool datagram = false, bool projLead = true, bool elastic = true, Action<MatchRuleSet> tweak = null)
         {
             var rules = MatchRuleSet.PublicArena();
             rules.Seed = seed;
@@ -108,7 +110,6 @@ namespace StarStaker.NetBench
             if (!elastic) { rules.ElasticHit = false; rules.PlayerBodiesCollide = true; }
             if (tweak != null) tweak(rules);
             var host = new ArenaHost(rules, 0);
-            host.DatagramDownlink = datagram;
             var bots = new ScreenBot[clients];
             var pipes = new Pipe[clients];
             var ids = new int[clients];
@@ -120,7 +121,8 @@ namespace StarStaker.NetBench
                 bots[i] = new ScreenBot(seed * 131 + i);
                 bots[i].Core.InterpDelayMs = interpDelayMs;
                 bots[i].Core.ProjectileLead = projLead;
-                pipes[i] = new Pipe { Core = bots[i].Core };
+                pipes[i] = new Pipe { Core = bots[i].Core, Datagram = datagram };
+                bots[i].Core.Unreliable = datagram;
                 ids[i] = host.Connect(pipes[i]);
                 int n = bots[i].Core.WriteHello(buf, i % 2, (i / 2) % 2, tier < 0 ? Proto.TierNone : tier, "bot" + i);
                 host.Receive(ids[i], buf, n, 0);
@@ -150,7 +152,7 @@ namespace StarStaker.NetBench
                     Vec2 mv; float aim; byte btn;
                     b.Think(now, out mv, out aim, out btn);
                     int n = c.Tick(now, mv, aim, btn, buf);
-                    if (n > 0) host.Receive(ids[i], buf, n, now);
+                    if (n > 0) host.Receive(ids[i], buf, n, now, datagram);
                     c.SampleRender(now, dt);
                     c.Events.Clear();
                 }
@@ -174,7 +176,7 @@ namespace StarStaker.NetBench
                 r.Kills += m.Kills;
                 if (bots[i].Core.Unit == 0) { r.KillsRifle += m.Kills; r.DeathsRifle += m.Deaths; } else { r.KillsSword += m.Kills; r.DeathsSword += m.Deaths; }
                 var s = host.GetSession(ids[i]);
-                down += s.BytesDown; up += s.BytesUp; r.Stalls += s.Up.Stalls + s.Down.Stalls;
+                down += s.BytesDown; up += s.BytesUp; r.Stalls += s.Up.Stalls + s.Down.Stalls; r.Dropped += s.UpD.Dropped + s.DownD.Dropped;
             }
             for (int q = 0; q < host.Sim.SlotEntity.Length; q++) { r.Underruns += host.Sim.InputUnderruns[q]; r.Catchups += host.Sim.InputCatchups[q]; }
             double minutes = seconds / 60.0 * clients;

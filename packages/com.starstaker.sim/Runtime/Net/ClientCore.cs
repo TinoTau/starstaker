@@ -41,10 +41,13 @@ namespace StarStaker.Sim.Net
     public sealed class ClientCore
     {
         // ---- 配置 ----
-        public int InterpDelayMs = 100;   // 占位：其他单位的显示延后量
+        public int InterpDelayMs = 66;    // 占位：其他单位的显示延后量（两个快照的间隔）
         public float CorrectionEps = 0.05f;
         /// <summary>敌方弹道按“我的输入生效的那一刻”显示，而不是延后显示。这样看到子弹快到了再闪，和服务器的判定一致。</summary>
         public bool ProjectileLead = true;
+        /// <summary>不可靠通道已就绪：每个输入包带上最近的若干条输入，丢了的包由后面的包补上。由使用者在通道打开后置位。</summary>
+        public bool Unreliable;
+        public int Redundancy = 8;
 
         // ---- 会话状态 ----
         public bool Welcomed, Full;
@@ -67,6 +70,7 @@ namespace StarStaker.Sim.Net
         readonly MotorState[] hState = new MotorState[Hist];
         readonly uint[] hSeq = new uint[Hist];
         readonly bool[] hLive = new bool[Hist];
+        readonly float[] hView = new float[Hist];
         uint nextSeq = 1;
         uint lastAck;
         float rttAvg;
@@ -154,12 +158,18 @@ namespace StarStaker.Sim.Net
                 if (LastResult.FiredLight || LastResult.FiredHeavy) PredictShot(seq, nowMs, def);
             }
             int h = (int)(seq % Hist);
-            hCmd[h] = cmd; hState[h] = Predicted; hSeq[h] = seq; hLive[h] = Alive;
+            hCmd[h] = cmd; hState[h] = Predicted; hSeq[h] = seq; hLive[h] = Alive; hView[h] = (float)RenderTick(nowMs);
             M.Inputs++;
 
             var w = new W(dst);
-            w.U8(Proto.CInput); w.U32(seq); w.U32((uint)nowMs); w.F32((float)RenderTick(nowMs));
-            w.U8((byte)cmd.MoveX); w.U8((byte)cmd.MoveZ); w.U16(cmd.Aim); w.U8(cmd.Buttons); w.U8(cmd.Lunge); w.U8(epoch);
+            int count = Unreliable ? (int)Math.Min((uint)Math.Max(1, Math.Min(Redundancy, 16)), seq) : 1;
+            w.U8(Proto.CInput); w.U8(epoch); w.U32((uint)nowMs); w.U32(seq); w.U8(count);
+            for (uint q = seq - (uint)(count - 1); q <= seq; q++)
+            {
+                int i = (int)(q % Hist);
+                w.F32(hView[i]);
+                w.U8((byte)hCmd[i].MoveX); w.U8((byte)hCmd[i].MoveZ); w.U16(hCmd[i].Aim); w.U8(hCmd[i].Buttons); w.U8(hCmd[i].Lunge);
+            }
             StepGhosts(nowMs);
             return w.N;
         }
@@ -184,9 +194,10 @@ namespace StarStaker.Sim.Net
                     TerrainVersionSeen++;
                     break;
                 }
-                case Proto.SSnapshot: ReadSnapshot(ref r, nowMs); break;
+                case Proto.SSnapshot: if (Welcomed) ReadSnapshot(ref r, nowMs); break; // 不可靠通道上的快照可能比握手先到：握手之前的丢弃
                 case Proto.SRemoved: RemovedReason = r.U8(); Entity = -1; Faction = -1; break;
                 case Proto.SFull: Full = true; break;
+                case Proto.SEvents: if (Welcomed) { r.U32(); ReadEvents(ref r, nowMs); } break;
             }
         }
 
@@ -196,13 +207,13 @@ namespace StarStaker.Sim.Net
             epoch = r.U8();
             int ent = r.U16(); int fac = r.U8();
             int hz = r.U8(); float size = r.F32(); bool oct = r.U8() != 0;
-            bool elastic = r.U8() != 0; float pad = r.F32(); float capMs = r.F32();
+            bool elastic = r.U8() != 0; float pad = r.F32(); float capMs = r.F32(); float eang = r.F32();
             ServerTick = (int)r.U32();
             string name = r.Str();
             // 数值表（武器、单位）客户端与服务器来自同一份代码；场地参数以服务器为准
             Rules = MatchRuleSet.PublicArena();
             Rules.Name = name; Rules.TickHz = hz; Rules.ArenaSize = size; Rules.Octagon = oct;
-            Rules.ElasticHit = elastic; Rules.ElasticPad = pad; Rules.LagCompMaxMs = capMs;
+            Rules.ElasticHit = elastic; Rules.ElasticPad = pad; Rules.LagCompMaxMs = capMs; Rules.ElasticAngle = eang;
             Rules.Zones.Clear();
             int zn = r.U8();
             for (int i = 0; i < zn; i++)
@@ -285,6 +296,11 @@ namespace StarStaker.Sim.Net
                 else { var t = projs[at]; t.LastTick = tick; t.LastPos = pos; t.Angle = ang; projs[at] = t; }
             }
 
+            ReadEvents(ref r, nowMs);
+        }
+
+        void ReadEvents(ref R r, double nowMs)
+        {
             int en = r.U8();
             for (int k = 0; k < en; k++)
             {
@@ -575,9 +591,10 @@ namespace StarStaker.Sim.Net
                 if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || e.Faction == Faction) continue;
                 float t = Vec2.Dot(e.Pos - a, dir);
                 if (t < 0f || t > range) continue;
-                float r = Rules.Units[e.Unit].Radius + Rules.ElasticPad;
-                if (Vec2.DistSq(a + dir * t, e.Pos) > r * r || t >= bestT || !Terrain.Los(a, e.Pos)) continue;
-                bestT = t; best = id;
+                float tol = Rules.ElasticTolerance(Rules.Units[e.Unit].Radius, t);
+                float off = (float)Math.Sqrt(Vec2.DistSq(a + dir * t, e.Pos)) / tol;
+                if (off > 1f || off >= bestT || !Terrain.Los(a, e.Pos)) continue;
+                bestT = off; best = id;
             }
             return best;
         }

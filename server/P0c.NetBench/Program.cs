@@ -17,7 +17,7 @@ static class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         System.Threading.Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
-        double seconds = 600; int clients = 8, interp = 100, seed = 1; float lagComp = -1f; bool datagram = false, lead = true, elastic = true; string connect = null; int tierArg = -1; string outDir = "results", label = "sim";
+        double seconds = 600; int clients = 8, interp = 66, seed = 1; float lagComp = -1f; bool datagram = false, lead = true, elastic = true; string connect = null; int tierArg = -1; bool rtc = false; string outDir = "results", label = "sim";
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i], v = i + 1 < args.Length ? args[i + 1] : null;
@@ -27,6 +27,7 @@ static class Program
             else if (a == "--lagcomp") { lagComp = float.Parse(v, CultureInfo.InvariantCulture); i++; }
             else if (a == "--datagram") datagram = true;
             else if (a == "--connect") { connect = v; i++; }
+            else if (a == "--rtc") rtc = true;
             else if (a == "--tier") { tierArg = int.Parse(v) - 1; i++; }
             else if (a == "--nolead") lead = false;
             else if (a == "--noelastic") elastic = false;
@@ -34,8 +35,8 @@ static class Program
             else if (a == "--out") { outDir = v; i++; }
             else if (a == "--label") { label = v; i++; }
         }
-        if (connect != null) return RealClient(connect, seconds, tierArg, interp).GetAwaiter().GetResult();
-        Console.WriteLine("P0c netcode  |  " + clients + " clients  |  " + seconds + " s per tier (virtual time)  |  interpolation delay " + interp + " ms  |  " + (elastic ? "elastic hit" : "no elastic hit") + ", rewind cap " + (lagComp < 0 ? "default" : lagComp + " ms") + (datagram ? "  |  DATAGRAM downlink (hit/dodge columns not valid)" : "") + (lead ? "" : "  |  projectile lead off"));
+        if (connect != null) return RealClient(connect, seconds, tierArg, interp, rtc).GetAwaiter().GetResult();
+        Console.WriteLine("P0c netcode  |  " + clients + " clients  |  " + seconds + " s per tier (virtual time)  |  interpolation delay " + interp + " ms  |  " + (elastic ? "elastic hit" : "no elastic hit") + ", rewind cap " + (lagComp < 0 ? "default" : lagComp + " ms") + (datagram ? "  |  UNRELIABLE channel for state and inputs, reliable for events" : "") + (lead ? "" : "  |  projectile lead off"));
         Console.WriteLine();
         Console.WriteLine("tier            corr/min  >50cm/min  mean cm  max cm | confirm p50  p95   max | snap gap p95  p99   max | frozen% | shot dispute% (client-only/server-only) dodged% cover% | dodge agree% disagree% unseen% phantom% | kbps down/up");
         var rs = new List<TierResult>();
@@ -66,8 +67,9 @@ static class Program
         return 0;
     }
     /// <summary>用真实的 WebSocket 连一台正在运行的服务器，由模拟玩家操作，检查端到端是否联通。</summary>
-    static async Task<int> RealClient(string url, double seconds, int tier, int interp)
+    static async Task<int> RealClient(string url, double seconds, int tier, int interp, bool rtc)
     {
+        SIPSorcery.Net.RTCPeerConnection pc = null; SIPSorcery.Net.RTCDataChannel dc = null; int dcIn = 0, dcOut = 0;
         var bot = new ScreenBot(42);
         bot.Core.InterpDelayMs = interp;
         var core = bot.Core;
@@ -88,11 +90,31 @@ static class Program
                     {
                         var r = await ws.ReceiveAsync(new ArraySegment<byte>(rb), CancellationToken.None);
                         if (r.MessageType == WebSocketMessageType.Close) break;
+                        if (r.Count >= 3 && rb[0] == Proto.SRtcAnswer)
+                        {
+                            int sn = rb[1] | (rb[2] << 8);
+                            if (pc != null) pc.setRemoteDescription(new SIPSorcery.Net.RTCSessionDescriptionInit { type = SIPSorcery.Net.RTCSdpType.answer, sdp = System.Text.Encoding.UTF8.GetString(rb, 3, sn) });
+                            continue;
+                        }
                         lock (gate) core.OnMessage(rb, r.Count, clock.Elapsed.TotalMilliseconds);
                     }
                 }
                 catch { }
             });
+            if (rtc)
+            {
+                // 建立不可靠通道：信令走已有的 WebSocket
+                pc = new SIPSorcery.Net.RTCPeerConnection(new SIPSorcery.Net.RTCConfiguration());
+                dc = await pc.createDataChannel("u", new SIPSorcery.Net.RTCDataChannelInit { ordered = false, maxRetransmits = 0 });
+                dc.onmessage += (c, proto, data) => { dcIn++; lock (gate) core.OnMessage(data, data.Length, clock.Elapsed.TotalMilliseconds); };
+                var offer = pc.createOffer(null);
+                await pc.setLocalDescription(offer);
+                var sdp = System.Text.Encoding.UTF8.GetBytes(pc.localDescription.sdp.ToString());
+                var msg = new byte[3 + sdp.Length];
+                msg[0] = Proto.CRtcOffer; msg[1] = (byte)sdp.Length; msg[2] = (byte)(sdp.Length >> 8);
+                Buffer.BlockCopy(sdp, 0, msg, 3, sdp.Length);
+                await ws.SendAsync(new ArraySegment<byte>(msg), WebSocketMessageType.Binary, true, CancellationToken.None);
+            }
             double next = 0, dt = 1000.0 / 30.0;
             while (clock.Elapsed.TotalSeconds < seconds)
             {
@@ -108,18 +130,23 @@ static class Program
                     core.SampleRender(now, dt);
                     core.Events.Clear();
                 }
-                if (len > 0) await ws.SendAsync(new ArraySegment<byte>(buf, 0, len), WebSocketMessageType.Binary, true, CancellationToken.None);
+                bool viaDc = dc != null && dc.readyState == SIPSorcery.Net.RTCDataChannelState.open;
+                lock (gate) core.Unreliable = viaDc; // 下一条输入起带冗余
+                if (len > 0 && viaDc) { var copy = new byte[len]; Buffer.BlockCopy(buf, 0, copy, 0, len); dc.send(copy); dcOut++; }
+                else if (len > 0) await ws.SendAsync(new ArraySegment<byte>(buf, 0, len), WebSocketMessageType.Binary, true, CancellationToken.None);
             }
             try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
         }
         var m = core.M;
         Console.WriteLine("connected: " + core.Welcomed + "  entity " + core.Entity + "  faction " + core.Faction + "  rules " + (core.Rules != null ? core.Rules.Name : "-"));
+        if (rtc) Console.WriteLine("data channel: " + (dc != null ? dc.readyState.ToString() : "none") + "  sent " + dcOut + "  received " + dcIn);
+        if (pc != null) { try { pc.close(); } catch { } }
         Console.WriteLine("inputs " + m.Inputs + "  snapshots " + m.Snapshots + "  corrections " + m.Corrections + " (large " + m.LargeCorrections + ")");
         Console.WriteLine("confirm ms p50 " + NetMetrics.Pct(m.RttMs, 0.5).ToString("F0") + "  p95 " + NetMetrics.Pct(m.RttMs, 0.95).ToString("F0")
             + "  |  snapshot gap p95 " + NetMetrics.Pct(m.SnapGapMs, 0.95).ToString("F0") + "  max " + NetMetrics.Pct(m.SnapGapMs, 1.0).ToString("F0")
             + "  |  frozen " + (m.RenderSamples > 0 ? 100.0 * m.RenderStarved / m.RenderSamples : 0).ToString("F2") + "%");
         Console.WriteLine("shots " + m.Shots + "  agree " + m.ShotAgree + "  client-only " + m.ShotClientOnly + "  server-only " + m.ShotServerOnly + "  |  kills " + m.Kills + "  deaths " + m.Deaths);
-        bool ok = core.Welcomed && m.Snapshots > seconds * 20 && core.Entity >= 0;
+        bool ok = core.Welcomed && m.Snapshots > seconds * 20 && core.Entity >= 0 && (!rtc || dcIn > seconds * 15);
         Console.WriteLine(ok ? "RESULT: OK" : "RESULT: FAIL");
         return ok ? 0 : 1;
     }
