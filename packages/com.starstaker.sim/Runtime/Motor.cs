@@ -15,6 +15,27 @@ namespace StarStaker.Sim
         public float DashSpeed;        // 当前冲刺的速度（闪避或突进）
         public byte Heat;
         public byte Ammo;              // 弹匣余量；0 表示尚未装填（首次出手时装满）
+        // ---- 高度（P1a）----
+        public float Y, VelY;          // 脚底高度与纵向速度
+        public float PeakY;            // 离地以来到过的最高处，用来算坠落高度
+        public byte Flight;            // 飞行等级 0..10（装备词条；ARN-06、ARN-16、ARN-22）
+        public bool Hover;             // 正在飞行：停在空中不下落，直到落地
+        public float DashVelY;         // 空中突进的纵向速度（ARN-28）；闪避为 0
+        public int StaggerLeft;        // 硬直：不能移动、出手、闪避（GDD-01-R005.3、R007）
+        public int PendStagger; public uint PendStaggerSeq; // 已经判定、还没开始的硬直：从这个输入序号起生效（让被打的人的画面不被拉回）
+        public int GlideLeft;          // 主动闪避收尾的滑行还剩多久（CMB-28）
+        public int WindLeft;           // 前摇还剩多久；到 0 时出手（CMB-21）
+        public bool WindHeavy;         // 前摇中的这一击是重击
+        public byte WindLunge; public float WindLungePitch; public bool WindLungeTarget; // 按下时请求的突进，出手时使用
+        public int BurstLeft;          // 大于 0：刚开过火，继续按住算连发（CMB-22）
+        public bool Bursting;          // 正在连发：移速更慢
+        public byte Momentum;          // 势能层数（GDD-02-R002）
+        public byte LastAct;           // 上一个连招动作：0 无，1 闪避，2 轻击，3 重击
+        public int ChainLeft;          // 连招还能保留多久
+        public int ChargeTicks;        // 重击蓄力了多久（双手锤）
+        public bool FlipInvert;        // 壳体里刚越过轴心：升降输入反向，直到松开，这样按住“升”会一路飞到对面
+        public int HangLeft;           // 空中滞留：这段时间不受重力（ARN-19）
+        public bool DashFloat;         // 当前这次冲刺不受重力（有飞行等级的闪避、突进；ARN-14、ARN-18）
     }
 
     public struct MotorResult
@@ -22,29 +43,65 @@ namespace StarStaker.Sim
         public bool Dodged;
         public bool FiredLight, FiredHeavy, Overheated;
         public bool Reloading;
-        public float Lunged; // 本次出手突进了多远（米）；0 为没有突进
+        public float Lunged; // 本次出手横向突进了多远（米）；0 为没有突进
+        public float LungedY; // 本次突进的纵向位移（空中突进才有）
+        public bool Jumped;
+        public bool WindStarted; // 这一 tick 开始了前摇
+        public int Finisher;   // 这一击是终结技：消耗了几层势能
+        public float Charge01; // 这次重击的蓄力程度 0..1
+        public bool Flipped; // 本 tick 越过了壳体的轴心
+        public float Fell;   // 本 tick 落地时的坠落高度（米）；0 为没有落地
     }
 
     public static class PlayerMotor
     {
         public static int Ticks(float seconds, int hz) { return (int)Math.Ceiling(seconds * hz - 1e-4f); }
 
-        public static bool InsideOwnSafeZone(Vec2 p, List<ZoneVolume> zones, int faction)
+        /// <summary>到了约定的输入序号，硬直开始。服务器与客户端在同一个序号上调用，所以两边一致。</summary>
+        public static void ApplyPending(ref MotorState s, uint seq)
+        {
+            if (s.PendStagger > 0 && seq >= s.PendStaggerSeq) { s.StaggerLeft = s.PendStagger; s.PendStagger = 0; }
+        }
+
+        public const byte ActDodge = 1, ActLight = 2, ActHeavy = 3;
+
+        /// <summary>
+        /// 连招（GDD-02-R002）：闪避→轻击→重击→闪避 是正向，每接上一步加一层势能，最多 3 层。
+        /// 反向衔接的攻击（闪避后直接重击、重击后接轻击）是终结技，消耗全部势能。返回消耗的层数。
+        /// </summary>
+        static int Chain(ref MotorState s, byte act, MatchRuleSet rules, int hz)
+        {
+            int spent = 0;
+            byte prev = s.LastAct;
+            bool forward = (prev == ActDodge && act == ActLight) || (prev == ActLight && act == ActHeavy) || (prev == ActHeavy && act == ActDodge);
+            bool reverse = (prev == ActDodge && act == ActHeavy) || (prev == ActHeavy && act == ActLight);
+            if (forward) { if (s.Momentum < rules.MomentumMax) s.Momentum++; }
+            else if (reverse && s.Momentum > 0) { spent = s.Momentum; s.Momentum = 0; }
+            s.LastAct = act;
+            s.ChainLeft = Ticks(rules.MomentumHoldSec, hz);
+            return spent;
+        }
+
+        public static bool InsideOwnSafeZone(Vec2 p, List<ZoneVolume> zones, int faction) { return InsideOwnSafeZone(p, zones, faction, ArenaShape.Flat); }
+
+        public static bool InsideOwnSafeZone(Vec2 p, List<ZoneVolume> zones, int faction, ArenaShape shape)
         {
             for (int i = 0; i < zones.Count; i++)
-                if ((zones[i].Flags & ZoneFlags.SafeZone) != 0 && zones[i].Owner == faction && zones[i].Contains(p)) return true;
+                if ((zones[i].Flags & ZoneFlags.SafeZone) != 0 && zones[i].Owner == faction && zones[i].Contains(p, shape)) return true;
             return false;
         }
 
         /// <summary>地形，或对方的安全区（ARE-26：敌方玩家本人不能进入对方安全区）。</summary>
-        public static bool Blocked(float x, float z, float r, Terrain t, List<ZoneVolume> zones, int faction)
+        public static bool Blocked(float x, float z, float r, Terrain t, List<ZoneVolume> zones, int faction) { return Blocked(x, z, r, t, zones, faction, 0f); }
+
+        public static bool Blocked(float x, float z, float r, Terrain t, List<ZoneVolume> zones, int faction, float y)
         {
-            if (t.CircleBlocked(x, z, r)) return true;
+            if (t.Blocked3(x, z, r, y)) return true;
             for (int i = 0; i < zones.Count; i++)
             {
                 var zv = zones[i];
                 if ((zv.Flags & ZoneFlags.SafeZone) == 0 || zv.Owner == faction) continue;
-                if (x + r > zv.Min.X && x - r < zv.Max.X && z + r > zv.Min.Z && z - r < zv.Max.Z) return true;
+                if (zv.Overlaps(x, z, r, t.Shape)) return true;
             }
             return false;
         }
@@ -61,14 +118,24 @@ namespace StarStaker.Sim
             if (s.SafeLeft > 0) s.SafeLeft--;
             if (s.StallLeft > 0) s.StallLeft--;
             if (s.LungeCd > 0) s.LungeCd--;
+            if (s.HangLeft > 0) s.HangLeft--;
+            bool grounded = s.Y <= terrain.Ground(s.Pos.X, s.Pos.Z, def.Radius, s.Y) + 0.01f;
+            bool staggered = s.StaggerLeft > 0;
+            if (staggered) { s.StaggerLeft--; s.ChargeTicks = 0; }
+            if (s.ChainLeft > 0 && --s.ChainLeft == 0) { s.Momentum = 0; s.LastAct = 0; }
+            bool combo = rules.Weapons[def.Weapon].Momentum;
 
-            Vec2 mv = c.Move;
+            Vec2 mv = staggered ? new Vec2(0f, 0f) : c.Move;
             float aim = c.AimRad;
             s.Facing = aim;
 
             // 闪避：冷却 6 秒，无敌 0.3 秒（GDD-01-R005.1、R005.2）
-            if ((c.Buttons & InputCmd.Dodge) != 0 && s.DodgeCd == 0)
+            // 空中：没有飞行等级不能闪避；有则可以，并且闪避期间不受重力，横移一段（ARN-14）
+            // 连段里的闪避：剑与锤在重击之后接闪避（正向衔接）不用等冷却（CMB-21）
+            bool chainDodge = rules.ChainDodgeIgnoresCooldown && rules.Weapons[def.Weapon].Momentum && s.LastAct == ActHeavy && s.ChainLeft > 0 && s.WindLeft == 0;
+            if ((c.Buttons & InputCmd.Dodge) != 0 && (s.DodgeCd == 0 || chainDodge) && (grounded || s.Flight > 0) && !staggered) // 硬直期间不能主动闪避（GDD-01-R005.3）
             {
+                s.DashFloat = s.Flight > 0; s.DashVelY = 0f;
                 int inv = Ticks(rules.DodgeInvulnSec, hz);
                 s.DodgeCd = Ticks(rules.DodgeCooldownSec, hz);
                 s.InvulnLeft = inv;
@@ -77,14 +144,57 @@ namespace StarStaker.Sim
                 s.StallLeft = 0;
                 s.DashDir = mv.LenSq > 0.01f ? mv.Normalized : new Vec2((float)Math.Cos(aim), (float)Math.Sin(aim));
                 res.Dodged = true;
+                s.WindLeft = 0; s.ChargeTicks = 0; // 闪避取消前摇与蓄力
+                // 主动闪避收尾不骤停：速度平滑降回走路速度；连段闪避（重击后接的那一下）保留原来的收招停顿（CMB-28）
+                s.GlideLeft = chainDodge ? 0 : inv + Ticks(rules.DodgeGlideSec, hz);
+                if (combo) Chain(ref s, ActDodge, rules, hz);
             }
 
             // 出手。安全区无敌期间不能攻击（ARE-25）。出手放在移动之前：突进与减速从这一 tick 就生效
             var w = rules.Weapons[def.Weapon];
-            if (s.AttackCd == 0 && s.SafeLeft == 0)
+            bool charging = false;
+            bool heavy = false, light = false;
+            int lungeRaw = c.Lunge; float lungePitch = c.LungePitchRad; bool lungeTarget = (c.Buttons & InputCmd.LungeTarget) != 0;
+            if (s.BurstLeft > 0 && --s.BurstLeft == 0) s.Bursting = false;
+            if (staggered || s.SafeLeft > 0) s.WindLeft = 0; // 硬直打断前摇
+            if (s.WindLeft > 0)
             {
-                bool heavy = (c.Buttons & InputCmd.Heavy) != 0 && w.HeavyDamage > 0f;
-                bool light = !heavy && (c.Buttons & InputCmd.Light) != 0;
+                // 前摇结束：出手。突进用按下时请求的距离，方向用此刻的瞄准
+                if (--s.WindLeft == 0)
+                {
+                    heavy = s.WindHeavy; light = !heavy;
+                    lungeRaw = s.WindLunge; lungePitch = s.WindLungePitch; lungeTarget = s.WindLungeTarget;
+                }
+            }
+            else if (s.AttackCd == 0 && s.SafeLeft == 0 && !staggered)
+            {
+                bool heavyHeld = (c.Buttons & InputCmd.Heavy) != 0 && w.HeavyDamage > 0f;
+                heavy = heavyHeld;
+                bool released = false;
+                if (w.ChargeMaxSec > 0f)
+                {
+                    // 长按蓄力，松开出手（GDD-02-R004.2）
+                    int maxT = Ticks(w.ChargeMaxSec, hz);
+                    heavy = false;
+                    if (heavyHeld) { if (s.ChargeTicks < maxT) s.ChargeTicks++; charging = true; }
+                    else if (s.ChargeTicks > 0) { heavy = true; released = true; res.Charge01 = s.ChargeTicks / (float)maxT; s.ChargeTicks = 0; }
+                }
+                light = !heavy && !charging && (c.Buttons & InputCmd.Light) != 0;
+                // 前摇（CMB-21）：按下后过一小段时间才出手。蓄力松手不再另加；远程按住连发时第二发起没有前摇
+                if (heavy || light)
+                {
+                    bool burst = light && w.BurstSkipsWindup && s.BurstLeft > 0;
+                    int wind = released || burst ? 0 : Ticks(heavy ? w.HeavyWindupSec : w.WindupSec, hz);
+                    if (wind > 0)
+                    {
+                        s.WindLeft = wind; s.WindHeavy = heavy;
+                        s.WindLunge = (byte)lungeRaw; s.WindLungePitch = lungePitch; s.WindLungeTarget = lungeTarget;
+                        res.WindStarted = true;
+                        heavy = false; light = false;
+                    }
+                }
+            }
+            {
                 if (heavy)
                 {
                     s.AttackCd = Ticks(w.HeavyCooldownSec, hz);
@@ -99,6 +209,12 @@ namespace StarStaker.Sim
                     res.FiredLight = true;
                     if (w.HeatMax > 0 && s.Heat < w.HeatMax) s.Heat++;
                 }
+                if ((heavy || light) && combo)
+                {
+                    res.Finisher = Chain(ref s, heavy ? ActHeavy : ActLight, rules, hz);
+                    // 单手剑终结技使闪避快速冷却（GDD-02-R003）
+                    if (res.Finisher > 0 && w.FinisherDodgeCdSec >= 0f) s.DodgeCd = Math.Min(s.DodgeCd, Ticks(w.FinisherDodgeCdSec, hz));
+                }
                 if (heavy || light)
                 {
                     // 弹匣：轻击耗一发，重击打空；打空后换弹，期间不能出手
@@ -110,30 +226,102 @@ namespace StarStaker.Sim
                     }
                     // 出手后移动受限：远程是减速，近战挥砍期间不能另外走动
                     s.StallLeft = Ticks(heavy ? w.HeavyStallSec : w.FireStallSec, hz);
+                    // 连发（CMB-22）：上一发之后不久又出手，算连发，移速更慢
+                    if (light && w.BurstMoveFactor >= 0f) { if (s.BurstLeft > 0) s.Bursting = true; s.BurstLeft = Ticks(w.CooldownSec, hz) + 4; }
                     // 近战轻击带突进：朝瞄准方向冲出客户端请求的距离，不超过武器上限
-                    if (light && w.LungeMax > 0f && c.Lunge > 0 && s.LungeCd == 0 && s.DashLeft == 0)
+                    if (light && w.LungeMax > 0f && lungeRaw > 0 && s.LungeCd == 0 && s.DashLeft == 0)
                     {
-                        float dist = Math.Min(c.Lunge * InputCmd.LungeUnit, w.LungeMax);
+                        float dist = Math.Min(lungeRaw * InputCmd.LungeUnit, w.LungeMax);
                         int lt = Math.Max(1, Ticks(w.LungeSec, hz));
-                        s.DashLeft = lt;
+                        // 空中突进直接允许纵向移动（ARN-28）；在地面上只做横向
+                        float lp = grounded ? 0f : lungePitch;
+                        float lh = dist * (float)Math.Cos(lp), lv = dist * (float)Math.Sin(lp);
+                        s.DashLeft = lt; s.GlideLeft = 0;
                         s.DashDir = new Vec2((float)Math.Cos(aim), (float)Math.Sin(aim));
-                        s.DashSpeed = dist / (lt * dt);
+                        s.DashSpeed = lh / (lt * dt);
+                        s.DashVelY = lv / (lt * dt);
                         s.LungeCd = Ticks(w.LungeCooldownSec, hz);
                         s.StallLeft += lt;
-                        res.Lunged = dist;
+                        res.Lunged = lh; res.LungedY = lv;
+                        // 突进期间不受重力；空中突进且画面上有目标时进入滞留（ARN-19），没打中由服务器取消
+                        s.DashFloat = true;
+                        if (!grounded && lungeTarget) s.HangLeft = lt + Ticks(rules.LungeHangSec, hz);
                     }
                 }
             }
 
-            s.Vel = s.DashLeft > 0 ? s.DashDir * s.DashSpeed : mv * (def.Speed * (s.StallLeft > 0 ? w.FireMoveFactor : 1f));
+            s.Vel = s.DashLeft > 0 ? s.DashDir * s.DashSpeed : mv * (def.Speed * (s.StallLeft > 0 ? (s.Bursting && w.BurstMoveFactor >= 0f ? w.BurstMoveFactor : w.FireMoveFactor) : s.WindLeft > 0 ? w.WindupMoveFactor : charging ? w.ChargeMoveFactor : 1f));
+            if (s.GlideLeft > 0)
+            {
+                s.GlideLeft--;
+                if (staggered) s.GlideLeft = 0;
+                int gt = Ticks(rules.DodgeGlideSec, hz);
+                if (s.DashLeft == 0 && s.GlideLeft > 0 && s.GlideLeft <= gt)
+                    s.Vel = s.Vel + s.DashDir * (Math.Max(0f, s.DashSpeed - def.Speed) * (s.GlideLeft / (float)gt));
+            }
             float r = def.Radius;
-            float nx = s.Pos.X + s.Vel.X * dt;
-            if (!Blocked(nx, s.Pos.Z, r, terrain, rules.Zones, faction)) s.Pos.X = nx;
-            float nz = s.Pos.Z + s.Vel.Z * dt;
-            if (!Blocked(s.Pos.X, nz, r, terrain, rules.Zones, faction)) s.Pos.Z = nz;
+            var shape = terrain.Shape;
+            // 沿地面走：高度不变，平行于内壁；壳体里离内壁越高，同样的速度扫过的内壁越长（ARN-10）。两个方向分开试，贴着障碍物可以滑过去
+            Vec2 n1 = shape.Step(s.Pos, s.Y, new Vec2(s.Vel.X * dt, 0f));
+            if (!Blocked(n1.X, n1.Z, r, terrain, rules.Zones, faction, s.Y)) s.Pos = n1;
+            Vec2 n2 = shape.Step(s.Pos, s.Y, new Vec2(0f, s.Vel.Z * dt));
+            if (!Blocked(n2.X, n2.Z, r, terrain, rules.Zones, faction, s.Y)) s.Pos = n2;
+
+            // ---- 纵向 ----
+            float vert = c.Vert;
+            if (staggered) vert = 0f;
+            if (vert == 0f) s.FlipInvert = false; else if (s.FlipInvert) vert = -vert;
+            float gscale = shape.GravityScale(s.Y); // 壳体里越靠近轴心重力越弱（ARN-12）
+            bool jump = (c.Buttons & InputCmd.Jump) != 0;
+            // 满级飞行：按住跳跃键就是升空。俯冲不是一路落到地面为止，途中按跳跃键可以重新飞起来（ARN-40）
+            if (staggered) jump = false;
+            if (jump && rules.CanFly(s.Flight)) vert = 1f;
+            if (s.DashLeft > 0 && s.DashFloat) s.VelY = s.DashVelY; // 闪避：横移，不升不降（ARN-14）；空中突进：按突进方向升降（ARN-28）
+            else if (s.HangLeft > 0) s.VelY = 0f;
+            else if (rules.CanFly(s.Flight) && (vert > 0f || (s.Hover && !grounded)))
+            {
+                // 飞行（满级才有，ARN-25）：升空后停在空中，最高到天花板；下降比上升快，就是俯冲（ARN-12、ARN-20）
+                s.Hover = true;
+                s.VelY = vert > 0f ? rules.FlySpeed * vert : vert * rules.DiveSpeed;
+            }
+            else if (grounded)
+            {
+                if (jump && s.DashLeft == 0) { s.VelY = (float)Math.Sqrt(2f * rules.Gravity * rules.JumpHeight) - 0.5f * rules.Gravity * rules.GravityScale(s.Flight) * gscale * dt; res.Jumped = true; }
+                else if (s.VelY < 0f) s.VelY = 0f;
+            }
+            else
+            {
+                s.VelY -= rules.Gravity * rules.GravityScale(s.Flight) * gscale * dt;
+                if (s.Flight > 0 && vert < 0f) s.VelY += vert * rules.DiveAccel * dt;
+            }
+            float ny = s.Y + s.VelY * dt;
+            if (shape.Inner && ny > shape.Radius)
+            {
+                // 越过中心：到了对面的内壁上方，原来的“上”变成“下”（ARN-02）。速度方向在真实空间里不变，换到对面的坐标系里
+                Vec2 np; float nyy;
+                shape.Through(s.Pos, ny, out np, out nyy);
+                shape.Carry(s.Pos, np, ref s.Vel, ref s.VelY);
+                shape.Carry(s.Pos, np, ref s.DashDir, ref s.DashVelY);
+                s.Pos = np; ny = nyy;
+                s.PeakY = ny; s.FlipInvert = c.MoveY != 0;
+                res.Flipped = true;
+            }
+            else if (ny > rules.Ceiling) { ny = rules.Ceiling; if (s.VelY > 0f) s.VelY = 0f; }
+            // 头顶有顶棚：顶到板底为止
+            float head = terrain.Headroom(s.Pos.X, s.Pos.Z, r, s.Y);
+            if (ny > head) { ny = head; if (s.VelY > 0f) s.VelY = 0f; }
+            float ground = terrain.Ground(s.Pos.X, s.Pos.Z, r, s.Y);
+            if (ny <= ground + 0.01f && s.VelY <= 0f)
+            {
+                if (s.PeakY > ground) res.Fell = s.PeakY - ground;
+                ny = ground; s.PeakY = ground; s.Hover = false;
+                if (s.VelY < 0f) s.VelY = 0f;
+            }
+            else if (ny > s.PeakY) s.PeakY = ny;
+            s.Y = ny;
 
             // 离开安全区即失去无敌，回来也不再获得（ARE-19）
-            if (s.SafeLeft > 0 && !InsideOwnSafeZone(s.Pos, rules.Zones, faction)) s.SafeLeft = 0;
+            if (s.SafeLeft > 0 && !InsideOwnSafeZone(s.Pos, rules.Zones, faction, terrain.Shape)) s.SafeLeft = 0;
 
             return res;
         }

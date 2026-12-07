@@ -6,7 +6,7 @@ namespace StarStaker.Sim.Net
 {
     public static class Proto
     {
-        public const byte Version = 6;
+        public const byte Version = 15;
         // 客户端 -> 服务器
         public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5;
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
@@ -17,7 +17,7 @@ namespace StarStaker.Sim.Net
         public const byte TierNone = 255;
         public const int NoEntity = 0xFFFF;
         // 实体标志位
-        public const byte FAlive = 1, FGolden = 2, FSafe = 4, FDodge = 8, FHidden = 16;
+        public const byte FAlive = 1, FGolden = 2, FSafe = 4, FDodge = 8, FHidden = 16, FBeam = 32, FStagger = 64, FWindup = 128; // FBeam：正在发射激光，后面多一个字节是照着的目标（255 为没照到人）
     }
 
     public struct W

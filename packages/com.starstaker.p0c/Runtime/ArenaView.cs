@@ -11,7 +11,36 @@ namespace StarStaker.P0c
     {
         Mesh box, cyl, disc;
         Mesh walls, rim, floor;
-        Material lit, unlit, fx;
+        Material lit, unlit, fx, occluded;
+        /// <summary>场地形状。画东西时传进来的坐标一律是“地面坐标 + 高度”（x 沿地面，y 高度，z 沿地面），这里换算到真实空间；平面场地两者相同。</summary>
+        public ArenaShape Shape = ArenaShape.Flat;
+
+        public Vector3 ToWorld(Vector3 chart)
+        {
+            if (!Shape.Shell) return chart;
+            float wx, wy, wz;
+            Shape.ToWorld(new Vec2(chart.x, chart.z), chart.y, out wx, out wy, out wz);
+            return new Vector3(wx, wy, wz);
+        }
+
+        static Vector3 U3(V3 v) { return new Vector3(v.X, v.Y, v.Z); }
+
+        /// <summary>某处的朝向：本地 X、Z 在地面内，本地 Y 是“上”（壳体里朝向中心）。chart 是“地面坐标 + 高度”。</summary>
+        public Quaternion FrameRot(Vector3 chart)
+        {
+            if (!Shape.Shell) return Quaternion.identity;
+            V3 eu, up, ev;
+            Shape.Frame(new Vec2(chart.x, chart.z), out eu, out up, out ev);
+            return Quaternion.LookRotation(U3(ev), U3(up));
+        }
+
+        public Vector3 ToChart(Vector3 world)
+        {
+            if (!Shape.Shell) return world;
+            Vec2 p; float y;
+            Shape.ToChart(world.x, world.y, world.z, out p, out y);
+            return new Vector3(p.X, y, p.Z);
+        }
         MaterialPropertyBlock mpb;
         static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
         static readonly int ColorId = Shader.PropertyToID("_Color");
@@ -19,6 +48,9 @@ namespace StarStaker.P0c
         float arenaSize = 48f;
 
         public static readonly Color Red = new Color(0.90f, 0.25f, 0.22f), Blue = new Color(0.22f, 0.50f, 0.95f);
+        // 四支队伍（ARN-37、ARN-38）：红、蓝、黄、绿。黄和绿的明暗与红蓝不同，色弱也能分开
+        public static readonly Color Yellow = new Color(0.98f, 0.80f, 0.20f), Green = new Color(0.20f, 0.70f, 0.45f);
+        public static Color FactionColor(int f) { return f == 0 ? Red : f == 1 ? Blue : f == 2 ? Yellow : Green; }
         static readonly Color Gold = new Color(1f, 0.82f, 0.15f), WallCol = new Color(0.55f, 0.58f, 0.62f), RimCol = new Color(0.16f, 0.17f, 0.20f), FloorCol = new Color(0.30f, 0.33f, 0.36f);
 
         public bool Ready { get { return lit != null; } }
@@ -28,6 +60,17 @@ namespace StarStaker.P0c
             lit = LoadMat("Lit", new[] { "Universal Render Pipeline/Lit", "Standard" });
             unlit = LoadMat("Unlit", new[] { "Universal Render Pipeline/Unlit", "Unlit/Color" });
             fx = LoadMat("Fx", new[] { "Universal Render Pipeline/Unlit", "Sprites/Default" });
+            // 被遮挡时的提示（ARN-31）：只在被别的东西挡住的地方画出来
+            var osh = Shader.Find("Hidden/Internal-Colored");
+            if (osh != null)
+            {
+                occluded = new Material(osh);
+                occluded.SetInt("_ZTest", (int)CompareFunction.Greater);
+                occluded.SetInt("_ZWrite", 0);
+                occluded.SetInt("_Cull", (int)CullMode.Back);
+                occluded.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+                occluded.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+            }
             mpb = new MaterialPropertyBlock();
             box = MakeBox(); cyl = MakeCylinder(14); disc = MakeDisc(24);
             if (lit == null) return "materials missing: run menu StarStaker > P0c > 1 Setup";
@@ -51,6 +94,11 @@ namespace StarStaker.P0c
         {
             arenaSize = rules.ArenaSize;
             zones.Clear(); zones.AddRange(rules.Zones);
+            Shape = t.Shape;
+            if (Shape.Sphere) { BuildSphere(t); return; }
+            floor2 = null;
+            if (Shape.Shell) { BuildShell(t); return; }
+            floor = null;
             var wv = new List<Vector3>(); var wn = new List<Vector3>(); var wi = new List<int>();
             var rv = new List<Vector3>(); var rn = new List<Vector3>(); var ri = new List<int>();
             int n = t.N;
@@ -66,7 +114,7 @@ namespace StarStaker.P0c
                                  || !t.Solid(x - 1, z - 1) || !t.Solid(x + 1, z + 1) || !t.Solid(x - 1, z + 1) || !t.Solid(x + 1, z - 1);
                         if (edge) AddBox(rv, rn, ri, new Vector3(x + 0.5f, 1.6f, z + 0.5f), new Vector3(1f, 3.2f, 1f));
                     }
-                    else AddBox(wv, wn, wi, new Vector3(x + 0.5f, 1.1f, z + 0.5f), new Vector3(1f, 2.2f, 1f));
+                    else AddBox(wv, wn, wi, new Vector3(x + 0.5f, t.CoverHeight * 0.5f, z + 0.5f), new Vector3(1f, t.CoverHeight, 1f)); // 掩体：跳得上去
                 }
             walls = ToMesh(walls, wv, wn, wi);
             rim = ToMesh(rim, rv, rn, ri);
@@ -75,6 +123,100 @@ namespace StarStaker.P0c
                 var fv = new List<Vector3>(); var fn = new List<Vector3>(); var fi = new List<int>();
                 AddBox(fv, fn, fi, new Vector3(arenaSize * 0.5f, -0.25f, arenaSize * 0.5f), new Vector3(arenaSize + 40f, 0.5f, arenaSize + 40f));
                 floor = ToMesh(null, fv, fn, fi);
+            }
+        }
+
+        Mesh floor2; // 球壳的地面分成深浅两色的格子，移动时才看得出自己在动
+
+        /// <summary>球壳：内壁是一个朝里的球面，按摊开后的方格分成深浅相间的两张网；掩体按各自的朝向摆在内壁上。</summary>
+        void BuildSphere(StarStaker.Sim.Terrain t)
+        {
+            const int n = 72;
+            var av = new List<Vector3>(); var an = new List<Vector3>(); var ai = new List<int>();
+            var bv = new List<Vector3>(); var bn2 = new List<Vector3>(); var bi = new List<int>();
+            float step = Shape.Chart / n;
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++)
+                {
+                    bool dark = ((i + j) & 1) == 0;
+                    var v = dark ? av : bv; var nn = dark ? an : bn2; var idx = dark ? ai : bi;
+                    int b = v.Count;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        float cu = (i + (k == 1 || k == 2 ? 1 : 0)) * step, cv = (j + (k >= 2 ? 1 : 0)) * step;
+                        Vector3 w = U3(Shape.World(new Vec2(cu, cv), 0f));
+                        v.Add(w); nn.Add(Shape.Outer ? w.normalized : -w.normalized);
+                    }
+                    AddTriFacing(v, idx, b, b + 1, b + 2, !Shape.Outer);
+                    AddTriFacing(v, idx, b, b + 2, b + 3, !Shape.Outer);
+                }
+            floor = ToMesh(floor, av, an, ai);
+            floor2 = ToMesh(floor2, bv, bn2, bi);
+            var wv = new List<Vector3>(); var wn = new List<Vector3>(); var wi = new List<int>();
+            // 掩体由方块拼成：柱子、墙、顶棚、平台（见 Terrain.LoadSphere）
+            for (int c = 0; c < t.Boxes.Length; c++)
+            {
+                var bo = t.Boxes[c];
+                Vector3 bs = U3(bo.Base), eu = U3(bo.Eu), up = U3(bo.Up), ev = U3(bo.Ev);
+                AddBoxFramed(wv, wn, wi, bs + up * ((bo.Bottom + bo.Top) * 0.5f), eu, up, ev, new Vector3(bo.HalfU * 2f, bo.Top - bo.Bottom, bo.HalfV * 2f));
+            }
+            walls = ToMesh(walls, wv, wn, wi);
+            rim = ToMesh(rim, new List<Vector3>(), new List<Vector3>(), new List<int>());
+        }
+
+        static void AddTriFacing(List<Vector3> v, List<int> idx, int a, int b, int c, bool inward)
+        {
+            // 壳中斗：三角形朝向球心（从里面看得见）；迷你星球：朝外
+            Vector3 nrm = Vector3.Cross(v[b] - v[a], v[c] - v[a]);
+            float facing = Vector3.Dot(nrm, v[a] + v[b] + v[c]);
+            if (inward ? facing > 0f : facing < 0f) { int t = b; b = c; c = t; }
+            idx.Add(a); idx.Add(b); idx.Add(c);
+        }
+
+        static void AddBoxFramed(List<Vector3> v, List<Vector3> nrm, List<int> idx, Vector3 centre, Vector3 eu, Vector3 up, Vector3 ev, Vector3 size)
+        {
+            int b = v.Count;
+            AddBox(v, nrm, idx, Vector3.zero, size);
+            for (int i = b; i < v.Count; i++)
+            {
+                v[i] = centre + eu * v[i].x + up * v[i].y + ev * v[i].z;
+                nrm[i] = eu * nrm[i].x + up * nrm[i].y + ev * nrm[i].z;
+            }
+        }
+
+        /// <summary>壳体：先按平铺的格子摆好方块，再把每个顶点弯到圆筒内壁上。</summary>
+        void BuildShell(StarStaker.Sim.Terrain t)
+        {
+            var fv = new List<Vector3>(); var fn = new List<Vector3>(); var fi = new List<int>();
+            var wv = new List<Vector3>(); var wn = new List<Vector3>(); var wi = new List<int>();
+            var rv = new List<Vector3>(); var rn = new List<Vector3>(); var ri = new List<int>();
+            int n = t.N, w = (int)Shape.Width;
+            for (int x = 0; x < n; x++)
+            {
+                for (int z = 0; z < w; z++)
+                {
+                    AddBox(fv, fn, fi, new Vector3(x + 0.5f, -0.1f, z + 0.5f), new Vector3(1f, 0.2f, 1f));
+                    int k = t.Kind(x, z);
+                    if (k == 1) AddBox(wv, wn, wi, new Vector3(x + 0.5f, t.CoverHeight * 0.5f, z + 0.5f), new Vector3(1f, t.CoverHeight, 1f));              // 柱子
+                    else if (k == 3) AddBox(wv, wn, wi, new Vector3(x + 0.5f, (t.RoofBottom + t.RoofTop) * 0.5f, z + 0.5f), new Vector3(1f, t.RoofTop - t.RoofBottom, 1f)); // 顶棚
+                }
+                // 轴向两端的端壁
+                AddBox(rv, rn, ri, new Vector3(x + 0.5f, 2f, -0.5f), new Vector3(1f, 4f, 1f));
+                AddBox(rv, rn, ri, new Vector3(x + 0.5f, 2f, w + 0.5f), new Vector3(1f, 4f, 1f));
+            }
+            Bend(fv, fn); Bend(wv, wn); Bend(rv, rn);
+            floor = ToMesh(floor, fv, fn, fi);
+            walls = ToMesh(walls, wv, wn, wi);
+            rim = ToMesh(rim, rv, rn, ri);
+        }
+
+        void Bend(List<Vector3> v, List<Vector3> nrm)
+        {
+            for (int i = 0; i < v.Count; i++)
+            {
+                Quaternion q = FrameRot(v[i]);
+                nrm[i] = q * nrm[i];
+                v[i] = ToWorld(v[i]);
             }
         }
 
@@ -155,7 +297,19 @@ namespace StarStaker.P0c
         }
 
         // ------------------------------------------------------------------ 绘制
+        /// <summary>trs 是“地面坐标 + 高度”里的摆放；壳体上换到真实空间：位置弯到内壁上，朝向跟着当地的“上”。</summary>
         void Draw(Mesh m, Material mat, Matrix4x4 trs, Color c)
+        {
+            if (Shape.Shell)
+            {
+                Vector3 p = trs.GetColumn(3);
+                Matrix4x4 rs = trs; rs.SetColumn(3, new Vector4(0, 0, 0, 1));
+                trs = Matrix4x4.TRS(ToWorld(p), FrameRot(p), Vector3.one) * rs;
+            }
+            DrawRaw(m, mat, trs, c);
+        }
+
+        void DrawRaw(Mesh m, Material mat, Matrix4x4 trs, Color c)
         {
             if (m == null || mat == null) return;
             mpb.SetColor(BaseColor, c); mpb.SetColor(ColorId, c);
@@ -166,14 +320,29 @@ namespace StarStaker.P0c
 
         public void DrawWorld()
         {
-            Draw(floor, lit, Matrix4x4.identity, FloorCol);
-            Draw(walls, lit, Matrix4x4.identity, WallCol);
-            Draw(rim, lit, Matrix4x4.identity, RimCol);
+            DrawRaw(floor, lit, Matrix4x4.identity, FloorCol);
+            DrawRaw(floor2, lit, Matrix4x4.identity, FloorCol * 1.25f);
+            DrawRaw(walls, lit, Matrix4x4.identity, WallCol);
+            DrawRaw(rim, lit, Matrix4x4.identity, RimCol);
             for (int i = 0; i < zones.Count; i++)
             {
                 var z = zones[i];
                 if ((z.Flags & ZoneFlags.SafeZone) == 0) continue;
-                Color c = z.Owner == 0 ? Red : Blue; c.a = 0.28f;
+                Color c = FactionColor(z.Owner); c.a = 0.28f;
+                if (z.Radius > 0f)
+                {
+                    // 圆形安全区：一个贴着地面的圆片
+                    Draw(disc, fx, Trs(new Vector3(z.Center.X, 0.15f, z.Center.Z), 0, new Vector3(z.Radius * 2f, 1f, z.Radius * 2f)), c);
+                    continue;
+                }
+                if (Shape.Shell)
+                {
+                    // 内壁是弯的：一格一格地铺
+                    for (int zx = (int)z.Min.X; zx < (int)z.Max.X; zx++)
+                        for (int zz = (int)z.Min.Z; zz < (int)z.Max.Z; zz++)
+                            Draw(box, fx, Trs(new Vector3(zx + 0.5f, 0.03f, zz + 0.5f), 0, new Vector3(1f, 0.02f, 1f)), c);
+                    continue;
+                }
                 var center = new Vector3((z.Min.X + z.Max.X) * 0.5f, 0.03f, (z.Min.Z + z.Max.Z) * 0.5f);
                 Draw(box, fx, Trs(center, 0, new Vector3(z.Max.X - z.Min.X, 0.02f, z.Max.Z - z.Min.Z)), c);
             }
@@ -182,14 +351,24 @@ namespace StarStaker.P0c
         /// <summary>facing 为模拟里的弧度（X 轴为 0，朝 +Z 增大）。</summary>
         public void DrawPlayer(Vector3 p, float facing, int faction, int unit, bool golden, bool safe, bool dodging, float shield01, bool self, float radius, float swing01)
         {
-            Color body = faction == 0 ? Red : Blue;
+            Color body = FactionColor(faction);
             if (dodging) body = Color.Lerp(body, Color.white, 0.75f);
             float yaw = -facing * Mathf.Rad2Deg;
             float d = radius * 2f;
             Draw(cyl, lit, Trs(p + Vector3.up * 0.9f, 0, new Vector3(d, 1.8f, d)), body);
             // 朝向与武器：步枪是一根枪管，剑是一片刀
             var fwd = new Vector3(Mathf.Cos(facing), 0, Mathf.Sin(facing));
-            if (unit == 0) Draw(box, lit, Trs(p + Vector3.up * 1.15f + fwd * (radius + 0.45f), yaw, new Vector3(0.9f, 0.14f, 0.14f)), new Color(0.12f, 0.12f, 0.14f));
+            if (unit == MatchRuleSet.UnitLaser) Draw(box, lit, Trs(p + Vector3.up * 1.15f + fwd * (radius + 0.55f), yaw, new Vector3(1.1f, 0.10f, 0.10f)), new Color(0.35f, 0.9f, 1f));         // 激光枪：细长，青色
+            else if (unit == MatchRuleSet.UnitGrenade) Draw(box, lit, Trs(p + Vector3.up * 1.15f + fwd * (radius + 0.30f), yaw, new Vector3(0.6f, 0.26f, 0.26f)), new Color(0.25f, 0.3f, 0.2f)); // 榴弹炮：短粗
+            else if (unit == MatchRuleSet.UnitHammer)
+            {
+                // 双手锤：一根柄加一个大锤头
+                float sw = swing01 > 0f ? Mathf.Lerp(-80f, 60f, 1f - swing01) : 35f;
+                var q = Quaternion.Euler(0, yaw + sw, 0);
+                Draw(box, lit, Matrix4x4.TRS(p + Vector3.up * 1.1f + q * Vector3.right * (radius + 0.65f), q, new Vector3(1.3f, 0.09f, 0.09f)), new Color(0.35f, 0.25f, 0.18f));
+                Draw(box, lit, Matrix4x4.TRS(p + Vector3.up * 1.1f + q * Vector3.right * (radius + 1.3f), q, new Vector3(0.45f, 0.5f, 0.7f)), new Color(0.55f, 0.57f, 0.62f));
+            }
+            else if (unit != MatchRuleSet.UnitSword) Draw(box, lit, Trs(p + Vector3.up * 1.15f + fwd * (radius + 0.45f), yaw, new Vector3(0.9f, 0.14f, 0.14f)), new Color(0.12f, 0.12f, 0.14f));
             else
             {
                 float sw = swing01 > 0f ? Mathf.Lerp(-70f, 70f, 1f - swing01) : 25f;
@@ -211,7 +390,48 @@ namespace StarStaker.P0c
 
         public void DrawProjectile(Vector3 p, float angle, bool mine)
         {
-            Draw(box, unlit, Trs(p + Vector3.up * 1.15f, -angle * Mathf.Rad2Deg, new Vector3(1.1f, 0.10f, 0.10f)), mine ? new Color(1f, 0.95f, 0.5f) : new Color(1f, 0.55f, 0.2f));
+            Draw(box, unlit, Trs(p, -angle * Mathf.Rad2Deg, new Vector3(1.1f, 0.10f, 0.10f)), mine ? new Color(1f, 0.95f, 0.5f) : new Color(1f, 0.55f, 0.2f));
+        }
+
+        /// <summary>激光束：从 a 到 b 的一根细条。</summary>
+        /// <summary>前摇或蓄力提示：身体外面一圈橙色的光。</summary>
+        public void DrawWindup(Vector3 p, float radius)
+        {
+            float d = radius * 2f;
+            Draw(cyl, fx, Trs(p + Vector3.up * 1.0f, 0, new Vector3(d * 1.5f, 1.9f, d * 1.5f)), new Color(1f, 0.55f, 0.1f, 0.35f));
+        }
+
+        /// <summary>硬直提示：头顶三颗绕圈的黄色小块。</summary>
+        public void DrawStun(Vector3 p, float clockMs)
+        {
+            for (int k = 0; k < 3; k++)
+            {
+                float an = clockMs * 0.008f + k * 2.094f;
+                Draw(box, unlit, Trs(p + Vector3.up * 2.55f + new Vector3(Mathf.Cos(an), 0, Mathf.Sin(an)) * 0.4f, an * Mathf.Rad2Deg, new Vector3(0.16f, 0.16f, 0.16f)), new Color(1f, 0.85f, 0.2f));
+            }
+        }
+
+        public void DrawBeam(Vector3 a, Vector3 b, Color c, float width)
+        {
+            a = ToWorld(a); b = ToWorld(b); // 真实空间里是一条直线
+            Vector3 d = b - a; float len = d.magnitude;
+            if (len < 0.05f) return;
+            DrawRaw(box, unlit, Matrix4x4.TRS((a + b) * 0.5f, Quaternion.LookRotation(d / len), new Vector3(width, width, len)), c);
+        }
+
+        /// <summary>爆炸：半透明的圆柱，直径由调用者按时间放大。</summary>
+        public void DrawBlast(Vector3 p, float radius, Color c)
+        {
+            Draw(cyl, fx, Trs(p, 0, new Vector3(radius * 2f, 0.5f, radius * 2f)), c);
+        }
+
+        /// <summary>自己或友军被掩体挡住时的提示（ARN-31）：被挡住的部分显示成半透明的阵营色轮廓。</summary>
+        public void DrawOccluded(Vector3 p, int faction, float radius)
+        {
+            if (occluded == null) return;
+            Color c = FactionColor(faction); c = Color.Lerp(c, Color.white, 0.35f); c.a = 0.55f;
+            float d = radius * 2f * 1.12f;
+            Draw(cyl, occluded, Trs(p + Vector3.up * 0.9f, 0, new Vector3(d, 1.9f, d)), c);
         }
 
         public void DrawMarker(Vector3 p, Color c, float size)

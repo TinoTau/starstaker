@@ -41,7 +41,14 @@ namespace StarStaker.Sim
                 if ((zv.Flags & ZoneFlags.SafeZone) == 0 || zv.Owner != f) continue;
                 for (int k = 0; k < 32; k++)
                 {
-                    var p = new Vec2(rng.Range(zv.Min.X + 0.8f, zv.Max.X - 0.8f), rng.Range(zv.Min.Z + 0.8f, zv.Max.Z - 0.8f));
+                    Vec2 p;
+                    if (zv.Radius > 0f)
+                    {
+                        // 圆形安全区：在圆内随机取一点
+                        float q = (zv.Radius - 0.8f) * 0.7f, py;
+                        Terrain.Shape.FromLocal(zv.Center, 0f, new Vec2(rng.Range(-q, q), rng.Range(-q, q)), 0f, out p, out py);
+                    }
+                    else p = new Vec2(rng.Range(zv.Min.X + 0.8f, zv.Max.X - 0.8f), rng.Range(zv.Min.Z + 0.8f, zv.Max.Z - 0.8f));
                     if (!Terrain.CircleBlocked(p.X, p.Z, 0.6f)) return p;
                 }
             }
@@ -54,6 +61,10 @@ namespace StarStaker.Sim
             E[i].Vel = new Vec2(0, 0);
             E[i].DodgeCd = 0; E[i].InvulnLeft = 0; E[i].DashLeft = 0; E[i].AttackCd = 0; E[i].Heat = 0;
             E[i].StallLeft = 0; E[i].LungeCd = 0; E[i].PendLeft = 0; E[i].Ammo = 0;
+            E[i].FocusTicks = 0; E[i].FocusTarget = -1; E[i].BeamUntilTick = 0;
+            E[i].StaggerLeft = 0; E[i].PendStagger = 0; E[i].ChargeTicks = 0; E[i].Momentum = 0; E[i].LastAct = 0; E[i].ChainLeft = 0; E[i].WindLeft = 0; E[i].GlideLeft = 0; E[i].BurstLeft = 0; E[i].Bursting = false; E[i].StaggerCount = 0; E[i].StaggerImmuneUntil = 0;
+            E[i].Y = 0f; E[i].VelY = 0f; E[i].PeakY = 0f; // 出生点在安全区，没有掩体
+            E[i].HangLeft = 0; E[i].DashFloat = false; E[i].Hover = false; E[i].DashVelY = 0f;
             E[i].SafeLeft = Ticks(Rules.SafeInvulnSec);
             E[i].Target = -1;
         }

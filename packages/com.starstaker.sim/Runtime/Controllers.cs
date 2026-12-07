@@ -27,7 +27,7 @@ namespace StarStaker.Sim
         public Vec2 SpawnOf(int faction) { return s.Rules.Factions[faction].Spawn; }
         public Vec2 Rally { get { return s.Rally[Faction]; } }
         /// <summary>没有目标时去哪里找：有运兵舱的玩法是集合点，否则是场地中心。</summary>
-        public Vec2 Roam { get { return s.Rules.Factions[Faction].HasPods ? s.Rally[Faction] : new Vec2(s.Rules.ArenaSize * 0.5f, s.Rules.ArenaSize * 0.5f); } }
+        public Vec2 Roam { get { return s.Rules.Factions[Faction].HasPods ? s.Rally[Faction] : new Vec2(s.Rules.ArenaSize * 0.5f, s.Rules.ShellWidth > 0f ? s.Rules.ShellWidth * 0.5f : s.Rules.ArenaSize * 0.5f); } }
     }
 
     public interface IController { void Think(WorldView view, ICommandSink sink); }
@@ -69,16 +69,24 @@ namespace StarStaker.Sim
             Entity t;
             if (target >= 0 && v.TryGet(target, out t) && t.Alive)
             {
-                Vec2 to = t.Pos - me.Pos;
+                Vec2 to = v.Terrain.Shape.Delta(me.Pos, t.Pos);
                 float d = to.Len;
                 aim = (float)Math.Atan2(to.Z, to.X) + rng.Range(-diff.AimErrorRad, diff.AimErrorRad);
                 bool los = v.Terrain.Los(me.Pos, t.Pos);
                 if (d > w.Range * 0.8f || !los) move = to.Normalized;
                 else if (w.ProjectileSpeed > 0f && d < w.Range * 0.4f) move = to.Normalized * -1f;
                 bool canLunge = w.LungeMax > 0f && me.LungeCd == 0;
-                if (d <= w.Range + (canLunge ? w.LungeMax : 0.5f) && los)
+                if (w.Momentum)
                 {
-                    buttons |= (w.HeatMax > 0 && me.Heat >= w.HeatMax) || (w.HeatMax == 0 && rng.Next01() < 0.25f) ? InputCmd.Heavy : InputCmd.Light;
+                    float reach = w.Range + (canLunge ? w.LungeMax : 0f);
+                    if (d > w.Range * 0.7f) move = to.Normalized;
+                    buttons |= ComboAi.Pick(w, me.LastAct, me.Momentum, me.DodgeCd, me.ChargeTicks, d, reach, los, v.TickHz, rng.Next01());
+                    if ((buttons & InputCmd.Light) != 0 && canLunge) { lunge = Math.Min(w.LungeMax, d - w.Range * 0.6f); if (lunge < 0.05f) lunge = 0f; }
+                }
+                else if (w.SweepRange > 0f && d <= w.SweepRange && los && rng.Next01() < 0.1f) buttons |= InputCmd.Heavy; // 激光横扫：贴近时偶尔用
+                else if (d <= w.Range + (canLunge ? w.LungeMax : 0.5f) && los)
+                {
+                    buttons |= (w.HeatMax > 0 && me.Heat >= w.HeatMax) || (w.HeatMax == 0 && w.SweepRange == 0f && rng.Next01() < 0.25f) ? InputCmd.Heavy : InputCmd.Light;
                     if (canLunge) { lunge = Math.Min(w.LungeMax, d - w.Range * 0.6f); if (lunge < 0.05f) lunge = 0f; }
                 }
                 if (me.Shield < def.MaxShield * diff.DodgeBelowShield && me.DodgeCd == 0) buttons |= InputCmd.Dodge;
@@ -86,13 +94,15 @@ namespace StarStaker.Sim
             else
             {
                 target = -1;
-                if (roam.LenSq == 0 || Vec2.DistSq(me.Pos, roam) < 16f || v.Tick % (v.TickHz * 8) == 0)
+                if (roam.LenSq == 0 || v.Terrain.Shape.Delta(me.Pos, roam).LenSq < 16f || v.Tick % (v.TickHz * 8) == 0)
                 {
                     // 没有目标时朝集合点附近游走
                     Vec2 c = v.Roam;
                     roam = new Vec2(c.X + rng.Range(-12f, 12f), c.Z + rng.Range(-12f, 12f));
+                    if (v.Terrain.Shape.Sphere) roam = new Vec2(rng.Range(0f, v.Terrain.Shape.Chart), rng.Range(0f, v.Terrain.Shape.Chart)); // 球壳：整个内壁都可以去
+                    else if (v.Terrain.Shape.Shell) roam = new Vec2(v.Terrain.Shape.WrapU(c.X + rng.Range(-30f, 30f)), 2f + rng.Range(0f, v.Terrain.Shape.Width - 4f));
                 }
-                move = (roam - me.Pos).Normalized;
+                move = v.Terrain.Shape.Delta(me.Pos, roam).Normalized;
                 aim = (float)Math.Atan2(move.Z, move.X);
             }
             sink.SubmitInput(entity, InputCmd.From(move, aim, buttons, lunge), seq++, 0, -1f);
@@ -114,6 +124,43 @@ namespace StarStaker.Sim
                 sink.SubmitDeployPod(v.Faction, a.Pos, objective);
             if (v.Tick % (v.TickHz * 15) == 0)
                 sink.SubmitRobotOrder(v.Faction, -1, RobotOrderKind.Move, objective, objective, -1);
+        }
+    }
+
+    /// <summary>
+    /// 机器人怎么打连招（GDD-02-R002）：尽量按“闪避→轻击→重击→闪避”攒势能，攒到 2 层以上就反向衔接放终结技。
+    /// 服务器上的机器人与联网测试里的机器人共用这一份。
+    /// </summary>
+    public static class ComboAi
+    {
+        public static byte Pick(WeaponDef w, byte lastAct, int momentum, int dodgeCd, int chargeTicks, float d, float reach, bool los, int hz, float roll)
+        {
+            if (!los) return 0;
+            if (w.ChargeMaxSec > 0f)
+            {
+                // 双手锤：蓄力中够不着就继续按着追，蓄满且够得着才松手
+                int full = (int)(w.ChargeMaxSec * hz);
+                if (chargeTicks > 0) return (chargeTicks >= full && d <= w.Range) || d > w.Range + 6f ? (byte)0 : InputCmd.Heavy;
+            }
+            bool heavyOk = w.ChargeMaxSec > 0f ? d <= w.Range + 1f : d <= w.Range;
+            bool lightOk = d <= reach;
+            bool wantFinish = momentum >= 2 || (momentum == 1 && roll < 0.25f);
+            switch (lastAct)
+            {
+                case PlayerMotor.ActDodge:
+                    if (wantFinish && heavyOk) return InputCmd.Heavy;       // 闪避后直接重击：终结技
+                    return lightOk ? InputCmd.Light : (byte)0;              // 闪避→轻击
+                case PlayerMotor.ActLight:
+                    if (heavyOk) return InputCmd.Heavy;                     // 轻击→重击
+                    if (w.ChargeMaxSec > 0f) return lightOk ? InputCmd.Light : (byte)0; // 锤：够不着就继续用轻击突进追，不站着等
+                    return lightOk && roll < 0.5f ? InputCmd.Light : (byte)0;
+                case PlayerMotor.ActHeavy:
+                    if (!wantFinish && dodgeCd == 0 && d <= reach + 4f) return InputCmd.Dodge; // 重击→闪避
+                    return lightOk ? InputCmd.Light : (byte)0;              // 重击→轻击：有势能就是终结技
+                default:
+                    if (dodgeCd == 0 && d <= reach + 4f && d > w.Range) return InputCmd.Dodge; // 用闪避贴上去，开一轮连招
+                    return lightOk ? InputCmd.Light : (byte)0;
+            }
         }
     }
 }

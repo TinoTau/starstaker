@@ -9,6 +9,9 @@ namespace StarStaker.Sim.Tests
     /// <summary>联网层：预测、校正、网络条件模拟（P0c）。全部在虚拟时间里运行，结果可重复。</summary>
     public class NetTests
     {
+        // 这些对比写于只有步枪和剑的时候，阈值按那时的武器组合定；新武器另有测试
+        public NetTests() { NetHarness.Units = new[] { MatchRuleSet.UnitRifle, MatchRuleSet.UnitSword }; }
+
         [Fact]
         public void LonePlayerPredictionIsExactEvenOnBadNetwork()
         {

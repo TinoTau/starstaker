@@ -24,6 +24,7 @@ namespace StarStaker.Sim.Net
         public int Entity = -1;      // -1：观战或尚未入场
         public int Faction = -1;
         public bool Hello;
+        public int Flight;           // 测试用飞行等级
         public string Name = "";
         public int Unit;
         public readonly LinkEmulator Up, Down; // 可靠通道的上行（客户端到服务器）、下行
@@ -113,10 +114,11 @@ namespace StarStaker.Sim.Net
                     int ver = r.U8(), side = r.U8(), unit = r.U8(), tier = r.U8();
                     if (ver != Proto.Version) return;
                     s.Name = r.Ok(1) ? r.Str() : "";
-                    s.Unit = unit <= 1 ? unit : 0;
+                    s.Flight = r.Ok(1) ? Math.Min(MatchRuleSet.MaxFlight, r.U8()) : 0;
+                    s.Unit = MatchRuleSet.IsPlayerUnit(unit) ? unit : 0;
                     if (tier < NetTier.All.Length) { s.Up.Configure(NetTier.All[tier]); s.Down.Configure(NetTier.All[tier]); s.UpD.Configure(NetTier.All[tier]); s.DownD.Configure(NetTier.All[tier]); }
                     s.Hello = true;
-                    if (side != Proto.SideSpectator) Join(s, side == Proto.SideAuto ? -1 : (side <= 1 ? side : -1));
+                    if (side != Proto.SideSpectator) Join(s, side == Proto.SideAuto ? -1 : (side < Rules.Factions.Length ? side : -1));
                     SendWelcome(s, nowMs);
                     break;
                 }
@@ -127,14 +129,14 @@ namespace StarStaker.Sim.Net
                     if (r.U8() != (s.Epoch & 255)) return;
                     uint ct = r.U32(), lastSeq = r.U32();
                     int count = r.U8();
-                    if (count < 1 || count > 16 || !r.Ok(count * 10)) return;
+                    if (count < 1 || count > 16 || !r.Ok(count * 13)) return;
                     int tickMs = 1000 / Rules.TickHz;
                     for (int k = 0; k < count; k++)
                     {
                         float view = r.F32();
                         if (float.IsNaN(view)) view = -1f;
                         var c = new InputCmd { MoveX = (sbyte)r.U8(), MoveZ = (sbyte)r.U8(), Aim = (ushort)r.U16(), Buttons = (byte)r.U8() };
-                        c.Lunge = (byte)r.U8();
+                        c.Lunge = (byte)r.U8(); c.MoveY = (sbyte)r.U8(); c.Pitch = (sbyte)r.U8(); c.LungePitch = (sbyte)r.U8();
                         uint seq = lastSeq - (uint)(count - 1 - k);
                         if (seq <= s.LastInSeq || seq > lastSeq) continue; // 已经收过
                         s.LastInSeq = seq;
@@ -156,8 +158,9 @@ namespace StarStaker.Sim.Net
                 {
                     if (!r.Ok(2) || s.Entity >= 0) return;
                     int side = r.U8(), unit = r.U8();
-                    s.Unit = unit <= 1 ? unit : 0;
-                    Join(s, side == Proto.SideAuto ? -1 : (side <= 1 ? side : -1));
+                    s.Unit = MatchRuleSet.IsPlayerUnit(unit) ? unit : 0;
+                    s.Flight = r.Ok(1) ? Math.Min(MatchRuleSet.MaxFlight, r.U8()) : 0; // 测试开关：没有装备系统之前由客户端指定飞行等级
+                    Join(s, side == Proto.SideAuto ? -1 : (side < Rules.Factions.Length ? side : -1));
                     SendWelcome(s, nowMs);
                     break;
                 }
@@ -176,6 +179,7 @@ namespace StarStaker.Sim.Net
             }
             if (e < 0) { var w = new W(buf); w.U8(Proto.SFull); SendTo(s, w.N, 0); return; }
             s.Entity = e; s.Faction = Sim.E[e].Faction; s.Epoch++; s.LastInSeq = 0;
+            Sim.E[e].Flight = (byte)s.Flight;
         }
 
         void SendWelcome(Session s, double nowMs)
@@ -185,6 +189,7 @@ namespace StarStaker.Sim.Net
             w.U16(s.Entity >= 0 ? s.Entity : Proto.NoEntity);
             w.U8(s.Faction >= 0 ? s.Faction : 255);
             w.U8(Rules.TickHz); w.F32(Rules.ArenaSize); w.U8(Rules.Octagon ? 1 : 0);
+            w.F32(Rules.ShellCirc); w.F32(Rules.ShellWidth); w.F32(Rules.Ceiling); w.F32(Rules.SphereRadius); w.U8(Rules.SphereOuter ? 1 : 0);
             w.U8(Rules.ElasticHit ? 1 : 0); w.F32(Rules.ElasticPad); w.F32(Rules.LagCompMaxMs); w.F32(Rules.ElasticAngle);
             w.U32((uint)Sim.Tick); w.Str(Rules.Name);
             w.U8(Rules.Zones.Count);
@@ -192,6 +197,7 @@ namespace StarStaker.Sim.Net
             {
                 var z = Rules.Zones[i];
                 w.F32(z.Min.X); w.F32(z.Min.Z); w.F32(z.Max.X); w.F32(z.Max.Z); w.U8((int)z.Flags); w.U8(z.Owner);
+                w.F32(z.Center.X); w.F32(z.Center.Z); w.F32(z.Radius);
             }
             SendTo(s, w.N, nowMs);
             SendTerrain(s, nowMs);
@@ -282,6 +288,9 @@ namespace StarStaker.Sim.Net
             Pump(nowMs);
         }
 
+        /// <summary>机器人轮流使用的武器：步枪、剑、激光枪、榴弹炮。</summary>
+        public int[] BotUnits = { MatchRuleSet.UnitRifle, MatchRuleSet.UnitSword, MatchRuleSet.UnitLaser, MatchRuleSet.UnitGrenade, MatchRuleSet.UnitHammer };
+
         void MaintainBots()
         {
             int humans = 0;
@@ -289,7 +298,7 @@ namespace StarStaker.Sim.Net
             int want = Math.Min(WantedBots, Sim.SlotEntity.Length - humans);
             while (bots.Count < want)
             {
-                int unit = bots.Count % 2;
+                int unit = BotUnits[bots.Count % BotUnits.Length];
                 int e = Sim.JoinPlayer(-1, unit);
                 if (e < 0) break;
                 bots.Add(new Bot { Entity = e, Faction = Sim.E[e].Faction, Unit = unit, Brain = new BotIndividual(e, botDiff, 7919 * (e + 1) + Sim.Tick), View = new WorldView(Sim, Sim.E[e].Faction) });
@@ -311,6 +320,11 @@ namespace StarStaker.Sim.Net
                 w.U16(m.DodgeCd); w.U8(m.InvulnLeft); w.U8(m.DashLeft); w.U8(m.AttackCd); w.U16(m.SafeLeft);
                 w.F32(m.DashDir.X); w.F32(m.DashDir.Z); w.U8(m.Heat);
                 w.U8(m.StallLeft); w.U16(m.LungeCd); w.F32(m.DashSpeed); w.U8(m.Ammo);
+                w.F32(m.Y); w.F32(m.VelY); w.F32(m.PeakY); w.U8(m.Flight); w.U8(m.HangLeft); w.U8((m.DashFloat ? 1 : 0) | (m.Hover ? 2 : 0) | (m.FlipInvert ? 4 : 0)); w.F32(m.DashVelY);
+                w.U8(m.StaggerLeft); w.U8(m.PendStagger); w.U32(m.PendStaggerSeq); w.U8(m.ChargeTicks);
+                w.U8((m.Momentum & 3) | (m.LastAct << 2)); w.U8(Math.Min(255, m.ChainLeft));
+                w.U8(m.WindLeft); w.U8((m.WindHeavy ? 1 : 0) | (m.WindLungeTarget ? 2 : 0) | (m.Bursting ? 4 : 0)); w.U8(m.WindLunge); w.F32(m.WindLungePitch); w.U8(m.BurstLeft); w.U8(m.GlideLeft);
+                { var fw = Rules.Weapons[Rules.Units[sim.E[me].Unit].Weapon]; w.U8(fw.FocusSec > 0f ? (int)Math.Min(255f, 255f * sim.E[me].FocusTicks / (fw.FocusSec * Rules.TickHz)) : 0); } // 激光聚焦进度
                 w.F32(sim.E[me].Shield); w.U8(sim.E[me].Alive ? 1 : 0);
                 w.U16(sim.E[me].Alive ? 0 : Math.Max(0, sim.E[me].RespawnTick - sim.Tick));
             }
@@ -333,11 +347,17 @@ namespace StarStaker.Sim.Net
                           | (sim.E[i].SafeLeft > 0 ? Proto.FSafe : 0) | (sim.E[i].InvulnLeft > 0 ? Proto.FDodge : 0);
                 bool hidden = sim.E[i].Alive && vis != null && !vis[i];
                 if (hidden) flags |= Proto.FHidden;
+                bool beam = !hidden && sim.E[i].Alive && sim.Tick < sim.E[i].BeamUntilTick;
+                if (beam) flags |= Proto.FBeam;
+                if (!hidden && sim.E[i].StaggerLeft > 0) flags |= Proto.FStagger;
+                if (!hidden && (sim.E[i].WindLeft > 0 || sim.E[i].ChargeTicks > 0)) flags |= Proto.FWindup;
                 w.U8(i); w.U8(flags); w.U8((sim.E[i].Faction & 15) | (sim.E[i].Unit << 4));
                 w.U16(hidden ? 0 : (int)(sim.E[i].Pos.X * qp)); w.U16(hidden ? 0 : (int)(sim.E[i].Pos.Z * qp));
+                w.U16(hidden ? 0 : (int)(sim.E[i].Y * 100f)); // 高度，厘米
                 float fa = sim.E[i].Facing % 6.28318548f; if (fa < 0) fa += 6.28318548f;
                 w.U8(hidden ? 0 : (int)(fa * (256f / 6.28318548f)) & 255);
                 w.U8(hidden ? 0 : (int)(255f * sim.E[i].Shield / Rules.Units[sim.E[i].Unit].MaxShield));
+                if (beam) w.U8(sim.E[i].BeamTarget == -2 ? 254 : sim.E[i].BeamTarget < 0 ? 255 : sim.E[i].BeamTarget);
                 w.U8(Math.Min(255, sim.E[i].Kills)); w.U8(Math.Min(255, sim.E[i].Deaths)); w.U8(Math.Min(255, sim.E[i].RoundKills));
                 n++;
             }
@@ -347,7 +367,7 @@ namespace StarStaker.Sim.Net
             for (int p = 0; p < sim.ProjCount && n < 255; p++)
             {
                 w.U16(sim.Proj[p].Id);
-                w.U16((int)(sim.Proj[p].Pos.X * qp)); w.U16((int)(sim.Proj[p].Pos.Z * qp));
+                w.U16((int)(sim.Proj[p].Pos.X * qp)); w.U16((int)(sim.Proj[p].Pos.Z * qp)); w.U16((int)(Math.Max(0f, sim.Proj[p].Y) * 100f));
                 float a = (float)Math.Atan2(sim.Proj[p].Vel.Z, sim.Proj[p].Vel.X); if (a < 0) a += 6.28318548f;
                 w.U16((int)(a * (65536f / 6.28318548f)) & 0xFFFF);
                 w.U8(sim.Proj[p].Weapon); w.U8(sim.Proj[p].Owner); w.U8(sim.Proj[p].Lock >= 0 ? sim.Proj[p].Lock : 255);

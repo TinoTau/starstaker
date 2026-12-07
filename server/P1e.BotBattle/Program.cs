@@ -1,0 +1,112 @@
+// 机器人自动对战（P1e）：让机器人用五种武器互相打，按武器统计战果，用来调数值和连招。
+// 每场 4 对 4（壳中斗与迷你星球为四队各 4 人），各队的武器组合逐场轮换，保证每种武器上场次数相同。
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using StarStaker.Sim;
+
+static class Program
+{
+    static readonly int[] Units = { MatchRuleSet.UnitRifle, MatchRuleSet.UnitSword, MatchRuleSet.UnitLaser, MatchRuleSet.UnitGrenade, MatchRuleSet.UnitHammer };
+    static readonly string[] Names = { "rifle", "sword", "laser", "grenade", "hammer" };
+
+    sealed class Stat
+    {
+        public int Slots, Kills, Deaths, Hits, Dodged, Staggers, StaggerRefused, Staggered;
+        public double Damage, StaggerSec;
+        public int[] Finishers = new int[4];
+    }
+
+    sealed class Sink : IEventSink
+    {
+        public Simulation Sim; public Stat[] S;
+        static int Idx(int unit) { return Array.IndexOf(Units, unit); }
+        public void OnEvent(in MatchEvent e)
+        {
+            int a = e.A >= 0 && e.A < Sim.E.Length ? Idx(Sim.E[e.A].Unit) : -1;
+            int b = e.B >= 0 && e.B < Sim.E.Length ? Idx(Sim.E[e.B].Unit) : -1;
+            switch (e.Type)
+            {
+                case MatchEventType.Kill: if (a >= 0) S[a].Kills++; if (b >= 0) S[b].Deaths++; break;
+                case MatchEventType.Hit:
+                    if (a < 0) break;
+                    if (e.D == (int)HitVerdict.Hit) { S[a].Hits++; S[a].Damage += e.V; }
+                    else if (e.D == (int)HitVerdict.Dodged) S[a].Dodged++;
+                    break;
+                case MatchEventType.Stagger:
+                    if (a < 0) break;
+                    if (e.V > 0f) { S[a].Staggers++; S[a].StaggerSec += e.V; if (b >= 0) S[b].Staggered++; } else S[a].StaggerRefused++;
+                    break;
+                case MatchEventType.Finisher: if (a >= 0) S[a].Finishers[Math.Min(3, e.B)]++; break;
+            }
+        }
+    }
+
+    static int Main(string[] args)
+    {
+        CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+        int matches = 20; double seconds = 300; string arena = "octagon"; string outDir = "results";
+        for (int i = 0; i + 1 < args.Length; i += 2)
+        {
+            if (args[i] == "--matches") matches = int.Parse(args[i + 1]);
+            else if (args[i] == "--seconds") seconds = double.Parse(args[i + 1], CultureInfo.InvariantCulture);
+            else if (args[i] == "--arena") arena = args[i + 1];
+            else if (args[i] == "--out") outDir = args[i + 1];
+        }
+        var stats = new Stat[Units.Length];
+        for (int i = 0; i < stats.Length; i++) stats[i] = new Stat();
+        double simSeconds = 0;
+        for (int m = 0; m < matches; m++)
+        {
+            var rules = arena == "shell" ? MatchRuleSet.SphereArena() : arena == "planet" ? MatchRuleSet.PlanetArena() : MatchRuleSet.PublicArena();
+            rules.Seed = 1000 + m * 7919;
+            var sim = new Simulation(rules);
+            var sink = new Sink { Sim = sim, S = stats };
+            sim.Events = sink;
+            var brains = new List<BotIndividual>(); var views = new List<WorldView>();
+            var diff = new BotDifficulty();
+            int n = 0;
+            for (int f = 0; f < rules.Factions.Length; f++)
+                for (int k = 0; k < 4; k++)
+                {
+                    int u = (m + f * 2 + k) % Units.Length;
+                    int e = sim.JoinPlayer(f, Units[u]);
+                    if (e < 0) continue;
+                    stats[u].Slots++;
+                    brains.Add(new BotIndividual(e, diff, 7919 * (e + 1) + m * 31 + n++));
+                    views.Add(new WorldView(sim, f));
+                }
+            int ticks = (int)(seconds * rules.TickHz);
+            for (int t = 0; t < ticks; t++)
+            {
+                for (int i = 0; i < brains.Count; i++) brains[i].Think(views[i], sim);
+                sim.Step();
+            }
+            simSeconds += seconds;
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine("weapon,slots,kills,deaths,kd,damage_per_min,hits,dodged_pct,finishers_1,finishers_2,finishers_3,staggers_caused,avg_stagger_sec,stagger_refused,times_staggered");
+        Console.WriteLine("bot battle | arena " + arena + " | " + matches + " matches x " + seconds + " s");
+        Console.WriteLine("weapon    slots  kills deaths   K/D  dmg/min   hits dodged% | finishers 1/2/3 layers | staggers  avg s  refused | was staggered");
+        for (int i = 0; i < Units.Length; i++)
+        {
+            var s = stats[i];
+            double min = Math.Max(1e-9, s.Slots * (simSeconds / matches) / 60.0);
+            double kd = s.Deaths > 0 ? (double)s.Kills / s.Deaths : 0;
+            double dg = s.Hits + s.Dodged > 0 ? 100.0 * s.Dodged / (s.Hits + s.Dodged) : 0;
+            double avg = s.Staggers > 0 ? s.StaggerSec / s.Staggers : 0;
+            Console.WriteLine(string.Format("{0,-8} {1,6} {2,6} {3,6} {4,5:F2} {5,8:F0} {6,6} {7,7:F1} | {8,6} {9,6} {10,6}  | {11,8} {12,6:F2} {13,8} | {14,8}",
+                Names[i], s.Slots, s.Kills, s.Deaths, kd, s.Damage / min, s.Hits, dg, s.Finishers[1], s.Finishers[2], s.Finishers[3], s.Staggers, avg, s.StaggerRefused, s.Staggered));
+            sb.AppendLine(string.Join(",", Names[i], s.Slots, s.Kills, s.Deaths, kd.ToString("F2"), (s.Damage / min).ToString("F0"), s.Hits, dg.ToString("F1"),
+                s.Finishers[1], s.Finishers[2], s.Finishers[3], s.Staggers, avg.ToString("F2"), s.StaggerRefused, s.Staggered));
+        }
+        Directory.CreateDirectory(outDir);
+        string path = Path.Combine(outDir, "p1e_bot_battle_" + arena + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv");
+        File.WriteAllText(path, sb.ToString());
+        Console.WriteLine("saved: " + path);
+        return 0;
+    }
+}

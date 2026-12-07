@@ -62,7 +62,17 @@ namespace StarStaker.P0c.EditorTools
 
         /// <summary>在一个命令行窗口里启动本机的八角笼服务器（需要 .NET 8 SDK）。关掉那个窗口即停止。</summary>
         [MenuItem("StarStaker/P0c/0 Start or restart local server (port 8080)")]
-        public static void StartServer()
+        public static void StartServer() { StartServer("octagon"); }
+
+        /// <summary>壳中斗：圆筒内壁场地（ARN-01）。</summary>
+        [MenuItem("StarStaker/P0c/0b Start or restart local server: shell arena")]
+        public static void StartShellServer() { StartServer("shell"); }
+
+        /// <summary>迷你星球：站在小星球的表面上（ARN-01、ARN-38）。</summary>
+        [MenuItem("StarStaker/P0c/0c Start or restart local server: mini planet")]
+        public static void StartPlanetServer() { StartServer("planet"); }
+
+        static void StartServer(string arena)
         {
             // 先让正在运行的旧服务器退出（否则端口被占、文件被锁，新的编译不过）。旧版本没有这个接口时请手动关掉它的窗口
             try
@@ -78,7 +88,7 @@ namespace StarStaker.P0c.EditorTools
             if (!Directory.Exists(proj)) { Debug.LogError("[P0c] server project not found: " + proj); return; }
             string www = Path.Combine(repo, "unity", "StarStaker", "Builds", "P0c-Web");
             string args = "/k dotnet run -c Release --project \"" + proj + "\" -- --results \"" + Path.Combine(repo, "results") + "\""
-                + (Directory.Exists(www) ? " --www \"" + www + "\"" : "");
+                + (Directory.Exists(www) ? " --www \"" + www + "\"" : "") + " --arena " + arena;
             var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", args) { WorkingDirectory = repo, UseShellExecute = true };
             System.Diagnostics.Process.Start(psi);
             Debug.Log("[P0c] starting server in a new command window. Wait for the line 'StarStaker arena server', then press Play.");

@@ -54,17 +54,18 @@ static class Program
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
-        int port = 8080, bots = 7; float lagComp = -1f /* 小于 0：用规则集的默认值 */, roundSec = -1; int roundsPerTerrain = -1;
-        string www = null, results = "results";
+        bool botsGiven = false; int port = 8080, bots = 7; float lagComp = -1f /* 小于 0：用规则集的默认值 */, roundSec = -1; int roundsPerTerrain = -1;
+        string www = null, results = "results", arena = "octagon";
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i], v = i + 1 < args.Length ? args[i + 1] : null;
             if (a == "--port") { port = int.Parse(v); i++; }
-            else if (a == "--bots") { bots = int.Parse(v); i++; }
+            else if (a == "--bots") { bots = int.Parse(v); botsGiven = true; i++; }
             else if (a == "--lagcomp") { lagComp = float.Parse(v, CultureInfo.InvariantCulture); i++; }
             else if (a == "--round") { roundSec = float.Parse(v, CultureInfo.InvariantCulture); i++; }
             else if (a == "--rounds-per-terrain") { roundsPerTerrain = int.Parse(v); i++; }
             else if (a == "--www") { www = v; i++; }
+            else if (a == "--arena") { arena = v; i++; } // octagon（默认）、shell（壳中斗：球壳）、planet（迷你星球）、cylinder（最初的圆筒原型）
             else if (a == "--results") { results = v; i++; }
             else if (a == "--help" || a == "-h")
             {
@@ -76,11 +77,13 @@ static class Program
             }
         }
 
-        var rules = MatchRuleSet.PublicArena();
+        var rules = arena == "shell" ? MatchRuleSet.SphereArena() : arena == "planet" ? MatchRuleSet.PlanetArena() : arena == "cylinder" ? MatchRuleSet.ShellArena() : MatchRuleSet.PublicArena();
+        // 没有指定机器人数量时：把所有队伍填满，留一个位置给玩家
+        if (!botsGiven) { int slots = 0; for (int f = 0; f < rules.Factions.Length; f++) slots += rules.Factions[f].Players; bots = slots - 1; }
         if (lagComp >= 0f) rules.LagCompMaxMs = lagComp;
         if (roundSec > 0) rules.RoundSec = roundSec;
         if (roundsPerTerrain > 0) rules.RoundsPerTerrain = roundsPerTerrain;
-        host = new ArenaHost(rules, Math.Max(0, Math.Min(8, bots)));
+        host = new ArenaHost(rules, Math.Max(0, Math.Min(15, bots)));
 
         var loop = new Thread(GameLoop) { IsBackground = true, Name = "arena" };
         loop.Start();
@@ -148,7 +151,7 @@ static class Program
 
         Console.WriteLine("StarStaker arena server");
         Console.WriteLine("  ws://localhost:" + port + "/ws    status: http://localhost:" + port + "/status");
-        Console.WriteLine("  bots " + host.WantedBots + "  |  " + (rules.ElasticHit ? "elastic hit, " : "") + "rewind cap " + rules.LagCompMaxMs + " ms  |  protocol v" + StarStaker.Sim.Net.Proto.Version + "  |  round " + rules.RoundSec + " s  |  terrain every " + rules.RoundsPerTerrain + " rounds");
+        Console.WriteLine("  arena " + rules.Name + "  |  bots " + host.WantedBots + "  |  " + (rules.ElasticHit ? "elastic hit, " : "") + "rewind cap " + rules.LagCompMaxMs + " ms  |  protocol v" + StarStaker.Sim.Net.Proto.Version + "  |  round " + rules.RoundSec + " s  |  terrain every " + rules.RoundsPerTerrain + " rounds");
         Console.WriteLine(wwwRoot != null ? "  web build: " + wwwRoot + "  ->  http://localhost:" + port + "/" : "  no --www given: only the game socket is served");
         app.Run();
         return 0;

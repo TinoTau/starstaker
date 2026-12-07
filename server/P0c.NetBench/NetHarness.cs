@@ -11,6 +11,7 @@ namespace StarStaker.NetBench
     /// <summary>只根据“屏幕上看到的东西”操作的模拟玩家。</summary>
     public sealed class ScreenBot
     {
+        public static float JumpChance = 0.02f; // 每 tick 起跳的概率；0 为不跳
         public readonly ClientCore Core = new ClientCore();
         readonly Rng rng;
         readonly List<RemoteProjectile> projs = new List<RemoteProjectile>();
@@ -33,29 +34,36 @@ namespace StarStaker.NetBench
             {
                 RemoteEntity e;
                 if (id == c.Entity || !c.GetRemote(id, now, out e) || !e.Alive || e.Hidden || e.Faction == c.Faction) continue;
-                float d = Vec2.DistSq(e.Pos, me);
+                float d = c.Shape.Delta(me, e.Pos).LenSq;
                 if (d < bd) { bd = d; best = id; be = e; }
             }
             if (now >= nextStrafe) { strafe = -strafe; nextStrafe = now + rng.Range(600f, 1800f); }
             if (best >= 0)
             {
-                Vec2 to = be.Pos - me; float d = to.Len; Vec2 dir = to.Normalized;
+                Vec2 to = c.Shape.Delta(me, be.Pos); float d = to.Len; Vec2 dir = to.Normalized;
                 aim = (float)Math.Atan2(to.Z, to.X);
                 bool los = c.Terrain.Los(me, be.Pos);
                 Vec2 side = new Vec2(-dir.Z, dir.X) * strafe;
                 if (d > w.Range * 0.7f || !los) move = dir + side * 0.3f;
                 else if (w.ProjectileSpeed > 0f && d < w.Range * 0.35f) move = dir * -1f + side * 0.6f;
                 else move = side;
-                if (d <= w.Range + (w.LungeMax > 0f && c.Predicted.LungeCd == 0 ? w.LungeMax : 0.5f) && los)
+                if (w.Momentum)
+                    buttons |= ComboAi.Pick(w, c.Predicted.LastAct, c.Predicted.Momentum, c.Predicted.DodgeCd, c.Predicted.ChargeTicks, d,
+                                            w.Range + (w.LungeMax > 0f && c.Predicted.LungeCd == 0 ? w.LungeMax : 0f), los, c.Rules.TickHz, rng.Next01());
+                else if (d <= w.Range + (w.LungeMax > 0f && c.Predicted.LungeCd == 0 ? w.LungeMax : 0.5f) && los)
                     buttons |= (w.HeatMax > 0 && c.Predicted.Heat >= w.HeatMax) || (w.HeatMax == 0 && rng.Next01() < 0.25f) ? InputCmd.Heavy : InputCmd.Light;
             }
             else
             {
-                if (roam.LenSq == 0 || Vec2.DistSq(me, roam) < 9f || rng.Next01() < 0.004f)
-                    roam = new Vec2(c.Rules.ArenaSize * 0.5f + rng.Range(-10f, 10f), c.Rules.ArenaSize * 0.5f + rng.Range(-10f, 10f));
-                move = (roam - me).Normalized;
+                if (roam.LenSq == 0 || c.Shape.Delta(me, roam).LenSq < 9f || rng.Next01() < 0.004f)
+                    roam = c.Shape.Sphere ? new Vec2(rng.Range(0f, c.Shape.Chart), rng.Range(0f, c.Shape.Chart))
+                         : c.Shape.Shell ? new Vec2(rng.Range(0f, c.Shape.Circ), 2f + rng.Range(0f, c.Shape.Width - 4f))
+                                         : new Vec2(c.Rules.ArenaSize * 0.5f + rng.Range(-10f, 10f), c.Rules.ArenaSize * 0.5f + rng.Range(-10f, 10f));
+                move = c.Shape.Delta(me, roam).Normalized;
                 aim = (float)Math.Atan2(move.Z, move.X);
             }
+            // 时不时跳一下（包括跳上掩体）：检验纵向移动的预测
+            if (JumpChance > 0f && rng.Next01() < JumpChance) buttons |= InputCmd.Jump;
             // 看到敌方弹道逼近就闪避：这正是玩家的做法，也是闪避判定最容易出现分歧的地方
             if (DodgeOnSight && c.Predicted.DodgeCd == 0)
             {
@@ -87,7 +95,8 @@ namespace StarStaker.NetBench
         public int Incoming; public double DodgeAgreePct, DodgeDisagreePct, IncomingUnseenPct, IncomingPhantomPct;
         public double KbpsDown, KbpsUp;
         public int Kills, Underruns, Catchups, Stalls, Dropped;
-        public int KillsRifle, KillsSword, DeathsRifle, DeathsSword; // 按持有武器统计（unit 0 步枪，1 剑）
+        public int KillsRifle, KillsSword, DeathsRifle, DeathsSword; // 按持有武器统计
+        public int KillsLaser, KillsGrenade, DeathsLaser, DeathsGrenade;
     }
 
     public static class NetHarness
@@ -101,9 +110,13 @@ namespace StarStaker.NetBench
         }
 
         /// <summary>tier 为 -1 表示不加任何网络条件。</summary>
+        public static bool Shell; // 在壳中斗场地里跑
+        public static bool Planet; // 在迷你星球上跑
+        public static int[] Units = { MatchRuleSet.UnitRifle, MatchRuleSet.UnitSword, MatchRuleSet.UnitLaser, MatchRuleSet.UnitGrenade, MatchRuleSet.UnitHammer };
+
         public static TierResult Run(int tier, int clients, double seconds, int seed, int interpDelayMs = 66, float lagCompMs = -1f, bool datagram = false, bool projLead = true, bool elastic = true, Action<MatchRuleSet> tweak = null)
         {
-            var rules = MatchRuleSet.PublicArena();
+            var rules = Planet ? MatchRuleSet.PlanetArena() : Shell ? MatchRuleSet.SphereArena() : MatchRuleSet.PublicArena();
             rules.Seed = seed;
             // lagCompMs < 0：用规则集的默认值
             if (lagCompMs >= 0f) rules.LagCompMaxMs = lagCompMs;
@@ -124,7 +137,7 @@ namespace StarStaker.NetBench
                 pipes[i] = new Pipe { Core = bots[i].Core, Datagram = datagram };
                 bots[i].Core.Unreliable = datagram;
                 ids[i] = host.Connect(pipes[i]);
-                int n = bots[i].Core.WriteHello(buf, i % 2, (i / 2) % 2, tier < 0 ? Proto.TierNone : tier, "bot" + i);
+                int n = bots[i].Core.WriteHello(buf, i % rules.Factions.Length, Units[i % Units.Length], tier < 0 ? Proto.TierNone : tier, "bot" + i);
                 host.Receive(ids[i], buf, n, 0);
                 bots[i].NextTickAt = rng.Range(0f, (float)dt); // 各客户端的 tick 相位互不相同
             }
@@ -174,7 +187,10 @@ namespace StarStaker.NetBench
                 r.Shots += m.Shots; agree += m.ShotAgree; conly += m.ShotClientOnly; sonly += m.ShotServerOnly;
                 ia += m.IncomingAgree; idis += m.IncomingDisagree; iun += m.IncomingUnseen; iph += m.IncomingPhantom;
                 r.Kills += m.Kills;
-                if (bots[i].Core.Unit == 0) { r.KillsRifle += m.Kills; r.DeathsRifle += m.Deaths; } else { r.KillsSword += m.Kills; r.DeathsSword += m.Deaths; }
+                if (bots[i].Core.Unit == MatchRuleSet.UnitRifle) { r.KillsRifle += m.Kills; r.DeathsRifle += m.Deaths; }
+                else if (bots[i].Core.Unit == MatchRuleSet.UnitLaser) { r.KillsLaser += m.Kills; r.DeathsLaser += m.Deaths; }
+                else if (bots[i].Core.Unit == MatchRuleSet.UnitGrenade) { r.KillsGrenade += m.Kills; r.DeathsGrenade += m.Deaths; }
+                else { r.KillsSword += m.Kills; r.DeathsSword += m.Deaths; }
                 var s = host.GetSession(ids[i]);
                 down += s.BytesDown; up += s.BytesUp; r.Stalls += s.Up.Stalls + s.Down.Stalls; r.Dropped += s.UpD.Dropped + s.DownD.Dropped;
             }

@@ -22,6 +22,7 @@ namespace StarStaker.P0c
         // 菜单选项
         string url = "ws://localhost:8080/ws";
         int side = Proto.SideAuto, unit = 0, tier = Proto.TierNone;
+        int flight;                 // 测试用飞行等级 0..3（没有装备系统之前的开关）
         bool wantRtc = NetSocket.RtcSupported; // 网页版默认同时开不可靠通道；编辑器里没有
         int rtcPhase;   // 0 未开始 1 已启动，等 offer 2 offer 已发出
         readonly byte[] sdpBuf = new byte[16384];
@@ -37,12 +38,18 @@ namespace StarStaker.P0c
         // 客户端 tick（30Hz）
         double clockMs, nextTickMs;
         const double TickMs = 1000.0 / 30.0;
+        float prevY, currY; float inMoveY; bool jumpLatch;
+        int flyDir;                 // MOBA 视角：E 升到能到的最高处，Q 降回地面（ARN-23）
         Vec2 prevPos, currPos;      // 自己角色上一 tick 与这一 tick 的预测位置，帧间插值
         Vector3 smoothOffset;       // 被服务器校正时不瞬移，而是把差值在一小段时间内抹平
+        float finisherTimer; int finisherLayers; // 终结技提示
         float swingTimer;           // 自己的挥砍动画
         int terrainSeen = -1;
         readonly List<RemoteProjectile> projs = new List<RemoteProjectile>();
         readonly List<Vec2> ownShots = new List<Vec2>();
+        readonly List<float> ownShotY = new List<float>();
+        struct Blast { public Vector3 Pos; public float Radius; public double At; }
+        readonly List<Blast> blasts = new List<Blast>();
         readonly List<string> feed = new List<string>();
         float feedTimer;
         double startedMs;
@@ -51,8 +58,42 @@ namespace StarStaker.P0c
 
         // 输入
         Vec2 inMove; float inAim; byte inButtons; bool dodgeLatch;
+        float inPitch; bool inAutoPitch = true; // 鼠标瞄准时由客户端算俯仰：朝鼠标指着的敌人或地面点；触屏仍由服务器取
         int moveTouch = -1, aimTouch = -1; Vector2 moveOrigin, aimOrigin;
         bool showScore;
+        // 三种视角（GDD-01-R002.1）：0 俯视（MOBA），1 第三人称，2 第一人称。V 键切换；触屏只有俯视。切换视角不改变服务器的判定
+        int viewMode;
+        // 视线和镜头的方向都记在真实空间里：壳体里脚下的“上”一直在变，记在真实空间里才能随着移动连续地转，不会在某些位置突然甩一下
+        Vector3 lookW = Vector3.forward;   // 第一、第三人称的视线方向
+        Vector3 camUpW = Vector3.up;       // 镜头的“上”：慢慢跟上脚下的“上”（越过中心后是倒着的，再转正）
+        Vector3 lastUpW = Vector3.up;      // 上一帧脚下的“上”
+        Vector3 northW = Vector3.forward;  // 俯视视角里屏幕朝上的方向（贴着地面）
+        bool lookInit;
+
+        /// <summary>每帧一次：脚下的“上”变了多少，视线和屏幕朝向就跟着转多少（平行移动）。</summary>
+        void UpdateFrames()
+        {
+            if (core.Entity < 0 || core.Terrain == null) { lookInit = false; return; }
+            Vector3 sp = SelfRenderPos();
+            Quaternion F = view.FrameRot(sp);
+            Vector3 U = F * Vector3.up;
+            if (!lookInit)
+            {
+                float f = core.Predicted.Facing;
+                lookW = F * new Vector3(Mathf.Cos(f), 0, Mathf.Sin(f)); camUpW = U; lastUpW = U; northW = F * Vector3.forward; lookInit = true;
+            }
+            if (Vector3.Dot(lastUpW, U) > -0.5f)
+            {
+                Quaternion q = Quaternion.FromToRotation(lastUpW, U);
+                lookW = q * lookW; northW = q * northW;
+            }
+            lastUpW = U;
+            Vector3 n = Vector3.ProjectOnPlane(northW, U);
+            northW = n.sqrMagnitude > 1e-6f ? n.normalized : F * Vector3.forward;
+            camUpW = Vector3.RotateTowards(camUpW, U, 6.2832f * Time.unscaledDeltaTime, 0f);
+        }
+        const float LookSens = 0.12f;
+        bool CloseView { get { return viewMode != 0 && !touchUi && core.Entity >= 0 && core.Alive; } }
 
         void Start()
         {
@@ -79,8 +120,8 @@ namespace StarStaker.P0c
                 if (p.Length != 2) continue;
                 string k = p[0], v = Uri.UnescapeDataString(p[1]);
                 if (k == "server") url = v;
-                else if (k == "side") side = v == "red" ? 0 : v == "blue" ? 1 : v == "watch" ? Proto.SideSpectator : Proto.SideAuto;
-                else if (k == "weapon") unit = v == "sword" ? 1 : 0;
+                else if (k == "side") side = v == "red" ? 0 : v == "blue" ? 1 : v == "yellow" ? 2 : v == "green" ? 3 : v == "watch" ? Proto.SideSpectator : Proto.SideAuto;
+                else if (k == "weapon") unit = v == "sword" ? MatchRuleSet.UnitSword : v == "laser" ? MatchRuleSet.UnitLaser : v == "grenade" ? MatchRuleSet.UnitGrenade : v == "hammer" ? MatchRuleSet.UnitHammer : MatchRuleSet.UnitRifle;
                 else if (k == "tier") { int t; if (int.TryParse(v, out t) && t >= 1 && t <= 5) tier = t - 1; }
                 else if (k == "touch") touchUi = v == "1";
                 else if (k == "rtc") wantRtc = v == "1" && NetSocket.RtcSupported;
@@ -131,7 +172,7 @@ namespace StarStaker.P0c
         {
             float dtf = Time.unscaledDeltaTime;
             clockMs += dtf * 1000.0;
-            if (phase == Phase.Menu || phase == Phase.Lost) { DrawIdle(); return; }
+            if (phase == Phase.Menu || phase == Phase.Lost) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; DrawIdle(); return; }
 
             var st = sock.Status;
             if (st == NetSocket.State.Closed)
@@ -142,7 +183,7 @@ namespace StarStaker.P0c
             }
             if (st == NetSocket.State.Open && !helloSent)
             {
-                int n = core.WriteHello(sendBuf, side, unit, tier, SystemInfo.deviceName ?? "player");
+                int n = core.WriteHello(sendBuf, side, unit, tier, SystemInfo.deviceName ?? "player", flight);
                 sock.Send(sendBuf, n);
                 helloSent = true;
             }
@@ -166,8 +207,9 @@ namespace StarStaker.P0c
             if (core.M.Corrections != corrBefore)
             {
                 Vec2 d = before - core.Predicted.Pos;
-                if (d.LenSq < 9f) smoothOffset += new Vector3(d.X, 0, d.Z);
+                if (d.LenSq < 9f && !core.Shape.Shell) smoothOffset += new Vector3(d.X, 0, d.Z);
                 currPos = core.Predicted.Pos; prevPos = currPos;
+                currY = prevY = core.Predicted.Y;
             }
 
             if (core.Welcomed && phase == Phase.Connecting)
@@ -175,6 +217,7 @@ namespace StarStaker.P0c
                 phase = Phase.Playing; status = "";
                 nextTickMs = clockMs; startedMs = clockMs;
                 prevPos = currPos = core.Predicted.Pos;
+                prevY = currY = core.Predicted.Y;
             }
             if (phase != Phase.Playing) return;
 
@@ -195,12 +238,15 @@ namespace StarStaker.P0c
                 bool wasAlive = core.Alive;
                 byte b = inButtons;
                 if (dodgeLatch) { b |= InputCmd.Dodge; dodgeLatch = false; }
-                prevPos = core.Predicted.Pos;
-                int n = core.Tick(clockMs, inMove, inAim, b, sendBuf);
+                if (jumpLatch) { b |= InputCmd.Jump; jumpLatch = false; }
+                prevPos = core.Predicted.Pos; prevY = core.Predicted.Y;
+                // MOBA 视角：升降来自 E/Q 键（ARN-20）
+                int n = core.Tick(clockMs, inMove, inAim, b, sendBuf, inMoveY, inPitch, inAutoPitch);
                 if (n > 0) { if (core.Unreliable) sock.RtcSend(sendBuf, n); else sock.Send(sendBuf, n); }
-                currPos = core.Predicted.Pos;
-                if (!wasAlive || Vec2.DistSq(prevPos, currPos) > 4f) prevPos = currPos;
+                currPos = core.Predicted.Pos; currY = core.Predicted.Y;
+                if (!wasAlive || core.LastResult.Flipped || FarApart(prevPos, prevY, currPos, currY)) { prevPos = currPos; prevY = currY; }
                 if (core.LastResult.FiredLight || core.LastResult.FiredHeavy) swingTimer = 0.18f;
+                if (core.LastResult.Finisher > 0) { finisherTimer = 0.8f; finisherLayers = core.LastResult.Finisher; }
             }
             if (clockMs - nextTickMs > 500) nextTickMs = clockMs;
 
@@ -209,6 +255,7 @@ namespace StarStaker.P0c
 
             smoothOffset = Vector3.Lerp(smoothOffset, Vector3.zero, 1f - Mathf.Exp(-dtf * 14f));
             swingTimer = Mathf.Max(0f, swingTimer - dtf);
+            finisherTimer = Mathf.Max(0f, finisherTimer - dtf);
             hitFlash = Mathf.Max(0f, hitFlash - dtf);
             noteTimer = Mathf.Max(0f, noteTimer - dtf);
             feedTimer -= dtf;
@@ -246,7 +293,8 @@ namespace StarStaker.P0c
         // ------------------------------------------------------------------ 输入
         void ReadInput()
         {
-            inMove = new Vec2(0, 0); inButtons = 0;
+            inMove = new Vec2(0, 0); inButtons = 0; inMoveY = 0f; inAutoPitch = true; inPitch = 0f;
+            UpdateFrames();
             var kb = Keyboard.current;
             var mouse = Mouse.current;
             var ts = Touchscreen.current;
@@ -255,22 +303,119 @@ namespace StarStaker.P0c
                 float x = (kb.dKey.isPressed ? 1 : 0) - (kb.aKey.isPressed ? 1 : 0);
                 float z = (kb.wKey.isPressed ? 1 : 0) - (kb.sKey.isPressed ? 1 : 0);
                 inMove = new Vec2(x, z);
-                if (kb.spaceKey.wasPressedThisFrame) dodgeLatch = true;
+                // 空格跳跃，左 Shift 闪避，E 升空，Q 降落
+                if (kb.leftShiftKey.wasPressedThisFrame) dodgeLatch = true;
+                if (kb.spaceKey.wasPressedThisFrame) jumpLatch = true;
+                if (kb.eKey.wasPressedThisFrame) flyDir = 1;
+                if (kb.qKey.wasPressedThisFrame) flyDir = -1;
+                // 降落途中按空格：恢复飞行，重新升回飞行高度，而不是继续降到落地（ARN-41）。在地面上按空格同样直接起飞
+                if (kb.spaceKey.wasPressedThisFrame && core.Predicted.Flight >= MatchRuleSet.MaxFlight) flyDir = 1;
+                if (!core.Alive || (flyDir < 0 && core.Predicted.Y <= 0.01f)) flyDir = 0;
+                // 俯视视角的飞行高度是固定的（ARN-24）：八角笼为天花板；壳体里没有天花板，占位取 12 米，不越过中心
+                float mobaTop = core.Shape.Shell ? Mathf.Min(12f, core.Shape.Radius - 2.5f) : float.MaxValue;
+                inMoveY = flyDir > 0 && core.Predicted.Y >= mobaTop ? 0 : flyDir;
+                // 满级飞行：按住空格就是升空，俯冲途中按空格可以重新飞起来（ARN-40）。俯视视角到了固定高度就不再升
+                bool canFly = core.Predicted.Flight >= MatchRuleSet.MaxFlight;
+                bool capped = canFly && !CloseView && core.Predicted.Y >= mobaTop;
+                if (capped) jumpLatch = false;
+                else if (canFly && kb.spaceKey.isPressed) inButtons |= InputCmd.Jump;
                 showScore = kb.tabKey.isPressed;
+                if (kb.vKey.wasPressedThisFrame && !touchUi)
+                {
+                    viewMode = (viewMode + 1) % 3;
+                    if (viewMode == 1) lookInit = false; // 从俯视切过来：朝角色面对的方向看
+                }
+            }
+            bool close = CloseView && mouse != null && kb != null;
+            bool wantLock = close && !showScore;
+            Cursor.lockState = wantLock ? CursorLockMode.Locked : CursorLockMode.None;
+            Cursor.visible = !wantLock;
+            if (close)
+            {
+                // 鼠标转视线：左右绕镜头的“上”转，上下绕镜头的“右”转；俯仰限制在正负 80 度
+                Vector2 md = mouse.delta.ReadValue();
+                if (wantLock)
+                {
+                    lookW = Quaternion.AngleAxis(md.x * LookSens, camUpW) * lookW;
+                    Vector3 rt = Vector3.Cross(camUpW, lookW);
+                    if (rt.sqrMagnitude > 1e-6f) lookW = Quaternion.AngleAxis(-md.y * LookSens, rt.normalized) * lookW;
+                }
+                float sinP = Mathf.Clamp(Vector3.Dot(lookW, camUpW), -0.985f, 0.985f);
+                Vector3 flat = Vector3.ProjectOnPlane(lookW, camUpW);
+                if (flat.sqrMagnitude > 1e-6f) lookW = (flat.normalized * Mathf.Sqrt(1f - sinP * sinP) + camUpW * sinP).normalized;
+                // 视线换到脚下的坐标系里：x、z 在地面内，y 是朝上的分量
+                Vector3 ll = Quaternion.Inverse(view.FrameRot(SelfRenderPos())) * lookW;
+                Vector2 f2 = new Vector2(ll.x, ll.z);
+                f2 = f2.sqrMagnitude > 1e-6f ? f2.normalized : new Vector2(1, 0);
+                Vec2 fwd = new Vec2(f2.x, f2.y), right = new Vec2(f2.y, -f2.x);
+                float mx = inMove.X, mz = inMove.Z;
+                bool hover = core.Predicted.Hover;
+                // 飞行中只有“前进”沿着视线走：抬头前进就上升，低头前进就下降（俯冲，ARN-20）。后退和左右平移保持当前高度，平行于地面
+                bool along = hover && mz > 0f;
+                inMove = right * mx + fwd * (along ? mz * Mathf.Sqrt(Mathf.Max(0f, 1f - ll.y * ll.y)) : mz);
+                float camVert = mz > 0f ? mz * ll.y : 0f;
+                // 刚越过中心时服务器会把升降输入反向，直到松开（按住 E 就一路飞到对面）；视线的朝上分量已经随坐标系翻过来了，所以先抵消掉
+                if (core.Predicted.FlipInvert) camVert = -camVert;
+                inMoveY = Mathf.Clamp((kb.eKey.isPressed ? 1 : 0) - (kb.qKey.isPressed ? 1 : 0) + camVert, -1f, 1f);
+                flyDir = 0;
+            }
+            else if (core.Entity >= 0 && core.Shape.Shell && lookInit)
+            {
+                // 俯视：WASD 相对屏幕方向；屏幕朝上的方向贴着地面、随移动连续地转，换到脚下的坐标系里交给模拟
+                Vector3 mw = Quaternion.LookRotation(northW, lastUpW) * new Vector3(inMove.X, 0, inMove.Z);
+                Vector3 ml = Quaternion.Inverse(view.FrameRot(SelfRenderPos())) * mw;
+                inMove = new Vec2(ml.x, ml.z);
             }
             if (!touchUi && mouse != null && core.Entity >= 0)
             {
-                Vector2 mp = mouse.position.ReadValue();
+                // 俯视：瞄准点是鼠标；第一、第三人称：瞄准点是屏幕中心的准星
+                Vector2 mp = close ? new Vector2(Screen.width * 0.5f, Screen.height * 0.5f) : mouse.position.ReadValue();
                 var ray = cam.ScreenPointToRay(new Vector3(mp.x, mp.y, 0));
-                if (Mathf.Abs(ray.direction.y) > 1e-4f)
+                float center = core.Rules.BodyCenter;
+                Vector3 me = SelfRenderPos(); me.y += center;
+                // 下面的 la 是瞄准点相对自己身体中心的位置，按自己所在处的坐标系：x、z 在地面内，y 是高度差。壳体里各处的“上”不同，所以都换到自己这里来算
+                Vector3 meW = view.ToWorld(me); Quaternion meInv = Quaternion.Inverse(view.FrameRot(me));
+                Vector3 la = Vector3.zero;
+                // 先看鼠标是不是指着某个敌人（按屏幕距离）：是的话直接朝他的身体瞄，不管他在地面还是空中，也不管自己在不在空中
+                bool picked = false, pickedEnemy = false; float bestPx = Screen.height * 0.07f; Vector3 aimAt = Vector3.zero;
+                for (int id = 0; id < ClientCore.MaxEntities; id++)
                 {
-                    float t = (1.1f - ray.origin.y) / ray.direction.y;
-                    Vector3 hit = ray.origin + ray.direction * t;
-                    Vector3 me = SelfRenderPos();
-                    inAim = Mathf.Atan2(hit.z - me.z, hit.x - me.x);
+                    RemoteEntity e;
+                    if (id == core.Entity || !core.GetRemote(id, clockMs, out e) || !e.Alive || e.Hidden || e.Faction == core.Faction) continue;
+                    Vector3 w = view.ToWorld(new Vector3(e.Pos.X, e.Y + center, e.Pos.Z));
+                    Vector3 s = cam.WorldToScreenPoint(w);
+                    if (s.z <= 0f) continue;
+                    float px = Vector2.Distance(new Vector2(s.x, s.y), mp);
+                    if (px < bestPx) { bestPx = px; aimAt = w; picked = true; pickedEnemy = true; }
                 }
+                // 否则：第一、第三人称朝准星方向远处的一点；俯视朝鼠标指着的地面点（身体中心的高度）
+                if (!picked && close) { aimAt = ray.origin + ray.direction * 30f; picked = true; }
+                if (picked) la = meInv * (aimAt - meW);
+                else
+                {
+                    // 鼠标射线与“自己身体中心所在的那层地面”的交点
+                    Vector3 ro = meInv * (ray.origin - meW), rd = meInv * ray.direction;
+                    if (Mathf.Abs(rd.y) > 1e-4f)
+                    {
+                        float t = -ro.y / rd.y;
+                        la = ro + rd * t; picked = t > 0f;
+                    }
+                }
+                if (picked)
+                {
+                    float dx = la.x, dz = la.z, h = Mathf.Sqrt(dx * dx + dz * dz);
+                    inAim = Mathf.Atan2(dz, dx);
+                    inPitch = Mathf.Atan2(la.y, Mathf.Max(h, 0.5f));
+                    inAutoPitch = false;
+                    // 榴弹：第一、第三人称由玩家自己抬头控制抛射角度，抬多高就抛多高，不替玩家换算（CMB-23）。
+                    // 俯视视角不做高抛：固定落在前方一段距离，远近由玩家自己走位控制（CMB-25）
+                    var aw = core.Rules.Weapons[core.Rules.Units[Mathf.Clamp(core.Unit, 0, core.Rules.Units.Length - 1)].Weapon];
+                    if (aw.ArcGravity > 0f && !close)
+                        inPitch = Ballistics.LowArc(aw.ProjectileSpeed, aw.ArcGravity, aw.MobaArcDistance, -core.Rules.BodyCenter);
+                }
+                bool arcWeapon = core.Rules.Weapons[core.Rules.Units[Mathf.Clamp(core.Unit, 0, core.Rules.Units.Length - 1)].Weapon].ArcGravity > 0f;
                 if (mouse.leftButton.isPressed && GUIUtility.hotControl == 0) inButtons |= InputCmd.Light;
-                if (mouse.rightButton.isPressed) inButtons |= InputCmd.Heavy;
+                if (mouse.rightButton.isPressed && !arcWeapon) inButtons |= InputCmd.Heavy; // 榴弹炮没有重击
             }
             if (touchUi && ts != null) ReadTouch(ts);
         }
@@ -318,24 +463,62 @@ namespace StarStaker.P0c
         int heavyTouch = -1; bool heavySeen;
 
         // ------------------------------------------------------------------ 画面
+        bool FarApart(Vec2 a, float ay, Vec2 b, float by)
+        {
+            if (!core.Shape.Shell) return Vec2.DistSq(a, b) > 4f;
+            return (view.ToWorld(new Vector3(a.X, ay, a.Z)) - view.ToWorld(new Vector3(b.X, by, b.Z))).sqrMagnitude > 4f;
+        }
+
         Vector3 SelfRenderPos()
         {
             float a = Mathf.Clamp01((float)(1.0 - (nextTickMs - clockMs) / TickMs));
+            if (core.Shape.Shell)
+            {
+                // 壳体：在真实空间里插值（地面坐标在接缝处不连续）
+                Vector3 wa = view.ToWorld(new Vector3(prevPos.X, prevY, prevPos.Z)), wb = view.ToWorld(new Vector3(currPos.X, currY, currPos.Z));
+                return view.ToChart(Vector3.Lerp(wa, wb, a));
+            }
             Vec2 p = prevPos + (currPos - prevPos) * a;
-            return new Vector3(p.X, 0, p.Z) + smoothOffset;
+            return new Vector3(p.X, prevY + (currY - prevY) * a, p.Z) + smoothOffset;
         }
 
         void Render()
         {
             if (!view.Ready || core.Terrain == null) return;
             view.DrawWorld();
+            bool shell = core.Shape.Shell;
             Vector3 focus = new Vector3(core.Rules.ArenaSize * 0.5f, 0, core.Rules.ArenaSize * 0.5f);
-            float dist = 46f, pitch = 68f;
+            if (shell && core.Rules.Zones.Count > 0) focus = new Vector3(core.Rules.Zones[0].Center.X, 0, core.Rules.Zones[0].Center.Z);
+            if (shell && !core.Shape.Sphere) focus = new Vector3(4f, 0, core.Shape.Width * 0.5f);
+            float dist = shell ? 30f : 46f, pitch = 68f;
             if (core.Entity >= 0) { focus = SelfRenderPos(); dist = touchUi ? 26f : 24f; pitch = 58f; }
-            var rot = Quaternion.Euler(pitch, 0, 0);
-            Vector3 want = focus - rot * Vector3.forward * dist;
-            cam.transform.position = Vector3.Lerp(cam.transform.position, want, 1f - Mathf.Exp(-Time.unscaledDeltaTime * 10f));
-            cam.transform.rotation = rot;
+            // 镜头先在“脚下的坐标系”里摆好，再换到真实空间。俯视时屏幕朝上的方向用 northW（随移动连续地转）
+            Quaternion frame = view.FrameRot(focus);
+            if (core.Entity >= 0 && lookInit) frame = Quaternion.LookRotation(northW, lastUpW);
+            if (CloseView)
+            {
+                // 第三人称：越肩；第一人称：眼睛的位置
+                Vector3 eye = view.ToWorld(SelfRenderPos() + Vector3.up * 1.5f);
+                var look = Quaternion.LookRotation(lookW, camUpW);
+                Vector3 at = viewMode == 2 ? eye + look * Vector3.forward * 0.1f : eye - look * Vector3.forward * 5f + look * Vector3.right * 0.7f + look * Vector3.up * 0.3f;
+                // 镜头不钻到地面（内壁）下面
+                Vector3 atC = view.ToChart(at);
+                if (atC.y < 0.3f) { atC.y = 0.3f; at = view.ToWorld(atC); }
+                cam.transform.position = at;
+                cam.transform.rotation = look;
+                cam.fieldOfView = 65f;
+            }
+            else
+            {
+                var rot = Quaternion.Euler(pitch, 0, 0);
+                Vector3 off = -(rot * Vector3.forward) * dist;
+                // 壳体里镜头不能退到圆筒外面
+                if (core.Shape.Inner && focus.y + off.y > 2f * core.Shape.Radius - 1.5f) off *= Mathf.Max(0.2f, (2f * core.Shape.Radius - 1.5f - focus.y) / off.y);
+                Vector3 want = view.ToWorld(focus) + frame * off;
+                cam.transform.position = shell ? want : Vector3.Lerp(cam.transform.position, want, 1f - Mathf.Exp(-Time.unscaledDeltaTime * 10f));
+                cam.transform.rotation = frame * rot;
+                cam.fieldOfView = 50f;
+            }
 
             for (int id = 0; id < ClientCore.MaxEntities; id++)
             {
@@ -345,23 +528,86 @@ namespace StarStaker.P0c
                 if (id == core.Entity)
                 {
                     if (!core.Alive) continue;
-                    view.DrawPlayer(SelfRenderPos(), core.Predicted.Facing, e.Faction, e.Unit, e.Golden, core.Predicted.SafeLeft > 0, core.Predicted.InvulnLeft > 0,
+                    Vector3 sp = SelfRenderPos();
+                    if (sp.y > 0.05f) view.DrawMarker(new Vector3(sp.x, 0, sp.z), new Color(0.15f, 0.15f, 0.18f), radius * 1.6f); // 离地时在地面画影子，俯视时好判断高度
+                    if (viewMode == 2 && CloseView) continue; // 第一人称不画自己的身体
+                    view.DrawOccluded(sp, e.Faction, radius); // 自己被掩体挡住时的提示（ARN-31）
+                    view.DrawPlayer(sp, core.Predicted.Facing, e.Faction, e.Unit, e.Golden, core.Predicted.SafeLeft > 0, core.Predicted.InvulnLeft > 0,
                         core.Shield / core.Rules.Units[e.Unit].MaxShield, true, radius, swingTimer / 0.18f);
+                    if (core.Predicted.WindLeft > 0 || core.Predicted.ChargeTicks > 0) view.DrawWindup(sp, radius);
+                    if (core.Predicted.StaggerLeft > 0) view.DrawStun(sp, (float)clockMs);
                     continue;
                 }
                 if (!e.Alive || e.Hidden) continue;
-                view.DrawPlayer(new Vector3(e.Pos.X, 0, e.Pos.Z), e.Facing, e.Faction, e.Unit, e.Golden, e.Safe, e.Dodging, e.Shield01, false, radius, 0f);
+                if (e.Y > 0.05f) view.DrawMarker(new Vector3(e.Pos.X, 0, e.Pos.Z), new Color(0.15f, 0.15f, 0.18f), radius * 1.6f);
+                if (e.Faction == core.Faction) view.DrawOccluded(new Vector3(e.Pos.X, e.Y, e.Pos.Z), e.Faction, radius); // 友军被挡住时的提示（ARN-31）
+                view.DrawPlayer(new Vector3(e.Pos.X, e.Y, e.Pos.Z), e.Facing, e.Faction, e.Unit, e.Golden, e.Safe, e.Dodging, e.Shield01, false, radius, 0f);
+                if (e.Windup) view.DrawWindup(new Vector3(e.Pos.X, e.Y, e.Pos.Z), radius); // 对手正在前摇或蓄力：看得见才有得博弈
+                if (e.Staggered) view.DrawStun(new Vector3(e.Pos.X, e.Y, e.Pos.Z), (float)clockMs);
             }
 
             core.GetProjectiles(clockMs, projs);
             for (int i = 0; i < projs.Count; i++)
             {
                 if (projs[i].Owner == core.Entity) continue; // 自己的子弹用本地预测的那一份，立即出现
-                view.DrawProjectile(new Vector3(projs[i].Pos.X, 0, projs[i].Pos.Z), projs[i].Angle, false);
+                view.DrawProjectile(new Vector3(projs[i].Pos.X, projs[i].Y, projs[i].Pos.Z), projs[i].Angle, false);
             }
-            core.GetOwnGhosts(ownShots);
+            // 激光束：自己的按本地预测立刻画，别人的按服务器给的状态画
+            float bc = core.Rules.BodyCenter;
+            for (int id = 0; id < ClientCore.MaxEntities; id++)
+            {
+                RemoteEntity e; Vector3 from, to; float facing, bpitch = 0f; int target; float glow = 0.5f;
+                // 激光横扫：面前一个扇形（GDD-02-R006.3）
+                bool sweep = false; Vector3 sFrom = Vector3.zero; float sFacing = 0f;
+                if (id == core.Entity) { if (core.Alive && clockMs < core.OwnSweepUntilMs) { sweep = true; sFrom = SelfRenderPos() + Vector3.up * bc; sFacing = core.Predicted.Facing; } }
+                else if (core.GetRemote(id, clockMs, out e) && e.Alive && !e.Hidden && e.Beam && e.BeamTarget == -2) { sweep = true; sFrom = new Vector3(e.Pos.X, e.Y + bc, e.Pos.Z); sFacing = e.Facing; }
+                if (sweep)
+                {
+                    var lw = core.Rules.Weapons[4];
+                    float half = Mathf.Acos(lw.SweepCos);
+                    for (int k = -3; k <= 3; k++)
+                    {
+                        float an = sFacing + half * k / 3f;
+                        Vec2 sp2; float spy;
+                        core.Shape.FromLocal(new Vec2(sFrom.x, sFrom.z), sFrom.y, new Vec2(Mathf.Cos(an), Mathf.Sin(an)) * lw.SweepRange, 0f, out sp2, out spy);
+                        view.DrawBeam(sFrom, new Vector3(sp2.X, spy, sp2.Z), new Color(0.6f, 0.95f, 1f), 0.09f);
+                    }
+                    continue;
+                }
+                if (id == core.Entity)
+                {
+                    if (!core.Alive || clockMs >= core.OwnBeamUntilMs) continue;
+                    from = SelfRenderPos() + Vector3.up * bc; facing = core.Predicted.Facing; bpitch = core.OwnBeamPitch; target = core.OwnBeamTarget; glow = 0.4f + 0.6f * core.Focus01;
+                    e = default(RemoteEntity); e.Unit = core.Unit;
+                }
+                else
+                {
+                    if (!core.GetRemote(id, clockMs, out e) || !e.Alive || e.Hidden || !e.Beam) continue;
+                    from = new Vector3(e.Pos.X, e.Y + bc, e.Pos.Z); facing = e.Facing; target = e.BeamTarget;
+                }
+                RemoteEntity te;
+                if (target == core.Entity && core.Alive) to = SelfRenderPos() + Vector3.up * bc;
+                else if (target >= 0 && core.GetRemote(target, clockMs, out te) && te.Alive) to = new Vector3(te.Pos.X, te.Y + bc, te.Pos.Z);
+                else
+                {
+                    float range = core.Rules.Weapons[core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Weapon].Range;
+                    Vec2 bp2; float bpy;
+                    core.Shape.FromLocal(new Vec2(from.x, from.z), from.y, new Vec2(Mathf.Cos(facing), Mathf.Sin(facing)) * (Mathf.Cos(bpitch) * range), Mathf.Sin(bpitch) * range, out bp2, out bpy);
+                    to = new Vector3(bp2.X, bpy, bp2.Z);
+                }
+                view.DrawBeam(from, to, Color.Lerp(new Color(0.3f, 0.8f, 1f), Color.white, glow), 0.05f + 0.07f * glow);
+            }
+            // 爆炸：0.35 秒内从小放大
+            for (int i = blasts.Count - 1; i >= 0; i--)
+            {
+                float t = (float)(clockMs - blasts[i].At) / 350f;
+                if (t >= 1f) { blasts.RemoveAt(i); continue; }
+                view.DrawBlast(blasts[i].Pos + Vector3.up * 0.25f, blasts[i].Radius * (0.3f + 0.7f * t), new Color(1f, 0.6f, 0.2f, 0.55f * (1f - t)));
+            }
+
+            core.GetOwnGhosts(ownShots, ownShotY);
             for (int i = 0; i < ownShots.Count; i++)
-                view.DrawProjectile(new Vector3(ownShots[i].X, 0, ownShots[i].Z), core.Predicted.Facing, true);
+                view.DrawProjectile(new Vector3(ownShots[i].X, ownShotY[i], ownShots[i].Z), core.Predicted.Facing, true);
         }
 
         void ConsumeEvents()
@@ -375,6 +621,9 @@ namespace StarStaker.P0c
                     case MatchEventType.RoundStart: Feed("round " + e.A + " started"); break;
                     case MatchEventType.TerrainChanged: Feed("terrain changed: everyone back to the safe zone"); break;
                     case MatchEventType.Removed: Feed(Name(e.A) + " held the gold edge two rounds in a row and was sent out"); break;
+                    case MatchEventType.Explode:
+                        blasts.Add(new Blast { Pos = new Vector3((e.C >> 16) / 100f, e.P / 100f, (e.C & 0xFFFF) / 100f), Radius = e.V, At = clockMs });
+                        break;
                     case MatchEventType.Hit:
                         if (e.B == core.Entity && e.D == (int)HitVerdict.Hit) hitFlash = 0.25f;
                         // 自己瞄中的出手没有造成伤害时，明确告诉玩家原因（NET-02）
@@ -427,8 +676,11 @@ namespace StarStaker.P0c
             url = GUILayout.TextField(url);
             GUILayout.Label("side");
             side = Choice(new[] { "auto", "red", "blue", "watch" }, new[] { (int)Proto.SideAuto, 0, 1, (int)Proto.SideSpectator }, side);
+            side = Choice(new[] { "yellow (4 teams)", "green (4 teams)" }, new[] { 2, 3 }, side); // 壳中斗和迷你星球有四支队伍；八角笼里选了也会自动分队
             GUILayout.Label("weapon");
-            unit = Choice(new[] { "rifle", "sword" }, new[] { 0, 1 }, unit);
+            unit = Choice(new[] { "rifle", "sword", "laser", "grenade", "hammer" }, new[] { MatchRuleSet.UnitRifle, MatchRuleSet.UnitSword, MatchRuleSet.UnitLaser, MatchRuleSet.UnitGrenade, MatchRuleSet.UnitHammer }, unit);
+            GUILayout.Label("flight level (test switch)");
+            flight = Choice(new[] { "0", "1", "2", "3", "5", "10" }, new[] { 0, 1, 2, 3, 5, 10 }, flight);
             GUILayout.Label("simulated network (server side)");
             tier = Choice(new[] { "none", "T1 20ms", "T2 80ms 0.5%", "T3 150ms 1%" }, new[] { (int)Proto.TierNone, 0, 1, 2 }, tier);
             tier = Choice(new[] { "T4 250ms 3%", "T5 400ms 5%" }, new[] { 3, 4 }, tier);
@@ -440,7 +692,7 @@ namespace StarStaker.P0c
             GUILayout.Space(10);
             if (GUILayout.Button("JOIN", GUILayout.Height(44))) Connect();
             GUILayout.Space(8);
-            GUILayout.Label("PC: WASD move, mouse aim, left click light attack, right click heavy, Space dodge, Tab scoreboard.\nTouch: left half moves, right half aims and fires, buttons for dodge and heavy.", small);
+            GUILayout.Label("PC: WASD move, mouse aim, left click light attack, right click heavy, Space jump (flight level 10: hold Space to fly up, also out of a dive), Left Shift dodge, E take off, Q land (flight level 10 only), V switch view (top-down, third person, first person), Tab scoreboard.\nTouch: left half moves, right half aims and fires, buttons for dodge and heavy.", small);
             if (lastSaved.Length > 0) GUILayout.Label(lastSaved, small);
             GUILayout.EndArea();
         }
@@ -462,6 +714,41 @@ namespace StarStaker.P0c
             var c = core;
             if (c.Rules == null) return;
             int hz = c.Rules.TickHz;
+            if (CloseView)
+            {
+                // 准星
+                GUI.DrawTexture(new Rect(w * 0.5f - 1f, h * 0.5f - 9f, 2f, 18f), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(w * 0.5f - 9f, h * 0.5f - 1f, 18f, 2f), Texture2D.whiteTexture);
+            }
+            if (c.Entity >= 0 && c.Rules.Weapons[c.Rules.Units[Mathf.Clamp(c.Unit, 0, c.Rules.Units.Length - 1)].Weapon].FocusSec > 0f)
+                GUI.Label(new Rect(w * 0.5f - 60f, h * 0.5f + 40f, 160f, 22f), "focus " + Mathf.RoundToInt(c.Focus01 * 100f) + "%", small);
+            if (c.Entity >= 0 && c.Alive)
+            {
+                var hw = c.Rules.Weapons[c.Rules.Units[Mathf.Clamp(c.Unit, 0, c.Rules.Units.Length - 1)].Weapon];
+                if (hw.ChargeMaxSec > 0f && c.Predicted.ChargeTicks > 0)
+                {
+                    // 蓄力条：蓄满变金色，此时松开命中会造成硬直
+                    float c01 = Mathf.Clamp01(c.Predicted.ChargeTicks / (hw.ChargeMaxSec * hz));
+                    var old = GUI.color;
+                    GUI.color = new Color(0f, 0f, 0f, 0.6f); GUI.DrawTexture(new Rect(w * 0.5f - 61f, h * 0.5f + 43f, 122f, 10f), Texture2D.whiteTexture);
+                    GUI.color = c01 >= 1f ? new Color(1f, 0.82f, 0.2f) : Color.white; GUI.DrawTexture(new Rect(w * 0.5f - 60f, h * 0.5f + 44f, 120f * c01, 8f), Texture2D.whiteTexture);
+                    GUI.color = old;
+                }
+                if (hw.Momentum)
+                {
+                    // 势能：三个小格，攒到几层亮几格（GDD-02-R002）；刚放出终结技时闪一下字
+                    var old2 = GUI.color;
+                    for (int k = 0; k < c.Rules.MomentumMax; k++)
+                    {
+                        GUI.color = k < c.Predicted.Momentum ? new Color(1f, 0.82f, 0.2f) : new Color(0f, 0f, 0f, 0.5f);
+                        GUI.DrawTexture(new Rect(w * 0.5f - 32f + k * 22f, h * 0.5f + 26f, 18f, 8f), Texture2D.whiteTexture);
+                    }
+                    GUI.color = old2;
+                    if (finisherTimer > 0f) GUI.Label(new Rect(w * 0.5f - 60f, h * 0.5f - 60f, 200f, 22f), "FINISHER x" + finisherLayers, small);
+                }
+                if (c.Predicted.StaggerLeft > 0) GUI.Label(new Rect(w * 0.5f - 60f, h * 0.5f + 60f, 160f, 22f), "STAGGERED", small);
+            }
+            if (!touchUi) GUI.Label(new Rect(w - 250, h - 26, 240, 22), "view: " + (viewMode == 0 ? "top-down" : viewMode == 1 ? "third person" : "first person") + "  (V to switch)", small);
             // 顶部：回合与地形
             string top = "round " + c.RoundIndex + "   " + Clock(c.RoundTicksLeft / hz);
             if (c.TerrainTicksLeft >= 0)
@@ -494,7 +781,7 @@ namespace StarStaker.P0c
             else
             {
                 GUI.Label(new Rect(14, h - 70, 500, 26), c.RemovedReason != 0 ? "You held the gold edge two rounds in a row and were sent out." : (c.Full ? "Arena is full: watching." : "Watching."), big);
-                if (GUI.Button(new Rect(14, h - 40, 160, 32), "enter arena")) { int n = c.WriteJoin(sendBuf, side == Proto.SideSpectator ? Proto.SideAuto : side, unit); sock.Send(sendBuf, n); }
+                if (GUI.Button(new Rect(14, h - 40, 160, 32), "enter arena")) { int n = c.WriteJoin(sendBuf, side == Proto.SideSpectator ? Proto.SideAuto : side, unit, flight); sock.Send(sendBuf, n); }
             }
 
             if (noteTimer > 0f) GUI.Label(new Rect(w * 0.5f - 150, h * 0.5f - 90, 300, 30), note, big);
@@ -526,9 +813,11 @@ namespace StarStaker.P0c
         {
             float x = touchUi ? w - 250 : w * 0.5f - 170, y = touchUi ? 160 : 60;
             var sb = new StringBuilder("        K   D   round\n");
-            for (int f = 0; f < 2; f++)
+            int teams = 2;
+            for (int id = 0; id < ClientCore.MaxEntities; id++) { RemoteEntity te; if (core.GetRemote(id, clockMs, out te) && te.Faction >= 2) teams = 4; }
+            for (int f = 0; f < teams; f++)
             {
-                sb.Append(f == 0 ? "RED\n" : "BLUE\n");
+                sb.Append(f == 0 ? "RED\n" : f == 1 ? "BLUE\n" : f == 2 ? "YELLOW\n" : "GREEN\n");
                 for (int id = 0; id < ClientCore.MaxEntities; id++)
                 {
                     RemoteEntity e;

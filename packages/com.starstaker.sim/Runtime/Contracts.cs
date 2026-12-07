@@ -15,7 +15,28 @@ namespace StarStaker.Sim
         public ushort Aim;         // 0..65535 对应 0..2π
         public byte Buttons;
         public byte Lunge;         // 近战出手时希望突进的距离，单位 0.05 米；由客户端按画面上的目标算出，服务器限制在武器上限内
-        public const byte Light = 1, Heavy = 2, Dodge = 4;
+        public sbyte MoveY;        // 纵向：正为升空，负为下降或俯冲。MOBA 视角来自升降键，第一、第三人称来自朝视线方向移动的纵向分量（ARN-20）
+        public sbyte Pitch;        // 瞄准的俯仰角，±127 对应 ±90 度；PitchAuto 表示由服务器朝瞄中的目标自动取（MOBA 视角）
+        public sbyte LungePitch;   // 空中突进的俯仰角，±127 对应 ±90 度：空中突进直接允许纵向移动（ARN-28）；在地面上无效
+        public const byte Light = 1, Heavy = 2, Dodge = 4, Jump = 8, LungeTarget = 16; // LungeTarget：客户端出手时画面上有突进目标
+        public const sbyte PitchAuto = -128;
+        public bool AutoPitch { get { return Pitch == PitchAuto; } }
+        public float PitchRad { get { return Pitch == PitchAuto ? 0f : Pitch * (1.57079637f / 127f); } }
+        public float Vert { get { return MoveY <= -127 ? -1f : MoveY / 127f; } }
+        public float LungePitchRad { get { return LungePitch * (1.57079637f / 127f); } }
+        public InputCmd WithLungePitch(float rad)
+        {
+            var c = this;
+            c.LungePitch = (sbyte)Math.Round(Math.Max(-1f, Math.Min(1f, rad / 1.57079637f)) * 127f);
+            return c;
+        }
+        public InputCmd WithVertical(float moveY, float pitchRad, bool autoPitch)
+        {
+            var c = this;
+            c.MoveY = (sbyte)Math.Round(Math.Max(-1f, Math.Min(1f, moveY)) * 127f);
+            c.Pitch = autoPitch ? PitchAuto : (sbyte)Math.Round(Math.Max(-1f, Math.Min(1f, pitchRad / 1.57079637f)) * 127f);
+            return c;
+        }
         public const float LungeUnit = 0.05f;
         const float AimScale = 6.28318548f / 65536f;
 
@@ -31,7 +52,7 @@ namespace StarStaker.Sim
             {
                 MoveX = (sbyte)Math.Round(move.X * 127f), MoveZ = (sbyte)Math.Round(move.Z * 127f),
                 Aim = (ushort)((int)(a / AimScale) & 0xFFFF), Buttons = buttons,
-                Lunge = (byte)Math.Max(0, Math.Min(255, (int)(lungeMeters / LungeUnit))),
+                Lunge = (byte)Math.Max(0, Math.Min(255, (int)(lungeMeters / LungeUnit))), Pitch = PitchAuto,
             };
         }
         public Vec2 Move
@@ -56,7 +77,7 @@ namespace StarStaker.Sim
         void SubmitDeployPod(int faction, Vec2 pos, Vec2 rally);
     }
 
-    public enum MatchEventType : byte { Kill = 0, Respawn = 1, PodCalled = 2, PodLanded = 3, PodRefused = 4, MatchEnd = 5, Hit = 6, RoundStart = 7, TerrainChanged = 8, Removed = 9, Joined = 10, Left = 11 }
+    public enum MatchEventType : byte { Kill = 0, Respawn = 1, PodCalled = 2, PodLanded = 3, PodRefused = 4, MatchEnd = 5, Hit = 6, RoundStart = 7, TerrainChanged = 8, Removed = 9, Joined = 10, Left = 11, Explode = 12, Stagger = 13, Finisher = 14 } // Stagger：A=来源 B=目标 V=硬直秒数（0 表示目标免疫或已在硬直中）； // Explode：A=出手者 C=位置（厘米，X 在高 16 位） P=高度（厘米） V=半径
 
     /// <summary>一次伤害结算的结果。</summary>
     public enum HitVerdict : byte { Hit = 0, Dodged = 1, SafeZone = 2, Blocked = 3, TargetGone = 4 } // Blocked：锁定的弹道被掩体挡住；TargetGone：目标已死亡或离场

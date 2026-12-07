@@ -1,0 +1,7 @@
+tier,rttMs,loss,clients,seconds,interpDelayMs,lagCompMaxMs,correctionsPerMin,largeCorrectionsPerMin,correctionMeanCm,correctionMaxCm,confirmP50Ms,confirmP95Ms,confirmMaxMs,snapGapP95Ms,snapGapP99Ms,snapGapMaxMs,frozenPct,shots,shotDisputePct,shotClientOnlyPct,shotServerOnlyPct,shotDodgedPct,shotBlockedByCoverPct,shotTargetGonePct,incoming,dodgeAgreePct,dodgeDisagreePct,incomingUnseenPct,incomingPhantomPct,kbpsDown,kbpsUp,killsRifle,deathsRifle,killsSword,deathsSword,kills,inputUnderruns,inputCatchups,stalls
+T0-none,0,0,8,180,66,-1,0,0,0,0,22,33,33,34,34,34,0,920,0.914,0.914,0,11.086,1.143,1.943,632,86.392,0,12.184,1.424,51.737,25.666,25,20,35,40,60,0,0,0
+T1-20ms-0%,20,0,8,180,66,-1,0,0,0,0,34,53,53,34,34,34,0,901,1.19,1.071,0.119,10.476,2.143,1.31,580,66.207,1.034,30.345,2.414,51.177,25.664,31,23,31,39,62,4,0,0
+T2-80ms-0.5%,80,0.005,8,180,66,-1,0,0,0,0,105,135,153,36,37,99,0,871,3.519,3.519,0,8.131,2.67,1.699,538,68.401,2.974,26.022,2.602,51.296,25.66,25,24,35,36,60,74,9,13
+T3-150ms-1%,150,0.01,8,180,66,-1,0,0,0,0,189,217,229,39,41,106,0.002,917,6.571,6.571,0,7.407,2.628,1.673,565,63.186,6.903,27.434,2.478,51.284,25.654,27,21,31,37,58,110,24,27
+T4-250ms-3%,250,0.03,8,180,66,-1,0,0,0,0,296,325,336,43,69,126,0.009,933,9.039,8.924,0.114,7.437,5.378,0.801,521,63.532,14.587,19.194,2.687,51.377,25.641,26,25,35,37,61,238,109,81
+T5-400ms-5%,400,0.05,8,180,66,-1,0,0,0,0,457,477,508,52,76,123,0.098,983,18.864,18.006,0.857,5.466,4.716,1.501,502,34.861,12.351,50.996,1.793,51.663,25.626,32,22,25,35,57,383,213,126

@@ -30,4 +30,19 @@ namespace StarStaker.Sim
         public float Range(float a, float b) { return a + (b - a) * Next01(); }
         public int Range(int a, int bExclusive) { return a + (int)(NextU() % (uint)Math.Max(1, bExclusive - a)); }
     }
+
+    /// <summary>抛射弹的出手仰角：初速 v、重力 g，打到水平距离 d、高度差 dy 的点。够不着时返回 45 度。</summary>
+    public static class Ballistics
+    {
+        public static float LowArc(float v, float g, float d, float dy) { return Arc(v, g, d, dy, false); }
+        public static float HighArc(float v, float g, float d, float dy) { return Arc(v, g, d, dy, true); }
+        static float Arc(float v, float g, float d, float dy, bool high)
+        {
+            if (d < 0.05f) d = 0.05f;
+            float v2 = v * v, disc = v2 * v2 - g * (g * d * d + 2f * dy * v2);
+            if (disc < 0f) return 0.7853982f;
+            float r = (float)Math.Sqrt(disc);
+            return (float)Math.Atan((high ? v2 + r : v2 - r) / (g * d));
+        }
+    }
 }

@@ -13,7 +13,8 @@ namespace StarStaker.Sim.Tests
 
         static Simulation Arena(Action<MatchRuleSet> tweak = null)
         {
-            var r = MatchRuleSet.PublicArena();
+            var r = MatchRuleSet.PublicArena().WithoutWindup();
+            r.Weapons[1].Range = 28f; // 这些测试写于步枪射程 28 米时，距离按那时的数值摆的
             if (tweak != null) tweak(r);
             return new Simulation(r);
         }
@@ -237,7 +238,8 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void TerrainTemplatesAreCentrallySymmetricAndKeepSafeZonesClear() // MAP-03
         {
-            var r = MatchRuleSet.PublicArena();
+            var r = MatchRuleSet.PublicArena().WithoutWindup();
+            r.Weapons[1].Range = 28f; // 这些测试写于步枪射程 28 米时，距离按那时的数值摆的
             foreach (var tpl in r.TerrainTemplates)
             {
                 var t = new Terrain(r.ArenaSize);
@@ -270,7 +272,8 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void RifleOverheatsAfterFiveLightShotsAndHeavyDealsDouble() // GDD-02-R005.1
         {
-            var r = MatchRuleSet.PublicArena();
+            var r = MatchRuleSet.PublicArena().WithoutWindup();
+            r.Weapons[1].Range = 28f; // 这些测试写于步枪射程 28 米时，距离按那时的数值摆的
             r.TerrainTemplates = new[] { "open" };
             var s = new Simulation(r);
             var log = new EventLog(); s.Events = log;
@@ -296,7 +299,8 @@ namespace StarStaker.Sim.Tests
         // ---------- 弹性命中（NET-02，用户裁决 2026-12-07） ----------
         static Simulation Range(out int a, out int b)
         {
-            var r = MatchRuleSet.PublicArena();
+            var r = MatchRuleSet.PublicArena().WithoutWindup();
+            r.Weapons[1].Range = 28f; // 这些测试写于步枪射程 28 米时，距离按那时的数值摆的
             r.TerrainTemplates = new[] { "open" };
             var s = new Simulation(r);
             a = s.JoinPlayer(0, 0); b = s.JoinPlayer(1, 0);
@@ -326,7 +330,8 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void WithoutElasticHitTheSameShotMisses()
         {
-            var r = MatchRuleSet.PublicArena();
+            var r = MatchRuleSet.PublicArena().WithoutWindup();
+            r.Weapons[1].Range = 28f; // 这些测试写于步枪射程 28 米时，距离按那时的数值摆的
             r.TerrainTemplates = new[] { "open" }; r.ElasticHit = false;
             var s = new Simulation(r);
             int a = s.JoinPlayer(0, 0), b = s.JoinPlayer(1, 0);
@@ -424,7 +429,8 @@ namespace StarStaker.Sim.Tests
         // ---------- 近战与远程的制衡（用户裁决 2026-12-07） ----------
         static Simulation Open(int unitA, int unitB, float ax, float bx, out int a, out int b)
         {
-            var r = MatchRuleSet.PublicArena();
+            var r = MatchRuleSet.PublicArena().WithoutWindup();
+            r.Weapons[1].Range = 28f; // 这些测试写于步枪射程 28 米时，距离按那时的数值摆的
             r.TerrainTemplates = new[] { "open" };
             var s = new Simulation(r);
             a = s.JoinPlayer(0, unitA); b = s.JoinPlayer(1, unitB);
@@ -437,7 +443,8 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void SwordAndRifleHaveTheSameBaseSpeed() // 停止攻击就能以相同的基本速度脱离
         {
-            var r = MatchRuleSet.PublicArena();
+            var r = MatchRuleSet.PublicArena().WithoutWindup();
+            r.Weapons[1].Range = 28f; // 这些测试写于步枪射程 28 米时，距离按那时的数值摆的
             Assert.Equal(r.Units[0].Speed, r.Units[1].Speed);
         }
 
@@ -547,7 +554,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void BotsFightInThePublicArena()
         {
-            var m = new MatchInstance(MatchRuleSet.PublicArena());
+            var m = new MatchInstance(MatchRuleSet.PublicArena().WithoutWindup());
             for (int k = 0; k < 8; k++)
             {
                 int e = m.Sim.JoinPlayer(k % 2, k % 4 < 2 ? 0 : 1);
