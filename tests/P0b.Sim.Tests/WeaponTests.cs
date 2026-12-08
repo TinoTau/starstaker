@@ -16,8 +16,8 @@ namespace StarStaker.Sim.Tests
             r.TerrainTemplates = new[] { "open" };
             var s = new Simulation(r);
             a = s.JoinPlayer(0, unitA); b = s.JoinPlayer(1, 0);
-            s.E[a].SafeLeft = 0; s.E[b].SafeLeft = 0;
-            s.E[a].Pos = new Vec2(ax, 24.5f); s.E[b].Pos = new Vec2(bx, 24.5f);
+            s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
+            s.E[a].M.Pos = new Vec2(ax, 24.5f); s.E[b].M.Pos = new Vec2(bx, 24.5f);
             s.Step(); s.Step();
             return s;
         }
@@ -78,7 +78,7 @@ namespace StarStaker.Sim.Tests
             for (int z = 23; z <= 25; z++) s.Terrain.Set(14, z, true);
             var w = s.Rules.Weapons[s.Rules.Units[MatchRuleSet.UnitGrenade].Weapon];
             var log = new EventLog(); s.Events = log;
-            float hi = Ballistics.HighArc(w.ProjectileSpeed, w.ArcGravity, 8f, -s.Rules.BodyCenter);
+            float hi = Ballistics.HighArc(w.ProjectileSpeed, w.ArcGravity, 8f, -s.Rules.SightHeight);
             In(s, a, InputCmd.Light, hi, false); s.Step();
             for (int k = 0; k < 120; k++) { In(s, a, 0); s.Step(); }
             var h = HitAmounts(log, b);
@@ -106,11 +106,11 @@ namespace StarStaker.Sim.Tests
         {
             int a, b; var s = Open(MatchRuleSet.UnitGrenade, 10f, 16f, out a, out b);
             int mate = s.JoinPlayer(0, 0);
-            s.E[mate].SafeLeft = 0; s.E[mate].Pos = new Vec2(16.8f, 24.5f);
+            s.E[mate].M.SafeLeft = 0; s.E[mate].M.Pos = new Vec2(16.8f, 24.5f);
             s.Step();
             var w = s.Rules.Weapons[s.Rules.Units[MatchRuleSet.UnitGrenade].Weapon];
             var log = new EventLog(); s.Events = log;
-            In(s, a, InputCmd.Light, Ballistics.LowArc(w.ProjectileSpeed, w.ArcGravity, 6f, -s.Rules.BodyCenter), false); s.Step();
+            In(s, a, InputCmd.Light, Ballistics.LowArc(w.ProjectileSpeed, w.ArcGravity, 6f, -s.Rules.SightHeight), false); s.Step();
             for (int k = 0; k < 60; k++) { In(s, a, 0); s.Step(); }
             Assert.Single(HitAmounts(log, b));
             Assert.Empty(HitAmounts(log, mate));

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using StarStaker.Sim;
 using Xunit;
 
@@ -36,7 +37,7 @@ namespace StarStaker.Sim.Tests
         {
             var s = Arena();
             int a = s.JoinPlayer(0, 0), b = s.JoinPlayer(1, 0);
-            s.E[b].SafeLeft = 0;
+            s.E[b].M.SafeLeft = 0;
             s.Damage(a, 0, b, Kill());
             Assert.Equal(1, s.E[a].Kills);
             Assert.True(s.E[a].Golden);
@@ -52,14 +53,14 @@ namespace StarStaker.Sim.Tests
         {
             var s = Arena();
             int a = s.JoinPlayer(0, 0), b = s.JoinPlayer(1, 0);
-            s.E[b].SafeLeft = 0;
+            s.E[b].M.SafeLeft = 0;
             s.Damage(a, 0, b, Kill());
             for (int k = 0; k < 299; k++) s.Step();
             Assert.False(s.E[b].Alive);
             s.Step();
             Assert.True(s.E[b].Alive);
-            Assert.True(PlayerMotor.InsideOwnSafeZone(s.E[b].Pos, s.Rules.Zones, 1));
-            Assert.True(s.E[b].SafeLeft > 0);
+            Assert.True(PlayerMotor.InsideOwnSafeZone(s.E[b].M.Pos, s.Rules.Zones, 1));
+            Assert.True(s.E[b].M.SafeLeft > 0);
         }
 
         [Fact]
@@ -72,7 +73,7 @@ namespace StarStaker.Sim.Tests
             s.Damage(a, 0, b, w);
             Assert.Equal(full, s.E[b].Shield);
             for (int k = 0; k < 900; k++) s.Step(); // 站着不动 30 秒
-            Assert.Equal(0, s.E[b].SafeLeft);
+            Assert.Equal(0, s.E[b].M.SafeLeft);
             s.Damage(a, 0, b, w); // ARE-26：攻击可以打进安全区，对未处于无敌的玩家生效
             Assert.True(s.E[b].Shield < full);
         }
@@ -82,13 +83,13 @@ namespace StarStaker.Sim.Tests
         {
             var s = Arena(r => r.TerrainTemplates = new[] { "open" });
             int a = s.JoinPlayer(0, 0);
-            Assert.True(s.E[a].SafeLeft > 0);
+            Assert.True(s.E[a].M.SafeLeft > 0);
             for (int k = 0; k < 90; k++) { In(s, a, new Vec2(1, 0), 0f, 0); s.Step(); } // 向场内走 3 秒
-            Assert.False(PlayerMotor.InsideOwnSafeZone(s.E[a].Pos, s.Rules.Zones, 0));
-            Assert.Equal(0, s.E[a].SafeLeft);
+            Assert.False(PlayerMotor.InsideOwnSafeZone(s.E[a].M.Pos, s.Rules.Zones, 0));
+            Assert.Equal(0, s.E[a].M.SafeLeft);
             for (int k = 0; k < 120; k++) { In(s, a, new Vec2(-1, 0), 3.14159f, 0); s.Step(); }
-            Assert.True(PlayerMotor.InsideOwnSafeZone(s.E[a].Pos, s.Rules.Zones, 0));
-            Assert.Equal(0, s.E[a].SafeLeft);
+            Assert.True(PlayerMotor.InsideOwnSafeZone(s.E[a].M.Pos, s.Rules.Zones, 0));
+            Assert.Equal(0, s.E[a].M.SafeLeft);
         }
 
         [Fact]
@@ -98,7 +99,7 @@ namespace StarStaker.Sim.Tests
             int a = s.JoinPlayer(0, 0); // unit 0 = 步枪
             for (int k = 0; k < 30; k++) { In(s, a, new Vec2(0, 0), 0f, InputCmd.Light); s.Step(); }
             Assert.Equal(0, s.ProjCount);
-            s.E[a].SafeLeft = 0; // 无敌失效后仍在安全区内
+            s.E[a].M.SafeLeft = 0; // 无敌失效后仍在安全区内
             for (int k = 0; k < 5; k++) { In(s, a, new Vec2(0, 0), 0f, InputCmd.Light); s.Step(); }
             Assert.True(s.ProjCount > 0);
         }
@@ -110,8 +111,8 @@ namespace StarStaker.Sim.Tests
             int a = s.JoinPlayer(0, 0);
             for (int k = 0; k < 30 * 20; k++) { In(s, a, new Vec2(1, 0), 0f, 0); s.Step(); } // 一路向东走到蓝方安全区
             var blue = s.Rules.Zones[1];
-            Assert.True(s.E[a].Pos.X < blue.Min.X);
-            Assert.True(s.E[a].Pos.X > blue.Min.X - 2f);
+            Assert.True(s.E[a].M.Pos.X < blue.Min.X);
+            Assert.True(s.E[a].M.Pos.X > blue.Min.X - 2f);
         }
 
         [Fact]
@@ -123,7 +124,7 @@ namespace StarStaker.Sim.Tests
             {
                 In(s, a, new Vec2((float)Math.Cos(k * 0.01), (float)Math.Sin(k * 0.013)), 0f, InputCmd.Dodge);
                 s.Step();
-                Assert.False(s.Terrain.SolidAt(s.E[a].Pos.X, s.E[a].Pos.Z));
+                Assert.False(s.Terrain.SolidAt(s.E[a].M.Pos.X, s.E[a].M.Pos.Z));
             }
         }
 
@@ -132,9 +133,9 @@ namespace StarStaker.Sim.Tests
         {
             var s = Arena();
             int a = s.JoinPlayer(0, 0), b = s.JoinPlayer(1, 0);
-            s.E[b].SafeLeft = 0;
+            s.E[b].M.SafeLeft = 0;
             s.Damage(a, 0, b, Kill());
-            var posBefore = s.E[a].Pos;
+            var posBefore = s.E[a].M.Pos;
             for (int k = 0; k < 180 * 30 - 1; k++) s.Step();
             Assert.Equal(1, s.RoundIndex);
             Assert.Equal(1, s.E[a].RoundKills);
@@ -143,7 +144,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(0, s.E[a].RoundKills);
             Assert.Equal(1, s.E[a].Kills);        // 累计战绩跨回合保留
             Assert.False(s.E[a].Golden);
-            Assert.Equal(posBefore.X, s.E[a].Pos.X); // 不重置位置
+            Assert.Equal(posBefore.X, s.E[a].M.Pos.X); // 不重置位置
         }
 
         [Fact]
@@ -159,7 +160,7 @@ namespace StarStaker.Sim.Tests
         {
             var s = Arena();
             int a = s.JoinPlayer(0, 0), a2 = s.JoinPlayer(0, 0), b = s.JoinPlayer(1, 0), b2 = s.JoinPlayer(1, 0);
-            for (int i = 0; i < s.Count; i++) s.E[i].SafeLeft = 0;
+            for (int i = 0; i < s.Count; i++) s.E[i].M.SafeLeft = 0;
             Assert.False(s.E[a].Golden);
             s.Damage(a, 0, b, Kill());
             Assert.True(s.E[a].Golden);
@@ -179,7 +180,7 @@ namespace StarStaker.Sim.Tests
             int a = s.JoinPlayer(0, 0), b = s.JoinPlayer(1, 0);
             for (int round = 0; round < 2; round++)
             {
-                s.E[b].Alive = true; s.E[b].Shield = 100; s.E[b].SafeLeft = 0;
+                s.E[b].Alive = true; s.E[b].Shield = 100; s.E[b].M.SafeLeft = 0;
                 s.Damage(a, 0, b, Kill());
                 Assert.True(s.E[a].Deployed);
                 while (s.RoundIndex == round + 1) s.Step();
@@ -198,7 +199,7 @@ namespace StarStaker.Sim.Tests
             {
                 if (round != 1)
                 {
-                    s.E[b].Alive = true; s.E[b].Shield = 100; s.E[b].SafeLeft = 0;
+                    s.E[b].Alive = true; s.E[b].Shield = 100; s.E[b].M.SafeLeft = 0;
                     s.Damage(a, 0, b, Kill());
                 }
                 while (s.RoundIndex == round + 1) s.Step();
@@ -215,10 +216,10 @@ namespace StarStaker.Sim.Tests
             int first = s.TerrainIndex;
             // 走出安全区
             for (int k = 0; k < 60 * 9; k++) { In(s, a, new Vec2(1, 0), 0f, 0); s.Step(); }
-            Assert.Equal(0, s.E[a].SafeLeft);
+            Assert.Equal(0, s.E[a].M.SafeLeft);
             Assert.Equal(0, log.CountByType[(int)MatchEventType.TerrainChanged]);
             // 第 10 回合末尾：b 死亡并在复活倒计时中，a 受伤
-            s.E[b].SafeLeft = 0;
+            s.E[b].M.SafeLeft = 0;
             s.Damage(a, 0, b, Kill());
             int deaths = s.E[b].Deaths;
             s.E[a].Shield = 10f;
@@ -228,8 +229,8 @@ namespace StarStaker.Sim.Tests
             Assert.True(s.E[b].Alive);                              // 取消复活倒计时
             Assert.Equal(deaths, s.E[b].Deaths);                    // 不计额外死亡
             Assert.Equal(s.Rules.Units[s.E[a].Unit].MaxShield, s.E[a].Shield);
-            Assert.True(PlayerMotor.InsideOwnSafeZone(s.E[a].Pos, s.Rules.Zones, 0));
-            Assert.True(s.E[a].SafeLeft > 0);                       // 视同复活，重新获得无敌
+            Assert.True(PlayerMotor.InsideOwnSafeZone(s.E[a].M.Pos, s.Rules.Zones, 0));
+            Assert.True(s.E[a].M.SafeLeft > 0);                       // 视同复活，重新获得无敌
             Assert.Equal(1, s.E[a].Kills);                          // 累计 K/D 保留
             Assert.Equal(0, s.E[a].RoundKills);
             Assert.Equal(0, s.ProjCount);
@@ -278,16 +279,16 @@ namespace StarStaker.Sim.Tests
             var s = new Simulation(r);
             var log = new EventLog(); s.Events = log;
             int a = s.JoinPlayer(0, 0), b = s.JoinPlayer(1, 0);
-            s.E[a].SafeLeft = 0; s.E[b].SafeLeft = 0;
-            s.E[a].Pos = new Vec2(20f, 24.5f); s.E[b].Pos = new Vec2(28f, 24.5f);
+            s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
+            s.E[a].M.Pos = new Vec2(20f, 24.5f); s.E[b].M.Pos = new Vec2(28f, 24.5f);
             int fired = 0, guard = 0;
-            while (fired < 5 && guard++ < 300) { int before = s.E[a].Heat; In(s, a, new Vec2(0, 0), 0f, InputCmd.Light); s.Step(); if (s.E[a].Heat > before) fired++; }
-            Assert.Equal(5, s.E[a].Heat);
+            while (fired < 5 && guard++ < 300) { int before = s.E[a].M.Heat; In(s, a, new Vec2(0, 0), 0f, InputCmd.Light); s.Step(); if (s.E[a].M.Heat > before) fired++; }
+            Assert.Equal(5, s.E[a].M.Heat);
             for (int k = 0; k < 20; k++) { In(s, a, new Vec2(0, 0), 0f, 0); s.Step(); }
             log.Recent.Clear();
             s.E[b].Shield = 300f;
             In(s, a, new Vec2(0, 0), 0f, InputCmd.Heavy); s.Step();
-            Assert.Equal(0, s.E[a].Heat);
+            Assert.Equal(0, s.E[a].M.Heat);
             for (int k = 0; k < 15; k++) { In(s, a, new Vec2(0, 0), 0f, 0); s.Step(); }
             MatchEvent hit = default(MatchEvent); bool found = false;
             foreach (var e in log.Recent) if (e.Type == MatchEventType.Hit && e.A == a) { hit = e; found = true; }
@@ -304,8 +305,8 @@ namespace StarStaker.Sim.Tests
             r.TerrainTemplates = new[] { "open" };
             var s = new Simulation(r);
             a = s.JoinPlayer(0, 0); b = s.JoinPlayer(1, 0);
-            s.E[a].SafeLeft = 0; s.E[b].SafeLeft = 0;
-            s.E[a].Pos = new Vec2(14f, 24.5f); s.E[b].Pos = new Vec2(34f, 24.5f);
+            s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
+            s.E[a].M.Pos = new Vec2(14f, 24.5f); s.E[b].M.Pos = new Vec2(34f, 24.5f);
             s.Step(); s.Step(); // 记录位置历史
             return s;
         }
@@ -325,22 +326,6 @@ namespace StarStaker.Sim.Tests
             In(s, a, new Vec2(0, 0), 0f, InputCmd.Light); // 朝 +X 开一枪，此刻瞄中
             for (int k = 0; k < 30; k++) { In(s, b, new Vec2(0, 1), 0f, 0); s.Step(); } // 目标立刻横向跑开
             Assert.Equal(1, HitsOn(log, b, HitVerdict.Hit));
-        }
-
-        [Fact]
-        public void WithoutElasticHitTheSameShotMisses()
-        {
-            var r = MatchRuleSet.PublicArena().WithoutWindup();
-            r.Weapons[1].Range = 28f; // 这些测试写于步枪射程 28 米时，距离按那时的数值摆的
-            r.TerrainTemplates = new[] { "open" }; r.ElasticHit = false;
-            var s = new Simulation(r);
-            int a = s.JoinPlayer(0, 0), b = s.JoinPlayer(1, 0);
-            s.E[a].SafeLeft = 0; s.E[b].SafeLeft = 0;
-            s.E[a].Pos = new Vec2(14f, 24.5f); s.E[b].Pos = new Vec2(34f, 24.5f);
-            var log = new EventLog(); s.Events = log;
-            In(s, a, new Vec2(0, 0), 0f, InputCmd.Light);
-            for (int k = 0; k < 30; k++) { In(s, b, new Vec2(0, 1), 0f, 0); s.Step(); }
-            Assert.Equal(0, HitsOn(log, b, HitVerdict.Hit));
         }
 
         [Fact]
@@ -398,18 +383,18 @@ namespace StarStaker.Sim.Tests
             int a, b; var s = Range(out a, out b);
             var log = new EventLog(); s.Events = log;
             var seen = new System.Collections.Generic.List<Vec2>();
-            for (int k = 0; k < 20; k++) { In(s, b, new Vec2(0, 1), 0f, 0); s.Step(); seen.Add(s.E[b].Pos); }
+            for (int k = 0; k < 20; k++) { In(s, b, new Vec2(0, 1), 0f, 0); s.Step(); seen.Add(s.E[b].M.Pos); }
             Vec2 old = seen[seen.Count - 7];
-            float aim = (float)Math.Atan2(old.Z - s.E[a].Pos.Z, old.X - s.E[a].Pos.X);
+            float aim = (float)Math.Atan2(old.Z - s.E[a].M.Pos.Z, old.X - s.E[a].M.Pos.X);
             s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), aim, InputCmd.Light), 9001, 0, s.Tick - 6f);
             for (int k = 0; k < 30; k++) { In(s, b, new Vec2(0, 1), 0f, 0); s.Step(); }
             Assert.Equal(1, HitsOn(log, b, HitVerdict.Hit));
 
             // 同样的事，但画面晚了 45 个 tick（1.5 秒），远超 350 毫秒的上限：超出的部分不补偿
             log.Recent.Clear();
-            for (int k = 0; k < 60; k++) { In(s, b, new Vec2(0, -1), 0f, 0); s.Step(); seen.Add(s.E[b].Pos); }
+            for (int k = 0; k < 60; k++) { In(s, b, new Vec2(0, -1), 0f, 0); s.Step(); seen.Add(s.E[b].M.Pos); }
             old = seen[seen.Count - 46];
-            aim = (float)Math.Atan2(old.Z - s.E[a].Pos.Z, old.X - s.E[a].Pos.X);
+            aim = (float)Math.Atan2(old.Z - s.E[a].M.Pos.Z, old.X - s.E[a].M.Pos.X);
             s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), aim, InputCmd.Light), 9002, 0, s.Tick - 45f);
             for (int k = 0; k < 30; k++) { In(s, b, new Vec2(0, -1), 0f, 0); s.Step(); }
             Assert.Equal(0, HitsOn(log, b, HitVerdict.Hit));
@@ -420,10 +405,10 @@ namespace StarStaker.Sim.Tests
         {
             var s = Arena(r => r.TerrainTemplates = new[] { "open" });
             int a = s.JoinPlayer(0, 0), a2 = s.JoinPlayer(0, 0);
-            s.E[a].Pos = new Vec2(20f, 24.5f); s.E[a2].Pos = new Vec2(20.2f, 24.5f);
+            s.E[a].M.Pos = new Vec2(20f, 24.5f); s.E[a2].M.Pos = new Vec2(20.2f, 24.5f);
             for (int k = 0; k < 10; k++) s.Step();
-            Assert.Equal(20f, s.E[a].Pos.X);
-            Assert.Equal(20.2f, s.E[a2].Pos.X);
+            Assert.Equal(20f, s.E[a].M.Pos.X);
+            Assert.Equal(20.2f, s.E[a2].M.Pos.X);
         }
 
         // ---------- 近战与远程的制衡（用户裁决 2026-12-07） ----------
@@ -434,8 +419,8 @@ namespace StarStaker.Sim.Tests
             r.TerrainTemplates = new[] { "open" };
             var s = new Simulation(r);
             a = s.JoinPlayer(0, unitA); b = s.JoinPlayer(1, unitB);
-            s.E[a].SafeLeft = 0; s.E[b].SafeLeft = 0;
-            s.E[a].Pos = new Vec2(ax, 24.5f); s.E[b].Pos = new Vec2(bx, 24.5f);
+            s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
+            s.E[a].M.Pos = new Vec2(ax, 24.5f); s.E[b].M.Pos = new Vec2(bx, 24.5f);
             s.Step(); s.Step();
             return s;
         }
@@ -450,9 +435,9 @@ namespace StarStaker.Sim.Tests
 
         static float Travel(Simulation s, int e, Vec2 dir, byte buttons, int ticks, float lunge = 0f)
         {
-            var p0 = s.E[e].Pos;
+            var p0 = s.E[e].M.Pos;
             for (int k = 0; k < ticks; k++) { s.SubmitInput(e, InputCmd.From(dir, (float)Math.Atan2(dir.Z, dir.X), buttons, lunge), seq++, 0, -1f); s.Step(); }
-            return (float)Math.Sqrt(Vec2.DistSq(p0, s.E[e].Pos));
+            return (float)Math.Sqrt(Vec2.DistSq(p0, s.E[e].M.Pos));
         }
 
         [Fact]
@@ -461,12 +446,12 @@ namespace StarStaker.Sim.Tests
             int a, b;
             var s = Open(0, 0, 36f, 12f, out a, out b);
             float free = Travel(s, a, new Vec2(-1, 0), 0, 60);
-            s.E[a].Pos = new Vec2(36f, 24.5f);
+            s.E[a].M.Pos = new Vec2(36f, 24.5f);
             float firing = Travel(s, a, new Vec2(-1, 0), InputCmd.Light, 60);
             Assert.InRange(firing / free, 0.45f, 0.6f);
             // 停止攻击后恢复全速
             for (int k = 0; k < 15; k++) { In(s, a, new Vec2(0, 0), 0f, 0); s.Step(); }
-            s.E[a].Pos = new Vec2(36f, 24.5f);
+            s.E[a].M.Pos = new Vec2(36f, 24.5f);
             Assert.Equal(free, Travel(s, a, new Vec2(-1, 0), 0, 60), 2);
         }
 
@@ -480,10 +465,10 @@ namespace StarStaker.Sim.Tests
             // 按住轻击 8 秒
             for (; ticks < 240; ticks++)
             {
-                int before = s.E[a].Ammo;
-                bool cdReady = s.E[a].AttackCd <= 1;
+                int before = s.E[a].M.Ammo;
+                bool cdReady = s.E[a].M.AttackCd <= 1;
                 In(s, a, new Vec2(0, 0), 3.14159f, InputCmd.Light); s.Step();
-                bool fired = cdReady && s.E[a].AttackCd > 1;
+                bool fired = cdReady && s.E[a].M.AttackCd > 1;
                 if (fired) { shots++; if (shots == w.MagSize) lastId = ticks; gap = 0; } else { gap++; if (gap > longestGap) longestGap = gap; }
             }
             Assert.True(lastId > 0);
@@ -491,7 +476,7 @@ namespace StarStaker.Sim.Tests
             // 重击之后也要换弹
             for (int k = 0; k < 90; k++) { In(s, a, new Vec2(0, 0), 3.14159f, 0); s.Step(); }
             In(s, a, new Vec2(0, 0), 3.14159f, InputCmd.Heavy); s.Step();
-            Assert.Equal((int)Math.Ceiling((w.HeavyCooldownSec + w.ReloadSec) * 30 - 1e-3), s.E[a].AttackCd);
+            Assert.Equal((int)Math.Ceiling((w.HeavyCooldownSec + w.ReloadSec) * 30 - 1e-3), s.E[a].M.AttackCd);
         }
 
         [Fact]
@@ -503,13 +488,13 @@ namespace StarStaker.Sim.Tests
             s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), 0f, InputCmd.Light, 99f), seq++, 0, -1f); // 请求很远，上限 2.5 米
             s.Step();
             for (int k = 0; k < 6; k++) { In(s, a, new Vec2(0, 0), 0f, 0); s.Step(); }
-            Assert.Equal(10f + w.LungeMax, s.E[a].Pos.X, 1);
+            Assert.Equal(10f + w.LungeMax, s.E[a].M.Pos.X, 1);
             // 重击不突进
             for (int k = 0; k < 30; k++) { In(s, a, new Vec2(0, 0), 0f, 0); s.Step(); }
-            float x = s.E[a].Pos.X;
+            float x = s.E[a].M.Pos.X;
             s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), 0f, InputCmd.Heavy, 99f), seq++, 0, -1f); s.Step();
             for (int k = 0; k < 6; k++) { In(s, a, new Vec2(0, 0), 0f, 0); s.Step(); }
-            Assert.Equal(x, s.E[a].Pos.X, 2);
+            Assert.Equal(x, s.E[a].M.Pos.X, 2);
         }
 
         [Fact]
@@ -544,24 +529,30 @@ namespace StarStaker.Sim.Tests
         {
             int a, b;
             var s = Open(1, 0, 10f, 10f, out a, out b);
-            s.E[b].Pos = new Vec2(10f, 30f);
+            s.E[b].M.Pos = new Vec2(10f, 30f);
             In(s, a, new Vec2(1, 0), 0f, InputCmd.Dodge); In(s, b, new Vec2(1, 0), 0f, InputCmd.Dodge); s.Step();
             for (int k = 0; k < 8; k++) { In(s, a, new Vec2(0, 0), 0f, 0); In(s, b, new Vec2(0, 0), 0f, 0); s.Step(); }
-            float sword = s.E[a].Pos.X - 10f, rifle = s.E[b].Pos.X - 10f;
+            float sword = s.E[a].M.Pos.X - 10f, rifle = s.E[b].M.Pos.X - 10f;
             Assert.Equal(rifle * 1.6f, sword, 1);
         }
 
         [Fact]
         public void BotsFightInThePublicArena()
         {
-            var m = new MatchInstance(MatchRuleSet.PublicArena().WithoutWindup());
+            var s = new Simulation(MatchRuleSet.PublicArena().WithoutWindup());
+            var log = new EventLog(); s.Events = log;
+            var brains = new List<BotIndividual>(); var views = new List<WorldView>();
             for (int k = 0; k < 8; k++)
             {
-                int e = m.Sim.JoinPlayer(k % 2, k % 4 < 2 ? 0 : 1);
-                m.AddController(new BotIndividual(e, new BotDifficulty(), 100 + k), k % 2);
+                int e = s.JoinPlayer(k % 2, k % 4 < 2 ? 0 : 1);
+                brains.Add(new BotIndividual(e, new BotDifficulty(), 100 + k)); views.Add(new WorldView(s, k % 2));
             }
-            for (int k = 0; k < 30 * 120; k++) m.Step();
-            Assert.True(m.Log.CountByType[(int)MatchEventType.Kill] >= 3, "kills=" + m.Log.CountByType[(int)MatchEventType.Kill]);
+            for (int k = 0; k < 30 * 120; k++)
+            {
+                for (int i = 0; i < brains.Count; i++) brains[i].Think(views[i], s);
+                s.Step();
+            }
+            Assert.True(log.CountByType[(int)MatchEventType.Kill] >= 3, "kills=" + log.CountByType[(int)MatchEventType.Kill]);
         }
     }
 }

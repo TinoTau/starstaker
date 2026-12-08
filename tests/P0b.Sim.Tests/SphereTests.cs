@@ -16,7 +16,7 @@ namespace StarStaker.Sim.Tests
             if (!covers) r.TerrainTemplates = new[] { "open" };
             var s = new Simulation(r);
             a = s.JoinPlayer(0, unitA); b = s.JoinPlayer(1, 0);
-            s.E[a].SafeLeft = 0; s.E[b].SafeLeft = 0;
+            s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
             s.Step(); s.Step();
             return s;
         }
@@ -76,23 +76,23 @@ namespace StarStaker.Sim.Tests
             int a, b; var s = Open(0, out a, out b);
             var sh = s.Terrain.Shape;
             // 走一条不经过两个安全区的大圆（会经过球面摊开后的各条接缝和两个“极点”）
-            s.E[a].Pos = sh.ChartOf(0f, 1f, 0f);
-            V3 start = sh.World(s.E[a].Pos, 0f);
+            s.E[a].M.Pos = sh.ChartOf(0f, 1f, 0f);
+            V3 start = sh.World(s.E[a].M.Pos, 0f);
             float far = 0f; int back = -1;
             for (int k = 0; k < 1300; k++)
             {
                 // 始终朝“离开出发点”的大圆方向走：用真实空间里的切向量换到当地坐标系
-                V3 eu, up, ev; sh.Frame(s.E[a].Pos, out eu, out up, out ev);
-                V3 n = sh.World(s.E[a].Pos, 0f).Normalized;
+                V3 eu, up, ev; sh.Frame(s.E[a].M.Pos, out eu, out up, out ev);
+                V3 n = sh.World(s.E[a].M.Pos, 0f).Normalized;
                 V3 tangent = V3.Cross(new V3(1, 0, 0), n).Normalized;
                 In(s, a, new Vec2(V3.Dot(tangent, eu), V3.Dot(tangent, ev)), 0); s.Step();
-                float d = (sh.World(s.E[a].Pos, 0f) - start).Len;
+                float d = (sh.World(s.E[a].M.Pos, 0f) - start).Len;
                 far = Math.Max(far, d);
                 if (k > 600 && d < 1.5f && back < 0) back = k;
             }
             Assert.True(far > 2f * sh.Radius - 1f, "far " + far);        // 到过正对面
             Assert.InRange(back, 1050, 1150);                            // 一圈 2π×35 = 220 米，6 米/秒，约 36.7 秒
-            Assert.Equal(0f, s.E[a].Y);
+            Assert.Equal(0f, s.E[a].M.Y);
         }
 
         [Fact]
@@ -100,11 +100,11 @@ namespace StarStaker.Sim.Tests
         {
             int a, b; var s = Open(0, out a, out b);
             var sh = s.Terrain.Shape;
-            s.E[a].Flight = 10; s.E[a].Pos = sh.ChartOf(0.3f, 1f, 0.2f);
-            V3 start = sh.World(s.E[a].Pos, 0f);
+            s.E[a].M.Flight = 10; s.E[a].M.Pos = sh.ChartOf(0.3f, 1f, 0.2f);
+            V3 start = sh.World(s.E[a].M.Pos, 0f);
             for (int k = 0; k < 600; k++) { In(s, a, new Vec2(0, 0), 0, 1f); s.Step(); }
-            V3 end = sh.World(s.E[a].Pos, s.E[a].Y);
-            Assert.Equal(0f, s.E[a].Y);
+            V3 end = sh.World(s.E[a].M.Pos, s.E[a].M.Y);
+            Assert.Equal(0f, s.E[a].M.Y);
             Assert.True((end + start).Len < 1.5f, "not antipodal: " + (end + start).Len);
         }
 
@@ -113,10 +113,10 @@ namespace StarStaker.Sim.Tests
         {
             int a, b; var s = Open(0, out a, out b);
             var sh = s.Terrain.Shape;
-            s.E[a].Flight = 10; s.E[a].Hover = true; s.E[a].Pos = sh.ChartOf(0.3f, 1f, 0.2f); s.E[a].Y = 12f; s.E[a].PeakY = 12f;
-            V3 w0 = sh.World(s.E[a].Pos, s.E[a].Y);
-            for (int k = 0; k < 300; k++) { In(s, a, new Vec2(-1, 0), 0); s.Step(); Assert.Equal(12f, s.E[a].Y, 2); }
-            Assert.True((sh.World(s.E[a].Pos, s.E[a].Y) - w0).Len > 20f);
+            s.E[a].M.Flight = 10; s.E[a].M.Hover = true; s.E[a].M.Pos = sh.ChartOf(0.3f, 1f, 0.2f); s.E[a].M.Y = 12f; s.E[a].M.PeakY = 12f;
+            V3 w0 = sh.World(s.E[a].M.Pos, s.E[a].M.Y);
+            for (int k = 0; k < 300; k++) { In(s, a, new Vec2(-1, 0), 0); s.Step(); Assert.Equal(12f, s.E[a].M.Y, 2); }
+            Assert.True((sh.World(s.E[a].M.Pos, s.E[a].M.Y) - w0).Len > 20f);
         }
 
         [Fact]
@@ -149,7 +149,7 @@ namespace StarStaker.Sim.Tests
             sh.ToChart(c.Base.X, c.Base.Y, c.Base.Z, out pillar, out y);
             Assert.True(t.Blocked3(pillar.X, pillar.Z, 0.45f, 0f));      // 柱子挡路
             Assert.False(t.Blocked3(under.X, under.Z, 0.45f, 0f));       // 顶棚下面可以站
-            Assert.Equal(t.RoofBottom - Terrain.BodyTop, t.Headroom(under.X, under.Z, 0.45f, 0f), 3);
+            Assert.Equal(t.RoofBottom - s.Rules.BodyHeight, t.Headroom(under.X, under.Z, 0.45f, 0f), 3);
             Assert.True(t.Los(side, 0.8f, under, 0.8f));                 // 贴地从旁边看得见
             Assert.False(t.Los(under, 8f, under, 0.8f));                 // 从正上方看不见
             Assert.Equal(t.RoofTop, t.Ground(under.X, under.Z, 0.45f, 6f), 3); // 从上面落下来会落在顶上
@@ -202,34 +202,34 @@ namespace StarStaker.Sim.Tests
             int a, b; var s = Open(0, out a, out b, true);
             var t = s.Terrain; var sh = t.Shape; var c = First(t, 2);
             // 从平台外面朝它走，走不上去；跳一下上第一级（1 米），再跳一下上第二级（2 米）
-            s.E[a].Pos = At(t, c, -4.5f, 0f);
+            s.E[a].M.Pos = At(t, c, -4.5f, 0f);
             for (int k = 0; k < 60; k++)
             {
-                V3 eu, up, ev; sh.Frame(s.E[a].Pos, out eu, out up, out ev);
+                V3 eu, up, ev; sh.Frame(s.E[a].M.Pos, out eu, out up, out ev);
                 bool jump = k == 20 || k == 45;
                 In(s, a, new Vec2(V3.Dot(c.Eu, eu), V3.Dot(c.Eu, ev)), jump ? InputCmd.Jump : (byte)0); s.Step();
-                if (k == 19) Assert.Equal(0f, s.E[a].Y);          // 走不上去
-                if (k == 44) Assert.Equal(1f, s.E[a].Y, 2);       // 第一级
+                if (k == 19) Assert.Equal(0f, s.E[a].M.Y);          // 走不上去
+                if (k == 44) Assert.Equal(1f, s.E[a].M.Y, 2);       // 第一级
             }
             for (int k = 0; k < 20; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); }
-            Assert.Equal(2f, s.E[a].Y, 2);                         // 第二级
+            Assert.Equal(2f, s.E[a].M.Y, 2);                         // 第二级
         }
 
         [Fact]
         public void PressingJumpDuringADiveFliesUpAgain() // ARN-40
         {
             int a, b; var s = Open(0, out a, out b);
-            s.E[a].Flight = 10; s.E[a].Hover = true; s.E[a].Pos = s.Terrain.Shape.ChartOf(0.3f, 1f, 0.2f); s.E[a].Y = 10f; s.E[a].PeakY = 10f;
+            s.E[a].M.Flight = 10; s.E[a].M.Hover = true; s.E[a].M.Pos = s.Terrain.Shape.ChartOf(0.3f, 1f, 0.2f); s.E[a].M.Y = 10f; s.E[a].M.PeakY = 10f;
             for (int k = 0; k < 15; k++) { In(s, a, new Vec2(0, 0), 0, -1f); s.Step(); }
-            float low = s.E[a].Y;
+            float low = s.E[a].M.Y;
             Assert.True(low < 6f && low > 0f, "dive " + low);
             for (int k = 0; k < 15; k++) { In(s, a, new Vec2(0, 0), InputCmd.Jump, -1f); s.Step(); } // 还按着俯冲，同时按跳跃
-            Assert.True(s.E[a].Y > low + 1.5f, "rose to " + s.E[a].Y);
+            Assert.True(s.E[a].M.Y > low + 1.5f, "rose to " + s.E[a].M.Y);
             // 落地之后按跳跃也能直接起飞
             for (int k = 0; k < 60; k++) { In(s, a, new Vec2(0, 0), 0, -1f); s.Step(); }
-            Assert.Equal(0f, s.E[a].Y);
+            Assert.Equal(0f, s.E[a].M.Y);
             for (int k = 0; k < 15; k++) { In(s, a, new Vec2(0, 0), InputCmd.Jump); s.Step(); }
-            Assert.True(s.E[a].Y > 1.5f);
+            Assert.True(s.E[a].M.Y > 1.5f);
         }
 
         [Fact]
@@ -237,9 +237,9 @@ namespace StarStaker.Sim.Tests
         {
             int a, b; var s = Open(0, out a, out b);
             var sh = s.Terrain.Shape;
-            s.E[a].Pos = sh.ChartOf(0.2f, 1f, 0.3f);
-            Vec2 pb; float pby; sh.FromLocal(s.E[a].Pos, 0f, new Vec2(6f, 5f), 0f, out pb, out pby);
-            s.E[b].Pos = pb; s.E[b].Y = 0f;
+            s.E[a].M.Pos = sh.ChartOf(0.2f, 1f, 0.3f);
+            Vec2 pb; float pby; sh.FromLocal(s.E[a].M.Pos, 0f, new Vec2(6f, 5f), 0f, out pb, out pby);
+            s.E[b].M.Pos = pb; s.E[b].M.Y = 0f;
             s.Step(); s.Step();
             var log = new EventLog(); s.Events = log;
             float aim = (float)Math.Atan2(5f, 6f);
@@ -259,9 +259,9 @@ namespace StarStaker.Sim.Tests
             {
                 int i = host.Sim.SlotEntity[q];
                 if (!host.Sim.E[i].Deployed) continue;
-                Assert.False(float.IsNaN(host.Sim.E[i].Pos.X) || float.IsNaN(host.Sim.E[i].Y));
-                Assert.InRange(host.Sim.E[i].Pos.X, 0f, 128f);
-                Assert.InRange(host.Sim.E[i].Pos.Z, 0f, 128f);
+                Assert.False(float.IsNaN(host.Sim.E[i].M.Pos.X) || float.IsNaN(host.Sim.E[i].M.Y));
+                Assert.InRange(host.Sim.E[i].M.Pos.X, 0f, 128f);
+                Assert.InRange(host.Sim.E[i].M.Pos.Z, 0f, 128f);
             }
         }
     }

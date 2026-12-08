@@ -12,4 +12,8 @@
   <ItemGroup>
     <ProjectReference Include="../StarStaker.Sim/StarStaker.Sim.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- 与测试共用“经真实握手给每个席位接一个连接”的那一段（NetHarness.SeatEveryone） -->
+    <Compile Include="../P0c.NetBench/NetHarness.cs" Link="NetHarness.cs" />
+  </ItemGroup>
 </Project>

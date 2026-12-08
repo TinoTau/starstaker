@@ -452,6 +452,24 @@ namespace StarStaker.P0c
             }
         }
 
+        /// <summary>
+        /// 机器人与怪物的占位画法（等美术定稿）：一个带朝向的方块加护盾条。机器人用阵营色（偏灰），远程的比近战的高；怪物用紫色。
+        /// </summary>
+        public void DrawUnit(Vector3 p, float facing, EntityKind kind, int faction, int unit, float shield01, float radius)
+        {
+            bool monster = kind == EntityKind.Monster;
+            Color body = monster ? new Color(0.62f, 0.30f, 0.78f) : Color.Lerp(FactionColor(faction), new Color(0.5f, 0.5f, 0.5f), 0.35f);
+            float d = radius * 2f, h = monster ? 1.2f : unit == MatchRuleSet.UnitRobotRanged ? 1.6f : 1.3f;
+            float yaw = -facing * Mathf.Rad2Deg;
+            Draw(box, lit, Trs(p + Vector3.up * (h * 0.5f), yaw, new Vector3(d, h, d)), body);
+            // 朝向：正面伸出的一小块
+            Draw(box, lit, Trs(p + Vector3.up * (h * 0.7f), yaw, Vector3.one) * Matrix4x4.TRS(new Vector3(radius, 0, 0), Quaternion.identity, new Vector3(d * 0.5f, 0.18f, 0.18f)), new Color(0.14f, 0.15f, 0.18f));
+            // 护盾条
+            Draw(box, unlit, Trs(p + Vector3.up * (h + 0.35f), 0, new Vector3(1.0f, 0.08f, 0.08f)), new Color(0.1f, 0.1f, 0.1f));
+            float w = Mathf.Max(0.02f, 1.0f * Mathf.Clamp01(shield01));
+            Draw(box, unlit, Trs(p + new Vector3(-(1.0f - w) * 0.5f, h + 0.35f, -0.01f), 0, new Vector3(w, 0.11f, 0.11f)), monster ? new Color(0.9f, 0.35f, 0.35f) : new Color(0.35f, 0.9f, 1f));
+        }
+
         public void DrawProjectile(Vector3 p, float angle, bool mine)
         {
             Draw(box, unlit, Trs(p, -angle * Mathf.Rad2Deg, new Vector3(1.1f, 0.10f, 0.10f)), mine ? new Color(1f, 0.95f, 0.5f) : new Color(1f, 0.55f, 0.2f));

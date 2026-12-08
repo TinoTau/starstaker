@@ -1,5 +1,6 @@
 // 模拟对外的接口形状：指令（TDD-05 A6）、事件流（A8）、伤害管线阶段（A4）、胜负判定器（A3）。
 using System;
+using System.Collections.Generic;
 
 namespace StarStaker.Sim
 {
@@ -77,7 +78,7 @@ namespace StarStaker.Sim
         void SubmitDeployPod(int faction, Vec2 pos, Vec2 rally);
     }
 
-    public enum MatchEventType : byte { Kill = 0, Respawn = 1, PodCalled = 2, PodLanded = 3, PodRefused = 4, MatchEnd = 5, Hit = 6, RoundStart = 7, TerrainChanged = 8, Removed = 9, Joined = 10, Left = 11, Explode = 12, Stagger = 13, Finisher = 14 } // Stagger：A=来源 B=目标 V=硬直秒数（0 表示目标免疫或已在硬直中）； // Explode：A=出手者 C=位置（厘米，X 在高 16 位） P=高度（厘米） V=半径
+    public enum MatchEventType : byte { Kill = 0, Respawn = 1, PodCalled = 2, PodLanded = 3, PodRefused = 4, MatchEnd = 5, Hit = 6, RoundStart = 7, TerrainChanged = 8, Removed = 9, Joined = 10, Left = 11, Explode = 12, Stagger = 13, Finisher = 14 } // Stagger：A=来源 B=目标 V=硬直秒数（0 表示目标免疫或已在硬直中）； // Explode：A=出手者 X、Z=位置 P=高度（厘米） V=半径
 
     /// <summary>一次伤害结算的结果。</summary>
     public enum HitVerdict : byte { Hit = 0, Dodged = 1, SafeZone = 2, Blocked = 3, TargetGone = 4 } // Blocked：锁定的弹道被掩体挡住；TargetGone：目标已死亡或离场
@@ -93,6 +94,22 @@ namespace StarStaker.Sim
     }
 
     public interface IEventSink { void OnEvent(in MatchEvent e); }
+
+    /// <summary>事件流的默认消费者：按类型计数，并保留最近的事件（供计分牌、回放等读取）。</summary>
+    public sealed class EventLog : IEventSink
+    {
+        /// <summary>事件类型的个数：按类型计数的数组都按它分配，新增事件类型不用回来改长度。</summary>
+        public static readonly int TypeCount = Enum.GetValues(typeof(MatchEventType)).Length;
+        public readonly int[] CountByType = new int[TypeCount];
+        public readonly List<MatchEvent> Recent = new List<MatchEvent>(1024);
+        public int Capacity = 4096;
+        public void OnEvent(in MatchEvent e)
+        {
+            CountByType[(int)e.Type]++;
+            if (Recent.Count >= Capacity) Recent.RemoveRange(0, Capacity / 2);
+            Recent.Add(e);
+        }
+    }
 
     public struct DamageCtx
     {
@@ -122,8 +139,8 @@ namespace StarStaker.Sim
     {
         public void Apply(Simulation s, ref DamageCtx c)
         {
-            if (s.E[c.Target].InvulnLeft > 0) { c.Cancelled = true; c.Verdict = HitVerdict.Dodged; }
-            else if (s.E[c.Target].SafeLeft > 0) { c.Cancelled = true; c.Verdict = HitVerdict.SafeZone; }
+            if (s.E[c.Target].M.InvulnLeft > 0) { c.Cancelled = true; c.Verdict = HitVerdict.Dodged; }
+            else if (s.E[c.Target].M.SafeLeft > 0) { c.Cancelled = true; c.Verdict = HitVerdict.SafeZone; }
         }
     }
 

@@ -36,6 +36,31 @@ namespace StarStaker.Sim
         public bool FlipInvert;        // 壳体里刚越过轴心：升降输入反向，直到松开，这样按住“升”会一路飞到对面
         public int HangLeft;           // 空中滞留：这段时间不受重力（ARN-19）
         public bool DashFloat;         // 当前这次冲刺不受重力（有飞行等级的闪避、突进；ARN-14、ARN-18）
+
+        /// <summary>
+        /// 两份运动状态是否一致：客户端校正时拿“当时预测的”与“服务器发来的”比，唯一的比较函数。
+        /// 位置与高度允许 posEps 以内的误差（posErr 返回实际误差，按场地形状算）；其余字段必须逐个相等。
+        /// 新增字段时在这里加一行；测试 MotorStateTests 会逐字段检查有没有漏。
+        /// </summary>
+        public static bool Same(in MotorState a, in MotorState b, ArenaShape shape, float posEps, out float posErr)
+        {
+            float errY = a.Y - b.Y;
+            posErr = (float)Math.Sqrt(shape.Delta(a.Pos, b.Pos).LenSq + errY * errY);
+            return posErr <= posEps
+                && a.Vel.X == b.Vel.X && a.Vel.Z == b.Vel.Z && a.Facing == b.Facing
+                && a.DodgeCd == b.DodgeCd && a.InvulnLeft == b.InvulnLeft && a.DashLeft == b.DashLeft && a.AttackCd == b.AttackCd && a.SafeLeft == b.SafeLeft
+                && a.StallLeft == b.StallLeft && a.LungeCd == b.LungeCd
+                && a.DashDir.X == b.DashDir.X && a.DashDir.Z == b.DashDir.Z && a.DashSpeed == b.DashSpeed
+                && a.Heat == b.Heat && a.Ammo == b.Ammo
+                && a.VelY == b.VelY && a.PeakY == b.PeakY && a.Flight == b.Flight && a.Hover == b.Hover && a.DashVelY == b.DashVelY
+                && a.StaggerLeft == b.StaggerLeft && a.PendStagger == b.PendStagger && a.PendStaggerSeq == b.PendStaggerSeq
+                && a.GlideLeft == b.GlideLeft
+                && a.WindLeft == b.WindLeft && a.WindHeavy == b.WindHeavy
+                && a.WindLunge == b.WindLunge && a.WindLungePitch == b.WindLungePitch && a.WindLungeTarget == b.WindLungeTarget
+                && a.BurstLeft == b.BurstLeft && a.Bursting == b.Bursting
+                && a.Momentum == b.Momentum && a.LastAct == b.LastAct && a.ChainLeft == b.ChainLeft && a.ChargeTicks == b.ChargeTicks
+                && a.FlipInvert == b.FlipInvert && a.HangLeft == b.HangLeft && a.DashFloat == b.DashFloat;
+        }
     }
 
     public struct MotorResult
@@ -55,7 +80,11 @@ namespace StarStaker.Sim
 
     public static class PlayerMotor
     {
+        /// <summary>秒换算成 tick：唯一的换算处（Simulation.Ticks 也调它）。</summary>
         public static int Ticks(float seconds, int hz) { return (int)Math.Ceiling(seconds * hz - 1e-4f); }
+
+        /// <summary>离地面这么近就算站在地面上（米）。数值容差，不是玩法数值；服务器、客户端预测、客户端的空中判断共用。</summary>
+        public const float GroundEps = 0.01f;
 
         /// <summary>到了约定的输入序号，硬直开始。服务器与客户端在同一个序号上调用，所以两边一致。</summary>
         public static void ApplyPending(ref MotorState s, uint seq)
@@ -119,7 +148,7 @@ namespace StarStaker.Sim
             if (s.StallLeft > 0) s.StallLeft--;
             if (s.LungeCd > 0) s.LungeCd--;
             if (s.HangLeft > 0) s.HangLeft--;
-            bool grounded = s.Y <= terrain.Ground(s.Pos.X, s.Pos.Z, def.Radius, s.Y) + 0.01f;
+            bool grounded = s.Y <= terrain.Ground(s.Pos.X, s.Pos.Z, def.Radius, s.Y) + GroundEps;
             bool staggered = s.StaggerLeft > 0;
             if (staggered) { s.StaggerLeft--; s.ChargeTicks = 0; }
             if (s.ChainLeft > 0 && --s.ChainLeft == 0) { s.Momentum = 0; s.LastAct = 0; }
@@ -227,7 +256,7 @@ namespace StarStaker.Sim
                     // 出手后移动受限：远程是减速，近战挥砍期间不能另外走动
                     s.StallLeft = Ticks(heavy ? w.HeavyStallSec : w.FireStallSec, hz);
                     // 连发（CMB-22）：上一发之后不久又出手，算连发，移速更慢
-                    if (light && w.BurstMoveFactor >= 0f) { if (s.BurstLeft > 0) s.Bursting = true; s.BurstLeft = Ticks(w.CooldownSec, hz) + 4; }
+                    if (light && w.BurstMoveFactor >= 0f) { if (s.BurstLeft > 0) s.Bursting = true; s.BurstLeft = Ticks(w.CooldownSec, hz) + Ticks(w.BurstGraceSec, hz); }
                     // 近战轻击带突进：朝瞄准方向冲出客户端请求的距离，不超过武器上限
                     if (light && w.LungeMax > 0f && lungeRaw > 0 && s.LungeCd == 0 && s.DashLeft == 0)
                     {
@@ -311,7 +340,7 @@ namespace StarStaker.Sim
             float head = terrain.Headroom(s.Pos.X, s.Pos.Z, r, s.Y);
             if (ny > head) { ny = head; if (s.VelY > 0f) s.VelY = 0f; }
             float ground = terrain.Ground(s.Pos.X, s.Pos.Z, r, s.Y);
-            if (ny <= ground + 0.01f && s.VelY <= 0f)
+            if (ny <= ground + GroundEps && s.VelY <= 0f)
             {
                 if (s.PeakY > ground) res.Fell = s.PeakY - ground;
                 ny = ground; s.PeakY = ground; s.Hover = false;

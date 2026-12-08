@@ -62,20 +62,10 @@ namespace StarStaker.Sim.Tests
         }
 
         [Fact]
-        public void LagCompensationReducesShotDisputes()
-        {
-            var off = NetHarness.Run(1, 8, 120, 4, 100, 0f, false, true, false);
-            var on = NetHarness.Run(1, 8, 120, 4, 100, 200f, false, true, false);
-            Assert.True(on.ShotClientOnlyPct < off.ShotClientOnlyPct * 0.6, off.ShotClientOnlyPct + " -> " + on.ShotClientOnlyPct);
-        }
-
-        [Fact]
         public void ElasticHitMakesWhatTheShooterSawCountAndRemovesPullbacks() // NET-01、NET-02
         {
-            var plain = NetHarness.Run(1, 8, 180, 4, 100, 200f, false, true, false);
             var elastic = NetHarness.Run(1, 8, 180, 4);
             Assert.True(elastic.ShotDisputePct < 6, "elastic dispute " + elastic.ShotDisputePct);
-            Assert.True(elastic.ShotDisputePct < plain.ShotDisputePct * 0.75, plain.ShotDisputePct + " -> " + elastic.ShotDisputePct);
             Assert.True(elastic.CorrectionsPerMin < 1, "corrections " + elastic.CorrectionsPerMin);
         }
 
@@ -104,16 +94,16 @@ namespace StarStaker.Sim.Tests
             // 输入没到时角色等待；一次到了很多就加快处理。无论哪种，执行的输入条数等于收到的条数
             var s = new Simulation(MatchRuleSet.PublicArena());
             int a = s.JoinPlayer(0, 0);
-            var start = s.E[a].Pos;
+            var start = s.E[a].M.Pos;
             for (int k = 0; k < 10; k++) s.Step();
-            Assert.Equal(start.X, s.E[a].Pos.X);
+            Assert.Equal(start.X, s.E[a].M.Pos.X);
             for (uint q = 1; q <= 12; q++) s.SubmitInput(a, InputCmd.From(new Vec2(1, 0), 0f, 0), q, 0, -1f);
             int ticks = 0;
             while (s.QueuedInputs(a) > 0) { s.Step(); ticks++; }
             Assert.True(ticks < 12);
             Assert.Equal(12u, s.LastSeq[s.SlotOf[a]]);
             float speed = s.Rules.Units[s.E[a].Unit].Speed;
-            Assert.Equal(start.X + 12 * speed / 30f, s.E[a].Pos.X, 3);
+            Assert.Equal(start.X + 12 * speed / 30f, s.E[a].M.Pos.X, 3);
         }
     }
 }

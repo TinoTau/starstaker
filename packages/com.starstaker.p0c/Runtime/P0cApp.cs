@@ -33,7 +33,7 @@ namespace StarStaker.P0c
         readonly ArenaView view = new ArenaView();
         Camera cam;
         readonly byte[] sendBuf = new byte[256];
-        readonly byte[] recvBuf = new byte[65536];
+        readonly byte[] recvBuf = new byte[Proto.MaxMessage];
 
         // 客户端 tick（30Hz）
         double clockMs, nextTickMs;
@@ -43,9 +43,16 @@ namespace StarStaker.P0c
         Vec2 prevPos, currPos;      // 自己角色上一 tick 与这一 tick 的预测位置，帧间插值
         Vector3 smoothOffset;       // 被服务器校正时不瞬移，而是把差值在一小段时间内抹平
         // 简易人形的动作状态（ART-20）：每个实体一份。别人的动作由快照里的“前摇、硬直、闪避”标志推出来
-        readonly float[] animPhase = new float[ClientCore.MaxEntities], animMove = new float[ClientCore.MaxEntities], animWindT = new float[ClientCore.MaxEntities], animSwingT = new float[ClientCore.MaxEntities];
-        readonly bool[] animWasWind = new bool[ClientCore.MaxEntities], animHeavy = new bool[ClientCore.MaxEntities], animSeen = new bool[ClientCore.MaxEntities];
-        readonly Vector3[] animLast = new Vector3[ClientCore.MaxEntities];
+        // 握手之后按服务器的实体总数分配（SizeAnim）
+        float[] animPhase = new float[0], animMove = new float[0], animWindT = new float[0], animSwingT = new float[0];
+        bool[] animWasWind = new bool[0], animHeavy = new bool[0], animSeen = new bool[0];
+        Vector3[] animLast = new Vector3[0];
+        void SizeAnim(int n)
+        {
+            animPhase = new float[n]; animMove = new float[n]; animWindT = new float[n]; animSwingT = new float[n];
+            animWasWind = new bool[n]; animHeavy = new bool[n]; animSeen = new bool[n];
+            animLast = new Vector3[n];
+        }
         bool selfFired, selfFiredHeavy;
 
         ArenaView.Pose Animate(int id, Vector3 pos, bool wind, bool known, float known01, bool knownHeavy, bool fired, bool firedHeavy, bool stagger, bool dodging, bool beam, double clockMs)
@@ -231,6 +238,12 @@ namespace StarStaker.P0c
                 core.OnMessage(recvBuf, len, clockMs);
             }
             while ((len = sock.RtcReceive(recvBuf)) > 0) core.OnMessage(recvBuf, len, clockMs);
+            if (core.Rejected != 0 && !core.Welcomed)
+            {
+                // 服务器拒绝了握手（协议版本不符、单位或阵营无效）：它不会再发别的，停下来把原因显示出来
+                status = core.RejectText; sock.Close(); phase = Phase.Lost;
+                return;
+            }
             PumpRtc();
             if (core.M.Corrections != corrBefore)
             {
@@ -243,6 +256,7 @@ namespace StarStaker.P0c
             if (core.Welcomed && phase == Phase.Connecting)
             {
                 phase = Phase.Playing; status = "";
+                SizeAnim(core.EntityCount);
                 nextTickMs = clockMs; startedMs = clockMs;
                 prevPos = currPos = core.Predicted.Pos;
                 prevY = currY = core.Predicted.Y;
@@ -399,14 +413,14 @@ namespace StarStaker.P0c
                 // 俯视：瞄准点是鼠标；第一、第三人称：瞄准点是屏幕中心的准星
                 Vector2 mp = close ? new Vector2(Screen.width * 0.5f, Screen.height * 0.5f) : mouse.position.ReadValue();
                 var ray = cam.ScreenPointToRay(new Vector3(mp.x, mp.y, 0));
-                float center = core.Rules.BodyCenter;
+                float center = core.Rules.SightHeight;
                 Vector3 me = SelfRenderPos(); me.y += center;
                 // 下面的 la 是瞄准点相对自己身体中心的位置，按自己所在处的坐标系：x、z 在地面内，y 是高度差。壳体里各处的“上”不同，所以都换到自己这里来算
                 Vector3 meW = view.ToWorld(me); Quaternion meInv = Quaternion.Inverse(view.FrameRot(me));
                 Vector3 la = Vector3.zero;
                 // 先看鼠标是不是指着某个敌人（按屏幕距离）：是的话直接朝他的身体瞄，不管他在地面还是空中，也不管自己在不在空中
                 bool picked = false, pickedEnemy = false; float bestPx = Screen.height * 0.07f; Vector3 aimAt = Vector3.zero;
-                for (int id = 0; id < ClientCore.MaxEntities; id++)
+                for (int id = 0; id < core.EntityCount; id++)
                 {
                     RemoteEntity e;
                     if (id == core.Entity || !core.GetRemote(id, clockMs, out e) || !e.Alive || e.Hidden || e.Faction == core.Faction) continue;
@@ -439,7 +453,7 @@ namespace StarStaker.P0c
                     // 俯视视角不做高抛：固定落在前方一段距离，远近由玩家自己走位控制（CMB-25）
                     var aw = core.Rules.Weapons[core.Rules.Units[Mathf.Clamp(core.Unit, 0, core.Rules.Units.Length - 1)].Weapon];
                     if (aw.ArcGravity > 0f && !close)
-                        inPitch = Ballistics.LowArc(aw.ProjectileSpeed, aw.ArcGravity, aw.MobaArcDistance, -core.Rules.BodyCenter);
+                        inPitch = Ballistics.LowArc(aw.ProjectileSpeed, aw.ArcGravity, aw.MobaArcDistance, -core.Rules.SightHeight);
                 }
                 bool arcWeapon = core.Rules.Weapons[core.Rules.Units[Mathf.Clamp(core.Unit, 0, core.Rules.Units.Length - 1)].Weapon].ArcGravity > 0f;
                 if (mouse.leftButton.isPressed && GUIUtility.hotControl == 0) inButtons |= InputCmd.Light;
@@ -548,7 +562,7 @@ namespace StarStaker.P0c
                 cam.fieldOfView = 50f;
             }
 
-            for (int id = 0; id < ClientCore.MaxEntities; id++)
+            for (int id = 0; id < core.EntityCount; id++)
             {
                 RemoteEntity e;
                 if (!core.GetRemote(id, clockMs, out e)) continue;
@@ -574,6 +588,14 @@ namespace StarStaker.P0c
                     continue;
                 }
                 if (!e.Alive || e.Hidden) continue;
+                if (e.Kind != EntityKind.Player)
+                {
+                    // 机器人与怪物：占位画法（一个带朝向的方块加护盾条），硬直照样提示
+                    var unitPos = new Vector3(e.Pos.X, e.Y, e.Pos.Z);
+                    view.DrawUnit(unitPos, e.Facing, e.Kind, e.Faction, e.Unit, e.Shield01, radius);
+                    if (e.Staggered) view.DrawStun(unitPos, (float)clockMs);
+                    continue;
+                }
                 if (e.Y > 0.05f) view.DrawMarker(new Vector3(e.Pos.X, 0, e.Pos.Z), new Color(0.15f, 0.15f, 0.18f), radius * 1.6f);
                 if (e.Faction == core.Faction) view.DrawOccluded(new Vector3(e.Pos.X, e.Y, e.Pos.Z), e.Faction, radius); // 友军被挡住时的提示（ARN-31）
                 var ep = new Vector3(e.Pos.X, e.Y, e.Pos.Z);
@@ -590,8 +612,8 @@ namespace StarStaker.P0c
                 view.DrawProjectile(new Vector3(projs[i].Pos.X, projs[i].Y, projs[i].Pos.Z), projs[i].Angle, false);
             }
             // 激光束：自己的按本地预测立刻画，别人的按服务器给的状态画
-            float bc = core.Rules.BodyCenter;
-            for (int id = 0; id < ClientCore.MaxEntities; id++)
+            float bc = core.Rules.SightHeight;
+            for (int id = 0; id < core.EntityCount; id++)
             {
                 RemoteEntity e; Vector3 from, to; float facing, bpitch = 0f; int target; float glow = 0.5f;
                 // 激光横扫：面前一个扇形（GDD-02-R006.3）
@@ -654,12 +676,18 @@ namespace StarStaker.P0c
                 var e = core.Events[i];
                 switch (e.Type)
                 {
-                    case MatchEventType.Kill: Feed(Name(e.A) + " killed " + Name(e.B)); break;
+                    case MatchEventType.Kill:
+                    {
+                        // 只播报玩家被击杀：机器人与怪物成百上千，逐条播报会把这一栏刷满
+                        RemoteEntity dead;
+                        if (core.GetRemote(e.B, clockMs, out dead) && dead.Kind == EntityKind.Player) Feed(Name(e.A) + " killed " + Name(e.B));
+                        break;
+                    }
                     case MatchEventType.RoundStart: Feed("round " + e.A + " started"); break;
                     case MatchEventType.TerrainChanged: Feed("terrain changed: everyone back to the safe zone"); break;
                     case MatchEventType.Removed: Feed(Name(e.A) + " held the gold edge two rounds in a row and was sent out"); break;
                     case MatchEventType.Explode:
-                        blasts.Add(new Blast { Pos = new Vector3((e.C >> 16) / 100f, e.P / 100f, (e.C & 0xFFFF) / 100f), Radius = e.V, At = clockMs });
+                        blasts.Add(new Blast { Pos = new Vector3(e.X, e.P / 100f, e.Z), Radius = e.V, At = clockMs });
                         break;
                     case MatchEventType.Hit:
                         if (e.B == core.Entity && e.D == (int)HitVerdict.Hit) hitFlash = 0.25f;
@@ -711,7 +739,7 @@ namespace StarStaker.P0c
                 bubbleTex.Apply();
             }
             const float m = 34f; // 离屏幕边缘的距离
-            for (int id = 0; id < ClientCore.MaxEntities; id++)
+            for (int id = 0; id < core.EntityCount; id++)
             {
                 RemoteEntity e;
                 if (id == core.Entity || !core.GetRemote(id, clockMs, out e) || !e.Alive || e.Hidden || e.Faction == core.Faction) continue;
@@ -865,7 +893,7 @@ namespace StarStaker.P0c
             }
             else
             {
-                GUI.Label(new Rect(14, h - 70, 500, 26), c.RemovedReason != 0 ? "You held the gold edge two rounds in a row and were sent out." : (c.Full ? "Arena is full: watching." : "Watching."), big);
+                GUI.Label(new Rect(14, h - 70, 500, 26), c.RemovedReason != 0 ? "You held the gold edge two rounds in a row and were sent out." : c.Rejected != 0 ? c.RejectText : (c.Full ? "Arena is full: watching." : "Watching."), big);
                 if (GUI.Button(new Rect(14, h - 40, 160, 32), "enter arena")) { int n = c.WriteJoin(sendBuf, side == Proto.SideSpectator ? Proto.SideAuto : side, unit, flight); sock.Send(sendBuf, n); }
             }
 
@@ -899,14 +927,14 @@ namespace StarStaker.P0c
             float x = touchUi ? w - 250 : w * 0.5f - 170, y = touchUi ? 160 : 60;
             var sb = new StringBuilder("        K   D   round\n");
             int teams = 2;
-            for (int id = 0; id < ClientCore.MaxEntities; id++) { RemoteEntity te; if (core.GetRemote(id, clockMs, out te) && te.Faction >= 2) teams = 4; }
+            for (int id = 0; id < core.EntityCount; id++) { RemoteEntity te; if (core.GetRemote(id, clockMs, out te) && te.Kind == EntityKind.Player && te.Faction >= 2) teams = 4; }
             for (int f = 0; f < teams; f++)
             {
                 sb.Append(f == 0 ? "RED\n" : f == 1 ? "BLUE\n" : f == 2 ? "YELLOW\n" : "GREEN\n");
-                for (int id = 0; id < ClientCore.MaxEntities; id++)
+                for (int id = 0; id < core.EntityCount; id++)
                 {
                     RemoteEntity e;
-                    if (!core.GetRemote(id, clockMs, out e) || e.Faction != f) continue;
+                    if (!core.GetRemote(id, clockMs, out e) || e.Kind != EntityKind.Player || e.Faction != f) continue;
                     sb.Append("  ").Append((id == core.Entity ? "you" : "#" + id).PadRight(5)).Append(e.Kills.ToString().PadLeft(3)).Append(e.Deaths.ToString().PadLeft(4))
                       .Append(e.RoundKills.ToString().PadLeft(6)).Append(e.Golden ? "  GOLD" : "").Append(e.Alive ? "" : "  (dead)").Append('\n');
                 }

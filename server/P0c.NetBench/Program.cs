@@ -17,7 +17,7 @@ static class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         System.Threading.Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
-        double seconds = 600; int clients = 8, interp = 66, seed = 1; float lagComp = -1f; bool datagram = false, lead = true, elastic = true; string connect = null; int tierArg = -1; bool rtc = false; string outDir = "results", label = "sim"; float range = -1f; int only = -99;
+        double seconds = 600; int clients = 8, interp = 66, seed = 1; float lagComp = -1f; bool datagram = false, lead = true; string connect = null; int tierArg = -1; bool rtc = false; string outDir = "results", label = "sim"; int only = -99;
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i], v = i + 1 < args.Length ? args[i + 1] : null;
@@ -30,25 +30,23 @@ static class Program
             else if (a == "--rtc") rtc = true;
             else if (a == "--tier") { tierArg = int.Parse(v) - 1; i++; }
             else if (a == "--nolead") lead = false;
-            else if (a == "--noelastic") elastic = false;
             else if (a == "--seed") { seed = int.Parse(v); i++; }
             else if (a == "--nojump") ScreenBot.JumpChance = 0f;
             else if (a == "--shell") NetHarness.Shell = true;
             else if (a == "--planet") NetHarness.Planet = true;
-            else if (a == "--range") { range = float.Parse(v, CultureInfo.InvariantCulture); i++; }
             else if (a == "--only") { only = int.Parse(v) - 1; i++; }
             else if (a == "--out") { outDir = v; i++; }
             else if (a == "--label") { label = v; i++; }
         }
         if (connect != null) return RealClient(connect, seconds, tierArg, interp, rtc).GetAwaiter().GetResult();
-        Console.WriteLine("P0c netcode  |  " + clients + " clients  |  " + seconds + " s per tier (virtual time)  |  interpolation delay " + interp + " ms  |  " + (elastic ? "elastic hit" : "no elastic hit") + ", rewind cap " + (lagComp < 0 ? "default" : lagComp + " ms") + (datagram ? "  |  UNRELIABLE channel for state and inputs, reliable for events" : "") + (lead ? "" : "  |  projectile lead off"));
+        Console.WriteLine("P0c netcode  |  " + clients + " clients  |  " + seconds + " s per tier (virtual time)  |  interpolation delay " + interp + " ms  |  " + "rewind cap " + (lagComp < 0 ? "default" : lagComp + " ms") + (datagram ? "  |  UNRELIABLE channel for state and inputs, reliable for events" : "") + (lead ? "" : "  |  projectile lead off"));
         Console.WriteLine();
         Console.WriteLine("tier            corr/min  >50cm/min  mean cm  max cm | confirm p50  p95   max | snap gap p95  p99   max | frozen% | shot dispute% (client-only/server-only) dodged% cover% | dodge agree% disagree% unseen% phantom% | kbps down/up");
         var rs = new List<TierResult>();
         for (int t = -1; t < NetTier.All.Length; t++)
         {
             if (only != -99 && t != only) continue;
-            var r = NetHarness.Run(t, clients, seconds, seed, interp, lagComp, datagram, lead, elastic, range > 0f ? (Action<MatchRuleSet>)(rs2 => rs2.Weapons[1].Range = range) : null);
+            var r = NetHarness.Run(t, clients, seconds, seed, interp, lagComp, datagram, lead);
             rs.Add(r);
             Console.WriteLine(r.Tier.PadRight(15)
                 + r.CorrectionsPerMin.ToString("F1").PadLeft(9) + r.LargeCorrectionsPerMin.ToString("F1").PadLeft(11) + r.CorrectionMeanCm.ToString("F0").PadLeft(9) + r.CorrectionMaxCm.ToString("F0").PadLeft(8)
@@ -61,7 +59,7 @@ static class Program
                 + " | rifle K/D " + r.KillsRifle + "/" + r.DeathsRifle + "  sword K/D " + r.KillsSword + "/" + r.DeathsSword + "  laser K/D " + r.KillsLaser + "/" + r.DeathsLaser + "  grenade K/D " + r.KillsGrenade + "/" + r.DeathsGrenade);
         }
         Directory.CreateDirectory(outDir);
-        string name = Path.Combine(outDir, "p0c_net_" + label + (elastic ? "_elastic" : "_plain") + "_cap" + (lagComp < 0 ? "default" : ((int)lagComp).ToString()) + (datagram ? "_datagram" : "") + (lead ? "" : "_nolead") + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+        string name = Path.Combine(outDir, "p0c_net_" + label + "_cap" + (lagComp < 0 ? "default" : ((int)lagComp).ToString()) + (datagram ? "_datagram" : "") + (lead ? "" : "_nolead") + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
         var sb = new StringBuilder("tier,rttMs,loss,clients,seconds,interpDelayMs,lagCompMaxMs,correctionsPerMin,largeCorrectionsPerMin,correctionMeanCm,correctionMaxCm,confirmP50Ms,confirmP95Ms,confirmMaxMs,snapGapP95Ms,snapGapP99Ms,snapGapMaxMs,frozenPct,shots,shotDisputePct,shotClientOnlyPct,shotServerOnlyPct,shotDodgedPct,shotBlockedByCoverPct,shotTargetGonePct,incoming,dodgeAgreePct,dodgeDisagreePct,incomingUnseenPct,incomingPhantomPct,kbpsDown,kbpsUp,killsRifle,deathsRifle,killsSword,deathsSword,kills,inputUnderruns,inputCatchups,stalls\n");
         foreach (var r in rs)
             sb.Append(string.Join(",", new object[] { r.Tier, r.RttMs, r.Loss, r.Clients, r.Seconds, interp, lagComp, F(r.CorrectionsPerMin), F(r.LargeCorrectionsPerMin), F(r.CorrectionMeanCm), F(r.CorrectionMaxCm),
@@ -76,6 +74,7 @@ static class Program
     static async Task<int> RealClient(string url, double seconds, int tier, int interp, bool rtc)
     {
         SIPSorcery.Net.RTCPeerConnection pc = null; SIPSorcery.Net.RTCDataChannel dc = null; int dcIn = 0, dcOut = 0;
+        Exception recvError = null;
         var bot = new ScreenBot(42);
         bot.Core.InterpDelayMs = interp;
         var core = bot.Core;
@@ -89,13 +88,14 @@ static class Program
             await ws.SendAsync(new ArraySegment<byte>(buf, 0, n), WebSocketMessageType.Binary, true, CancellationToken.None);
             var recv = Task.Run(async () =>
             {
-                var rb = new byte[65536];
+                var rb = new byte[Proto.MaxMessage];
                 try
                 {
                     while (ws.State == WebSocketState.Open)
                     {
                         var r = await ws.ReceiveAsync(new ArraySegment<byte>(rb), CancellationToken.None);
                         if (r.MessageType == WebSocketMessageType.Close) break;
+                        if (!r.EndOfMessage) throw new ProtocolException("server message is longer than Proto.MaxMessage (" + rb.Length + " bytes)");
                         if (r.Count >= 3 && rb[0] == Proto.SRtcAnswer)
                         {
                             int sn = rb[1] | (rb[2] << 8);
@@ -105,7 +105,8 @@ static class Program
                         lock (gate) core.OnMessage(rb, r.Count, clock.Elapsed.TotalMilliseconds);
                     }
                 }
-                catch { }
+                catch (WebSocketException e) { Console.WriteLine("connection lost: " + e.WebSocketErrorCode); }
+                catch (Exception e) { recvError = e; Console.Error.WriteLine("receive failed: " + e); } // 记下来，主循环据此退出并返回失败
             });
             if (rtc)
             {
@@ -122,7 +123,7 @@ static class Program
                 await ws.SendAsync(new ArraySegment<byte>(msg), WebSocketMessageType.Binary, true, CancellationToken.None);
             }
             double next = 0, dt = 1000.0 / 30.0;
-            while (clock.Elapsed.TotalSeconds < seconds)
+            while (clock.Elapsed.TotalSeconds < seconds && recvError == null && core.Rejected == 0)
             {
                 double now = clock.Elapsed.TotalMilliseconds;
                 if (now < next) { await Task.Delay(1); continue; }
@@ -152,7 +153,8 @@ static class Program
             + "  |  snapshot gap p95 " + NetMetrics.Pct(m.SnapGapMs, 0.95).ToString("F0") + "  max " + NetMetrics.Pct(m.SnapGapMs, 1.0).ToString("F0")
             + "  |  frozen " + (m.RenderSamples > 0 ? 100.0 * m.RenderStarved / m.RenderSamples : 0).ToString("F2") + "%");
         Console.WriteLine("shots " + m.Shots + "  agree " + m.ShotAgree + "  client-only " + m.ShotClientOnly + "  server-only " + m.ShotServerOnly + "  |  kills " + m.Kills + "  deaths " + m.Deaths);
-        bool ok = core.Welcomed && m.Snapshots > seconds * 20 && core.Entity >= 0 && (!rtc || dcIn > seconds * 15);
+        if (core.Rejected != 0) Console.WriteLine("REJECTED by the server: " + core.RejectText);
+        bool ok = recvError == null && core.Rejected == 0 && core.Welcomed && m.Snapshots > seconds * 20 && core.Entity >= 0 && (!rtc || dcIn > seconds * 15);
         Console.WriteLine(ok ? "RESULT: OK" : "RESULT: FAIL");
         return ok ? 0 : 1;
     }

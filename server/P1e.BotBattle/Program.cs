@@ -9,7 +9,7 @@ using StarStaker.Sim;
 
 static class Program
 {
-    static readonly int[] Units = { MatchRuleSet.UnitRifle, MatchRuleSet.UnitSword, MatchRuleSet.UnitLaser, MatchRuleSet.UnitGrenade, MatchRuleSet.UnitHammer };
+    static readonly int[] Units = MatchRuleSet.PlayerUnits;
     static readonly string[] Names = { "rifle", "sword", "laser", "grenade", "hammer" };
 
     sealed class Stat

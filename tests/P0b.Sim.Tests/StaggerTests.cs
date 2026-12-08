@@ -17,8 +17,8 @@ namespace StarStaker.Sim.Tests
             var s = new Simulation(r);
             if (log != null) s.Events = log;
             a = s.JoinPlayer(0, unitA); b = s.JoinPlayer(1, 0);
-            s.E[a].SafeLeft = 0; s.E[b].SafeLeft = 0;
-            s.E[a].Pos = new Vec2(ax, 24.5f); s.E[b].Pos = new Vec2(bx, 24.5f);
+            s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
+            s.E[a].M.Pos = new Vec2(ax, 24.5f); s.E[b].M.Pos = new Vec2(bx, 24.5f);
             s.Step(); s.Step();
             return s;
         }
@@ -38,12 +38,12 @@ namespace StarStaker.Sim.Tests
         /// <summary>锤的终结技：先蓄满重击（接在轻击之后，得一层势能），再接轻击（反向衔接）。返回终结那一击打掉多少。</summary>
         static float Finisher(Simulation s, int a, int b)
         {
-            if (s.E[a].LastAct != PlayerMotor.ActLight) { Run(s, a, b, 1, InputCmd.Light); Run(s, a, b, 25, 0); }
+            if (s.E[a].M.LastAct != PlayerMotor.ActLight) { Run(s, a, b, 1, InputCmd.Light); Run(s, a, b, 25, 0); }
             s.E[b].Shield = 300f;
             Run(s, a, b, 40, InputCmd.Heavy);
             Run(s, a, b, 30, 0);
             s.E[b].Shield = 300f;
-            Assert.True(s.E[a].Momentum >= 1);
+            Assert.True(s.E[a].M.Momentum >= 1);
             float before = Hp(s, b);
             Run(s, a, b, 1, InputCmd.Light);
             Run(s, a, b, 1, 0);
@@ -56,26 +56,26 @@ namespace StarStaker.Sim.Tests
         public void HammerLightLungesToReachTarget() // CMB-20
         {
             int a, b; var s = Open(MatchRuleSet.UnitHammer, 18f, 22.5f, out a, out b);
-            float x0 = s.E[a].Pos.X, hp = Hp(s, b);
+            float x0 = s.E[a].M.Pos.X, hp = Hp(s, b);
             s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), 0f, InputCmd.Light, 2.5f), seq++, 0, -1f); In(s, b, 0); s.Step();
             Run(s, a, b, 8, 0);
-            Assert.True(s.E[a].Pos.X > x0 + 1.5f); // 冲了出去
+            Assert.True(s.E[a].M.Pos.X > x0 + 1.5f); // 冲了出去
             Assert.True(Hp(s, b) < hp);            // 原本够不着（4.5 米），突进后打到
-            Assert.Equal(0, s.E[b].StaggerLeft + s.E[b].PendStagger);
+            Assert.Equal(0, s.E[b].M.StaggerLeft + s.E[b].M.PendStagger);
         }
 
         [Fact]
         public void ChargingMovesAtThreeQuarterSpeedAndReleaseStrikes() // GDD-02-R004.2
         {
             int a, b; var s = Open(MatchRuleSet.UnitHammer, 10f, 40f, out a, out b);
-            float x0 = s.E[a].Pos.X;
+            float x0 = s.E[a].M.Pos.X;
             Run(s, a, b, 30, InputCmd.Heavy, 0, 1f);
-            float charged = s.E[a].Pos.X - x0;
-            float x1 = s.E[a].Pos.X;
+            float charged = s.E[a].M.Pos.X - x0;
+            float x1 = s.E[a].M.Pos.X;
             Run(s, a, b, 60, 0); // 松开出手，等后摇结束
-            float x2 = s.E[a].Pos.X;
+            float x2 = s.E[a].M.Pos.X;
             Run(s, a, b, 30, 0, 0, 1f);
-            float normal = s.E[a].Pos.X - x2;
+            float normal = s.E[a].M.Pos.X - x2;
             Assert.InRange(charged / normal, 0.72f, 0.78f);
             Assert.True(Math.Abs(x2 - x1) < 0.3f);
         }
@@ -92,56 +92,56 @@ namespace StarStaker.Sim.Tests
             Run(s, a, b, 40, InputCmd.Heavy); Run(s, a, b, 2, 0);
             float strong = hp - Hp(s, b);
             Assert.True(weak > 0f && strong > weak * 1.5f, weak + " " + strong);
-            Assert.Equal(0, s.E[b].StaggerLeft + s.E[b].PendStagger); // 蓄满也不硬直
+            Assert.Equal(0, s.E[b].M.StaggerLeft + s.E[b].M.PendStagger); // 蓄满也不硬直
             Run(s, a, b, 220, 0); s.E[b].Shield = 300f;               // 等连招过期
-            Assert.Equal(0, s.E[a].LastAct);
+            Assert.Equal(0, s.E[a].M.LastAct);
             Run(s, a, b, 1, InputCmd.Light); Run(s, a, b, 25, 0);
             Run(s, a, b, 40, InputCmd.Heavy); Run(s, a, b, 30, 0);
             s.E[b].Shield = 300f;
             float fin = Finisher2(s, a, b);
             Assert.InRange(fin, 70f * 1.5f - 2f, 70f * 1.5f + 2f);    // 一层势能：轻击伤害 ×1.5
-            Assert.True(s.E[b].StaggerLeft + s.E[b].PendStagger > 0);
-            Assert.Equal(0, s.E[a].Momentum);                          // 势能被消耗
+            Assert.True(s.E[b].M.StaggerLeft + s.E[b].M.PendStagger > 0);
+            Assert.Equal(0, s.E[a].M.Momentum);                          // 势能被消耗
         }
 
         [Fact]
         public void MomentumBuildsForwardToThreeAndReverseSpendsIt() // GDD-02-R002
         {
             int a, b; var s = Open(MatchRuleSet.UnitSword, 10f, 40f, out a, out b);
-            Run(s, a, b, 1, InputCmd.Dodge); Assert.Equal(0, s.E[a].Momentum);
+            Run(s, a, b, 1, InputCmd.Dodge); Assert.Equal(0, s.E[a].M.Momentum);
             Run(s, a, b, 15, 0);
-            Run(s, a, b, 1, InputCmd.Light); Assert.Equal(1, s.E[a].Momentum);   // 闪避→轻击
+            Run(s, a, b, 1, InputCmd.Light); Assert.Equal(1, s.E[a].M.Momentum);   // 闪避→轻击
             Run(s, a, b, 20, 0);
-            Run(s, a, b, 1, InputCmd.Light); Assert.Equal(1, s.E[a].Momentum);   // 重复同一个动作不加
+            Run(s, a, b, 1, InputCmd.Light); Assert.Equal(1, s.E[a].M.Momentum);   // 重复同一个动作不加
             Run(s, a, b, 20, 0);
-            Run(s, a, b, 1, InputCmd.Heavy); Assert.Equal(2, s.E[a].Momentum);   // 轻击→重击
-            while (s.E[a].DodgeCd > 0) Run(s, a, b, 1, 0);
-            Run(s, a, b, 1, InputCmd.Dodge); Assert.Equal(3, s.E[a].Momentum);   // 重击→闪避
+            Run(s, a, b, 1, InputCmd.Heavy); Assert.Equal(2, s.E[a].M.Momentum);   // 轻击→重击
+            while (s.E[a].M.DodgeCd > 0) Run(s, a, b, 1, 0);
+            Run(s, a, b, 1, InputCmd.Dodge); Assert.Equal(3, s.E[a].M.Momentum);   // 重击→闪避
             Run(s, a, b, 15, 0);
-            Run(s, a, b, 1, InputCmd.Light); Assert.Equal(3, s.E[a].Momentum);   // 上限 3 层
+            Run(s, a, b, 1, InputCmd.Light); Assert.Equal(3, s.E[a].M.Momentum);   // 上限 3 层
             Run(s, a, b, 20, 0);
             Run(s, a, b, 1, InputCmd.Heavy);
             Run(s, a, b, 40, 0);
             Run(s, a, b, 1, InputCmd.Light);                                      // 重击→轻击：反向，终结技
-            Assert.Equal(0, s.E[a].Momentum);
-            Assert.True(s.E[a].DodgeCd <= 15);                                    // 剑的终结技让闪避很快转好（GDD-02-R003）
+            Assert.Equal(0, s.E[a].M.Momentum);
+            Assert.True(s.E[a].M.DodgeCd <= 15);                                    // 剑的终结技让闪避很快转好（GDD-02-R003）
             Run(s, a, b, 20, 0);
-            Run(s, a, b, 1, InputCmd.Heavy); Assert.Equal(1, s.E[a].Momentum);
+            Run(s, a, b, 1, InputCmd.Heavy); Assert.Equal(1, s.E[a].M.Momentum);
             Run(s, a, b, 230, 0);
-            Assert.Equal(0, s.E[a].Momentum);                                     // 太久不接，势能清零
+            Assert.Equal(0, s.E[a].M.Momentum);                                     // 太久不接，势能清零
         }
 
         [Fact]
         public void GrenadeBlastStaggers() // CMB-16
         {
             int a, b; var s = Open(MatchRuleSet.UnitGrenade, 20f, 28f, out a, out b);
-            for (int i = 0; i < 60 && s.E[b].StaggerLeft + s.E[b].PendStagger == 0; i++)
+            for (int i = 0; i < 60 && s.E[b].M.StaggerLeft + s.E[b].M.PendStagger == 0; i++)
             {
                 s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), 0f, i == 0 ? InputCmd.Light : (byte)0, 0f).WithVertical(0f, 0.35f, false), seq++, 0, -1f);
                 In(s, b, 0); s.Step();
             }
             Assert.True(s.E[b].Shield < 300f);
-            Assert.True(s.E[b].StaggerLeft + s.E[b].PendStagger > 0);
+            Assert.True(s.E[b].M.StaggerLeft + s.E[b].M.PendStagger > 0);
         }
 
         [Fact]
@@ -150,15 +150,15 @@ namespace StarStaker.Sim.Tests
             int a, b; var s = Open(MatchRuleSet.UnitHammer, 20f, 22f, out a, out b);
             Finisher(s, a, b);
             Run(s, a, b, 2, 0);
-            Assert.True(s.E[b].StaggerLeft > 0);
-            float x = s.E[b].Pos.X, hpA = Hp(s, a);
-            int left = s.E[b].StaggerLeft;
+            Assert.True(s.E[b].M.StaggerLeft > 0);
+            float x = s.E[b].M.Pos.X, hpA = Hp(s, a);
+            int left = s.E[b].M.StaggerLeft;
             Run(s, a, b, left - 1, 0, (byte)(InputCmd.Dodge | InputCmd.Light), 0f, 1f);
-            Assert.True(Math.Abs(s.E[b].Pos.X - x) < 0.01f);
-            Assert.Equal(0, s.E[b].InvulnLeft);
+            Assert.True(Math.Abs(s.E[b].M.Pos.X - x) < 0.01f);
+            Assert.Equal(0, s.E[b].M.InvulnLeft);
             Assert.Equal(hpA, Hp(s, a));
             Run(s, a, b, 6, 0, 0, 0f, 1f);
-            Assert.True(s.E[b].Pos.X > x + 0.2f); // 硬直结束后恢复行动
+            Assert.True(s.E[b].M.Pos.X > x + 0.2f); // 硬直结束后恢复行动
         }
 
         [Fact]
@@ -172,7 +172,7 @@ namespace StarStaker.Sim.Tests
             {
                 Finisher(s, a, b);
                 Run(s, a, b, 45, 0);
-                s.E[b].Pos = new Vec2(22f, 24.5f); s.E[b].Shield = 300f;
+                s.E[b].M.Pos = new Vec2(22f, 24.5f); s.E[b].Shield = 300f;
             }
             for (int i = 0; i < log.Recent.Count; i++) if (log.Recent[i].Type == MatchEventType.Stagger) secs.Add(log.Recent[i].V);
             Assert.Equal(5, secs.Count);
@@ -187,12 +187,12 @@ namespace StarStaker.Sim.Tests
             int a, b; var s = Open(MatchRuleSet.UnitHammer, 20f, 22f, out a, out b);
             Run(s, a, b, 1, InputCmd.Light); Run(s, a, b, 25, 0);
             Run(s, a, b, 40, InputCmd.Heavy); Run(s, a, b, 30, 0);
-            s.E[b].Pos = new Vec2(22f, 24.5f);
+            s.E[b].M.Pos = new Vec2(22f, 24.5f);
             float hp = Hp(s, b);
             In(s, a, 0); In(s, b, InputCmd.Dodge, 0f); s.Step(); // 对方先一步闪避
             Run(s, a, b, 1, InputCmd.Light); Run(s, a, b, 1, 0);
             Assert.True(Hp(s, b) >= hp);
-            Assert.Equal(0, s.E[b].StaggerLeft + s.E[b].PendStagger);
+            Assert.Equal(0, s.E[b].M.StaggerLeft + s.E[b].M.PendStagger);
         }
 
         [Fact]
@@ -202,19 +202,19 @@ namespace StarStaker.Sim.Tests
             r.TerrainTemplates = new[] { "open" };
             var s = new Simulation(r);
             int a = s.JoinPlayer(0, MatchRuleSet.UnitLaser), b = s.JoinPlayer(1, 0), c = s.JoinPlayer(1, 0), d = s.JoinPlayer(1, 0);
-            foreach (int e in new[] { a, b, c, d }) s.E[e].SafeLeft = 0;
-            s.E[a].Pos = new Vec2(20f, 24.5f);
-            s.E[b].Pos = new Vec2(24f, 23.6f); s.E[c].Pos = new Vec2(25f, 26f); // 面前左右各一个
-            s.E[d].Pos = new Vec2(15f, 24.5f);                               // 背后
+            foreach (int e in new[] { a, b, c, d }) s.E[e].M.SafeLeft = 0;
+            s.E[a].M.Pos = new Vec2(20f, 24.5f);
+            s.E[b].M.Pos = new Vec2(24f, 23.6f); s.E[c].M.Pos = new Vec2(25f, 26f); // 面前左右各一个
+            s.E[d].M.Pos = new Vec2(15f, 24.5f);                               // 背后
             s.Step(); s.Step();
             float hb = Hp(s, b), hc = Hp(s, c), hd = Hp(s, d);
             foreach (int e in new[] { b, c, d }) In(s, e, 0);
             In(s, a, InputCmd.Heavy); s.Step();
-            Assert.True(Hp(s, b) < hb && Hp(s, c) < hc, $"a={s.E[a].Pos.X},{s.E[a].Pos.Z} f={s.E[a].Faction} cd={s.E[a].AttackCd} b={s.E[b].Pos.X},{s.E[b].Pos.Z} fb={s.E[b].Faction} dep={s.E[b].Deployed} hb={Hp(s,b)} hc={Hp(s,c)} beam={s.E[a].BeamUntilTick}");
+            Assert.True(Hp(s, b) < hb && Hp(s, c) < hc, $"a={s.E[a].M.Pos.X},{s.E[a].M.Pos.Z} f={s.E[a].Faction} cd={s.E[a].M.AttackCd} b={s.E[b].M.Pos.X},{s.E[b].M.Pos.Z} fb={s.E[b].Faction} dep={s.E[b].Deployed} hb={Hp(s,b)} hc={Hp(s,c)} beam={s.E[a].BeamUntilTick}");
             Assert.Equal(hd, Hp(s, d));
-            Assert.True(s.E[b].StaggerLeft + s.E[b].PendStagger > 0);
-            Assert.True(s.E[c].StaggerLeft + s.E[c].PendStagger > 0);
-            Assert.Equal(0, s.E[d].StaggerLeft + s.E[d].PendStagger);
+            Assert.True(s.E[b].M.StaggerLeft + s.E[b].M.PendStagger > 0);
+            Assert.True(s.E[c].M.StaggerLeft + s.E[c].M.PendStagger > 0);
+            Assert.Equal(0, s.E[d].M.StaggerLeft + s.E[d].M.PendStagger);
         }
     }
 }

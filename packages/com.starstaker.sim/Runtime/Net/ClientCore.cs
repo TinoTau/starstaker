@@ -30,7 +30,8 @@ namespace StarStaker.Sim.Net
     public struct RemoteEntity
     {
         public bool Present, Alive, Golden, Safe, Dodging, Hidden;
-        public int Faction, Unit, Kills, Deaths, RoundKills;
+        public EntityKind Kind;          // 玩家、机器人还是怪物
+        public int Faction, Unit, Kills, Deaths, RoundKills; // 击杀与死亡只有玩家有
         public Vec2 Pos; public float Y; public float Facing; public float Shield01;
         public bool Beam; public int BeamTarget;
         public bool Staggered; public bool Windup; // 正在发射激光；BeamTarget 为 -1 表示没照到人
@@ -38,7 +39,7 @@ namespace StarStaker.Sim.Net
 
     public struct RemoteProjectile { public int Id, Weapon, Owner; public Vec2 Pos; public float Y; public float Angle; }
 
-    public struct ClientEvent { public MatchEventType Type; public int A, B, D, P; public uint C; public float V; public double TimeMs; }
+    public struct ClientEvent { public MatchEventType Type; public int A, B, D, P; public uint C; public float V, X, Z; public double TimeMs; } // A、B 为 -1 表示“没有”；X、Z 是事件发生的位置（米）
 
     public sealed class ClientCore
     {
@@ -53,7 +54,11 @@ namespace StarStaker.Sim.Net
 
         // ---- 会话状态 ----
         public bool Welcomed, Full;
+        /// <summary>非 0：服务器拒绝了握手或入场请求（Proto.Reject*），RejectText 是给人看的原因。握手被拒后服务器不会再发别的，使用者应当停下来把原因显示出来。</summary>
+        public int Rejected; public string RejectText = "";
         public int Entity = -1, Faction = -1;
+        /// <summary>服务器上的实体总数（握手时给出）。实体编号从 0 到 EntityCount - 1；遍历画面上的单位就按它。</summary>
+        public int EntityCount;
         public int RemovedReason;        // 非 0：刚被移出（ARE-21）
         public MatchRuleSet Rules;
         public Terrain Terrain;
@@ -68,7 +73,6 @@ namespace StarStaker.Sim.Net
         public MotorResult LastResult;
         public readonly NetMetrics M = new NetMetrics();
         public readonly List<ClientEvent> Events = new List<ClientEvent>(); // 由使用者读取后清空
-        public const int MaxEntities = 16;
 
         // ---- 预测历史 ----
         const int Hist = 256;
@@ -85,12 +89,13 @@ namespace StarStaker.Sim.Net
         // ---- 插值缓冲 ----
         const int Buf = 64;
         struct Sample { public int Tick; public RemoteEntity E; }
-        readonly Sample[][] samples = new Sample[MaxEntities][];
-        readonly int[] sampleHead = new int[MaxEntities];
-        readonly int[] lastSeenTick = new int[MaxEntities];
+        Sample[][] samples = new Sample[0][];   // 每个实体一圈样本，握手时按服务器的实体总数分配
+        int[] sampleHead = new int[0];
+        int[] lastSeenTick = new int[0];
+        byte[] terrainRx; int terrainRxAt;      // 正在接收的地形位图（分片到达）
         double tickOffsetMs = double.MaxValue; // nowMs - tick*dt 的滑动最小值：估计“这个 tick 最快多久能到”
         double lastSnapAt = -1;
-        float dtMs = 1000f / 30f;
+        float dtMs; // 一个 tick 多少毫秒：握手时按服务器的 tick 频率定
 
         // ---- 弹道 ----
         struct ProjTrack { public int Id, FirstTick, LastTick, Weapon, Owner, Lock; public Vec2 FirstPos, LastPos; public float Y; public float Angle; public bool Touched; }
@@ -103,19 +108,14 @@ namespace StarStaker.Sim.Net
         struct Ghost { public float Arc; public bool Area; public float Y, VelY; public int Lock; public uint Seq; public Vec2 Pos, Vel; public double DieAt; public int Hit; public bool Done; public double FiredAt; public bool ServerHit; public int ServerTarget; public bool Melee; }
         readonly List<Ghost> ghosts = new List<Ghost>(32);
         const double ShotTimeoutMs = 2500;
-
-        readonly byte[] sendBuf = new byte[64];
-
-        public ClientCore()
-        {
-            for (int i = 0; i < MaxEntities; i++) { samples[i] = new Sample[Buf]; lastSeenTick[i] = -1; }
-        }
+        const float ProjTrackKeepSec = 1.5f; // 服务器不再报告的弹道，记录再留这么久（用来比对闪避判定），然后丢弃
 
         // ------------------------------------------------------------------ 发送
         public int WriteHello(byte[] dst, int side, int unit, int tier, string name) { return WriteHello(dst, side, unit, tier, name, 0); }
 
         public int WriteHello(byte[] dst, int side, int unit, int tier, string name, int flight)
         {
+            if (name.Length > Proto.MaxNameChars) name = name.Substring(0, Proto.MaxNameChars); // 名字只用来显示：取前面这么多个字符
             var w = new W(dst);
             w.U8(Proto.CHello); w.U8(Proto.Version); w.U8(side); w.U8(unit); w.U8(tier); w.Str(name); w.U8(flight);
             return w.N;
@@ -162,13 +162,13 @@ namespace StarStaker.Sim.Net
                         float lv = 0f; RemoteEntity le; bool lst; Vec2 lrel = Shape.Delta(Predicted.Pos, tp); float lrelY = 0f;
                         bool gotLe = GetRemote(lt, lastEntRt, out le, out lst);
                         if (gotLe) Shape.Local(Predicted.Pos, Predicted.Y, le.Pos, le.Y, out lrel, out lrelY);
-                        float lh = lrel.Len - lw.Range * 0.6f;
+                        float lh = lrel.Len - lw.Range * lw.LungeStopRangeFraction;
                         if (lh < 0f) lh = 0f;
-                        bool airborne = Predicted.Y > Terrain.Ground(Predicted.Pos.X, Predicted.Pos.Z, Rules.Units[Unit].Radius, Predicted.Y) + 0.01f;
+                        bool airborne = Predicted.Y > Terrain.Ground(Predicted.Pos.X, Predicted.Pos.Z, Rules.Units[Unit].Radius, Predicted.Y) + PlayerMotor.GroundEps;
                         if (airborne && gotLe) lv = lrelY;
                         lunge = (float)Math.Sqrt(lh * lh + lv * lv);
                         lungePitch = lunge > 1e-3f ? (float)Math.Atan2(lv, lh) : 0f;
-                        if (lunge < 0.05f) lunge = 0f; else if (lunge > lw.LungeMax) lunge = lw.LungeMax;
+                        if (lunge < InputCmd.LungeUnit) lunge = 0f; else if (lunge > lw.LungeMax) lunge = lw.LungeMax;
                     }
                 }
             }
@@ -203,58 +203,72 @@ namespace StarStaker.Sim.Net
         Vec2 preFirePos; float preFireY;
 
         // ------------------------------------------------------------------ 接收
+        /// <summary>
+        /// 收到服务器的一条消息。消息不合协议（太短、多出字节、编号越界、不认识的类型）时抛 ProtocolException，
+        /// 说明是哪种消息、多长、错在哪；不截断、不跳过、不猜。
+        /// </summary>
         public void OnMessage(byte[] data, int len, double nowMs)
         {
-            if (len < 1) return;
             var r = new R(data, 0, len);
-            switch (r.U8())
+            int type = r.U8();
+            switch (type)
             {
-                case Proto.SWelcome: ReadWelcome(ref r); break;
-                case Proto.STerrain:
+                case Proto.SWelcome: ReadWelcome(ref r); r.Done(); break;
+                case Proto.STerrain: ReadTerrain(ref r); r.Done(); break;
+                case Proto.SSnapshot: if (Welcomed) ReadSnapshot(ref r, nowMs); break; // 不可靠通道上的快照可能比握手先到：握手之前的丢弃
+                case Proto.SRemoved: RemovedReason = r.U8(); r.Done(); Entity = -1; Faction = -1; break;
+                case Proto.SFull: r.Done(); Full = true; break;
+                case Proto.SEvents: if (Welcomed) { r.U32(); ReadEvents(ref r, nowMs); r.Done(); } break;
+                case Proto.SPong: r.U32(); r.U32(); r.Done(); break;
+                case Proto.SReject:
                 {
-                    TerrainIndex = r.U8();
-                    int n = r.U16();
-                    if (Terrain == null || Terrain.N != n) Terrain = new Terrain(n);
-                    Terrain.Shape = Shape;
-                    if (Shape.Shell) Terrain.CoverHeight = Terrain.RoofTop; // 壳体里的掩体比人高（ARN-30）
-                    if (Shape.Sphere) Terrain.LoadSphere(TerrainIndex == 255 ? "open" : "sphere", Rules.Zones); // 球壳的掩体两边用同一段代码生成，不靠传输
-                    else Terrain.LoadBits(data, r.N);
-                    TerrainVersionSeen++;
+                    Rejected = r.U8(); int serverVersion = r.U8();
+                    RejectText = Rejected == Proto.RejectVersion ? "server speaks protocol " + serverVersion + ", this client speaks " + Proto.Version + ": update the client build"
+                               : Rejected == Proto.RejectUnit ? "the server refused the chosen weapon (not a player unit)"
+                               : Rejected == Proto.RejectSide ? "the server refused the chosen side (no such team in this match)"
+                               : Rejected == Proto.RejectMalformed ? "the server could not read our request (protocol " + serverVersion + " on the server, " + Proto.Version + " here)"
+                               : "the server refused the request (reason " + Rejected + ")";
                     break;
                 }
-                case Proto.SSnapshot: if (Welcomed) ReadSnapshot(ref r, nowMs); break; // 不可靠通道上的快照可能比握手先到：握手之前的丢弃
-                case Proto.SRemoved: RemovedReason = r.U8(); Entity = -1; Faction = -1; break;
-                case Proto.SFull: Full = true; break;
-                case Proto.SEvents: if (Welcomed) { r.U32(); ReadEvents(ref r, nowMs); } break;
+                default: throw new ProtocolException("unknown message type " + type + " (" + len + " bytes)");
             }
+        }
+
+        void ReadTerrain(ref R r)
+        {
+            if (!Welcomed) throw new ProtocolException("terrain arrived before the welcome");
+            var chunk = Proto.ReadTerrainChunk(ref r, ref terrainRx, ref terrainRxAt);
+            if (!chunk.Complete) return; // 大场地的位图分几片到：收齐了再换
+            int n = chunk.GridN;
+            TerrainIndex = chunk.TemplateIndex;
+            if (Terrain == null || Terrain.N != n) Terrain = new Terrain(n);
+            Terrain.Shape = Shape; Terrain.SightHeight = Rules.SightHeight; Terrain.BodyHeight = Rules.BodyHeight;
+            if (Shape.Shell) Terrain.CoverHeight = Terrain.RoofTop; // 壳体里的掩体比人高（ARN-30）
+            if (Shape.Sphere) Terrain.LoadSphere(Rules.TerrainTemplates[TerrainIndex], Rules.Zones); // 球壳的掩体两边用同一段代码、同一个模板名生成，不靠传输
+            else Terrain.LoadBits(terrainRx);
+            terrainRx = null;
+            TerrainVersionSeen++;
         }
 
         void ReadWelcome(ref R r)
         {
-            r.U8();
+            int version = r.U8();
+            if (version != Proto.Version) throw new ProtocolException("welcome is protocol " + version + ", this client speaks " + Proto.Version);
             epoch = r.U8();
             int ent = r.U16(); int fac = r.U8();
-            int hz = r.U8(); float size = r.F32(); bool oct = r.U8() != 0;
-            float shellCirc = r.F32(), shellWidth = r.F32(), ceiling = r.F32(), sphereRadius = r.F32(); bool sphereOuter = r.U8() != 0;
-            bool elastic = r.U8() != 0; float pad = r.F32(); float capMs = r.F32(); float eang = r.F32();
             ServerTick = (int)r.U32();
-            string name = r.Str();
-            // 数值表（武器、单位）客户端与服务器来自同一份代码；场地参数以服务器为准
-            Rules = MatchRuleSet.PublicArena();
-            Rules.Name = name; Rules.TickHz = hz; Rules.ArenaSize = size; Rules.Octagon = oct;
-            Rules.ShellCirc = shellCirc; Rules.ShellWidth = shellWidth; Rules.Ceiling = ceiling; Rules.SphereRadius = sphereRadius; Rules.SphereOuter = sphereOuter;
-            Shape = Rules.MakeShape(); Terrain = null;
-            Rules.ElasticHit = elastic; Rules.ElasticPad = pad; Rules.LagCompMaxMs = capMs; Rules.ElasticAngle = eang;
-            Rules.Zones.Clear();
-            int zn = r.U8();
-            for (int i = 0; i < zn; i++)
+            int entityCount = r.U16();
+            // 规则集：握手里是名字加因局而变的量，这里用服务器开局时的同一个函数造出同一份（Proto.ReadRuleSet）
+            Rules = Proto.ReadRuleSet(ref r);
+            Shape = Rules.MakeShape(); Terrain = null; terrainRx = null;
+            if (entityCount != EntityCount)
             {
-                var z = new ZoneVolume();
-                z.Min = new Vec2(r.F32(), r.F32()); z.Max = new Vec2(r.F32(), r.F32()); z.Flags = (ZoneFlags)r.U8(); z.Owner = r.U8();
-                z.Center = new Vec2(r.F32(), r.F32()); z.Radius = r.F32();
-                Rules.Zones.Add(z);
+                // 样本表按服务器的实体总数分配：再多的实体也不会被丢掉
+                EntityCount = entityCount;
+                samples = new Sample[entityCount][]; sampleHead = new int[entityCount]; lastSeenTick = new int[entityCount];
+                for (int i = 0; i < entityCount; i++) { samples[i] = new Sample[Buf]; lastSeenTick[i] = -1; }
             }
-            dtMs = 1000f / hz;
+            dtMs = 1000f / Rules.TickHz;
             Entity = ent == Proto.NoEntity ? -1 : ent;
             Faction = fac == 255 ? -1 : fac;
             Welcomed = true;
@@ -265,10 +279,9 @@ namespace StarStaker.Sim.Net
 
         void ReadSnapshot(ref R r, double nowMs)
         {
-            int tick = (int)r.U32();
+            var h = Proto.ReadSnapshotHeader(ref r);
+            int tick = h.Tick;
             if (M.Snapshots > 0 && tick <= ServerTick) return; // 不可靠传输下可能乱序：旧快照丢弃
-            uint ack = r.U32(); uint ackTime = r.U32();
-            bool own = r.U8() != 0;
             M.Snapshots++;
             if (lastSnapAt >= 0) M.SnapGapMs.Add((float)(nowMs - lastSnapAt));
             lastSnapAt = nowMs;
@@ -277,77 +290,75 @@ namespace StarStaker.Sim.Net
             double off = nowMs - tick * (double)dtMs;
             if (off < tickOffsetMs) tickOffsetMs = off; else tickOffsetMs += 0.02;
 
-            if (own)
+            if (h.Own)
             {
-                var sv = new MotorState();
-                sv.Pos = new Vec2(r.F32(), r.F32()); sv.Vel = new Vec2(r.F32(), r.F32()); sv.Facing = r.F32();
-                sv.DodgeCd = r.U16(); sv.InvulnLeft = r.U8(); sv.DashLeft = r.U8(); sv.AttackCd = r.U8(); sv.SafeLeft = r.U16();
-                sv.DashDir = new Vec2(r.F32(), r.F32()); sv.Heat = (byte)r.U8();
-                sv.StallLeft = r.U8(); sv.LungeCd = r.U16(); sv.DashSpeed = r.F32(); sv.Ammo = (byte)r.U8();
-                sv.Y = r.F32(); sv.VelY = r.F32(); sv.PeakY = r.F32(); sv.Flight = (byte)r.U8(); sv.HangLeft = r.U8(); { int fl = r.U8(); sv.DashFloat = (fl & 1) != 0; sv.Hover = (fl & 2) != 0; sv.FlipInvert = (fl & 4) != 0; } sv.DashVelY = r.F32();
-                sv.StaggerLeft = r.U8(); sv.PendStagger = r.U8(); sv.PendStaggerSeq = r.U32(); sv.ChargeTicks = r.U8(); { int mo = r.U8(); sv.Momentum = (byte)(mo & 3); sv.LastAct = (byte)(mo >> 2); } sv.ChainLeft = r.U8();
-                sv.WindLeft = r.U8(); { int wf = r.U8(); sv.WindHeavy = (wf & 1) != 0; sv.WindLungeTarget = (wf & 2) != 0; sv.Bursting = (wf & 4) != 0; } sv.WindLunge = (byte)r.U8(); sv.WindLungePitch = r.F32(); sv.BurstLeft = r.U8(); sv.GlideLeft = r.U8(); Focus01 = r.U8() / 255f;
-                Shield = r.F32();
-                bool alive = r.U8() != 0;
-                RespawnTicks = r.U16();
-                if (Entity >= 0) Reconcile(sv, ack, ackTime, alive, nowMs);
+                Focus01 = h.Focus01;
+                Shield = h.Shield;
+                RespawnTicks = h.RespawnTicks;
+                if (Entity >= 0) Reconcile(h.Motor, h.Ack, h.AckTime, h.Alive, nowMs);
             }
-            RoundIndex = r.U16(); RoundTicksLeft = r.U16();
-            uint tt = r.U32(); TerrainTicksLeft = tt == 0xFFFFFFFFu ? -1 : (int)tt;
-            TerrainIndex = r.U8();
+            RoundIndex = h.RoundIndex; RoundTicksLeft = h.RoundTicksLeft;
+            TerrainTicksLeft = h.TerrainTicksLeft;
+            TerrainIndex = h.TerrainIndex;
 
-            float qp = Rules.ArenaSize / 65535f;
-            int n = r.U8();
-            for (int k = 0; k < n; k++)
+            for (int kind = 0; kind < Proto.KindCount; kind++)
             {
-                int id = r.U8(), flags = r.U8(), fu = r.U8();
-                var e = new RemoteEntity
+                int n = r.U16();
+                for (int k = 0; k < n; k++)
                 {
-                    Present = true, Alive = (flags & Proto.FAlive) != 0, Golden = (flags & Proto.FGolden) != 0, Safe = (flags & Proto.FSafe) != 0,
-                    Dodging = (flags & Proto.FDodge) != 0, Hidden = (flags & Proto.FHidden) != 0, Staggered = (flags & Proto.FStagger) != 0, Windup = (flags & Proto.FWindup) != 0, Faction = fu & 15, Unit = fu >> 4,
-                };
-                e.Pos = new Vec2(r.U16() * qp, r.U16() * qp);
-                e.Y = r.U16() * 0.01f;
-                e.Facing = r.U8() * (6.28318548f / 256f);
-                e.Shield01 = r.U8() / 255f;
-                if ((flags & Proto.FBeam) != 0) { int bt = r.U8(); e.Beam = true; e.BeamTarget = bt == 255 ? -1 : bt == 254 ? -2 : bt; }
-                e.Kills = r.U8(); e.Deaths = r.U8(); e.RoundKills = r.U8();
-                if (id >= MaxEntities) continue;
-                int h = sampleHead[id] = (sampleHead[id] + 1) % Buf;
-                samples[id][h] = new Sample { Tick = tick, E = e };
-                lastSeenTick[id] = tick;
-                if (id == Entity) Unit = e.Unit;
+                    int id;
+                    var e = Proto.ReadEntity(ref r, Rules.ArenaSize, (EntityKind)kind, out id);
+                    if (id >= EntityCount) throw new ProtocolException("snapshot names entity " + id + ", but the welcome said the match has " + EntityCount);
+                    if (e.Unit >= Rules.Units.Length) throw new ProtocolException("snapshot gives entity " + id + " unit " + e.Unit + ", but the rule set has " + Rules.Units.Length + " units");
+                    int sh = sampleHead[id] = (sampleHead[id] + 1) % Buf;
+                    samples[id][sh] = new Sample { Tick = tick, E = e };
+                    lastSeenTick[id] = tick;
+                    if (id == Entity) Unit = e.Unit;
+                }
             }
 
-            int pn = r.U8();
+            int pn = r.U16();
             for (int k = 0; k < pn; k++)
             {
-                int id = r.U16();
-                var pos = new Vec2(r.U16() * qp, r.U16() * qp);
-                float projY = r.U16() * 0.01f;
-                float ang = r.U16() * (6.28318548f / 65536f);
-                int weapon = r.U8(), owner = r.U8(), lockOn = r.U8();
-                if (lockOn == 255) lockOn = -1;
+                var p = Proto.ReadProjectile(ref r, Rules.ArenaSize);
                 int at = -1;
-                for (int i = 0; i < projs.Count; i++) if (projs[i].Id == id) { at = i; break; }
-                if (at < 0) projs.Add(new ProjTrack { Id = id, FirstTick = tick, LastTick = tick, FirstPos = pos, LastPos = pos, Y = projY, Angle = ang, Weapon = weapon, Owner = owner, Lock = lockOn });
-                else { var t = projs[at]; t.LastTick = tick; t.LastPos = pos; t.Y = projY; t.Angle = ang; projs[at] = t; }
+                for (int i = 0; i < projs.Count; i++) if (projs[i].Id == p.Id) { at = i; break; }
+                if (at < 0) projs.Add(new ProjTrack { Id = p.Id, FirstTick = tick, LastTick = tick, FirstPos = p.Pos, LastPos = p.Pos, Y = p.Y, Angle = p.Angle, Weapon = p.Weapon, Owner = p.Owner, Lock = p.Lock });
+                else { var t = projs[at]; t.LastTick = tick; t.LastPos = p.Pos; t.Y = p.Y; t.Angle = p.Angle; projs[at] = t; }
             }
 
             ReadEvents(ref r, nowMs);
+            r.Done();
         }
 
         void ReadEvents(ref R r, double nowMs)
         {
-            int en = r.U8();
+            int en = r.U16();
             for (int k = 0; k < en; k++)
             {
-                var e = new ClientEvent { TimeMs = nowMs };
-                e.Type = (MatchEventType)r.U8(); e.A = r.U8(); e.B = r.U8(); e.C = r.U32(); e.D = r.U8(); e.P = r.U16(); e.V = r.U16() / 10f;
+                var e = Proto.ReadEvent(ref r, Rules.ArenaSize);
+                e.TimeMs = nowMs;
                 Events.Add(e);
                 if (e.Type == MatchEventType.Hit) OnHitEvent(e, nowMs);
-                else if (e.Type == MatchEventType.Kill) { if (e.A == Entity) M.Kills++; if (e.B == Entity) M.Deaths++; }
+                else if (e.Type == MatchEventType.Kill)
+                {
+                    if (e.A == Entity) M.Kills++;
+                    if (e.B == Entity) M.Deaths++;
+                    Forget(e.B);
+                }
             }
+        }
+
+        /// <summary>
+        /// 机器人、怪物被摧毁后就不再出现在快照里（快照只写活着的）。远处的单位本来就隔几次才更新一次，
+        /// 所以不能靠“这次没收到”来判断它没了：收到击杀事件时在这里把它从画面上拿掉。玩家不用：死了的玩家仍有计分牌那一行。
+        /// </summary>
+        void Forget(int id)
+        {
+            if ((uint)id >= (uint)EntityCount || lastSeenTick[id] < 0 || samples[id][sampleHead[id]].E.Kind == EntityKind.Player) return;
+            int sh = sampleHead[id] = (sampleHead[id] + 1) % Buf;
+            samples[id][sh] = new Sample { Tick = ServerTick }; // 一个“不在场”的样本：以后它再出现时不会从旧位置插值过来
+            lastSeenTick[id] = -1;
         }
 
         // ------------------------------------------------------------------ 预测校正
@@ -372,15 +383,8 @@ namespace StarStaker.Sim.Net
             // 只有“当时活着并且本地执行过”的那条历史才能拿来和服务器比对
             if (wasAlive && hSeq[h] == ack && hLive[h])
             {
-                float errY = hState[h].Y - sv.Y;
-                float err = (float)Math.Sqrt(Shape.Delta(hState[h].Pos, sv.Pos).LenSq + errY * errY);
-                bool timers = hState[h].DodgeCd != sv.DodgeCd || hState[h].AttackCd != sv.AttackCd || hState[h].SafeLeft != sv.SafeLeft || hState[h].Heat != sv.Heat
-                           || hState[h].StallLeft != sv.StallLeft || hState[h].LungeCd != sv.LungeCd || hState[h].DashLeft != sv.DashLeft || hState[h].Ammo != sv.Ammo
-                           || hState[h].HangLeft != sv.HangLeft || hState[h].Flight != sv.Flight || hState[h].Hover != sv.Hover
-                           || hState[h].StaggerLeft != sv.StaggerLeft || hState[h].PendStagger != sv.PendStagger || hState[h].ChargeTicks != sv.ChargeTicks
-                           || hState[h].Momentum != sv.Momentum || hState[h].LastAct != sv.LastAct || hState[h].ChainLeft != sv.ChainLeft
-                           || hState[h].WindLeft != sv.WindLeft || hState[h].BurstLeft != sv.BurstLeft || hState[h].Bursting != sv.Bursting || hState[h].GlideLeft != sv.GlideLeft;
-                if (err <= CorrectionEps && !timers) return; // 预测正确，什么都不用做
+                float err;
+                if (MotorState.Same(in hState[h], in sv, Shape, CorrectionEps, out err)) return; // 预测正确，什么都不用做
                 if (err > CorrectionEps)
                 {
                     M.Corrections++; M.CorrectionSum += err;
@@ -423,9 +427,12 @@ namespace StarStaker.Sim.Net
         bool GetRemote(int id, double rt, out RemoteEntity e, out bool starved)
         {
             e = default(RemoteEntity); starved = false;
-            if ((uint)id >= MaxEntities || lastSeenTick[id] < 0 || lastSeenTick[id] < ServerTick - 2) return false;
+            if ((uint)id >= (uint)EntityCount || lastSeenTick[id] < 0) return false;
             var buf = samples[id];
             int h = sampleHead[id];
+            // 多久没收到就算不在场：玩家每次快照都有；机器人、怪物在远处时每 SnapshotFarEvery 次才轮到一次
+            int quiet = buf[h].E.Kind == EntityKind.Player ? 2 : Rules.SnapshotFarEvery * Rules.SnapshotEveryTicks + 2;
+            if (lastSeenTick[id] < ServerTick - quiet) return false;
             // 从最新往回找：第一个不晚于 rt 的样本 a，以及它后面的 b
             Sample b = buf[h], a = b;
             if (b.Tick <= rt) { e = b.E; starved = rt - b.Tick > 1.0; return e.Present; } // 没有更新的数据：停在最后一个样本
@@ -443,9 +450,9 @@ namespace StarStaker.Sim.Net
                 {
                     // 壳体：在真实空间里插值（地面坐标在接缝处不连续）
                     V3 wa = Shape.World(a.E.Pos, a.E.Y), wb = Shape.World(b.E.Pos, b.E.Y);
-                    if ((wb - wa).Len < 10f) { V3 wm = wa + (wb - wa) * t; Vec2 ip; float iy; Shape.ToChart(wm.X, wm.Y, wm.Z, out ip, out iy); e.Pos = ip; e.Y = iy; }
+                    if ((wb - wa).Len < Rules.InterpTeleportDist) { V3 wm = wa + (wb - wa) * t; Vec2 ip; float iy; Shape.ToChart(wm.X, wm.Y, wm.Z, out ip, out iy); e.Pos = ip; e.Y = iy; }
                 }
-                else if (Vec2.DistSq(a.E.Pos, b.E.Pos) < 100f) { e.Pos = a.E.Pos + (b.E.Pos - a.E.Pos) * t; e.Y = a.E.Y + (b.E.Y - a.E.Y) * t; } // 瞬移（复活、换地形）不插值
+                else if (Vec2.DistSq(a.E.Pos, b.E.Pos) < Rules.InterpTeleportDist * Rules.InterpTeleportDist) { e.Pos = a.E.Pos + (b.E.Pos - a.E.Pos) * t; e.Y = a.E.Y + (b.E.Y - a.E.Y) * t; } // 瞬移（复活、换地形）不插值
             float df = b.E.Facing - a.E.Facing;
             if (df > 3.14159274f) df -= 6.28318548f; else if (df < -3.14159274f) df += 6.28318548f;
             e.Facing = a.E.Facing + df * t;
@@ -514,13 +521,13 @@ namespace StarStaker.Sim.Net
             for (int i = projs.Count - 1; i >= 0; i--)
             {
                 var p = projs[i];
-                if (entRt > p.LastTick + 45) { projs.RemoveAt(i); continue; }
+                if (entRt > p.LastTick + PlayerMotor.Ticks(ProjTrackKeepSec, Rules.TickHz)) { projs.RemoveAt(i); continue; }
                 if (Entity < 0 || !Alive || p.Touched || p.Owner == Entity) continue;
                 if (rt < p.FirstTick) continue;
                 RemoteEntity owner;
                 bool st;
                 if (!GetRemote(p.Owner, entRt, out owner, out st) || owner.Faction == Faction) continue;
-                float rr = Rules.Units[Unit].Radius + 0.15f;
+                float rr = Rules.Units[Unit].Radius + Rules.ProjectileHitPad;
                 // 弹道每帧飞出一两米，必须按“上一帧位置到这一帧位置”的线段判定，否则会穿过去
                 // 提前显示时，弹道会飞过服务器最后一次报告的位置，按其射程上限截断
                 double maxTick = p.FirstTick + Rules.Weapons[p.Weapon].Range / Rules.Weapons[p.Weapon].ProjectileSpeed * 1000.0 / dtMs;
@@ -532,11 +539,9 @@ namespace StarStaker.Sim.Net
                     if (Vec2.DistSq(ProjPos(p, rt), Predicted.Pos) > rr * rr) continue;
                     goto touched;
                 }
-                Vec2 pa = ProjPos(p, r0), pb = ProjPos(p, r1), pab = pb - pa;
-                float l2 = pab.LenSq;
-                float tt = l2 > 1e-8f ? Vec2.Dot(Predicted.Pos - pa, pab) / l2 : 0f;
-                if (tt < 0f) tt = 0f; else if (tt > 1f) tt = 1f;
-                if (Vec2.DistSq(pa + pab * tt, Predicted.Pos) > rr * rr) continue;
+                // 画面上的弹道只有水平位置可信（高度不插值），所以按自己身体中心的高度判：只看水平方向擦没擦到
+                float tt;
+                if (!HitGeometry.Segment(Rules, Shape, ProjPos(p, r0), ProjPos(p, r1), Predicted.Y + Rules.SightHeight, Predicted.Pos, Predicted.Y, Rules.Units[Unit].Radius, out tt)) continue;
                 touched:
                 p.Touched = true; projs[i] = p;
                 var v = Predicted.InvulnLeft > 0 ? HitVerdict.Dodged : (Predicted.SafeLeft > 0 ? HitVerdict.SafeZone : HitVerdict.Hit);
@@ -615,13 +620,13 @@ namespace StarStaker.Sim.Net
                 return;
             }
             M.Shots++;
-            var g = new Ghost { Seq = seq, Pos = Predicted.Pos, Y = Predicted.Y + Rules.BodyCenter, FiredAt = nowMs, Hit = -1, ServerTarget = -1, Lock = -1 };
+            var g = new Ghost { Seq = seq, Pos = Predicted.Pos, Y = Predicted.Y + Rules.SightHeight, FiredAt = nowMs, Hit = -1, ServerTarget = -1, Lock = -1 };
             if (w.Hitscan)
             {
                 // 激光：出手即到，按玩家此刻看到的画面判定
                 float bp = cmd.AutoPitch ? 0f : cmd.PitchRad;
                 g.Melee = true; g.Done = true;
-                g.Hit = RayTargetOnScreen(Predicted.Pos, Predicted.Y + Rules.BodyCenter, dir, w.Range, nowMs, cmd.AutoPitch, bp);
+                g.Hit = RayTargetOnScreen(Predicted.Pos, Predicted.Y + Rules.SightHeight, dir, w.Range, nowMs, cmd.AutoPitch, bp);
                 OwnBeamUntilMs = nowMs + 1000.0 * w.CooldownSec + 50.0; OwnBeamTarget = g.Hit; OwnBeamPitch = bp;
             }
             else if (w.ArcGravity > 0f)
@@ -632,14 +637,14 @@ namespace StarStaker.Sim.Net
                 if (!cmd.AutoPitch) ap = cmd.PitchRad;
                 else
                 {
-                    int at = RayTargetOnScreen(Predicted.Pos, Predicted.Y + Rules.BodyCenter, dir, w.Range, nowMs, true, 0f);
+                    int at = RayTargetOnScreen(Predicted.Pos, Predicted.Y + Rules.SightHeight, dir, w.Range, nowMs, true, 0f);
                     RemoteEntity ae; bool ast;
                     ap = at >= 0 && GetRemote(at, RenderTick(nowMs), out ae, out ast)
-                        ? Ballistics.LowArc(w.ProjectileSpeed, w.ArcGravity, (float)Math.Sqrt(Vec2.DistSq(ae.Pos, Predicted.Pos)), ae.Y - Predicted.Y) : 0.5236f;
+                        ? Ballistics.LowArc(w.ProjectileSpeed, w.ArcGravity, (float)Math.Sqrt(Vec2.DistSq(ae.Pos, Predicted.Pos)), ae.Y - Predicted.Y) : w.ArcDefaultPitchRad;
                 }
                 g.Area = true; g.Arc = w.ArcGravity;
                 g.Vel = dir * (w.ProjectileSpeed * (float)Math.Cos(ap)); g.VelY = w.ProjectileSpeed * (float)Math.Sin(ap);
-                g.DieAt = nowMs + 6000.0;
+                g.DieAt = nowMs + 1000.0 * w.ArcLifeSec;
             }
             else if (w.ProjectileSpeed <= 0f)
             {
@@ -653,68 +658,47 @@ namespace StarStaker.Sim.Net
                 float pitch = cmd.AutoPitch ? 0f : cmd.PitchRad;
                 g.Vel = dir * (w.ProjectileSpeed * (float)Math.Cos(pitch)); g.VelY = w.ProjectileSpeed * (float)Math.Sin(pitch);
                 g.DieAt = nowMs + 1000.0 * w.Range / w.ProjectileSpeed;
-                if (Rules.ElasticHit)
-                {
-                    // 与服务器相同的判定：出手这一刻，在我的画面上瞄中了谁
-                    g.Lock = RayTargetOnScreen(Predicted.Pos, Predicted.Y + Rules.BodyCenter, dir, w.Range, nowMs, cmd.AutoPitch, pitch);
-                    if (g.Lock >= 0) { g.Hit = g.Lock; g.DieAt = nowMs + 2000.0 * w.Range / w.ProjectileSpeed; }
-                }
+                // 与服务器相同的判定：出手这一刻，在我的画面上瞄中了谁
+                g.Lock = RayTargetOnScreen(Predicted.Pos, Predicted.Y + Rules.SightHeight, dir, w.Range, nowMs, cmd.AutoPitch, pitch);
+                if (g.Lock >= 0) { g.Hit = g.Lock; g.DieAt = nowMs + 1000.0 * Rules.LockedShotLifeMul * w.Range / w.ProjectileSpeed; }
             }
             ghosts.Add(g);
         }
 
+        /// <summary>在我此刻的画面上瞄中了谁。几何与服务器的 Simulation.AimTarget 是同一个函数（HitGeometry.Aim），这里只负责列举画面上的敌人。</summary>
         int RayTargetOnScreen(Vec2 a, float ay, Vec2 dir, float range, double nowMs, bool autoPitch, float pitch)
         {
             float cp = (float)Math.Cos(pitch), sp = (float)Math.Sin(pitch);
             double rt = RenderTick(nowMs);
-            int best = -1; float bestT = float.MaxValue;
-            for (int id = 0; id < MaxEntities; id++)
+            int best = -1; float bestOff = float.MaxValue;
+            for (int id = 0; id < EntityCount; id++)
             {
                 RemoteEntity e; bool st;
                 if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || e.Faction == Faction) continue;
-                // 与服务器的 RayTargetRewound 相同的判定
-                float py = e.Y + Rules.BodyCenter, t, off;
-                Vec2 h; float hy;
-                Shape.Local(a, ay, e.Pos, py, out h, out hy);
-                if (autoPitch)
-                {
-                    t = Vec2.Dot(h, dir);
-                    if (t < -0.5f) continue;
-                    if (t < 0f) t = 0f;
-                    if ((float)Math.Sqrt(h.LenSq + hy * hy) > range) continue;
-                    off = (float)Math.Sqrt(Vec2.DistSq(dir * t, h)) / Rules.ElasticTolerance(Rules.Units[e.Unit].Radius, t);
-                }
-                else
-                {
-                    t = (h.X * dir.X + h.Z * dir.Z) * cp + hy * sp;
-                    if (t < 0f || t > range) continue;
-                    float ex = dir.X * cp * t - h.X, ez = dir.Z * cp * t - h.Z, ey = sp * t - hy;
-                    off = (float)Math.Sqrt(ex * ex + ez * ez + ey * ey) / Rules.ElasticTolerance(Rules.Units[e.Unit].Radius, t);
-                }
-                if (off > 1f || off >= bestT || !Terrain.Los(a, ay, e.Pos, py)) continue;
-                bestT = off; best = id;
+                float py = e.Y + Rules.SightHeight, off;
+                if (!HitGeometry.Aim(Rules, Shape, a, ay, dir, cp, sp, autoPitch, range, e.Pos, py, Rules.Units[e.Unit].Radius, out off) || off >= bestOff) continue;
+                if (!Terrain.Los(a, ay, e.Pos, py)) continue;
+                bestOff = off; best = id;
             }
             return best;
         }
 
         /// <summary>画面显示比服务器晚了多少毫秒；超过弹性命中的上限时，超出部分得不到补偿。</summary>
         public float ViewDelayMs { get { return rttAvg + InterpDelayMs; } }
-        public bool ViewDelayOverCap { get { return Rules != null && Rules.ElasticHit && Rules.LagCompMaxMs > 0f && ViewDelayMs > Rules.LagCompMaxMs; } }
+        public bool ViewDelayOverCap { get { return Rules != null && Rules.LagCompMaxMs > 0f && ViewDelayMs > Rules.LagCompMaxMs; } }
 
+        /// <summary>在我此刻的画面上近战打得到谁。几何与服务器的 Simulation.MeleeTarget 是同一个函数（HitGeometry.Melee）。</summary>
         int MeleeTargetOnScreen(Vec2 from, float fromY, Vec2 dir, float range, double nowMs)
         {
             double rt = RenderTick(nowMs);
             int best = -1; float bestD = float.MaxValue;
-            for (int id = 0; id < MaxEntities; id++)
+            for (int id = 0; id < EntityCount; id++)
             {
                 RemoteEntity e; bool st;
                 if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || e.Faction == Faction) continue;
-                Vec2 to; float toY;
-                Shape.Local(from, fromY, e.Pos, e.Y, out to, out toY);
-                if (Math.Abs(toY) > Rules.MeleeVertical) continue;
-                float reach = range + Rules.Units[e.Unit].Radius;
-                float d2 = to.LenSq;
-                if (d2 > reach * reach || Vec2.Dot(to.Normalized, dir) < 0.5f || !Terrain.Los(from, fromY + Rules.BodyCenter, e.Pos, e.Y + Rules.BodyCenter)) continue;
+                float d2;
+                if (!HitGeometry.Melee(Rules, Shape, from, fromY, dir, range, e.Pos, e.Y, Rules.Units[e.Unit].Radius, out d2)) continue;
+                if (!Terrain.Los(from, fromY + Rules.SightHeight, e.Pos, e.Y + Rules.SightHeight)) continue;
                 if (d2 < bestD) { bestD = d2; best = id; }
             }
             return best;
@@ -734,17 +718,10 @@ namespace StarStaker.Sim.Net
                     if (nowMs >= g.DieAt || !GetRemote(g.Lock, rt, out te, out st2) || !te.Alive) g.Done = true;
                     else
                     {
-                        Vec2 to; float ty;
-                        Shape.Local(g.Pos, g.Y, te.Pos, te.Y + Rules.BodyCenter, out to, out ty);
-                        float d = (float)Math.Sqrt(to.LenSq + ty * ty);
-                        float sp3 = (float)Math.Sqrt(g.Vel.LenSq + g.VelY * g.VelY), step = sp3 * dt;
-                        if (d <= step || d < 1e-4f) { g.Pos = te.Pos; g.Y = te.Y + Rules.BodyCenter; g.Done = true; }
-                        else
+                        float sp3 = (float)Math.Sqrt(g.Vel.LenSq + g.VelY * g.VelY);
+                        if (HitGeometry.Chase(Shape, ref g.Pos, ref g.Y, ref g.Vel, ref g.VelY, te.Pos, te.Y + Rules.SightHeight, sp3, dt, 0f))
                         {
-                            g.Vel = to * (sp3 / d); g.VelY = ty * (sp3 / d);
-                            Vec2 gp; float gy;
-                            Shape.FromLocal(g.Pos, g.Y, to * (step / d), ty * (step / d), out gp, out gy);
-                            g.Pos = gp; g.Y = gy;
+                            g.Pos = te.Pos; g.Y = te.Y + Rules.SightHeight; g.Done = true;
                         }
                     }
                     ghosts[i] = g;
@@ -758,31 +735,12 @@ namespace StarStaker.Sim.Net
                     if (nowMs >= g.DieAt || gyb < 0f || !Terrain.Los(a, gya, b, gyb) || Terrain.BlocksAt(b, gyb)) g.Done = true;
                     else
                     {
-                        // 对着画面上的敌人做线段检测
-                        Vec2 ab = b - a; float len2 = ab.LenSq;
-                        for (int id = 0; id < MaxEntities && !g.Done; id++)
+                        // 对着画面上的敌人做线段检测（与服务器同一个几何函数）
+                        for (int id = 0; id < EntityCount && !g.Done; id++)
                         {
-                            RemoteEntity e; bool st;
+                            RemoteEntity e; bool st; float t;
                             if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || e.Faction == Faction) continue;
-                            if (Shape.Shell)
-                            {
-                                // 壳体：把这一小段弹道换到目标自己的坐标系里再判断
-                                Vec2 la, lb; float lay, lby;
-                                Shape.Local(e.Pos, e.Y + Rules.BodyCenter, a, gym, out la, out lay);
-                                Shape.Local(e.Pos, e.Y + Rules.BodyCenter, b, gym, out lb, out lby);
-                                if (Math.Abs((lay + lby) * 0.5f) > Rules.BodyHalf + 0.15f) continue;
-                                Vec2 lab = lb - la; float ll = lab.LenSq;
-                                float lt2 = ll > 1e-8f ? -Vec2.Dot(la, lab) / ll : 0f;
-                                if (lt2 < 0f) lt2 = 0f; else if (lt2 > 1f) lt2 = 1f;
-                                float lr = Rules.Units[e.Unit].Radius + 0.15f;
-                                if ((la + lab * lt2).LenSq <= lr * lr) { g.Hit = id; g.Done = true; }
-                                continue;
-                            }
-                            if (Math.Abs(e.Y + Rules.BodyCenter - gym) > Rules.BodyHalf + 0.15f) continue;
-                            float t = len2 > 1e-8f ? Vec2.Dot(e.Pos - a, ab) / len2 : 0f;
-                            if (t < 0f) t = 0f; else if (t > 1f) t = 1f;
-                            float rr = Rules.Units[e.Unit].Radius + 0.15f;
-                            if (Vec2.DistSq(a + ab * t, e.Pos) <= rr * rr) { g.Hit = id; g.Done = true; }
+                            if (HitGeometry.Segment(Rules, Shape, a, b, gym, e.Pos, e.Y, Rules.Units[e.Unit].Radius, out t)) { g.Hit = id; g.Done = true; }
                         }
                         Shape.Carry(a, b, ref g.Vel, ref g.VelY);
                         g.Pos = b; g.Y = gyb;

@@ -1,7 +1,8 @@
-// 八角笼的服务器端会话逻辑。与传输方式无关：真实服务器把 WebSocket 接进来，
-// 测试程序把内存管道接进来，两者跑的是同一份代码。
+// 对局宿主（TDD-05 B1）：一场对局的模拟、连接、控制器与事件流，全部在这一个类里；与进程内其他对局互不共享状态。
+// 与传输方式无关：真实服务器把 WebSocket 接进来，测试程序把内存管道接进来，压测工具接一个只计字节的出口，三者跑的是同一份代码。
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 
 namespace StarStaker.Sim.Net
 {
@@ -48,26 +49,63 @@ namespace StarStaker.Sim.Net
         readonly List<Session> sessionList = new List<Session>();
         int nextSession = 1;
 
-        sealed class Bot { public int Entity; public int Faction; public int Unit; public BotIndividual Brain; public WorldView View; }
-        readonly List<Bot> bots = new List<Bot>();
+        /// <summary>
+        /// 控制器（TDD-05 A6）：机器人玩家、阵营指挥都在这一张表里，每 tick 在模拟之前各想一次。
+        /// Seat 不小于 0 的是占着席位的陪练机器人：有玩家要进而没有空位时让出席位。
+        /// </summary>
+        sealed class Ctl { public IController Brain; public WorldView View; public int Seat = -1; }
+        readonly List<Ctl> controllers = new List<Ctl>();
         readonly BotDifficulty botDiff = new BotDifficulty();
         public int WantedBots;
 
         readonly List<MatchEvent> tickEvents = new List<MatchEvent>(64);
-        public readonly int[] EventCounts = new int[16];
-        readonly byte[] buf = new byte[65536];
+        public readonly int[] EventCounts = new int[EventLog.TypeCount];
+        public long TicksAi, TicksSim, TicksNet; // Stopwatch 计数：控制器、模拟、收发与快照各花了多少时间（压测工具读）
+        readonly byte[] buf = new byte[Proto.MaxMessage];
+        /// <summary>收到的不合协议的消息数，与最近一条的说明（哪个连接、什么消息、错在哪）。运行服务器的一方负责把它显示出来。</summary>
+        public int BadMessages; public string LastBadMessage = "";
         byte[] terrainBits;
         int terrainVersionSent = -1;
 
         public ArenaHost(MatchRuleSet rules, int bots)
         {
             Rules = rules;
+            // 客户端按名字和 MatchParams 重建规则集（握手里只发这些）。开局前改过别的字段的规则集，客户端造不出来：不开局
+            string changed = MatchRuleSet.FirstDifference(rules, MatchRuleSet.Create(rules.Name, rules.Params));
+            if (changed != null)
+                throw new InvalidOperationException("rule set '" + rules.Name + "' was changed after it was created (" + changed + "; host value first). Clients rebuild it from its name and MatchParams, so they would play by different rules. Change the named rule set in Rules.cs, or add the value to MatchParams.");
+            if (rules.Monsters > 65535 || rules.RoundsPerTerrain > 65535) throw new InvalidOperationException("rule set '" + rules.Name + "': monsters and rounds per terrain are two bytes each in the welcome");
+            // 线上各字段的宽度（Protocol.cs）：单位、武器、阵营、地形模板各一个字节，实体编号两个字节。装不下就不开局
+            if (rules.Units.Length > 256 || rules.Weapons.Length > 256 || rules.FactionCount > 255 || (rules.TerrainTemplates != null && rules.TerrainTemplates.Length > 255))
+                throw new InvalidOperationException("rule set '" + rules.Name + "' has more units, weapons, factions or terrain templates than one byte on the wire can name");
             Sim = new Simulation(rules);
+            if (Sim.Count > Proto.MaxEntities) throw new InvalidOperationException("rule set '" + rules.Name + "' has " + Sim.Count + " entities; the wire format names at most " + Proto.MaxEntities);
             Sim.Events = this;
             WantedBots = bots;
         }
 
         public int SessionCount { get { return sessionList.Count; } }
+
+        /// <summary>接一个控制器，按 faction 阵营的视野感知。</summary>
+        public void AddController(IController c, int faction) { controllers.Add(new Ctl { Brain = c, View = new WorldView(Sim, faction) }); }
+
+        /// <summary>给每个已经在场的玩家角色接一个机器人玩家，给有运兵舱的阵营接一个指挥。用于压测与整场对局的测试。</summary>
+        public void FillWithBots(BotDifficulty diff)
+        {
+            var r = Rules;
+            for (int i = 0; i < Sim.Count; i++)
+                if (Sim.E[i].Kind == EntityKind.Player && Sim.E[i].Deployed) AddController(new BotIndividual(i, diff, r.Seed * 31 + i), Sim.E[i].Faction);
+            for (int f = 0; f < r.Factions.Length; f++)
+            {
+                if (!r.Factions[f].HasPods) continue;
+                int anchor = -1;
+                for (int i = 0; i < Sim.Count; i++)
+                    if (Sim.E[i].Kind == EntityKind.Player && Sim.E[i].Faction == f) { anchor = i; break; }
+                // 目标：场地中心（双方在中间交战）
+                AddController(new BotCommander(anchor, new Vec2(r.ArenaSize * 0.5f, r.ArenaSize * 0.5f)), f);
+            }
+        }
+
         public Session GetSession(int id) { Session s; return sessions.TryGetValue(id, out s) ? s : null; }
 
         public void OnEvent(in MatchEvent e) { tickEvents.Add(e); EventCounts[(int)e.Type]++; }
@@ -94,15 +132,45 @@ namespace StarStaker.Sim.Net
         public void Receive(int id, byte[] data, int len, double nowMs, bool unreliable)
         {
             var s = GetSession(id);
-            if (s == null || len < 1) return;
+            if (s == null) return; // 连接刚断开，它的数据还在路上
             s.BytesUp += len;
             // 握手不经过模拟器：网络档位就是握手里指定的
             var em = unreliable ? s.UpD : s.Up;
-            if (data[0] == Proto.CHello || !em.Enabled) Handle(s, data, len, nowMs);
+            if ((len > 0 && data[0] == Proto.CHello) || !em.Enabled) Handle(s, data, len, nowMs);
             else em.Enqueue(data, len, nowMs);
         }
 
+        /// <summary>
+        /// 处理一条客户端消息。客户端发来的东西不可信：不合协议的消息记一笔（BadMessages、LastBadMessage）后丢弃，
+        /// 握手与入场请求另外回一条 SReject 说明原因，这样对方不会一直空等。别的异常是服务器自己的错，照常往上抛。
+        /// </summary>
         void Handle(Session s, byte[] data, int len, double nowMs)
+        {
+            try { Dispatch(s, data, len, nowMs); }
+            catch (ProtocolException e)
+            {
+                BadMessages++;
+                LastBadMessage = "session " + s.Id + " (" + s.Name + "): " + e.Message;
+                if (len > 0 && (data[0] == Proto.CHello || data[0] == Proto.CJoin)) Reject(s, Proto.RejectMalformed, nowMs);
+            }
+        }
+
+        void Reject(Session s, int reason, double nowMs)
+        {
+            var w = new W(buf); w.U8(Proto.SReject); w.U8(reason); w.U8(Proto.Version);
+            SendTo(s, w.N, nowMs);
+        }
+
+        /// <summary>入场请求里的阵营与单位是否有效；无效时回 SReject 并返回 false。不替客户端改成别的值。</summary>
+        bool ValidSeat(Session s, int side, int unit, bool spectatorAllowed, double nowMs)
+        {
+            bool sideOk = side == Proto.SideAuto || side < Rules.Factions.Length || (spectatorAllowed && side == Proto.SideSpectator);
+            if (!sideOk) { Reject(s, Proto.RejectSide, nowMs); return false; }
+            if (!MatchRuleSet.IsPlayerUnit(unit)) { Reject(s, Proto.RejectUnit, nowMs); return false; }
+            return true;
+        }
+
+        void Dispatch(Session s, byte[] data, int len, double nowMs)
         {
             var r = new R(data, 0, len);
             int type = r.U8();
@@ -110,31 +178,38 @@ namespace StarStaker.Sim.Net
             {
                 case Proto.CHello:
                 {
-                    if (!r.Ok(4)) return;
-                    int ver = r.U8(), side = r.U8(), unit = r.U8(), tier = r.U8();
-                    if (ver != Proto.Version) return;
-                    s.Name = r.Ok(1) ? r.Str() : "";
-                    s.Flight = r.Ok(1) ? Math.Min(MatchRuleSet.MaxFlight, r.U8()) : 0;
-                    s.Unit = MatchRuleSet.IsPlayerUnit(unit) ? unit : 0;
-                    if (tier < NetTier.All.Length) { s.Up.Configure(NetTier.All[tier]); s.Down.Configure(NetTier.All[tier]); s.UpD.Configure(NetTier.All[tier]); s.DownD.Configure(NetTier.All[tier]); }
+                    // 开头两个字节（类型、版本）的位置不随版本变：版本不符时不往下读，直接告诉对方
+                    int ver = r.U8();
+                    if (ver != Proto.Version) { Reject(s, Proto.RejectVersion, nowMs); return; }
+                    int side = r.U8(), unit = r.U8(), tier = r.U8();
+                    string name = r.Str();
+                    int flight = r.U8(); // 测试用飞行等级：没有装备系统之前由客户端指定
+                    r.Done();
+                    if (s.Hello) throw new ProtocolException("second hello on one connection");
+                    if (tier != Proto.TierNone && tier >= NetTier.All.Length) throw new ProtocolException("hello names network tier " + tier + "; there are " + NetTier.All.Length);
+                    if (flight > MatchRuleSet.MaxFlight) throw new ProtocolException("hello asks for flight level " + flight + "; the highest is " + MatchRuleSet.MaxFlight);
+                    if (!ValidSeat(s, side, unit, true, nowMs)) return;
+                    s.Name = name; s.Flight = flight; s.Unit = unit;
+                    if (tier != Proto.TierNone) { s.Up.Configure(NetTier.All[tier]); s.Down.Configure(NetTier.All[tier]); s.UpD.Configure(NetTier.All[tier]); s.DownD.Configure(NetTier.All[tier]); }
                     s.Hello = true;
-                    if (side != Proto.SideSpectator) Join(s, side == Proto.SideAuto ? -1 : (side < Rules.Factions.Length ? side : -1));
+                    if (side != Proto.SideSpectator) Join(s, side == Proto.SideAuto ? -1 : side);
                     SendWelcome(s, nowMs);
                     break;
                 }
                 case Proto.CInput:
                 {
                     // 一个包里带最近的若干条输入（旧的在前）。可靠通道上只带一条；不可靠通道上带多条，丢了的包由后面的包补上
-                    if (!r.Ok(10) || s.Entity < 0) return;
-                    if (r.U8() != (s.Epoch & 255)) return;
+                    int epoch = r.U8();
                     uint ct = r.U32(), lastSeq = r.U32();
                     int count = r.U8();
-                    if (count < 1 || count > 16 || !r.Ok(count * 13)) return;
+                    if (count < 1 || count > 16) throw new ProtocolException("input message carries " + count + " inputs; allowed 1 to 16");
+                    // 不在场，或者是上一次入场时还在路上的输入：正常情况，丢弃
+                    if (s.Entity < 0 || epoch != (s.Epoch & 255)) return;
                     int tickMs = 1000 / Rules.TickHz;
                     for (int k = 0; k < count; k++)
                     {
                         float view = r.F32();
-                        if (float.IsNaN(view)) view = -1f;
+                        if (float.IsNaN(view)) throw new ProtocolException("input message carries a NaN view tick");
                         var c = new InputCmd { MoveX = (sbyte)r.U8(), MoveZ = (sbyte)r.U8(), Aim = (ushort)r.U16(), Buttons = (byte)r.U8() };
                         c.Lunge = (byte)r.U8(); c.MoveY = (sbyte)r.U8(); c.Pitch = (sbyte)r.U8(); c.LungePitch = (sbyte)r.U8();
                         uint seq = lastSeq - (uint)(count - 1 - k);
@@ -142,73 +217,81 @@ namespace StarStaker.Sim.Net
                         s.LastInSeq = seq;
                         Sim.SubmitInput(s.Entity, c, seq, ct - (uint)((count - 1 - k) * tickMs), view);
                     }
+                    r.Done();
                     break;
                 }
                 case Proto.CPing:
                 {
-                    if (!r.Ok(4)) return;
-                    var w = new W(buf); w.U8(Proto.SPong); w.U32(r.U32()); w.U32((uint)Sim.Tick);
+                    uint t = r.U32();
+                    r.Done();
+                    var w = new W(buf); w.U8(Proto.SPong); w.U32(t); w.U32((uint)Sim.Tick);
                     SendTo(s, w.N, nowMs);
                     break;
                 }
                 case Proto.CLeave:
+                    r.Done();
                     if (s.Entity >= 0) { Sim.LeavePlayer(s.Entity); s.Entity = -1; s.Faction = -1; }
                     break;
                 case Proto.CJoin:
                 {
-                    if (!r.Ok(2) || s.Entity >= 0) return;
-                    int side = r.U8(), unit = r.U8();
-                    s.Unit = MatchRuleSet.IsPlayerUnit(unit) ? unit : 0;
-                    s.Flight = r.Ok(1) ? Math.Min(MatchRuleSet.MaxFlight, r.U8()) : 0; // 测试开关：没有装备系统之前由客户端指定飞行等级
-                    Join(s, side == Proto.SideAuto ? -1 : (side < Rules.Factions.Length ? side : -1));
+                    int side = r.U8(), unit = r.U8(), flight = r.U8();
+                    r.Done();
+                    if (!s.Hello) throw new ProtocolException("join before hello");
+                    if (flight > MatchRuleSet.MaxFlight) throw new ProtocolException("join asks for flight level " + flight + "; the highest is " + MatchRuleSet.MaxFlight);
+                    if (s.Entity >= 0) return; // 已经在场（例如连点了两次）
+                    if (!ValidSeat(s, side, unit, false, nowMs)) return;
+                    s.Unit = unit; s.Flight = flight;
+                    Join(s, side == Proto.SideAuto ? -1 : side);
                     SendWelcome(s, nowMs);
                     break;
                 }
+                default:
+                    throw new ProtocolException("unknown message type " + type + " (" + len + " bytes)");
             }
         }
 
         void Join(Session s, int faction)
         {
             int e = Sim.JoinPlayer(faction, s.Unit);
-            if (e < 0 && bots.Count > 0)
+            if (e < 0)
             {
                 // 席位被陪练机器人占着：让出一个（优先让出玩家想进的一方）
                 int pick = -1;
-                for (int i = 0; i < bots.Count; i++) if (faction < 0 || bots[i].Faction == faction) { pick = i; break; }
-                if (pick >= 0) { Sim.LeavePlayer(bots[pick].Entity); bots.RemoveAt(pick); e = Sim.JoinPlayer(faction, s.Unit); }
+                for (int i = 0; i < controllers.Count; i++) if (controllers[i].Seat >= 0 && (faction < 0 || controllers[i].View.Faction == faction)) { pick = i; break; }
+                if (pick >= 0) { Sim.LeavePlayer(controllers[pick].Seat); controllers.RemoveAt(pick); e = Sim.JoinPlayer(faction, s.Unit); }
             }
             if (e < 0) { var w = new W(buf); w.U8(Proto.SFull); SendTo(s, w.N, 0); return; }
             s.Entity = e; s.Faction = Sim.E[e].Faction; s.Epoch++; s.LastInSeq = 0;
-            Sim.E[e].Flight = (byte)s.Flight;
+            Sim.E[e].M.Flight = (byte)s.Flight;
         }
 
+        /// <summary>
+        /// 握手的回复：u8 协议版本、u8 入场序号、u16 自己的实体（NoEntity 为观战）、u8 阵营（255 为无）、u32 服务器 tick、
+        /// u16 实体总数（客户端按它分配）、规则集的身份（Proto.WriteRuleSet）。随后发地形。
+        /// </summary>
         void SendWelcome(Session s, double nowMs)
         {
             var w = new W(buf);
             w.U8(Proto.SWelcome); w.U8(Proto.Version); w.U8(s.Epoch & 255);
             w.U16(s.Entity >= 0 ? s.Entity : Proto.NoEntity);
             w.U8(s.Faction >= 0 ? s.Faction : 255);
-            w.U8(Rules.TickHz); w.F32(Rules.ArenaSize); w.U8(Rules.Octagon ? 1 : 0);
-            w.F32(Rules.ShellCirc); w.F32(Rules.ShellWidth); w.F32(Rules.Ceiling); w.F32(Rules.SphereRadius); w.U8(Rules.SphereOuter ? 1 : 0);
-            w.U8(Rules.ElasticHit ? 1 : 0); w.F32(Rules.ElasticPad); w.F32(Rules.LagCompMaxMs); w.F32(Rules.ElasticAngle);
-            w.U32((uint)Sim.Tick); w.Str(Rules.Name);
-            w.U8(Rules.Zones.Count);
-            for (int i = 0; i < Rules.Zones.Count; i++)
-            {
-                var z = Rules.Zones[i];
-                w.F32(z.Min.X); w.F32(z.Min.Z); w.F32(z.Max.X); w.F32(z.Max.Z); w.U8((int)z.Flags); w.U8(z.Owner);
-                w.F32(z.Center.X); w.F32(z.Center.Z); w.F32(z.Radius);
-            }
+            w.U32((uint)Sim.Tick);
+            w.U16(Sim.Count);
+            Proto.WriteRuleSet(ref w, Rules);
             SendTo(s, w.N, nowMs);
             SendTerrain(s, nowMs);
         }
 
+        /// <summary>地形位图：按 Proto.WriteTerrainChunk 分片发（大场地一条消息装不下），走可靠通道。</summary>
         void SendTerrain(Session s, double nowMs)
         {
             if (terrainBits == null || terrainVersionSent != Sim.Terrain.Version) { terrainBits = Sim.Terrain.PackBits(); terrainVersionSent = Sim.Terrain.Version; }
-            var w = new W(buf);
-            w.U8(Proto.STerrain); w.U8(Sim.TerrainIndex); w.U16(Sim.Terrain.N); w.Bytes(terrainBits);
-            SendTo(s, w.N, nowMs);
+            for (int at = 0; at < terrainBits.Length; )
+            {
+                var w = new W(buf);
+                at += Proto.WriteTerrainChunk(ref w, Sim.TerrainIndex, Sim.Terrain.N, terrainBits, at);
+                SendTo(s, w.N, nowMs);
+            }
         }
 
         void SendTo(Session s, int len, double nowMs) { SendTo(s, len, nowMs, false); }
@@ -243,12 +326,16 @@ namespace StarStaker.Sim.Net
 
         public void Tick(double nowMs)
         {
+            long t0 = Stopwatch.GetTimestamp();
             Pump(nowMs);
             MaintainBots();
-            for (int i = 0; i < bots.Count; i++) bots[i].Brain.Think(bots[i].View, Sim);
+            long t1 = Stopwatch.GetTimestamp();
+            for (int i = 0; i < controllers.Count; i++) controllers[i].Brain.Think(controllers[i].View, Sim);
+            long t2 = Stopwatch.GetTimestamp();
             tickEvents.Clear();
             int terrainBefore = Sim.Terrain.Version;
             Sim.Step();
+            long t3 = Stopwatch.GetTimestamp();
 
             // 被移出的玩家（ARE-21）：通知并转为场边观战；可以立刻再进（ARE-32）
             for (int k = 0; k < tickEvents.Count; k++)
@@ -263,7 +350,7 @@ namespace StarStaker.Sim.Net
                     var w = new W(buf); w.U8(Proto.SRemoved); w.U8(tickEvents[k].B);
                     SendTo(s, w.N, nowMs);
                 }
-                for (int i = bots.Count - 1; i >= 0; i--) if (bots[i].Entity == ent) bots.RemoveAt(i);
+                for (int i = controllers.Count - 1; i >= 0; i--) if (controllers[i].Seat == ent) controllers.RemoveAt(i);
             }
 
             bool terrainChanged = Sim.Terrain.Version != terrainBefore;
@@ -277,130 +364,36 @@ namespace StarStaker.Sim.Net
                     if (HasUnreliable(s))
                     {
                         // 状态走不可靠通道；事件不能丢，单独走可靠通道
-                        SendTo(s, WriteSnapshot(s, false), nowMs, true);
-                        int el = WriteEvents(s);
-                        if (el > 0) SendTo(s, el, nowMs, false);
+                        var w = new W(buf); Proto.WriteSnapshot(ref w, Sim, s.Entity, s.Faction, null);
+                        SendTo(s, w.N, nowMs, true);
+                        w = new W(buf); w.U8(Proto.SEvents); w.U32((uint)Sim.Tick);
+                        if (Proto.WriteEvents(ref w, tickEvents, s.Entity, Rules.ArenaSize) > 0) SendTo(s, w.N, nowMs, false);
                     }
-                    else SendTo(s, WriteSnapshot(s, true), nowMs);
+                    else { var w = new W(buf); Proto.WriteSnapshot(ref w, Sim, s.Entity, s.Faction, tickEvents); SendTo(s, w.N, nowMs); }
                     s.Snapshots++;
                 }
             }
             Pump(nowMs);
+            TicksAi += t2 - t1; TicksSim += t3 - t2; TicksNet += (t1 - t0) + (Stopwatch.GetTimestamp() - t3);
         }
 
-        /// <summary>机器人轮流使用的武器：步枪、剑、激光枪、榴弹炮。</summary>
-        public int[] BotUnits = { MatchRuleSet.UnitRifle, MatchRuleSet.UnitSword, MatchRuleSet.UnitLaser, MatchRuleSet.UnitGrenade, MatchRuleSet.UnitHammer };
+        /// <summary>陪练机器人轮流使用的单位：默认就是玩家可选的那几种（唯一的名单在 MatchRuleSet.PlayerUnits）。</summary>
+        public int[] BotUnits = (int[])MatchRuleSet.PlayerUnits.Clone();
 
         void MaintainBots()
         {
-            int humans = 0;
+            int humans = 0, sparring = 0;
             for (int i = 0; i < sessionList.Count; i++) if (sessionList[i].Entity >= 0) humans++;
+            for (int i = 0; i < controllers.Count; i++) if (controllers[i].Seat >= 0) sparring++;
             int want = Math.Min(WantedBots, Sim.SlotEntity.Length - humans);
-            while (bots.Count < want)
+            while (sparring < want)
             {
-                int unit = BotUnits[bots.Count % BotUnits.Length];
+                int unit = BotUnits[sparring % BotUnits.Length];
                 int e = Sim.JoinPlayer(-1, unit);
                 if (e < 0) break;
-                bots.Add(new Bot { Entity = e, Faction = Sim.E[e].Faction, Unit = unit, Brain = new BotIndividual(e, botDiff, 7919 * (e + 1) + Sim.Tick), View = new WorldView(Sim, Sim.E[e].Faction) });
+                controllers.Add(new Ctl { Seat = e, Brain = new BotIndividual(e, botDiff, 7919 * (e + 1) + Sim.Tick), View = new WorldView(Sim, Sim.E[e].Faction) });
+                sparring++;
             }
-        }
-
-        int WriteSnapshot(Session s, bool withEvents)
-        {
-            var w = new W(buf);
-            var sim = Sim;
-            w.U8(Proto.SSnapshot); w.U32((uint)sim.Tick);
-            int me = s.Entity;
-            if (me >= 0)
-            {
-                int q = sim.SlotOf[me];
-                w.U32(sim.LastSeq[q]); w.U32(sim.LastClientTime[q]); w.U8(1);
-                var m = sim.GetMotor(me);
-                w.F32(m.Pos.X); w.F32(m.Pos.Z); w.F32(m.Vel.X); w.F32(m.Vel.Z); w.F32(m.Facing);
-                w.U16(m.DodgeCd); w.U8(m.InvulnLeft); w.U8(m.DashLeft); w.U8(m.AttackCd); w.U16(m.SafeLeft);
-                w.F32(m.DashDir.X); w.F32(m.DashDir.Z); w.U8(m.Heat);
-                w.U8(m.StallLeft); w.U16(m.LungeCd); w.F32(m.DashSpeed); w.U8(m.Ammo);
-                w.F32(m.Y); w.F32(m.VelY); w.F32(m.PeakY); w.U8(m.Flight); w.U8(m.HangLeft); w.U8((m.DashFloat ? 1 : 0) | (m.Hover ? 2 : 0) | (m.FlipInvert ? 4 : 0)); w.F32(m.DashVelY);
-                w.U8(m.StaggerLeft); w.U8(m.PendStagger); w.U32(m.PendStaggerSeq); w.U8(m.ChargeTicks);
-                w.U8((m.Momentum & 3) | (m.LastAct << 2)); w.U8(Math.Min(255, m.ChainLeft));
-                w.U8(m.WindLeft); w.U8((m.WindHeavy ? 1 : 0) | (m.WindLungeTarget ? 2 : 0) | (m.Bursting ? 4 : 0)); w.U8(m.WindLunge); w.F32(m.WindLungePitch); w.U8(m.BurstLeft); w.U8(m.GlideLeft);
-                { var fw = Rules.Weapons[Rules.Units[sim.E[me].Unit].Weapon]; w.U8(fw.FocusSec > 0f ? (int)Math.Min(255f, 255f * sim.E[me].FocusTicks / (fw.FocusSec * Rules.TickHz)) : 0); } // 激光聚焦进度
-                w.F32(sim.E[me].Shield); w.U8(sim.E[me].Alive ? 1 : 0);
-                w.U16(sim.E[me].Alive ? 0 : Math.Max(0, sim.E[me].RespawnTick - sim.Tick));
-            }
-            else { w.U32(0); w.U32(0); w.U8(0); }
-
-            w.U16(sim.RoundIndex); w.U16(sim.RoundTicksLeft);
-            int tt = sim.TicksUntilTerrainChange;
-            w.U32(tt < 0 ? 0xFFFFFFFFu : (uint)tt); w.U8(sim.TerrainIndex);
-
-            // 参战者：计分牌是公开的（ARE-08），所以每个在场玩家都有一行；迷雾中的敌人不带位置（GDD-01-R013.1）
-            bool[] vis = s.Faction >= 0 ? sim.Vis[s.Faction] : null; // 观战者看全场（A9）
-            float qp = 65535f / Rules.ArenaSize;
-            int countAt = w.N; w.U8(0);
-            int n = 0;
-            for (int k = 0; k < sim.SlotEntity.Length; k++)
-            {
-                int i = sim.SlotEntity[k];
-                if (!sim.E[i].Deployed) continue;
-                int flags = (sim.E[i].Alive ? Proto.FAlive : 0) | (sim.E[i].Golden ? Proto.FGolden : 0)
-                          | (sim.E[i].SafeLeft > 0 ? Proto.FSafe : 0) | (sim.E[i].InvulnLeft > 0 ? Proto.FDodge : 0);
-                bool hidden = sim.E[i].Alive && vis != null && !vis[i];
-                if (hidden) flags |= Proto.FHidden;
-                bool beam = !hidden && sim.E[i].Alive && sim.Tick < sim.E[i].BeamUntilTick;
-                if (beam) flags |= Proto.FBeam;
-                if (!hidden && sim.E[i].StaggerLeft > 0) flags |= Proto.FStagger;
-                if (!hidden && (sim.E[i].WindLeft > 0 || sim.E[i].ChargeTicks > 0)) flags |= Proto.FWindup;
-                w.U8(i); w.U8(flags); w.U8((sim.E[i].Faction & 15) | (sim.E[i].Unit << 4));
-                w.U16(hidden ? 0 : (int)(sim.E[i].Pos.X * qp)); w.U16(hidden ? 0 : (int)(sim.E[i].Pos.Z * qp));
-                w.U16(hidden ? 0 : (int)(sim.E[i].Y * 100f)); // 高度，厘米
-                float fa = sim.E[i].Facing % 6.28318548f; if (fa < 0) fa += 6.28318548f;
-                w.U8(hidden ? 0 : (int)(fa * (256f / 6.28318548f)) & 255);
-                w.U8(hidden ? 0 : (int)(255f * sim.E[i].Shield / Rules.Units[sim.E[i].Unit].MaxShield));
-                if (beam) w.U8(sim.E[i].BeamTarget == -2 ? 254 : sim.E[i].BeamTarget < 0 ? 255 : sim.E[i].BeamTarget);
-                w.U8(Math.Min(255, sim.E[i].Kills)); w.U8(Math.Min(255, sim.E[i].Deaths)); w.U8(Math.Min(255, sim.E[i].RoundKills));
-                n++;
-            }
-            buf[countAt] = (byte)n;
-
-            countAt = w.N; w.U8(0); n = 0;
-            for (int p = 0; p < sim.ProjCount && n < 255; p++)
-            {
-                w.U16(sim.Proj[p].Id);
-                w.U16((int)(sim.Proj[p].Pos.X * qp)); w.U16((int)(sim.Proj[p].Pos.Z * qp)); w.U16((int)(Math.Max(0f, sim.Proj[p].Y) * 100f));
-                float a = (float)Math.Atan2(sim.Proj[p].Vel.Z, sim.Proj[p].Vel.X); if (a < 0) a += 6.28318548f;
-                w.U16((int)(a * (65536f / 6.28318548f)) & 0xFFFF);
-                w.U8(sim.Proj[p].Weapon); w.U8(sim.Proj[p].Owner); w.U8(sim.Proj[p].Lock >= 0 ? sim.Proj[p].Lock : 255);
-                n++;
-            }
-            buf[countAt] = (byte)n;
-
-            if (withEvents) AppendEvents(ref w, me); else w.U8(0);
-            return w.N;
-        }
-
-        int AppendEvents(ref W w, int me)
-        {
-            int countAt = w.N; w.U8(0);
-            int n = 0;
-            for (int k = 0; k < tickEvents.Count && n < 255; k++)
-            {
-                var e = tickEvents[k];
-                // 命中事件只发给当事人；其余事件公开
-                if (e.Type == MatchEventType.Hit && e.A != me && e.B != me) continue;
-                w.U8((int)e.Type); w.U8(e.A & 255); w.U8(e.B & 255); w.U32((uint)e.C); w.U8(e.D); w.U16(e.P); w.U16((int)Math.Min(65535f, e.V * 10f));
-                n++;
-            }
-            buf[countAt] = (byte)n;
-            return n;
-        }
-
-        /// <summary>单独的事件消息（可靠通道）。没有事件时返回 0。</summary>
-        int WriteEvents(Session s)
-        {
-            var w = new W(buf);
-            w.U8(Proto.SEvents); w.U32((uint)Sim.Tick);
-            return AppendEvents(ref w, s.Entity) > 0 ? w.N : 0;
         }
     }
 }

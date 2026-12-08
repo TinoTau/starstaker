@@ -9,6 +9,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using StarStaker.Sim;
+using StarStaker.Sim.Net;
 
 static class Program
 {
@@ -124,28 +125,29 @@ static class Program
                 int id = t;
                 threads[t] = new Thread(() =>
                 {
-                    var ms = new MatchInstance[interleave];
+                    var ms = new ArenaHost[interleave];
+                    var sessions = new List<Session>[interleave];
                     MatchRuleSet rules = null;
                     bool measureHeap = parallel == 1;
                     long heap0 = measureHeap ? GC.GetTotalMemory(true) : 0;
                     for (int q = 0; q < interleave; q++)
                     {
                         rules = make(); rules.Seed = 1 + id * 1000 + q;
-                        ms[q] = new MatchInstance(rules);
-                        ms[q].FillWithBots(new BotDifficulty(), 1);
+                        ms[q] = Populate(rules, out sessions[q]);
                     }
                     long heap1 = measureHeap ? GC.GetTotalMemory(true) : 0;
-                    for (int k = 0; k < warm; k++) for (int q = 0; q < interleave; q++) ms[q].Step();
+                    double tickMs = 1000.0 / hz; int tickNo = 0;
+                    for (int k = 0; k < warm; k++) { tickNo++; for (int q = 0; q < interleave; q++) ms[q].Tick(tickNo * tickMs); }
                     var ts = new double[n * interleave];
                     start.Wait();
                     var m = ms[0];
                     int kills0 = 0;
                     for (int q = 0; q < interleave; q++)
                     {
-                        ms[q].TicksAi = ms[q].TicksSim = ms[q].TicksSnapshot = 0;
-                        foreach (var c in ms[q].Connections) { c.BytesSent = 0; c.Snapshots = 0; }
+                        ms[q].TicksAi = ms[q].TicksSim = ms[q].TicksNet = 0;
+                        foreach (var c in sessions[q]) { c.BytesDown = 0; c.Snapshots = 0; }
                     }
-                    kills0 = m.Log.CountByType[(int)MatchEventType.Kill];
+                    kills0 = m.EventCounts[(int)MatchEventType.Kill];
                     long alloc0 = GC.GetAllocatedBytesForCurrentThread();
                     int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
                     double sumAlive = 0, peakAlive = 0, sumProj = 0;
@@ -154,10 +156,11 @@ static class Program
                     int w = 0;
                     for (int k = 0; k < n; k++)
                     {
+                        tickNo++;
                         for (int q = 0; q < interleave; q++)
                         {
                             long a = Stopwatch.GetTimestamp();
-                            ms[q].Step();
+                            ms[q].Tick(tickNo * tickMs);
                             ts[w++] = (Stopwatch.GetTimestamp() - a) * toMs;
                         }
                         if ((k & 15) == 0) { int al = m.Sim.AliveCount(); sumAlive += al; if (al > peakAlive) peakAlive = al; sumProj += m.Sim.ProjCount; }
@@ -167,16 +170,16 @@ static class Program
                     r.AllocPerTick = (GC.GetAllocatedBytesForCurrentThread() - alloc0) / (double)(n * interleave);
                     r.Gen0 = GC.CollectionCount(0) - g0; r.Gen1 = GC.CollectionCount(1) - g1; r.Gen2 = GC.CollectionCount(2) - g2;
                     r.HeapPerMatchMb = (heap1 - heap0) / 1048576.0 / interleave;
-                    double tot = m.TicksAi + m.TicksSim + m.TicksSnapshot;
-                    r.AiShare = m.TicksAi / tot; r.SimShare = m.TicksSim / tot; r.SnapShare = m.TicksSnapshot / tot;
+                    double tot = m.TicksAi + m.TicksSim + m.TicksNet;
+                    r.AiShare = m.TicksAi / tot; r.SimShare = m.TicksSim / tot; r.SnapShare = m.TicksNet / tot;
                     int samples = (n + 15) / 16;
                     r.AvgAlive = sumAlive / samples; r.PeakAlive = peakAlive; r.AvgProj = sumProj / samples;
-                    r.Kills = m.Log.CountByType[(int)MatchEventType.Kill] - kills0;
+                    r.Kills = m.EventCounts[(int)MatchEventType.Kill] - kills0;
                     double pk = 0, pkMax = 0; int pc = 0; double sp = 0;
-                    foreach (var c in m.Connections)
+                    foreach (var c in sessions[0])
                     {
-                        double kbps = c.BytesSent * 8.0 / seconds / 1000.0;
-                        if (c.Role == ConnectionRole.Spectator) sp = kbps;
+                        double kbps = c.BytesDown * 8.0 / seconds / 1000.0;
+                        if (c.Entity < 0) sp = kbps;
                         else { pk += kbps; pc++; if (kbps > pkMax) pkMax = kbps; }
                     }
                     r.PlayerKbps = pc > 0 ? pk / pc : 0; r.PlayerKbpsMax = pkMax; r.SpectatorKbps = sp;
@@ -210,6 +213,18 @@ static class Program
             res.WallSeconds = w;
         }
         return res;
+    }
+
+    /// <summary>
+    /// 一场压测对局：每个玩家席位一个连接，外加一个观战连接，全部经真实的握手入场（所以带宽就是真实客户端会收到的字节数）；
+    /// 入场的角色由机器人玩家操作，有运兵舱的阵营由指挥投放。
+    /// </summary>
+    static ArenaHost Populate(MatchRuleSet rules, out List<Session> sessions)
+    {
+        rules.DynamicJoin = true; // 席位开局为空，玩家经握手入场
+        var host = new ArenaHost(rules, 0);
+        sessions = StarStaker.NetBench.NetHarness.SeatEveryone(host, 1);
+        return host;
     }
 
     static bool headerDone;

@@ -172,7 +172,7 @@ CMB-06 落实为一条有测试保证的不等式：**开火中的枪手（约 3
 dotnet test tests/P0b.Sim.Tests
 dotnet run -c Release --project server/P0c.NetBench -- --lagcomp 200
 ```
-参数：`--seconds 600`、`--lagcomp 毫秒`（回退上限）、`--interp 毫秒`、`--datagram`（状态与输入走不可靠通道）、`--noelastic`（关闭弹性命中，用于对照）。
+参数：`--seconds 600`、`--lagcomp 毫秒`（回退上限）、`--interp 毫秒`、`--datagram`（状态与输入走不可靠通道）。
 
 **启动服务器**
 ```

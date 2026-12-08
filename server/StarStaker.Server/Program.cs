@@ -126,7 +126,7 @@ static class Program
                         + ",\"round\":" + host.Sim.RoundIndex + ",\"terrain\":\"" + host.Rules.TerrainTemplates[host.Sim.TerrainIndex] + "\""
                         + ",\"tickMsAvg\":" + (tickCount > 0 ? tickMsSum / tickCount : 0).ToString("0.###", CultureInfo.InvariantCulture)
                         + ",\"tickMsMax\":" + tickMsMax.ToString("0.###", CultureInfo.InvariantCulture)
-                        + ",\"protocol\":" + Proto.Version + ",\"dataChannels\":" + openChannels
+                        + ",\"protocol\":" + Proto.Version + ",\"dataChannels\":" + openChannels + ",\"badMessages\":" + host.BadMessages
                         + ",\"lagCompMaxMs\":" + host.Rules.LagCompMaxMs.ToString(CultureInfo.InvariantCulture) + "}";
                 }
                 await ctx.Response.WriteAsync(json);
@@ -151,11 +151,13 @@ static class Program
 
         Console.WriteLine("StarStaker arena server");
         Console.WriteLine("  ws://localhost:" + port + "/ws    status: http://localhost:" + port + "/status");
-        Console.WriteLine("  arena " + rules.Name + "  |  bots " + host.WantedBots + "  |  " + (rules.ElasticHit ? "elastic hit, " : "") + "rewind cap " + rules.LagCompMaxMs + " ms  |  protocol v" + StarStaker.Sim.Net.Proto.Version + "  |  round " + rules.RoundSec + " s  |  terrain every " + rules.RoundsPerTerrain + " rounds");
+        Console.WriteLine("  arena " + rules.Name + "  |  bots " + host.WantedBots + "  |  " + "rewind cap " + rules.LagCompMaxMs + " ms  |  protocol v" + StarStaker.Sim.Net.Proto.Version + "  |  round " + rules.RoundSec + " s  |  terrain every " + rules.RoundsPerTerrain + " rounds");
         Console.WriteLine(wwwRoot != null ? "  web build: " + wwwRoot + "  ->  http://localhost:" + port + "/" : "  no --www given: only the game socket is served");
         app.Run();
         return 0;
     }
+
+    static int badSeen;
 
     static void GameLoop()
     {
@@ -167,7 +169,11 @@ static class Program
             if (now >= next)
             {
                 long t0 = Stopwatch.GetTimestamp();
-                lock (gate) host.Tick(now);
+                lock (gate)
+                {
+                    host.Tick(now);
+                    if (host.BadMessages != badSeen) { badSeen = host.BadMessages; Console.WriteLine("bad client message #" + badSeen + ": " + host.LastBadMessage); }
+                }
                 double ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
                 tickMsSum += ms; tickCount++; if (ms > tickMsMax) tickMsMax = ms;
                 next += dt;
@@ -196,15 +202,22 @@ static class Program
             }
             catch { }
         });
-        var buf = new byte[32768];
+        var buf = new byte[Proto.MaxMessage];
         RTCPeerConnection pc = null;
+        int lastType = -1, lastLen = 0; // 正在处理的那条消息：出错时写进日志
         try
         {
             while (ws.State == WebSocketState.Open)
             {
                 var r = await ws.ReceiveAsync(new ArraySegment<byte>(buf), cts.Token);
                 if (r.MessageType == WebSocketMessageType.Close) break;
-                if (r.MessageType != WebSocketMessageType.Binary || !r.EndOfMessage) continue;
+                if (r.MessageType != WebSocketMessageType.Binary || !r.EndOfMessage || r.Count < 1)
+                {
+                    // 协议里没有文本帧、空消息，也没有比缓冲更长的客户端消息：说明原因后断开，不悄悄丢掉
+                    Console.WriteLine("session " + id + ": closing, unusable frame (" + r.MessageType + ", " + r.Count + " bytes" + (r.EndOfMessage ? "" : ", longer than " + buf.Length) + ")");
+                    break;
+                }
+                lastType = buf[0]; lastLen = r.Count;
                 if (r.Count >= 3 && buf[0] == Proto.CRtcOffer)
                 {
                     // 客户端请求建立不可靠通道：这是传输层的事，不进对局逻辑
@@ -219,13 +232,23 @@ static class Program
                 lock (gate) host.Receive(id, buf, r.Count, Now);
             }
         }
-        catch { }
-        lock (gate) host.Disconnect(id);
-        if (pc != null) { box.Dc = null; try { pc.close(); } catch { } }
-        cts.Cancel();
-        box.Queue.CompleteAdding();
-        try { await sender; } catch { }
-        try { if (ws.State == WebSocketState.Open) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
+        catch (WebSocketException e) { Console.WriteLine("session " + id + ": connection lost (" + e.WebSocketErrorCode + ")"); } // 对方掉线：预期之内
+        catch (OperationCanceledException) { }
+        catch (Exception e)
+        {
+            // 其余的都是服务器自己的错：带上正在处理的消息写进日志，再照常往上抛
+            Console.Error.WriteLine("session " + id + ": failed while handling message type " + lastType + " (" + lastLen + " bytes): " + e);
+            throw;
+        }
+        finally
+        {
+            lock (gate) host.Disconnect(id);
+            if (pc != null) { box.Dc = null; try { pc.close(); } catch { } }
+            cts.Cancel();
+            box.Queue.CompleteAdding();
+            try { await sender; } catch { }
+            try { if (ws.State == WebSocketState.Open) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
+        }
     }
 
     static int openChannels;

@@ -165,7 +165,7 @@ namespace StarStaker.Sim
                     // 在这个方块上方：它的顶面可以站（脚要踩在面上，不能只是蹭到边）
                     if (lx <= c.HalfU + r * 0.5f && lz <= c.HalfV + r * 0.5f && c.Top > ground) ground = c.Top;
                 }
-                else if (y + BodyTop <= c.Bottom) { if (c.Bottom - BodyTop < head) head = c.Bottom - BodyTop; } // 整个人在它下面：头顶到它的底面为止
+                else if (y + BodyHeight <= c.Bottom) { if (c.Bottom - BodyHeight < head) head = c.Bottom - BodyHeight; } // 整个人在它下面：头顶到它的底面为止
                 else blocked = true; // 身体与它重叠
             }
             return blocked;
@@ -188,7 +188,11 @@ namespace StarStaker.Sim
 
         // 格子的种类：0 空地，1 掩体（高 CoverHeight），2 不可越过的边界，3 顶棚（离地 RoofBottom 到 RoofTop 的一块板，下面可以站人）
         public float RoofBottom = 2.2f, RoofTop = 2.5f;
-        public const float BodyTop = 1.8f; // 人物的身高
+        /// <summary>
+        /// 身高，与只给两个地面坐标的视线查询（机器人、怪物、机器人玩家的索敌）在弯曲场地上取的视线高度。
+        /// 唯一的定义在规则集（MatchRuleSet.BodyHeight、SightHeight）；持有地形的一方在创建地形的同一处照规则集设置这两个数。
+        /// </summary>
+        public float BodyHeight, SightHeight;
         public int Kind(int cx, int cz)
         {
             cx = Wx(cx);
@@ -210,12 +214,12 @@ namespace StarStaker.Sim
         public float Headroom(float x, float z, float r, float y)
         {
             if (Shape.Sphere) { float sg, sh; SphereBody(x, z, r, y, out sg, out sh); return sh; }
-            if (y + BodyTop > RoofBottom) return float.MaxValue; // 已经在板子的高度或更高
+            if (y + BodyHeight > RoofBottom) return float.MaxValue; // 已经在板子的高度或更高
             int x0 = (int)Math.Floor(x - r), x1 = (int)Math.Floor(x + r);
             int z0 = (int)Math.Floor(z - r), z1 = (int)Math.Floor(z + r);
             for (int cz = z0; cz <= z1; cz++)
                 for (int cx = x0; cx <= x1; cx++)
-                    if (Kind(cx, cz) == 3) return RoofBottom - BodyTop;
+                    if (Kind(cx, cz) == 3) return RoofBottom - BodyHeight;
             return float.MaxValue;
         }
 
@@ -242,7 +246,7 @@ namespace StarStaker.Sim
                     if (Kind(cx, cz) == 3)
                     {
                         // 顶棚：身体碰到那块板才算挡住；站在板上面、或者整个人在板下面都可以通过
-                        if (y + BodyTop > RoofBottom && y < RoofTop - 0.05f) return true;
+                        if (y + BodyHeight > RoofBottom && y < RoofTop - 0.05f) return true;
                     }
                     else if (Height(cx, cz) > y + 0.05f) return true;
                 }
@@ -385,7 +389,7 @@ namespace StarStaker.Sim
         /// <summary>两点之间是否无遮挡（网格 DDA）。</summary>
         public bool Los(Vec2 a, Vec2 b)
         {
-            if (Shape.Shell) return LosShell(a, 0.8f, b, 0.8f);
+            if (Shape.Shell) return LosShell(a, SightHeight, b, SightHeight);
             int x = (int)Math.Floor(a.X), z = (int)Math.Floor(a.Z);
             int x1 = (int)Math.Floor(b.X), z1 = (int)Math.Floor(b.Z);
             float dx = b.X - a.X, dz = b.Z - a.Z;
@@ -525,14 +529,16 @@ namespace StarStaker.Sim
             return b;
         }
 
-        public void LoadBits(byte[] b, int offset)
+        /// <summary>PackBits 的逆运算。长度不是这张网格的三张位图时报错。</summary>
+        public void LoadBits(byte[] b)
         {
             int half = (N * N + 7) / 8;
+            if (b.Length != half * 3) throw new ArgumentException("terrain bitmap is " + b.Length + " bytes; a " + N + " x " + N + " grid needs " + (half * 3));
             for (int i = 0; i < N * N; i++)
             {
-                int s = (b[offset + (i >> 3)] >> (i & 7)) & 1;
-                if (s != 0 && ((b[offset + half + (i >> 3)] >> (i & 7)) & 1) != 0) s = 2;
-                else if (s != 0 && ((b[offset + 2 * half + (i >> 3)] >> (i & 7)) & 1) != 0) s = 3;
+                int s = (b[i >> 3] >> (i & 7)) & 1;
+                if (s != 0 && ((b[half + (i >> 3)] >> (i & 7)) & 1) != 0) s = 2;
+                else if (s != 0 && ((b[2 * half + (i >> 3)] >> (i & 7)) & 1) != 0) s = 3;
                 solid[i] = (byte)s;
             }
             Version++;

@@ -16,8 +16,8 @@ namespace StarStaker.Sim.Tests
             if (!covers) r.TerrainTemplates = new[] { "open" };
             var s = new Simulation(r);
             a = s.JoinPlayer(0, 0); b = s.JoinPlayer(1, 0);
-            s.E[a].SafeLeft = 0; s.E[b].SafeLeft = 0;
-            s.E[a].Pos = s.Terrain.Shape.ChartOf(0.1f, 1f, 0.2f);
+            s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
+            s.E[a].M.Pos = s.Terrain.Shape.ChartOf(0.1f, 1f, 0.2f);
             s.Step(); s.Step();
             return s;
         }
@@ -30,8 +30,8 @@ namespace StarStaker.Sim.Tests
         static void Place(Simulation s, int from, int who, float ahead, float y)
         {
             Vec2 p; float py;
-            s.Terrain.Shape.FromLocal(s.E[from].Pos, 0f, new Vec2(ahead, 0f), 0f, out p, out py);
-            s.E[who].Pos = p; s.E[who].Y = y; s.E[who].PeakY = y;
+            s.Terrain.Shape.FromLocal(s.E[from].M.Pos, 0f, new Vec2(ahead, 0f), 0f, out p, out py);
+            s.E[who].M.Pos = p; s.E[who].M.Y = y; s.E[who].M.PeakY = y;
         }
 
         static int Hits(EventLog log, int target)
@@ -66,14 +66,14 @@ namespace StarStaker.Sim.Tests
             int a, b; var s = Open(out a, out b);
             var sh = s.Terrain.Shape;
             Assert.True(sh.Outer);
-            V3 eu, up, ev; sh.Frame(s.E[a].Pos, out eu, out up, out ev);
-            Assert.True(V3.Dot(up, sh.World(s.E[a].Pos, 0f)) > 0f);                 // “上”背离球心
-            Assert.Equal(sh.Radius + 2f, sh.World(s.E[a].Pos, 2f).Len, 3);
+            V3 eu, up, ev; sh.Frame(s.E[a].M.Pos, out eu, out up, out ev);
+            Assert.True(V3.Dot(up, sh.World(s.E[a].M.Pos, 0f)) > 0f);                 // “上”背离球心
+            Assert.Equal(sh.Radius + 2f, sh.World(s.E[a].M.Pos, 2f).Len, 3);
             float peak = 0f;
             In(s, a, new Vec2(0, 0), InputCmd.Jump); s.Step();
-            for (int k = 0; k < 40; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); peak = Math.Max(peak, s.E[a].Y); }
+            for (int k = 0; k < 40; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); peak = Math.Max(peak, s.E[a].M.Y); }
             Assert.InRange(peak, 1.1f, 1.3f);
-            Assert.Equal(0f, s.E[a].Y);
+            Assert.Equal(0f, s.E[a].M.Y);
         }
 
         [Fact]
@@ -82,10 +82,10 @@ namespace StarStaker.Sim.Tests
             int a, b; var s = Open(out a, out b);
             var t = s.Terrain;
             Place(s, a, b, 8f, 0f);
-            Assert.True(t.Los(s.E[a].Pos, 0.8f, s.E[b].Pos, 0.8f));       // 近处看得见
+            Assert.True(t.Los(s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 0.8f));       // 近处看得见
             Place(s, a, b, 20f, 0f);
-            Assert.False(t.Los(s.E[a].Pos, 0.8f, s.E[b].Pos, 0.8f));      // 20 米外已经在地平线下面
-            Assert.True(t.Los(s.E[a].Pos, 0.8f, s.E[b].Pos, 10f));        // 对方升到 10 米就露出来了：飞得高看得远，也被看得远
+            Assert.False(t.Los(s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 0.8f));      // 20 米外已经在地平线下面
+            Assert.True(t.Los(s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 10f));        // 对方升到 10 米就露出来了：飞得高看得远，也被看得远
             // 地平线下面的人打不到
             var log = new EventLog(); s.Events = log;
             s.Rules.Weapons[1].Range = 40f;
@@ -100,16 +100,16 @@ namespace StarStaker.Sim.Tests
         {
             int a, b; var s = Open(out a, out b);
             var sh = s.Terrain.Shape;
-            s.E[a].Pos = sh.ChartOf(0f, 1f, 0f);
-            V3 start = sh.World(s.E[a].Pos, 0f);
+            s.E[a].M.Pos = sh.ChartOf(0f, 1f, 0f);
+            V3 start = sh.World(s.E[a].M.Pos, 0f);
             float far = 0f; int back = -1;
             for (int k = 0; k < 1100; k++)
             {
-                V3 eu, up, ev; sh.Frame(s.E[a].Pos, out eu, out up, out ev);
-                V3 n = sh.World(s.E[a].Pos, 0f).Normalized;
+                V3 eu, up, ev; sh.Frame(s.E[a].M.Pos, out eu, out up, out ev);
+                V3 n = sh.World(s.E[a].M.Pos, 0f).Normalized;
                 V3 tangent = V3.Cross(new V3(1, 0, 0), n).Normalized;
                 In(s, a, new Vec2(V3.Dot(tangent, eu), V3.Dot(tangent, ev)), 0); s.Step();
-                float d = (sh.World(s.E[a].Pos, 0f) - start).Len;
+                float d = (sh.World(s.E[a].M.Pos, 0f) - start).Len;
                 far = Math.Max(far, d);
                 if (k > 500 && d < 1.5f && back < 0) back = k;
             }
@@ -121,9 +121,9 @@ namespace StarStaker.Sim.Tests
         public void FlightStopsAtTheCeiling()
         {
             int a, b; var s = Open(out a, out b);
-            s.E[a].Flight = 10;
+            s.E[a].M.Flight = 10;
             for (int k = 0; k < 300; k++) { In(s, a, new Vec2(0, 0), 0, 1f); s.Step(); }
-            Assert.Equal(s.Rules.Ceiling, s.E[a].Y, 2); // 不会飞走
+            Assert.Equal(s.Rules.Ceiling, s.E[a].M.Y, 2); // 不会飞走
         }
 
         [Fact]
@@ -156,8 +156,8 @@ namespace StarStaker.Sim.Tests
                 int i = host.Sim.SlotEntity[q];
                 if (!host.Sim.E[i].Deployed) continue;
                 per[host.Sim.E[i].Faction]++;
-                Assert.False(float.IsNaN(host.Sim.E[i].Pos.X) || float.IsNaN(host.Sim.E[i].Y));
-                Assert.InRange(host.Sim.E[i].Y, 0f, host.Sim.Rules.Ceiling + 0.01f);
+                Assert.False(float.IsNaN(host.Sim.E[i].M.Pos.X) || float.IsNaN(host.Sim.E[i].M.Y));
+                Assert.InRange(host.Sim.E[i].M.Y, 0f, host.Sim.Rules.Ceiling + 0.01f);
             }
             for (int f = 0; f < 4; f++) Assert.Equal(4, per[f]);
         }

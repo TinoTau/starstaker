@@ -45,27 +45,27 @@ namespace StarStaker.Sim
                     if (zv.Radius > 0f)
                     {
                         // 圆形安全区：在圆内随机取一点
-                        float q = (zv.Radius - 0.8f) * 0.7f, py;
+                        float q = (zv.Radius - Rules.SafeSpawnMargin) * Rules.SafeSpawnRadiusFraction, py;
                         Terrain.Shape.FromLocal(zv.Center, 0f, new Vec2(rng.Range(-q, q), rng.Range(-q, q)), 0f, out p, out py);
                     }
-                    else p = new Vec2(rng.Range(zv.Min.X + 0.8f, zv.Max.X - 0.8f), rng.Range(zv.Min.Z + 0.8f, zv.Max.Z - 0.8f));
-                    if (!Terrain.CircleBlocked(p.X, p.Z, 0.6f)) return p;
+                    else { float m = Rules.SafeSpawnMargin; p = new Vec2(rng.Range(zv.Min.X + m, zv.Max.X - m), rng.Range(zv.Min.Z + m, zv.Max.Z - m)); }
+                    if (!Terrain.CircleBlocked(p.X, p.Z, Rules.SafeSpawnClearRadius)) return p;
                 }
             }
-            return FindFree(Rules.Factions[f].Spawn, 5f);
+            return FindFree(Rules.Factions[f].Spawn, Rules.SpawnSpread);
         }
 
+        /// <summary>
+        /// 玩家战斗状态的唯一复位：入场、换地形、死亡复活都调它。护盾回满，重新获得安全区无敌（ARE-18、ARE-27）。
+        /// 运动状态整个换成新的，只留位置、朝向与飞行等级（装备词条），所以 MotorState 以后加字段不用回来改这里。
+        /// </summary>
         void ResetPlayerCombatState(int i)
         {
             E[i].Shield = Rules.Units[E[i].Unit].MaxShield;
-            E[i].Vel = new Vec2(0, 0);
-            E[i].DodgeCd = 0; E[i].InvulnLeft = 0; E[i].DashLeft = 0; E[i].AttackCd = 0; E[i].Heat = 0;
-            E[i].StallLeft = 0; E[i].LungeCd = 0; E[i].PendLeft = 0; E[i].Ammo = 0;
+            E[i].M = new MotorState { Pos = E[i].M.Pos, Facing = E[i].M.Facing, Flight = E[i].M.Flight, SafeLeft = Ticks(Rules.SafeInvulnSec) };
+            E[i].PendLeft = 0;
             E[i].FocusTicks = 0; E[i].FocusTarget = -1; E[i].BeamUntilTick = 0;
-            E[i].StaggerLeft = 0; E[i].PendStagger = 0; E[i].ChargeTicks = 0; E[i].Momentum = 0; E[i].LastAct = 0; E[i].ChainLeft = 0; E[i].WindLeft = 0; E[i].GlideLeft = 0; E[i].BurstLeft = 0; E[i].Bursting = false; E[i].StaggerCount = 0; E[i].StaggerImmuneUntil = 0;
-            E[i].Y = 0f; E[i].VelY = 0f; E[i].PeakY = 0f; // 出生点在安全区，没有掩体
-            E[i].HangLeft = 0; E[i].DashFloat = false; E[i].Hover = false; E[i].DashVelY = 0f;
-            E[i].SafeLeft = Ticks(Rules.SafeInvulnSec);
+            E[i].StaggerCount = 0; E[i].StaggerImmuneUntil = 0;
             E[i].Target = -1;
         }
 
@@ -101,9 +101,9 @@ namespace StarStaker.Sim
                 E[i].Kills = E[i].Deaths = E[i].RoundKills = E[i].RoundDeaths = 0; // 再次进入重新统计（ARE-10）
                 E[i].Golden = false; prevRoundGolden[i] = false;
                 ResetPlayerCombatState(i);
-                E[i].Pos = SpawnPoint(i);
+                E[i].M.Pos = SpawnPoint(i);
                 inCount[q] = 0; LastInput[q] = default(InputCmd); LastSeq[q] = 0; LastClientTime[q] = 0;
-                Emit(MatchEventType.Joined, i, faction, E[i].Pos);
+                Emit(MatchEventType.Joined, i, faction, E[i].M.Pos);
                 return i;
             }
             return -1;
@@ -117,7 +117,7 @@ namespace StarStaker.Sim
             E[i].Kills = E[i].Deaths = E[i].RoundKills = E[i].RoundDeaths = 0;
             E[i].Golden = false; prevRoundGolden[i] = false;
             inCount[SlotOf[i]] = 0;
-            Emit(MatchEventType.Left, i, 0, E[i].Pos);
+            Emit(MatchEventType.Left, i, 0, E[i].M.Pos);
             if (Rules.RoundSec > 0f) UpdateGolden();
         }
 
@@ -151,7 +151,7 @@ namespace StarStaker.Sim
                 if (golden && prevRoundGolden[i] && Rules.RemoveOnConsecutiveGolden)
                 {
                     // 强制移出按 ARE-10 处理。保留金边、体型增大等主城内的效果（ARE-22、ARE-23）由大厅实例负责，此处只发事件。
-                    Emit(MatchEventType.Removed, i, RemovedConsecutiveGolden, E[i].Pos);
+                    Emit(MatchEventType.Removed, i, RemovedConsecutiveGolden, E[i].M.Pos);
                     LeavePlayer(i);
                     continue;
                 }
@@ -193,7 +193,7 @@ namespace StarStaker.Sim
                 // 全员满状态回到己方安全区；复活倒计时中的玩家取消倒计时，不计额外死亡（MAP-11）；视同复活，重新获得无敌（ARE-27）
                 E[i].Alive = true;
                 ResetPlayerCombatState(i);
-                E[i].Pos = SpawnPoint(i);
+                E[i].M.Pos = SpawnPoint(i);
             }
             Emit(MatchEventType.TerrainChanged, next, 0, new Vec2(0, 0));
         }

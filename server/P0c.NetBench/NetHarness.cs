@@ -12,6 +12,7 @@ namespace StarStaker.NetBench
     public sealed class ScreenBot
     {
         public static float JumpChance = 0.02f; // 每 tick 起跳的概率；0 为不跳
+        static readonly BotDifficulty ComboTuning = new BotDifficulty(); // 连招的打法参数与服务器上的机器人玩家相同
         public readonly ClientCore Core = new ClientCore();
         readonly Rng rng;
         readonly List<RemoteProjectile> projs = new List<RemoteProjectile>();
@@ -30,7 +31,7 @@ namespace StarStaker.NetBench
             var w = c.Rules.Weapons[def.Weapon];
             Vec2 me = c.Predicted.Pos;
             int best = -1; float bd = float.MaxValue; RemoteEntity be = default(RemoteEntity);
-            for (int id = 0; id < ClientCore.MaxEntities; id++)
+            for (int id = 0; id < c.EntityCount; id++)
             {
                 RemoteEntity e;
                 if (id == c.Entity || !c.GetRemote(id, now, out e) || !e.Alive || e.Hidden || e.Faction == c.Faction) continue;
@@ -48,7 +49,7 @@ namespace StarStaker.NetBench
                 else if (w.ProjectileSpeed > 0f && d < w.Range * 0.35f) move = dir * -1f + side * 0.6f;
                 else move = side;
                 if (w.Momentum)
-                    buttons |= ComboAi.Pick(w, c.Predicted.LastAct, c.Predicted.Momentum, c.Predicted.DodgeCd, c.Predicted.ChargeTicks, d,
+                    buttons |= ComboAi.Pick(ComboTuning, w, c.Predicted.LastAct, c.Predicted.Momentum, c.Predicted.DodgeCd, c.Predicted.ChargeTicks, d,
                                             w.Range + (w.LungeMax > 0f && c.Predicted.LungeCd == 0 ? w.LungeMax : 0f), los, c.Rules.TickHz, rng.Next01());
                 else if (d <= w.Range + (w.LungeMax > 0f && c.Predicted.LungeCd == 0 ? w.LungeMax : 0.5f) && los)
                     buttons |= (w.HeatMax > 0 && c.Predicted.Heat >= w.HeatMax) || (w.HeatMax == 0 && rng.Next01() < 0.25f) ? InputCmd.Heavy : InputCmd.Light;
@@ -109,19 +110,50 @@ namespace StarStaker.NetBench
             public void SendUnreliable(byte[] data, int len) { Core.OnMessage(data, len, Now); }
         }
 
+        /// <summary>只计字节的出口：字节数由宿主记在 Session.BytesDown 里，这里什么都不用做。</summary>
+        sealed class Sink : IOutbox { public void Send(byte[] data, int len) { } }
+
+        /// <summary>
+        /// 给一场对局的每个玩家席位接一个连接，再接 spectators 个观战连接，全部经真实的握手入场，然后给入场的角色配上机器人玩家。
+        /// 压测工具量带宽、测试检查整场对局，用的都是它：连接收到的就是真实客户端会收到的字节。返回各连接（玩家在前，观战在后）。
+        /// 规则集必须是“席位开局为空、玩家随时加入”的（DynamicJoin）。
+        /// </summary>
+        public static List<Session> SeatEveryone(ArenaHost host, int spectators)
+        {
+            var rules = host.Rules;
+            if (!rules.DynamicJoin) throw new InvalidOperationException("SeatEveryone needs a rule set with DynamicJoin: in '" + rules.Name + "' every seat is already taken at start, so nobody can join");
+            var sessions = new List<Session>();
+            var hello = new ClientCore(); var buf = new byte[64]; var sink = new Sink();
+            for (int f = 0; f < rules.Factions.Length; f++)
+                for (int p = 0; p < rules.Factions[f].Players; p++)
+                {
+                    int id = host.Connect(sink);
+                    host.Receive(id, buf, hello.WriteHello(buf, f, rules.InitialPlayerUnits[p % rules.InitialPlayerUnits.Length], Proto.TierNone, "seat" + sessions.Count, 0), 0);
+                    var s = host.GetSession(id);
+                    if (s.Entity < 0) throw new InvalidOperationException("seat " + p + " of faction " + f + " could not join '" + rules.Name + "'");
+                    sessions.Add(s);
+                }
+            for (int k = 0; k < spectators; k++)
+            {
+                int id = host.Connect(sink);
+                host.Receive(id, buf, hello.WriteHello(buf, Proto.SideSpectator, rules.InitialPlayerUnits[0], Proto.TierNone, "watch" + k, 0), 0);
+                sessions.Add(host.GetSession(id));
+            }
+            host.FillWithBots(new BotDifficulty());
+            return sessions;
+        }
+
         /// <summary>tier 为 -1 表示不加任何网络条件。</summary>
         public static bool Shell; // 在壳中斗场地里跑
         public static bool Planet; // 在迷你星球上跑
-        public static int[] Units = { MatchRuleSet.UnitRifle, MatchRuleSet.UnitSword, MatchRuleSet.UnitLaser, MatchRuleSet.UnitGrenade, MatchRuleSet.UnitHammer };
+        public static int[] Units = (int[])MatchRuleSet.PlayerUnits.Clone();
 
-        public static TierResult Run(int tier, int clients, double seconds, int seed, int interpDelayMs = 66, float lagCompMs = -1f, bool datagram = false, bool projLead = true, bool elastic = true, Action<MatchRuleSet> tweak = null)
+        public static TierResult Run(int tier, int clients, double seconds, int seed, int interpDelayMs = 66, float lagCompMs = -1f, bool datagram = false, bool projLead = true)
         {
             var rules = Planet ? MatchRuleSet.PlanetArena() : Shell ? MatchRuleSet.SphereArena() : MatchRuleSet.PublicArena();
+            // 只改因局而变的量（MatchParams）：客户端按名字和这些量重建规则集。lagCompMs < 0：用规则集的默认值
             rules.Seed = seed;
-            // lagCompMs < 0：用规则集的默认值
             if (lagCompMs >= 0f) rules.LagCompMaxMs = lagCompMs;
-            if (!elastic) { rules.ElasticHit = false; rules.PlayerBodiesCollide = true; }
-            if (tweak != null) tweak(rules);
             var host = new ArenaHost(rules, 0);
             var bots = new ScreenBot[clients];
             var pipes = new Pipe[clients];
