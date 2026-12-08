@@ -348,33 +348,97 @@ namespace StarStaker.P0c
             }
         }
 
-        /// <summary>facing 为模拟里的弧度（X 轴为 0，朝 +Z 增大）。</summary>
-        public void DrawPlayer(Vector3 p, float facing, int faction, int unit, bool golden, bool safe, bool dodging, float shield01, bool self, float radius, float swing01)
+        /// <summary>简易人形的姿势。Wind01：前摇或蓄力的进度；Swing01：出手后从 1 落到 0；Move01：移动快慢；Phase：步伐相位。</summary>
+        public struct Pose { public float Wind01, Swing01, Move01, Phase, Time; public bool Heavy, Stagger, Air; }
+
+        static float Ease(float t) { t = Mathf.Clamp01(t); return t * t * (3f - 2f * t); }
+
+        /// <summary>一段肢体：从 pivot 出发，沿当地的“下”伸出 len。</summary>
+        void Limb(Matrix4x4 frame, Vector3 pivot, Quaternion rot, float len, float thick, Color c)
+        {
+            Draw(box, lit, frame * Matrix4x4.TRS(pivot, rot, Vector3.one) * Matrix4x4.TRS(new Vector3(0, -len * 0.5f, 0), Quaternion.identity, new Vector3(thick, len, thick)), c);
+        }
+
+        /// <summary>
+        /// 占位用的简易人形（ART-20）：头、躯干、背包、两臂、两腿和手里的武器，全部用方块拼成，动作按状态现算。
+        /// 能看出走路、前摇（蓄力）、出手、后摇、闪避、硬直。等正式美术资源做出来后整体替换。
+        /// facing 为模拟里的弧度（X 轴为 0，朝 +Z 增大）。人形自己的坐标：+X 朝前，+Y 朝上，-Z 是右手一侧。
+        /// </summary>
+        public void DrawPlayer(Vector3 p, float facing, int faction, int unit, bool golden, bool safe, bool dodging, float shield01, bool self, float radius, Pose pose)
         {
             Color body = FactionColor(faction);
             if (dodging) body = Color.Lerp(body, Color.white, 0.75f);
+            Color limb = Color.Lerp(body, Color.white, 0.45f), dark = new Color(0.14f, 0.15f, 0.18f);
             float yaw = -facing * Mathf.Rad2Deg;
             float d = radius * 2f;
-            Draw(cyl, lit, Trs(p + Vector3.up * 0.9f, 0, new Vector3(d, 1.8f, d)), body);
-            // 朝向与武器：步枪是一根枪管，剑是一片刀
-            var fwd = new Vector3(Mathf.Cos(facing), 0, Mathf.Sin(facing));
-            if (unit == MatchRuleSet.UnitLaser) Draw(box, lit, Trs(p + Vector3.up * 1.15f + fwd * (radius + 0.55f), yaw, new Vector3(1.1f, 0.10f, 0.10f)), new Color(0.35f, 0.9f, 1f));         // 激光枪：细长，青色
-            else if (unit == MatchRuleSet.UnitGrenade) Draw(box, lit, Trs(p + Vector3.up * 1.15f + fwd * (radius + 0.30f), yaw, new Vector3(0.6f, 0.26f, 0.26f)), new Color(0.25f, 0.3f, 0.2f)); // 榴弹炮：短粗
-            else if (unit == MatchRuleSet.UnitHammer)
+            bool hammer = unit == MatchRuleSet.UnitHammer, sword = unit == MatchRuleSet.UnitSword, melee = hammer || sword;
+            float wd = pose.Wind01, t = pose.Swing01;
+
+            // ---- 由状态决定姿势：持武器手臂抬多高（0 垂下，90 平举向前，180 举过头顶）、往哪边摆，躯干前倾与扭转 ----
+            float armA, armYaw = 0f, lean = 0f, twist = 0f, crouch = 0f;
+            if (melee && pose.Heavy)
             {
-                // 双手锤：一根柄加一个大锤头
-                float sw = swing01 > 0f ? Mathf.Lerp(-80f, 60f, 1f - swing01) : 35f;
-                var q = Quaternion.Euler(0, yaw + sw, 0);
-                Draw(box, lit, Matrix4x4.TRS(p + Vector3.up * 1.1f + q * Vector3.right * (radius + 0.65f), q, new Vector3(1.3f, 0.09f, 0.09f)), new Color(0.35f, 0.25f, 0.18f));
-                Draw(box, lit, Matrix4x4.TRS(p + Vector3.up * 1.1f + q * Vector3.right * (radius + 1.3f), q, new Vector3(0.45f, 0.5f, 0.7f)), new Color(0.55f, 0.57f, 0.62f));
+                // 重击：举过头顶再砸下来。锤的蓄力就是慢慢举高
+                float top = hammer ? 200f : 185f;
+                armA = 80f;
+                if (wd > 0f) { armA = Mathf.Lerp(80f, top, Ease(wd)); lean = -14f * Ease(wd); }
+                if (t > 0f) { armA = Mathf.Lerp(30f, top, t * t); lean = Mathf.Lerp(24f, -14f, t); }
             }
-            else if (unit != MatchRuleSet.UnitSword) Draw(box, lit, Trs(p + Vector3.up * 1.15f + fwd * (radius + 0.45f), yaw, new Vector3(0.9f, 0.14f, 0.14f)), new Color(0.12f, 0.12f, 0.14f));
+            else if (melee)
+            {
+                // 轻击：先拉到身体右后方，再横扫到左边
+                armA = 78f; armYaw = 30f;
+                if (wd > 0f) { armYaw = Mathf.Lerp(30f, 120f, Ease(wd)); twist = 35f * Ease(wd); }
+                if (t > 0f) { armYaw = Mathf.Lerp(-80f, 120f, t * t); twist = Mathf.Lerp(-30f, 35f, t); lean = 10f * (1f - t); }
+            }
             else
             {
-                float sw = swing01 > 0f ? Mathf.Lerp(-70f, 70f, 1f - swing01) : 25f;
-                var q = Quaternion.Euler(0, yaw + sw, 0);
-                Draw(box, lit, Matrix4x4.TRS(p + Vector3.up * 1.1f + q * Vector3.right * (radius + 0.75f), q, new Vector3(1.5f, 0.08f, 0.22f)), new Color(0.85f, 0.88f, 0.92f));
+                // 枪：平时斜端着，前摇是抬枪瞄准，出手后枪口上跳
+                armA = unit == MatchRuleSet.UnitGrenade ? 84f : 72f;
+                if (wd > 0f) { armA = Mathf.Lerp(armA - 18f, 92f, Ease(wd)); lean = -5f * wd; }
+                if (t > 0f) { armA = 92f + 24f * t; lean = -9f * t; }
             }
+            float legA = Mathf.Sin(pose.Phase) * 38f * pose.Move01, legB = -legA;
+            float offA = melee ? -legA * 0.8f + 10f : 58f; // 另一只手：近战随步伐摆，持枪托着枪
+            if (pose.Air) { legA = -22f; legB = 14f; }
+            if (dodging) { lean = 42f; crouch = 0.22f; legA = 62f; legB = -48f; armA = 40f; armYaw = 0f; twist = 0f; }
+            if (pose.Stagger)
+            {
+                // 硬直：后仰，手臂垂下来乱晃
+                float wob = Mathf.Sin(pose.Time * 22f);
+                lean = -22f + 4f * wob; twist = 8f * wob; armA = 18f + 14f * wob; armYaw = 0f; offA = 18f - 14f * wob; legA = 8f; legB = -8f;
+            }
+
+            Matrix4x4 root = Matrix4x4.TRS(p + Vector3.up * -crouch, Quaternion.Euler(0, yaw, 0), Vector3.one);
+            float hip = 0.64f;
+            Matrix4x4 torso = root * Matrix4x4.TRS(new Vector3(0, hip, 0), Quaternion.Euler(0, twist, 0) * Quaternion.AngleAxis(-lean, Vector3.forward), Vector3.one);
+            // 腿
+            Limb(root, new Vector3(0, hip, -0.13f), Quaternion.AngleAxis(legA, Vector3.forward), 0.62f, 0.19f, limb);
+            Limb(root, new Vector3(0, hip, 0.13f), Quaternion.AngleAxis(legB, Vector3.forward), 0.62f, 0.19f, limb);
+            // 躯干、背包、头（头大一些：四到五头身，ART-03）、面罩
+            Draw(box, lit, torso * Matrix4x4.TRS(new Vector3(0, 0.30f, 0), Quaternion.identity, new Vector3(0.34f, 0.62f, 0.50f)), body);
+            Draw(box, lit, torso * Matrix4x4.TRS(new Vector3(-0.23f, 0.34f, 0), Quaternion.identity, new Vector3(0.14f, 0.36f, 0.32f)), dark);
+            float nod = pose.Stagger ? -18f : 0f;
+            Matrix4x4 head = torso * Matrix4x4.TRS(new Vector3(0, 0.62f, 0), Quaternion.AngleAxis(-nod, Vector3.forward), Vector3.one);
+            Draw(box, lit, head * Matrix4x4.TRS(new Vector3(0, 0.23f, 0), Quaternion.identity, new Vector3(0.44f, 0.44f, 0.46f)), limb);
+            Draw(box, lit, head * Matrix4x4.TRS(new Vector3(0.20f, 0.24f, 0), Quaternion.identity, new Vector3(0.08f, 0.17f, 0.36f)), dark);
+            // 手臂
+            Quaternion armR = Quaternion.Euler(0, armYaw, 0) * Quaternion.AngleAxis(armA, Vector3.forward);
+            Quaternion offR = hammer ? armR : Quaternion.AngleAxis(offA, Vector3.forward);
+            Vector3 shR = new Vector3(0, 0.52f, -0.32f), shL = new Vector3(0, 0.52f, 0.32f);
+            Limb(torso, shR, armR, 0.50f, 0.14f, limb);
+            Limb(torso, shL, offR, 0.50f, 0.14f, limb);
+            // 武器：握在右手里，顺着手臂的方向伸出去，所以手臂怎么挥武器就怎么挥
+            Matrix4x4 hand = torso * Matrix4x4.TRS(shR, armR, Vector3.one) * Matrix4x4.Translate(new Vector3(0, -0.50f, 0));
+            if (hammer)
+            {
+                Draw(box, lit, hand * Matrix4x4.TRS(new Vector3(0, -0.55f, 0), Quaternion.identity, new Vector3(0.09f, 1.3f, 0.09f)), new Color(0.35f, 0.25f, 0.18f));
+                Draw(box, lit, hand * Matrix4x4.TRS(new Vector3(0, -1.25f, 0), Quaternion.identity, new Vector3(0.50f, 0.42f, 0.70f)), new Color(0.55f, 0.57f, 0.62f));
+            }
+            else if (sword) Draw(box, lit, hand * Matrix4x4.TRS(new Vector3(0, -0.72f, 0), Quaternion.identity, new Vector3(0.20f, 1.4f, 0.06f)), new Color(0.85f, 0.88f, 0.92f));
+            else if (unit == MatchRuleSet.UnitLaser) Draw(box, lit, hand * Matrix4x4.TRS(new Vector3(0, -0.42f, 0), Quaternion.identity, new Vector3(0.10f, 1.1f, 0.10f)), new Color(0.35f, 0.9f, 1f));
+            else if (unit == MatchRuleSet.UnitGrenade) Draw(box, lit, hand * Matrix4x4.TRS(new Vector3(0, -0.22f, 0), Quaternion.identity, new Vector3(0.26f, 0.62f, 0.26f)), new Color(0.25f, 0.3f, 0.2f));
+            else Draw(box, lit, hand * Matrix4x4.TRS(new Vector3(0, -0.32f, 0), Quaternion.identity, new Vector3(0.13f, 0.9f, 0.13f)), dark);
             // 脚下的圈：自己是白色，金边是金色（ARE-07，阵营颜色保留在身体上）
             if (golden) Draw(disc, unlit, Trs(p + Vector3.up * 0.05f, 0, new Vector3(d * 2.4f, 1, d * 2.4f)), Gold);
             if (self) Draw(disc, unlit, Trs(p + Vector3.up * 0.04f, 0, new Vector3(d * 1.7f, 1, d * 1.7f)), new Color(1, 1, 1, 1));

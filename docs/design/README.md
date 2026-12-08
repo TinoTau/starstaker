@@ -1,4 +1,4 @@
-# V0.24.2.1.8 规则基准库＋P0 原型规格
+# V0.24.2.1.9 规则基准库＋P0 原型规格
 = V0.24.2.1.1 完整性及规则溯源修复 ＋ 2026-12-05 用户裁决。修复内容、发现及裁决见 REPAIR-LOG.md。
 
 ## 目录
@@ -7,7 +7,7 @@
 - deprecated/：废弃规则登记（DEPRECATED.md）。其中内容禁止恢复，开发不得实现。
 - trace/：历史规则与现行规则的双向覆盖矩阵（COVERAGE.md）。
 - prototype/：P0 技术原型规格（P0-PLAN.md 总计划与关卡；P0a-CLIENT-STRESS.md 客户端压力测试规格与开发任务）。是开发规格，可直接交给开发 Agent。
-- increments/：V0.25 起的增量设计归档，尚未并入 current/ 的编号体系。先读 V0.26.0_gameplay_archive.md（汇总索引，第 8 节列出其后的增量）。
+- increments/：V0.25 起的增量设计归档，尚未并入 current/ 的编号体系。先读 V0.26.0_gameplay_archive.md（汇总索引，第 8 节列出其后的增量）。2026-12-08 冻结的内容（星球世界、产区社区、蓝图搭建、种群与培育）先读 V0.26.8_archive_2026-12-08.md。
 - roadmap/TDD-05.md：架构预留，规定代码须为 increments/ 中已归档的玩法留出的扩展位置。
 - roadmap/：尚未展开的15个主题索引，不是开发规格。GDD-10 已修正狂潮周期措辞。
 

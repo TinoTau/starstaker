@@ -42,6 +42,34 @@ namespace StarStaker.P0c
         int flyDir;                 // MOBA 视角：E 升到能到的最高处，Q 降回地面（ARN-23）
         Vec2 prevPos, currPos;      // 自己角色上一 tick 与这一 tick 的预测位置，帧间插值
         Vector3 smoothOffset;       // 被服务器校正时不瞬移，而是把差值在一小段时间内抹平
+        // 简易人形的动作状态（ART-20）：每个实体一份。别人的动作由快照里的“前摇、硬直、闪避”标志推出来
+        readonly float[] animPhase = new float[ClientCore.MaxEntities], animMove = new float[ClientCore.MaxEntities], animWindT = new float[ClientCore.MaxEntities], animSwingT = new float[ClientCore.MaxEntities];
+        readonly bool[] animWasWind = new bool[ClientCore.MaxEntities], animHeavy = new bool[ClientCore.MaxEntities], animSeen = new bool[ClientCore.MaxEntities];
+        readonly Vector3[] animLast = new Vector3[ClientCore.MaxEntities];
+        bool selfFired, selfFiredHeavy;
+
+        ArenaView.Pose Animate(int id, Vector3 pos, bool wind, bool known, float known01, bool knownHeavy, bool fired, bool firedHeavy, bool stagger, bool dodging, bool beam, double clockMs)
+        {
+            float dt = Mathf.Max(1e-4f, Time.unscaledDeltaTime);
+            float speed = 0f;
+            if (animSeen[id]) speed = core.Shape.Delta(new Vec2(animLast[id].x, animLast[id].z), new Vec2(pos.x, pos.z)).Len / dt;
+            if (speed > 30f) speed = 0f; // 重生或传送
+            animLast[id] = pos; animSeen[id] = true;
+            animMove[id] = Mathf.Lerp(animMove[id], Mathf.Clamp01(speed / 6f), Mathf.Clamp01(dt * 12f));
+            animPhase[id] += speed * dt * 2.4f;
+            if (wind) { if (!animWasWind[id]) animWindT[id] = 0f; animWindT[id] += dt; animHeavy[id] = known ? knownHeavy : animWindT[id] > 0.24f; }
+            // 出手：自己的以预测结果为准；别人的按“前摇刚结束，而且不是被硬直或闪避打断”来判断
+            bool swingNow = known ? fired : (animWasWind[id] && !wind && !stagger && !dodging);
+            if (swingNow) { animSwingT[id] = 0.28f; if (known) animHeavy[id] = firedHeavy; }
+            animSwingT[id] = Mathf.Max(0f, animSwingT[id] - dt);
+            animWasWind[id] = wind;
+            var pose = new ArenaView.Pose { Move01 = animMove[id], Phase = animPhase[id], Time = (float)(clockMs * 0.001), Heavy = animHeavy[id], Stagger = stagger, Air = pos.y > 0.2f && !dodging };
+            if (wind) pose.Wind01 = known ? known01 : Mathf.Clamp01(animWindT[id] / (animHeavy[id] ? 1.2f : 0.2f));
+            pose.Swing01 = animSwingT[id] / 0.28f;
+            if (beam && pose.Swing01 < 0.25f && !wind) pose.Swing01 = 0.25f; // 激光持续照射：保持举枪
+            return pose;
+        }
+
         float finisherTimer; int finisherLayers; // 终结技提示
         float swingTimer;           // 自己的挥砍动画
         int terrainSeen = -1;
@@ -245,7 +273,7 @@ namespace StarStaker.P0c
                 if (n > 0) { if (core.Unreliable) sock.RtcSend(sendBuf, n); else sock.Send(sendBuf, n); }
                 currPos = core.Predicted.Pos; currY = core.Predicted.Y;
                 if (!wasAlive || core.LastResult.Flipped || FarApart(prevPos, prevY, currPos, currY)) { prevPos = currPos; prevY = currY; }
-                if (core.LastResult.FiredLight || core.LastResult.FiredHeavy) swingTimer = 0.18f;
+                if (core.LastResult.FiredLight || core.LastResult.FiredHeavy) { swingTimer = 0.18f; selfFired = true; selfFiredHeavy = core.LastResult.FiredHeavy; }
                 if (core.LastResult.Finisher > 0) { finisherTimer = 0.8f; finisherLayers = core.LastResult.Finisher; }
             }
             if (clockMs - nextTickMs > 500) nextTickMs = clockMs;
@@ -532,8 +560,15 @@ namespace StarStaker.P0c
                     if (sp.y > 0.05f) view.DrawMarker(new Vector3(sp.x, 0, sp.z), new Color(0.15f, 0.15f, 0.18f), radius * 1.6f); // 离地时在地面画影子，俯视时好判断高度
                     if (viewMode == 2 && CloseView) continue; // 第一人称不画自己的身体
                     view.DrawOccluded(sp, e.Faction, radius); // 自己被掩体挡住时的提示（ARN-31）
+                    var sw = core.Rules.Weapons[core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Weapon];
+                    int shz = core.Rules.TickHz;
+                    bool sCharge = core.Predicted.ChargeTicks > 0, sWind = core.Predicted.WindLeft > 0 || sCharge, sHeavy = sCharge || core.Predicted.WindHeavy;
+                    float sTotal = Mathf.Max(1f, (core.Predicted.WindHeavy ? sw.HeavyWindupSec : sw.WindupSec) * shz);
+                    float s01 = sCharge ? Mathf.Clamp01(core.Predicted.ChargeTicks / Mathf.Max(1f, sw.ChargeMaxSec * shz)) : Mathf.Clamp01(1f - core.Predicted.WindLeft / sTotal);
+                    var sPose = Animate(id, sp, sWind, true, s01, sHeavy, selfFired, selfFiredHeavy, core.Predicted.StaggerLeft > 0, core.Predicted.InvulnLeft > 0, clockMs < core.OwnBeamUntilMs, clockMs);
+                    selfFired = false;
                     view.DrawPlayer(sp, core.Predicted.Facing, e.Faction, e.Unit, e.Golden, core.Predicted.SafeLeft > 0, core.Predicted.InvulnLeft > 0,
-                        core.Shield / core.Rules.Units[e.Unit].MaxShield, true, radius, swingTimer / 0.18f);
+                        core.Shield / core.Rules.Units[e.Unit].MaxShield, true, radius, sPose);
                     if (core.Predicted.WindLeft > 0 || core.Predicted.ChargeTicks > 0) view.DrawWindup(sp, radius);
                     if (core.Predicted.StaggerLeft > 0) view.DrawStun(sp, (float)clockMs);
                     continue;
@@ -541,7 +576,9 @@ namespace StarStaker.P0c
                 if (!e.Alive || e.Hidden) continue;
                 if (e.Y > 0.05f) view.DrawMarker(new Vector3(e.Pos.X, 0, e.Pos.Z), new Color(0.15f, 0.15f, 0.18f), radius * 1.6f);
                 if (e.Faction == core.Faction) view.DrawOccluded(new Vector3(e.Pos.X, e.Y, e.Pos.Z), e.Faction, radius); // 友军被挡住时的提示（ARN-31）
-                view.DrawPlayer(new Vector3(e.Pos.X, e.Y, e.Pos.Z), e.Facing, e.Faction, e.Unit, e.Golden, e.Safe, e.Dodging, e.Shield01, false, radius, 0f);
+                var ep = new Vector3(e.Pos.X, e.Y, e.Pos.Z);
+                view.DrawPlayer(ep, e.Facing, e.Faction, e.Unit, e.Golden, e.Safe, e.Dodging, e.Shield01, false, radius,
+                    Animate(id, ep, e.Windup, false, 0f, false, false, false, e.Staggered, e.Dodging, e.Beam && e.BeamTarget != -2, clockMs));
                 if (e.Windup) view.DrawWindup(new Vector3(e.Pos.X, e.Y, e.Pos.Z), radius); // 对手正在前摇或蓄力：看得见才有得博弈
                 if (e.Staggered) view.DrawStun(new Vector3(e.Pos.X, e.Y, e.Pos.Z), (float)clockMs);
             }
@@ -650,6 +687,53 @@ namespace StarStaker.P0c
         // ------------------------------------------------------------------ 界面
         GUIStyle big, small, boxStyle;
 
+        Texture2D bubbleTex;
+
+        /// <summary>
+        /// 敌方玩家被己方任何单位看到、但不在画面里时，在屏幕边缘画一个头像气泡指示他的方向（WLD-66）。
+        /// 只提示玩家，不提示机器人与怪物（WLD-71）。看不看得见由服务器按己方共享视野与视线遮挡决定（WLD-65），这里只管画。
+        /// 气泡是队伍颜色的圆，中间一个字母表示他拿的武器。
+        /// </summary>
+        void DrawEnemyBubbles(float w, float h, float scale)
+        {
+            if (cam == null || view == null || core == null || core.Entity < 0) return;
+            if (bubbleTex == null)
+            {
+                const int n = 48;
+                bubbleTex = new Texture2D(n, n, TextureFormat.RGBA32, false);
+                for (int y = 0; y < n; y++)
+                    for (int x = 0; x < n; x++)
+                    {
+                        float dx = x - (n - 1) * 0.5f, dy = y - (n - 1) * 0.5f;
+                        float a = Mathf.Clamp01(n * 0.5f - Mathf.Sqrt(dx * dx + dy * dy));
+                        bubbleTex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                    }
+                bubbleTex.Apply();
+            }
+            const float m = 34f; // 离屏幕边缘的距离
+            for (int id = 0; id < ClientCore.MaxEntities; id++)
+            {
+                RemoteEntity e;
+                if (id == core.Entity || !core.GetRemote(id, clockMs, out e) || !e.Alive || e.Hidden || e.Faction == core.Faction) continue;
+                if (!MatchRuleSet.IsPlayerUnit(e.Unit)) continue;
+                Vector3 sp = cam.WorldToScreenPoint(view.ToWorld(new Vector3(e.Pos.X, e.Y + 1f, e.Pos.Z)));
+                float gx = sp.x / scale, gy = h - sp.y / scale;
+                bool behind = sp.z <= 0f;
+                if (!behind && gx > m && gx < w - m && gy > m && gy < h - m) continue; // 已经在画面里，不用提示
+                var d = new Vector2(gx - w * 0.5f, gy - h * 0.5f);
+                if (behind) d = -d; // 在镜头后面时投影是反的
+                if (d.sqrMagnitude < 1e-4f) d = new Vector2(0f, 1f);
+                float k = Mathf.Min((w * 0.5f - m) / Mathf.Max(1e-3f, Mathf.Abs(d.x)), (h * 0.5f - m) / Mathf.Max(1e-3f, Mathf.Abs(d.y)));
+                Vector2 bp = new Vector2(w * 0.5f, h * 0.5f) + d * k;
+                string letter = e.Unit == MatchRuleSet.UnitSword ? "S" : e.Unit == MatchRuleSet.UnitHammer ? "H" : e.Unit == MatchRuleSet.UnitLaser ? "L" : e.Unit == MatchRuleSet.UnitGrenade ? "G" : "R";
+                var oldCol = GUI.color;
+                GUI.color = new Color(0f, 0f, 0f, 0.6f); GUI.DrawTexture(new Rect(bp.x - 19f, bp.y - 19f, 38f, 38f), bubbleTex);
+                GUI.color = ArenaView.FactionColor(e.Faction); GUI.DrawTexture(new Rect(bp.x - 16f, bp.y - 16f, 32f, 32f), bubbleTex);
+                GUI.color = Color.black; GUI.Label(new Rect(bp.x - 5f, bp.y - 10f, 20f, 20f), letter, small);
+                GUI.color = oldCol;
+            }
+        }
+
         void OnGUI()
         {
             float s = Mathf.Max(1f, Screen.height / 720f);
@@ -722,6 +806,7 @@ namespace StarStaker.P0c
             }
             if (c.Entity >= 0 && c.Rules.Weapons[c.Rules.Units[Mathf.Clamp(c.Unit, 0, c.Rules.Units.Length - 1)].Weapon].FocusSec > 0f)
                 GUI.Label(new Rect(w * 0.5f - 60f, h * 0.5f + 40f, 160f, 22f), "focus " + Mathf.RoundToInt(c.Focus01 * 100f) + "%", small);
+            DrawEnemyBubbles(w, h, Mathf.Max(1f, Screen.height / 720f));
             if (c.Entity >= 0 && c.Alive)
             {
                 var hw = c.Rules.Weapons[c.Rules.Units[Mathf.Clamp(c.Unit, 0, c.Rules.Units.Length - 1)].Weapon];
