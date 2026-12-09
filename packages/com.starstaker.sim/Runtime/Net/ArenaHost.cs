@@ -43,8 +43,8 @@ namespace StarStaker.Sim.Net
 
     public sealed class ArenaHost : IEventSink
     {
-        public readonly Simulation Sim;
-        public readonly MatchRuleSet Rules;
+        public Simulation Sim { get; private set; }     // 再来一局时换成新的（Rematch）
+        public MatchRuleSet Rules { get; private set; }
         readonly Dictionary<int, Session> sessions = new Dictionary<int, Session>();
         readonly List<Session> sessionList = new List<Session>();
         int nextSession = 1;
@@ -56,7 +56,12 @@ namespace StarStaker.Sim.Net
         sealed class Ctl { public IController Brain; public WorldView View; public int Seat = -1; }
         readonly List<Ctl> controllers = new List<Ctl>();
         readonly BotDifficulty botDiff = new BotDifficulty();
+        /// <summary>这台服务器上机器人玩家的打法参数（PVE-49：调 AI 的唯一入口）。服务器启动参数 --bot 字段=数值 改的就是它。</summary>
+        public BotDifficulty BotTuning { get { return botDiff; } }
         public int WantedBots;
+        public const float SparringLeashOutside = 40f;  // PvE 里的机器人队友不追出巡逻范围以外这么远（占位）
+        public const float SparringEvadeRange = 4f;     // PvE 里的机器人队友：这么近的范围里有怪在近战前摇就走开（占位，与自动测试的“有操作”打法相同）
+        public const float SparringPatrolOutside = 12f; // 守堡垒的陪练机器人巡逻到围墙外这么远（占位）
 
         readonly List<MatchEvent> tickEvents = new List<MatchEvent>(64);
         public readonly int[] EventCounts = new int[EventLog.TypeCount];
@@ -66,6 +71,7 @@ namespace StarStaker.Sim.Net
         public int BadMessages; public string LastBadMessage = "";
         byte[] terrainBits;
         int terrainVersionSent = -1;
+        int terrainVersion;          // 上一个 tick 结束时的地形版本：变了就把地形重发给所有连接
 
         public ArenaHost(MatchRuleSet rules, int bots)
         {
@@ -74,14 +80,54 @@ namespace StarStaker.Sim.Net
             string changed = MatchRuleSet.FirstDifference(rules, MatchRuleSet.Create(rules.Name, rules.Params));
             if (changed != null)
                 throw new InvalidOperationException("rule set '" + rules.Name + "' was changed after it was created (" + changed + "; host value first). Clients rebuild it from its name and MatchParams, so they would play by different rules. Change the named rule set in Rules.cs, or add the value to MatchParams.");
+            if (rules.Pve.CivLevel > 255) throw new InvalidOperationException("rule set '" + rules.Name + "': the civilisation level is one byte in the welcome");
             if (rules.Monsters > 65535 || rules.RoundsPerTerrain > 65535) throw new InvalidOperationException("rule set '" + rules.Name + "': monsters and rounds per terrain are two bytes each in the welcome");
             // 线上各字段的宽度（Protocol.cs）：单位、武器、阵营、地形模板各一个字节，实体编号两个字节。装不下就不开局
             if (rules.Units.Length > 256 || rules.Weapons.Length > 256 || rules.FactionCount > 255 || (rules.TerrainTemplates != null && rules.TerrainTemplates.Length > 255))
                 throw new InvalidOperationException("rule set '" + rules.Name + "' has more units, weapons, factions or terrain templates than one byte on the wire can name");
-            Sim = new Simulation(rules);
-            if (Sim.Count > Proto.MaxEntities) throw new InvalidOperationException("rule set '" + rules.Name + "' has " + Sim.Count + " entities; the wire format names at most " + Proto.MaxEntities);
-            Sim.Events = this;
             WantedBots = bots;
+            // 产区（生成出来的地形）里的陪练机器人绕开墙、深水与崖壁走；守堡垒的对局里它们绕着堡垒巡逻
+            botDiff.Pathfind = rules.LandformTerrain;
+            if (rules.Pve.Active) { botDiff.RoamSpread = rules.Pve.Fort.HalfSize + SparringPatrolOutside; botDiff.EvadeWindupRange = SparringEvadeRange; botDiff.LeashRange = botDiff.RoamSpread + SparringLeashOutside; botDiff.UseGrowth = true; }
+            StartSimulation();
+        }
+
+        /// <summary>按当前的规则集开一个新的模拟（开局、再来一局共用）。</summary>
+        void StartSimulation()
+        {
+            Sim = new Simulation(Rules);
+            if (Sim.Count > Proto.MaxEntities) throw new InvalidOperationException("rule set '" + Rules.Name + "' has " + Sim.Count + " entities; the wire format names at most " + Proto.MaxEntities);
+            Sim.Events = this;
+            terrainVersion = Sim.Terrain.Version; terrainVersionSent = -1; terrainBits = null;
+            tickEvents.Clear();
+            controllers.Clear();
+            endedAtMs = -1;
+            // 守堡垒的对局里机器人默认自动按面布防（PVE-71）：不管有没有机器人队友，都有这个指挥
+            if (Rules.Pve.Active) AddController(new FortCommander(), Rules.Pve.Defenders);
+        }
+
+        double endedAtMs = -1;       // 这一局 PvE 结束时的时刻；-1：还没结束
+        /// <summary>再来了几局（从 0 起）。</summary>
+        public int Rematches;
+
+        /// <summary>
+        /// 再来一局（主动 PvE）：同一份规则换一个随机种子，开一个新的模拟；在场的玩家原样入场并收到新的握手回复，观战的也收到。
+        /// 机器人玩家由 MaintainBots 重新补上。对局结束后过 Pve.RematchAfterSec 由 Tick 自动调用；也可以由运行服务器的一方直接调。
+        /// </summary>
+        public void Rematch(double nowMs)
+        {
+            var p = Rules.Params;
+            p.Seed++;
+            Rules = MatchRuleSet.Create(Rules.Name, p);
+            StartSimulation();
+            Rematches++;
+            for (int i = 0; i < sessionList.Count; i++)
+            {
+                var s = sessionList[i];
+                if (!s.Hello) continue;
+                if (s.Entity >= 0) { int faction = s.Faction; s.Entity = -1; s.Faction = -1; Join(s, faction); }
+                SendWelcome(s, nowMs);
+            }
         }
 
         public int SessionCount { get { return sessionList.Count; } }
@@ -108,7 +154,9 @@ namespace StarStaker.Sim.Net
 
         public Session GetSession(int id) { Session s; return sessions.TryGetValue(id, out s) ? s : null; }
 
-        public void OnEvent(in MatchEvent e) { tickEvents.Add(e); EventCounts[(int)e.Type]++; }
+        /// <summary>事件的旁听者（数据收集用，V0.27.0）：每个事件在宿主自己处理的同时也交给它。null：没有。</summary>
+        public IEventSink Tap;
+        public void OnEvent(in MatchEvent e) { tickEvents.Add(e); EventCounts[(int)e.Type]++; if (Tap != null) Tap.OnEvent(in e); }
 
         public int Connect(IOutbox outbox)
         {
@@ -189,6 +237,7 @@ namespace StarStaker.Sim.Net
                     if (tier != Proto.TierNone && tier >= NetTier.All.Length) throw new ProtocolException("hello names network tier " + tier + "; there are " + NetTier.All.Length);
                     if (flight > MatchRuleSet.MaxFlight) throw new ProtocolException("hello asks for flight level " + flight + "; the highest is " + MatchRuleSet.MaxFlight);
                     if (!ValidSeat(s, side, unit, true, nowMs)) return;
+                    if (side != Proto.SideSpectator && Sim.JoinClosed) { Reject(s, Proto.RejectInProgress, nowMs); return; }
                     s.Name = name; s.Flight = flight; s.Unit = unit;
                     if (tier != Proto.TierNone) { s.Up.Configure(NetTier.All[tier]); s.Down.Configure(NetTier.All[tier]); s.UpD.Configure(NetTier.All[tier]); s.DownD.Configure(NetTier.All[tier]); }
                     s.Hello = true;
@@ -240,9 +289,38 @@ namespace StarStaker.Sim.Net
                     if (flight > MatchRuleSet.MaxFlight) throw new ProtocolException("join asks for flight level " + flight + "; the highest is " + MatchRuleSet.MaxFlight);
                     if (s.Entity >= 0) return; // 已经在场（例如连点了两次）
                     if (!ValidSeat(s, side, unit, false, nowMs)) return;
+                    if (Sim.JoinClosed) { Reject(s, Proto.RejectInProgress, nowMs); return; }
                     s.Unit = unit; s.Flight = flight;
                     Join(s, side == Proto.SideAuto ? -1 : side);
                     SendWelcome(s, nowMs);
+                    break;
+                }
+                case Proto.CBeacon:
+                {
+                    float x = r.F32(), z = r.F32();
+                    r.Done();
+                    if (float.IsNaN(x) || float.IsNaN(z)) throw new ProtocolException("beacon message carries a NaN position");
+                    if (s.Entity < 0) return; // 不在场：正常情况（刚被移出），丢弃
+                    var at = new Vec2(x, z);
+                    Sim.SubmitDeployPod(s.Faction, at, at); // PvE 里这条指令是放信标；位置合不合法由模拟判，不合法时发 PodRefused 事件
+                    break;
+                }
+                case Proto.CDropElement:
+                {
+                    int dim = r.U8();
+                    r.Done();
+                    if (dim >= Rog.Dims) throw new ProtocolException("drop-element message names dimension " + dim + "; allowed 0 to " + (Rog.Dims - 1));
+                    if (s.Entity < 0) return;
+                    Sim.SubmitDropElement(s.Entity, dim);
+                    break;
+                }
+                case Proto.CUseElement:
+                {
+                    int dim = r.U8(), on = r.U8();
+                    r.Done();
+                    if (dim >= Rog.Dims || on > 1) throw new ProtocolException("use-element message names dimension " + dim + " and target " + on + "; allowed 0 to " + (Rog.Dims - 1) + " and 0 or 1");
+                    if (s.Entity < 0) return; // 不在场：正常情况，丢弃
+                    Sim.SubmitUseElement(s.Entity, dim, on == 1); // 带没带着、满没满级由模拟判
                     break;
                 }
                 default:
@@ -282,9 +360,19 @@ namespace StarStaker.Sim.Net
             SendTerrain(s, nowMs);
         }
 
-        /// <summary>地形位图：按 Proto.WriteTerrainChunk 分片发（大场地一条消息装不下），走可靠通道。</summary>
+        /// <summary>
+        /// 地形，走可靠通道。由地貌生成的地形只发“是哪一张”与当前水位（Proto.WriteLandform），客户端自己生成；
+        /// 其余的发位图：按 Proto.WriteTerrainChunk 分片（大场地一条消息装不下）。
+        /// </summary>
         void SendTerrain(Session s, double nowMs)
         {
+            if (Rules.LandformTerrain)
+            {
+                var lw = new W(buf);
+                Proto.WriteLandform(ref lw, Rules, Sim.Terrain);
+                SendTo(s, lw.N, nowMs);
+                return;
+            }
             if (terrainBits == null || terrainVersionSent != Sim.Terrain.Version) { terrainBits = Sim.Terrain.PackBits(); terrainVersionSent = Sim.Terrain.Version; }
             for (int at = 0; at < terrainBits.Length; )
             {
@@ -328,12 +416,16 @@ namespace StarStaker.Sim.Net
         {
             long t0 = Stopwatch.GetTimestamp();
             Pump(nowMs);
+            if (Rules.Pve.Active && Sim.Ended)
+            {
+                if (endedAtMs < 0) endedAtMs = nowMs;
+                else if (Rules.Pve.RematchAfterSec > 0f && nowMs - endedAtMs >= Rules.Pve.RematchAfterSec * 1000.0) Rematch(nowMs);
+            }
             MaintainBots();
             long t1 = Stopwatch.GetTimestamp();
             for (int i = 0; i < controllers.Count; i++) controllers[i].Brain.Think(controllers[i].View, Sim);
             long t2 = Stopwatch.GetTimestamp();
             tickEvents.Clear();
-            int terrainBefore = Sim.Terrain.Version;
             Sim.Step();
             long t3 = Stopwatch.GetTimestamp();
 
@@ -353,7 +445,8 @@ namespace StarStaker.Sim.Net
                 for (int i = controllers.Count - 1; i >= 0; i--) if (controllers[i].Seat == ent) controllers.RemoveAt(i);
             }
 
-            bool terrainChanged = Sim.Terrain.Version != terrainBefore;
+            bool terrainChanged = Sim.Terrain.Version != terrainVersion;
+            terrainVersion = Sim.Terrain.Version;
             for (int i = 0; i < sessionList.Count; i++)
             {
                 var s = sessionList[i];
@@ -385,6 +478,8 @@ namespace StarStaker.Sim.Net
             int humans = 0, sparring = 0;
             for (int i = 0; i < sessionList.Count; i++) if (sessionList[i].Entity >= 0) humans++;
             for (int i = 0; i < controllers.Count; i++) if (controllers[i].Seat >= 0) sparring++;
+            // 主动 PvE：陪练机器人是补位的，不算小队成员（PVE-63）。小队到齐、开战之后才补进来，否则它们先占了席位，对局在真人进场前就开战、真人反被拒之门外
+            if (Rules.Pve.Active && Sim.Phase == PvePhase.None && humans < Rules.Pve.Party) return;
             int want = Math.Min(WantedBots, Sim.SlotEntity.Length - humans);
             while (sparring < want)
             {

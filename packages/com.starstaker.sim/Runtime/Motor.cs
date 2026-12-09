@@ -36,6 +36,7 @@ namespace StarStaker.Sim
         public bool FlipInvert;        // 壳体里刚越过轴心：升降输入反向，直到松开，这样按住“升”会一路飞到对面
         public int HangLeft;           // 空中滞留：这段时间不受重力（ARN-19）
         public bool DashFloat;         // 当前这次冲刺不受重力（有飞行等级的闪避、突进；ARN-14、ARN-18）
+        public byte RogSpeed;          // 主武器“速度”维度此刻的等级（GDD-04）：出手间隔按它缩短。服务器每次处理输入前写入，客户端从快照拿到
 
         /// <summary>
         /// 两份运动状态是否一致：客户端校正时拿“当时预测的”与“服务器发来的”比，唯一的比较函数。
@@ -59,7 +60,7 @@ namespace StarStaker.Sim
                 && a.WindLunge == b.WindLunge && a.WindLungePitch == b.WindLungePitch && a.WindLungeTarget == b.WindLungeTarget
                 && a.BurstLeft == b.BurstLeft && a.Bursting == b.Bursting
                 && a.Momentum == b.Momentum && a.LastAct == b.LastAct && a.ChainLeft == b.ChainLeft && a.ChargeTicks == b.ChargeTicks
-                && a.FlipInvert == b.FlipInvert && a.HangLeft == b.HangLeft && a.DashFloat == b.DashFloat;
+                && a.FlipInvert == b.FlipInvert && a.HangLeft == b.HangLeft && a.DashFloat == b.DashFloat && a.RogSpeed == b.RogSpeed;
         }
     }
 
@@ -120,12 +121,11 @@ namespace StarStaker.Sim
             return false;
         }
 
-        /// <summary>地形，或对方的安全区（ARE-26：敌方玩家本人不能进入对方安全区）。</summary>
-        public static bool Blocked(float x, float z, float r, Terrain t, List<ZoneVolume> zones, int faction) { return Blocked(x, z, r, t, zones, faction, 0f); }
-
-        public static bool Blocked(float x, float z, float r, Terrain t, List<ZoneVolume> zones, int faction, float y)
+        /// <summary>从 from 走到 (x,z) 会不会被挡住：地形（掩体、陡坡、深水，Terrain.MoveBlocked），或对方的安全区（ARE-26：敌方玩家本人不能进入对方安全区）。</summary>
+        public static bool Blocked(Vec2 from, float x, float z, float r, Terrain t, List<ZoneVolume> zones, int faction, float y)
         {
-            if (t.Blocked3(x, z, r, y)) return true;
+            if (t.MoveBlocked(from.X, from.Z, x, z, r, y)) return true;
+            if (t.EdgeBuffer > 0f) { float d = t.EdgeDistance(x, z); if (d < t.EdgeBuffer && d < t.EdgeDistance(from.X, from.Z)) return true; } // 边缘缓冲带：不能主动往里走得更深（PVE-53）
             for (int i = 0; i < zones.Count; i++)
             {
                 var zv = zones[i];
@@ -149,6 +149,7 @@ namespace StarStaker.Sim
             if (s.LungeCd > 0) s.LungeCd--;
             if (s.HangLeft > 0) s.HangLeft--;
             bool grounded = s.Y <= terrain.Ground(s.Pos.X, s.Pos.Z, def.Radius, s.Y) + GroundEps;
+            bool onField = grounded && s.Y <= terrain.FieldHeight(s.Pos.X, s.Pos.Z) + GroundEps; // 站在地面（高度场）上，而不是掩体或顶棚上
             bool staggered = s.StaggerLeft > 0;
             if (staggered) { s.StaggerLeft--; s.ChargeTicks = 0; }
             if (s.ChainLeft > 0 && --s.ChainLeft == 0) { s.Momentum = 0; s.LastAct = 0; }
@@ -226,7 +227,7 @@ namespace StarStaker.Sim
             {
                 if (heavy)
                 {
-                    s.AttackCd = Ticks(w.HeavyCooldownSec, hz);
+                    s.AttackCd = Ticks(rules.Growth.Cooldown(w.HeavyCooldownSec, s.RogSpeed), hz);
                     res.FiredHeavy = true;
                     // 电磁步枪 5 次轻击积热后，过热重击伤害 2 倍（GDD-02-R005.1）
                     if (w.HeatMax > 0 && s.Heat >= w.HeatMax) res.Overheated = true;
@@ -234,7 +235,7 @@ namespace StarStaker.Sim
                 }
                 else if (light)
                 {
-                    s.AttackCd = Ticks(w.CooldownSec, hz);
+                    s.AttackCd = Ticks(rules.Growth.Cooldown(w.CooldownSec, s.RogSpeed), hz);
                     res.FiredLight = true;
                     if (w.HeatMax > 0 && s.Heat < w.HeatMax) s.Heat++;
                 }
@@ -251,12 +252,12 @@ namespace StarStaker.Sim
                     {
                         if (s.Ammo == 0) s.Ammo = (byte)w.MagSize;
                         if (heavy) s.Ammo = 0; else s.Ammo--;
-                        if (s.Ammo == 0) { s.Ammo = (byte)w.MagSize; s.AttackCd = Ticks((heavy ? w.HeavyCooldownSec : 0f) + w.ReloadSec, hz); res.Reloading = true; }
+                        if (s.Ammo == 0) { s.Ammo = (byte)w.MagSize; s.AttackCd = Ticks(rules.Growth.Cooldown((heavy ? w.HeavyCooldownSec : 0f) + w.ReloadSec, s.RogSpeed), hz); res.Reloading = true; }
                     }
                     // 出手后移动受限：远程是减速，近战挥砍期间不能另外走动
-                    s.StallLeft = Ticks(heavy ? w.HeavyStallSec : w.FireStallSec, hz);
+                    s.StallLeft = Ticks(rules.Growth.Cooldown(heavy ? w.HeavyStallSec : w.FireStallSec, s.RogSpeed), hz); // 速度维度同样缩短出手后的停顿与换弹，否则出手间隔缩短了也被它们卡住（PVE-81）
                     // 连发（CMB-22）：上一发之后不久又出手，算连发，移速更慢
-                    if (light && w.BurstMoveFactor >= 0f) { if (s.BurstLeft > 0) s.Bursting = true; s.BurstLeft = Ticks(w.CooldownSec, hz) + Ticks(w.BurstGraceSec, hz); }
+                    if (light && w.BurstMoveFactor >= 0f) { if (s.BurstLeft > 0) s.Bursting = true; s.BurstLeft = Ticks(rules.Growth.Cooldown(w.CooldownSec, s.RogSpeed), hz) + Ticks(w.BurstGraceSec, hz); }
                     // 近战轻击带突进：朝瞄准方向冲出客户端请求的距离，不超过武器上限
                     if (light && w.LungeMax > 0f && lungeRaw > 0 && s.LungeCd == 0 && s.DashLeft == 0)
                     {
@@ -288,13 +289,22 @@ namespace StarStaker.Sim
                 if (s.DashLeft == 0 && s.GlideLeft > 0 && s.GlideLeft <= gt)
                     s.Vel = s.Vel + s.DashDir * (Math.Max(0f, s.DashSpeed - def.Speed) * (s.GlideLeft / (float)gt));
             }
+            // 涉水（WLD-87）：脚底在水面以下超过浅水深度就减速。飞在水面上不受影响
+            if (terrain.WaterLevel - s.Y > rules.ShallowWaterDepth) s.Vel = s.Vel * rules.ShallowWaterSpeedFactor;
             float r = def.Radius;
             var shape = terrain.Shape;
-            // 沿地面走：高度不变，平行于内壁；壳体里离内壁越高，同样的速度扫过的内壁越长（ARN-10）。两个方向分开试，贴着障碍物可以滑过去
+            // 沿地面走：高度不变，平行于内壁；壳体里离内壁越高，同样的速度扫过的内壁越长（ARN-10）。两个方向分开试，贴着障碍物可以滑过去。
+            // 上坡时每走成一步，脚底就按新位置的地面抬高，第二个方向的坡度从那里量起
+            Vec2 prePos = s.Pos; float walkY = s.Y;
             Vec2 n1 = shape.Step(s.Pos, s.Y, new Vec2(s.Vel.X * dt, 0f));
-            if (!Blocked(n1.X, n1.Z, r, terrain, rules.Zones, faction, s.Y)) s.Pos = n1;
+            if (!Blocked(s.Pos, n1.X, n1.Z, r, terrain, rules.Zones, faction, walkY))
+            {
+                s.Pos = n1;
+                float f1 = terrain.FieldHeight(n1.X, n1.Z);
+                if (f1 > walkY) walkY = f1;
+            }
             Vec2 n2 = shape.Step(s.Pos, s.Y, new Vec2(0f, s.Vel.Z * dt));
-            if (!Blocked(n2.X, n2.Z, r, terrain, rules.Zones, faction, s.Y)) s.Pos = n2;
+            if (!Blocked(s.Pos, n2.X, n2.Z, r, terrain, rules.Zones, faction, walkY)) s.Pos = n2;
 
             // ---- 纵向 ----
             float vert = c.Vert;
@@ -340,10 +350,21 @@ namespace StarStaker.Sim
             float head = terrain.Headroom(s.Pos.X, s.Pos.Z, r, s.Y);
             if (ny > head) { ny = head; if (s.VelY > 0f) s.VelY = 0f; }
             float ground = terrain.Ground(s.Pos.X, s.Pos.Z, r, s.Y);
+            float field = terrain.FieldHeight(s.Pos.X, s.Pos.Z);
+            if (ny < field && s.VelY > 0f) ny = field; // 起跳时迎着上坡走：不钻进地面
+            // 陡坡（崖壁）不是能站稳的地面：落在上面不结算坠落，也不重置起落点，落差一直累计到踩上可行走的地面为止（顺着崖壁蹭下去一样会摔伤）
+            bool steep = ground == field && terrain.Steep(s.Pos.X, s.Pos.Z);
+            // 下坡：原来站在地面上，新位置的地面低了，但坡度可行走、落差也在这一步之内，就贴着地面走下去，不算离地。走出崖边则照常坠落
+            if (onField && s.VelY <= 0f && ny > ground + GroundEps && ground == field && !steep
+                && ny - ground <= rules.MaxWalkSlope * (s.Pos - prePos).Len + Terrain.StepEps) { ny = ground; s.PeakY = ground; }
             if (ny <= ground + GroundEps && s.VelY <= 0f)
             {
-                if (s.PeakY > ground) res.Fell = s.PeakY - ground;
-                ny = ground; s.PeakY = ground; s.Hover = false;
+                if (!steep)
+                {
+                    if (s.PeakY > ground) res.Fell = s.PeakY - ground;
+                    s.PeakY = ground;
+                }
+                ny = ground; s.Hover = false;
                 if (s.VelY < 0f) s.VelY = 0f;
             }
             else if (ny > s.PeakY) s.PeakY = ny;

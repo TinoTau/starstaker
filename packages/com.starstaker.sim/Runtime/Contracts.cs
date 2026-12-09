@@ -19,7 +19,7 @@ namespace StarStaker.Sim
         public sbyte MoveY;        // 纵向：正为升空，负为下降或俯冲。MOBA 视角来自升降键，第一、第三人称来自朝视线方向移动的纵向分量（ARN-20）
         public sbyte Pitch;        // 瞄准的俯仰角，±127 对应 ±90 度；PitchAuto 表示由服务器朝瞄中的目标自动取（MOBA 视角）
         public sbyte LungePitch;   // 空中突进的俯仰角，±127 对应 ±90 度：空中突进直接允许纵向移动（ARN-28）；在地面上无效
-        public const byte Light = 1, Heavy = 2, Dodge = 4, Jump = 8, LungeTarget = 16; // LungeTarget：客户端出手时画面上有突进目标
+        public const byte Light = 1, Heavy = 2, Dodge = 4, Jump = 8, LungeTarget = 16, Secondary = 32; // LungeTarget：客户端出手时画面上有突进目标；Secondary：使用副武器（朝瞄准方向）
         public const sbyte PitchAuto = -128;
         public bool AutoPitch { get { return Pitch == PitchAuto; } }
         public float PitchRad { get { return Pitch == PitchAuto ? 0f : Pitch * (1.57079637f / 127f); } }
@@ -76,9 +76,34 @@ namespace StarStaker.Sim
         /// <summary>robot = -1 表示该阵营全部机器人。冲突时以服务器最后收到的有效指令为准（GDD-06-R012.2）。</summary>
         void SubmitRobotOrder(int faction, int robot, RobotOrderKind kind, Vec2 pos, Vec2 pos2, int target);
         void SubmitDeployPod(int faction, Vec2 pos, Vec2 rally);
+        /// <summary>用掉带着的一个肉鸽元素，给主武器或副武器的那个维度升一级（GDD-04-R010.2）。没带着、已满级时什么也不发生。</summary>
+        void SubmitUseElement(int entity, int dim, bool onSecondary);
+        /// <summary>把带着的一个肉鸽元素扔在脚下，给别人捡（GDD-04-R010.3、PVE-88）。没带着时什么也不发生。</summary>
+        void SubmitDropElement(int entity, int dim);
     }
 
-    public enum MatchEventType : byte { Kill = 0, Respawn = 1, PodCalled = 2, PodLanded = 3, PodRefused = 4, MatchEnd = 5, Hit = 6, RoundStart = 7, TerrainChanged = 8, Removed = 9, Joined = 10, Left = 11, Explode = 12, Stagger = 13, Finisher = 14 } // Stagger：A=来源 B=目标 V=硬直秒数（0 表示目标免疫或已在硬直中）； // Explode：A=出手者 X、Z=位置 P=高度（厘米） V=半径
+    public enum MatchEventType : byte
+    {
+        Kill = 0, Respawn = 1, PodCalled = 2, PodLanded = 3, PodRefused = 4, MatchEnd = 5, Hit = 6, RoundStart = 7, TerrainChanged = 8, Removed = 9, Joined = 10, Left = 11, Explode = 12, Stagger = 13, Finisher = 14,
+        // ---- PvE 对局（V0.26.9）----
+        PartBroken = 15,     // 部位被破坏：A=造成者 B=单位 C=部位序号 D=掉落的材料（255 为不掉） X、Z=部位的位置
+        PartSevered = 16,    // 部位断裂：同上
+        MaterialDrop = 17,   // 掉落材料（内容是占位，PVE-25）：A=得到的人 B=来自哪个单位 C=材料序号 D=部位序号
+        PvePhase = 18,       // 对局进入新的一段：A=PvePhase B=数量（精英来了几只） C=单位（首领、精英的实体，没有为 0）
+        OctantDestroyed = 19,// 堡垒的一个象限被毁：A=造成者 B=象限编号
+        AnimalAppeared = 20, // 能源动物出现：A=它的实体 B=等级（0 低 1 高）
+        AnimalCaptured = 21, // 被捕获：A=玩家 B=它的实体 C=等级
+        AnimalLeft = 22,     // 没人抓到，离开了：A=它的实体
+        ZoneEvent = 23,      // 地貌的招牌事件：A=ZoneEvent B=阶段（ZoneStage） X、Z=位置 V=范围（米）
+        Displaced = 24,      // 被飓风吹走、被洪水冲走：A=实体 B=ZoneEvent X、Z=目的地
+        BeaconPlaced = 25,   // 信标换了位置：A=阵营 X、Z=位置
+        // ---- 局内成长（V0.27.1）----
+        ElementDropped = 26, // 地上掉了一个肉鸽元素：A=维度 X、Z=位置
+        ElementTaken = 27,   // 被捡走：A=玩家 B=维度
+        RogueLevel = 28,     // 用元素升了一级：A=玩家 B=维度 C=升到几级 D=1 为副武器
+        SecondaryUsed = 29,  // 用了副武器：A=玩家 B=SecondaryKind X、Z=落点
+        StationBuff = 30,    // 从能量站领到增益：A=玩家
+    } // Stagger：A=来源 B=目标 V=硬直秒数（0 表示目标免疫或已在硬直中）； // Explode：A=出手者 X、Z=位置 P=高度（厘米） V=半径
 
     /// <summary>一次伤害结算的结果。</summary>
     public enum HitVerdict : byte { Hit = 0, Dodged = 1, SafeZone = 2, Blocked = 3, TargetGone = 4 } // Blocked：锁定的弹道被掩体挡住；TargetGone：目标已死亡或离场
@@ -92,6 +117,9 @@ namespace StarStaker.Sim
         public int P;    // Hit：弹道编号；近战为 0
         public float X, Z, V; // Hit：V=实际伤害
     }
+
+    /// <summary>地貌事件的阶段（MatchEventType.ZoneEvent 的 B）。</summary>
+    public enum ZoneStage : byte { Warning = 0, Start = 1, End = 2 }
 
     public interface IEventSink { void OnEvent(in MatchEvent e); }
 
@@ -115,10 +143,12 @@ namespace StarStaker.Sim
     {
         public int Source;        // 可为 -1（来源已不存在）
         public int SourceFaction;
+        public int SourceBand;    // 出手时出手者所在的高度分带（Terrain.Band）
         public int Target;
         public float Amount;
         public DamageClass Class;
         public DamageFlags Flags;
+        public int Part;          // 打中的部位（目标单位定义里的序号）；-1 为没有打在部位上
         public bool Cancelled;
         public HitVerdict Verdict;
     }
@@ -130,7 +160,20 @@ namespace StarStaker.Sim
     {
         public void Apply(Simulation s, ref DamageCtx c)
         {
-            if (!s.Rules.IsHostile(c.SourceFaction, s.E[c.Target].Faction)) c.Cancelled = true;
+            // 没有阵营的来源（-1）是环境：沙虫、落石、飓风不分敌我（WLD-76）
+            if (c.SourceFaction >= 0 && !s.Rules.IsHostile(c.SourceFaction, s.E[c.Target].Faction)) c.Cancelled = true;
+        }
+    }
+
+    /// <summary>
+    /// 高度分带（WLD-80、86）：崖顶的地面单位打不到谷底的目标，反过来也一样；飞行中的单位不受限（Simulation.BandOf 对它们返回 0）。
+    /// 分带是地形上的数据（Terrain.Band），没有分带的地图上这一步什么都不做。结果记为“被挡住”。
+    /// </summary>
+    public sealed class LevelBandStage : IDamageStage
+    {
+        public void Apply(Simulation s, ref DamageCtx c)
+        {
+            if (Terrain.BandsApart(c.SourceBand, s.BandOf(c.Target))) { c.Cancelled = true; c.Verdict = HitVerdict.Blocked; }
         }
     }
 
@@ -141,6 +184,18 @@ namespace StarStaker.Sim
         {
             if (s.E[c.Target].M.InvulnLeft > 0) { c.Cancelled = true; c.Verdict = HitVerdict.Dodged; }
             else if (s.E[c.Target].M.SafeLeft > 0) { c.Cancelled = true; c.Verdict = HitVerdict.SafeZone; }
+        }
+    }
+
+    /// <summary>露出的弱点（PVE-24 第 5 条）：打在已经被破坏（或断裂）、效果是 WeakPoint 的部位上，伤害按部位定义里的倍率放大。</summary>
+    public sealed class WeakPointStage : IDamageStage
+    {
+        public void Apply(Simulation s, ref DamageCtx c)
+        {
+            if (c.Part < 0) return;
+            var def = s.Rules.Units[s.E[c.Target].Unit].Parts[c.Part];
+            byte stage = s.Parts[c.Target][c.Part].Stage;
+            if (stage >= PartState.Broken && def.BreakEffect == PartEffect.WeakPoint) c.Amount *= def.BreakValue;
         }
     }
 

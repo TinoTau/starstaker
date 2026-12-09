@@ -1,0 +1,5 @@
+# PvE 的体验目标：每行“指标名 下限..上限”，任一端可以省略。自动测试结束时逐条对照，有落在范围外的就标 OUTSIDE。
+# 指标的含义见 server/P1k.PveMatch/Program.cs 的 Metrics()。下面的数字都是占位，等负责人定。
+defenders_win_pct   40..75      # 守方胜率（打死首领 + 守到时间到）
+chief_damaged_pct   80..        # 首领挨过打的局占比：太低说明首领没参战
+parts_broken        1..         # 每局平均破坏几个部位

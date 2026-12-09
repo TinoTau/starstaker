@@ -18,6 +18,7 @@ static class Program
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         System.Threading.Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
         double seconds = 600; int clients = 8, interp = 66, seed = 1; float lagComp = -1f; bool datagram = false, lead = true; string connect = null; int tierArg = -1; bool rtc = false; string outDir = "results", label = "sim"; int only = -99;
+        string zone = null; int terrainSeed = 1, monsters = 0, civ = 0; float roam = 150f;
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i], v = i + 1 < args.Length ? args[i + 1] : null;
@@ -34,6 +35,11 @@ static class Program
             else if (a == "--nojump") ScreenBot.JumpChance = 0f;
             else if (a == "--shell") NetHarness.Shell = true;
             else if (a == "--planet") NetHarness.Planet = true;
+            else if (a == "--zone") { zone = v; i++; }                    // 在产区（pve-zone）里跑：后面跟地貌 flat、plain、desert、canyon、archipelago、ruins
+            else if (a == "--terrain-seed") { terrainSeed = int.Parse(v); i++; }
+            else if (a == "--monsters") { monsters = int.Parse(v); i++; }
+            else if (a == "--civ") { civ = int.Parse(v); i++; }           // 在产区里开一局 PvE（文明等级 1 到 5）；--seconds 给够一整局（默认数值是 900 秒）
+            else if (a == "--roam") { roam = float.Parse(v, CultureInfo.InvariantCulture); i++; } // 产区里模拟玩家游走的范围（米），默认 150
             else if (a == "--only") { only = int.Parse(v) - 1; i++; }
             else if (a == "--out") { outDir = v; i++; }
             else if (a == "--label") { label = v; i++; }
@@ -46,7 +52,15 @@ static class Program
         for (int t = -1; t < NetTier.All.Length; t++)
         {
             if (only != -99 && t != only) continue;
-            var r = NetHarness.Run(t, clients, seconds, seed, interp, lagComp, datagram, lead);
+            TierResult r;
+            if (zone != null)
+            {
+                var p = MatchRuleSet.Create("pve-zone").Params;
+                p.Seed = seed; p.Landform = (Landform)Enum.Parse(typeof(Landform), zone, true); p.TerrainSeed = terrainSeed; p.Monsters = monsters; p.CivLevel = civ; p.Party = civ > 0 ? clients : 0;
+                if (lagComp >= 0f) p.LagCompMaxMs = lagComp;
+                r = NetHarness.Run(MatchRuleSet.Create("pve-zone", p), t, clients, seconds, seed, interp, datagram, lead, roam);
+            }
+            else r = NetHarness.Run(t, clients, seconds, seed, interp, lagComp, datagram, lead);
             rs.Add(r);
             Console.WriteLine(r.Tier.PadRight(15)
                 + r.CorrectionsPerMin.ToString("F1").PadLeft(9) + r.LargeCorrectionsPerMin.ToString("F1").PadLeft(11) + r.CorrectionMeanCm.ToString("F0").PadLeft(9) + r.CorrectionMaxCm.ToString("F0").PadLeft(8)
@@ -56,6 +70,8 @@ static class Program
                 + " |" + (r.ShotDisputePct.ToString("F1") + " (" + r.ShotClientOnlyPct.ToString("F1") + "/" + r.ShotServerOnlyPct.ToString("F1") + ")").PadLeft(40) + r.ShotDodgedPct.ToString("F1").PadLeft(8) + r.ShotBlockedPct.ToString("F1").PadLeft(7)
                 + " |" + r.DodgeAgreePct.ToString("F1").PadLeft(13) + r.DodgeDisagreePct.ToString("F1").PadLeft(10) + r.IncomingUnseenPct.ToString("F1").PadLeft(8) + r.IncomingPhantomPct.ToString("F1").PadLeft(9)
                 + " |" + (" " + r.KbpsDown.ToString("F0") + "/" + r.KbpsUp.ToString("F0")).PadRight(8)
+                + (civ > 0 ? " | PvE " + r.Outcome + " at " + r.MatchSeconds.ToString("F0") + " s  native kills " + r.NativeKills + "  octants lost " + r.OctantsLost + "  parts " + r.PartsBroken + "/" + r.PartsSevered : "")
+                + (zone != null ? " | height " + r.MinY.ToString("F1") + ".." + r.MaxY.ToString("F1") + " m  wading " + r.WadeTicks + "  airborne " + r.AirTicks + " ticks  deaths " + r.Deaths : "")
                 + " | rifle K/D " + r.KillsRifle + "/" + r.DeathsRifle + "  sword K/D " + r.KillsSword + "/" + r.DeathsSword + "  laser K/D " + r.KillsLaser + "/" + r.DeathsLaser + "  grenade K/D " + r.KillsGrenade + "/" + r.DeathsGrenade);
         }
         Directory.CreateDirectory(outDir);

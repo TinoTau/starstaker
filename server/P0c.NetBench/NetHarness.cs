@@ -12,6 +12,7 @@ namespace StarStaker.NetBench
     public sealed class ScreenBot
     {
         public static float JumpChance = 0.02f; // 每 tick 起跳的概率；0 为不跳
+        public float RoamSpread = 10f;          // 没有目标时在场地中心周围这么大的范围里游走（米）。产区里调大，让模拟玩家翻山、涉水、跌下悬崖
         static readonly BotDifficulty ComboTuning = new BotDifficulty(); // 连招的打法参数与服务器上的机器人玩家相同
         public readonly ClientCore Core = new ClientCore();
         readonly Rng rng;
@@ -21,6 +22,9 @@ namespace StarStaker.NetBench
         public bool DodgeOnSight = true;
 
         public ScreenBot(int seed) { rng = new Rng(seed); }
+
+        /// <summary>没有目标时绕着哪里游走：场地中心；PvE 对局里是己方的信标（堡垒旁，机器人落在那里）。</summary>
+        static Vec2 RoamCentre(ClientCore c) { return c.Pve.Seen ? c.Pve.Beacon : new Vec2(c.Rules.ArenaSize * 0.5f, c.Rules.ArenaSize * 0.5f); }
 
         public void Think(double now, out Vec2 move, out float aim, out byte buttons)
         {
@@ -34,7 +38,7 @@ namespace StarStaker.NetBench
             for (int id = 0; id < c.EntityCount; id++)
             {
                 RemoteEntity e;
-                if (id == c.Entity || !c.GetRemote(id, now, out e) || !e.Alive || e.Hidden || e.Faction == c.Faction) continue;
+                if (id == c.Entity || !c.GetRemote(id, now, out e) || !e.Alive || e.Hidden || !c.Rules.IsHostile(c.Faction, e.Faction)) continue;
                 float d = c.Shape.Delta(me, e.Pos).LenSq;
                 if (d < bd) { bd = d; best = id; be = e; }
             }
@@ -59,7 +63,7 @@ namespace StarStaker.NetBench
                 if (roam.LenSq == 0 || c.Shape.Delta(me, roam).LenSq < 9f || rng.Next01() < 0.004f)
                     roam = c.Shape.Sphere ? new Vec2(rng.Range(0f, c.Shape.Chart), rng.Range(0f, c.Shape.Chart))
                          : c.Shape.Shell ? new Vec2(rng.Range(0f, c.Shape.Circ), 2f + rng.Range(0f, c.Shape.Width - 4f))
-                                         : new Vec2(c.Rules.ArenaSize * 0.5f + rng.Range(-10f, 10f), c.Rules.ArenaSize * 0.5f + rng.Range(-10f, 10f));
+                                         : RoamCentre(c) + new Vec2(rng.Range(-RoamSpread, RoamSpread), rng.Range(-RoamSpread, RoamSpread));
                 move = c.Shape.Delta(me, roam).Normalized;
                 aim = (float)Math.Atan2(move.Z, move.X);
             }
@@ -98,6 +102,10 @@ namespace StarStaker.NetBench
         public int Kills, Underruns, Catchups, Stalls, Dropped;
         public int KillsRifle, KillsSword, DeathsRifle, DeathsSword; // 按持有武器统计
         public int KillsLaser, KillsGrenade, DeathsLaser, DeathsGrenade;
+        // 产区：模拟玩家实际走过了什么地形（确认这一档真的检验了坡、水、坠落的预测，而不是在平地上站着）
+        public float MinY = float.MaxValue, MaxY = float.MinValue; // 各客户端预测的脚底高度的范围
+        public PvePhase Outcome; public double MatchSeconds; public int NativeKills, OctantsLost, PartsBroken, PartsSevered; // PvE 对局（开了的话）到测试结束时的状态
+        public int WadeTicks, AirTicks, Deaths;                    // 涉水、离地的客户端 tick 数；死亡次数（产区里没有怪物时就是摔死）
     }
 
     public static class NetHarness
@@ -154,6 +162,12 @@ namespace StarStaker.NetBench
             // 只改因局而变的量（MatchParams）：客户端按名字和这些量重建规则集。lagCompMs < 0：用规则集的默认值
             rules.Seed = seed;
             if (lagCompMs >= 0f) rules.LagCompMaxMs = lagCompMs;
+            return Run(rules, tier, clients, seconds, seed, interpDelayMs, datagram, projLead);
+        }
+
+        /// <summary>在给定的规则集上跑（产区用它：规则集由 MatchRuleSet.Create 带着地貌与种子造出）。客户端轮流进各个阵营。</summary>
+        public static TierResult Run(MatchRuleSet rules, int tier, int clients, double seconds, int seed, int interpDelayMs = 66, bool datagram = false, bool projLead = true, float roamSpread = 10f)
+        {
             var host = new ArenaHost(rules, 0);
             var bots = new ScreenBot[clients];
             var pipes = new Pipe[clients];
@@ -163,7 +177,7 @@ namespace StarStaker.NetBench
             var rng = new Rng(seed * 977 + 13);
             for (int i = 0; i < clients; i++)
             {
-                bots[i] = new ScreenBot(seed * 131 + i);
+                bots[i] = new ScreenBot(seed * 131 + i) { RoamSpread = roamSpread };
                 bots[i].Core.InterpDelayMs = interpDelayMs;
                 bots[i].Core.ProjectileLead = projLead;
                 pipes[i] = new Pipe { Core = bots[i].Core, Datagram = datagram };
@@ -174,6 +188,7 @@ namespace StarStaker.NetBench
                 bots[i].NextTickAt = rng.Range(0f, (float)dt); // 各客户端的 tick 相位互不相同
             }
 
+            var r = new TierResult { Clients = clients, Seconds = seconds };
             double nextServer = dt;
             double end = seconds * 1000.0;
             for (double now = 0; now < end; now += 1.0)
@@ -190,7 +205,7 @@ namespace StarStaker.NetBench
                     if (c.Entity < 0 && c.Welcomed && c.RemovedReason != 0)
                     {
                         // 被移出后立刻再进（ARE-32）
-                        int jn = c.WriteJoin(buf, i % 2, (i / 2) % 2);
+                        int jn = c.WriteJoin(buf, i % rules.Factions.Length, (i / 2) % 2);
                         host.Receive(ids[i], buf, jn, now);
                         continue;
                     }
@@ -200,10 +215,18 @@ namespace StarStaker.NetBench
                     if (n > 0) host.Receive(ids[i], buf, n, now, datagram);
                     c.SampleRender(now, dt);
                     c.Events.Clear();
+                    if (c.Entity >= 0 && c.Alive && c.Terrain != null)
+                    {
+                        float y = c.Predicted.Y;
+                        if (y < r.MinY) r.MinY = y;
+                        if (y > r.MaxY) r.MaxY = y;
+                        if (c.Terrain.WaterLevel - y > c.Rules.ShallowWaterDepth) r.WadeTicks++;
+                        if (y > c.Terrain.Ground(c.Predicted.Pos.X, c.Predicted.Pos.Z, c.Rules.Units[c.Unit].Radius, y) + PlayerMotor.GroundEps) r.AirTicks++;
+                    }
                 }
             }
 
-            var r = new TierResult { Tier = tier < 0 ? "T0-none" : NetTier.All[tier].Name, Clients = clients, Seconds = seconds };
+            r.Tier = tier < 0 ? "T0-none" : NetTier.All[tier].Name;
             if (tier >= 0) { r.RttMs = NetTier.All[tier].RttMs; r.Loss = NetTier.All[tier].Loss; }
             var rtt = new List<float>(); var gap = new List<float>();
             double corr = 0, large = 0, csum = 0, cmax = 0, samples = 0, starved = 0;
@@ -218,7 +241,7 @@ namespace StarStaker.NetBench
                 dodged += m.ShotDodged; blocked += m.ShotBlocked; gone += m.ShotGone;
                 r.Shots += m.Shots; agree += m.ShotAgree; conly += m.ShotClientOnly; sonly += m.ShotServerOnly;
                 ia += m.IncomingAgree; idis += m.IncomingDisagree; iun += m.IncomingUnseen; iph += m.IncomingPhantom;
-                r.Kills += m.Kills;
+                r.Kills += m.Kills; r.Deaths += m.Deaths;
                 if (bots[i].Core.Unit == MatchRuleSet.UnitRifle) { r.KillsRifle += m.Kills; r.DeathsRifle += m.Deaths; }
                 else if (bots[i].Core.Unit == MatchRuleSet.UnitLaser) { r.KillsLaser += m.Kills; r.DeathsLaser += m.Deaths; }
                 else if (bots[i].Core.Unit == MatchRuleSet.UnitGrenade) { r.KillsGrenade += m.Kills; r.DeathsGrenade += m.Deaths; }
@@ -244,6 +267,8 @@ namespace StarStaker.NetBench
                 r.DodgeAgreePct = 100.0 * ia / r.Incoming; r.DodgeDisagreePct = 100.0 * idis / r.Incoming;
                 r.IncomingUnseenPct = 100.0 * iun / r.Incoming; r.IncomingPhantomPct = 100.0 * iph / r.Incoming;
             }
+            r.Outcome = host.Sim.Phase; r.MatchSeconds = host.Sim.MatchTick / (double)rules.TickHz;
+            r.NativeKills = host.Sim.NativeKills; r.OctantsLost = host.Sim.OctantsLost; r.PartsBroken = host.Sim.PartsBroken; r.PartsSevered = host.Sim.PartsSevered;
             r.KbpsDown = down * 8.0 / seconds / 1000.0 / clients; r.KbpsUp = up * 8.0 / seconds / 1000.0 / clients;
             return r;
         }

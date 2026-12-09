@@ -9,6 +9,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using Landform = StarStaker.Sim.Landform; // 地貌的种类定义在模拟核心里
 using UnityEngine.Rendering;
 
 namespace StarStaker.P0c

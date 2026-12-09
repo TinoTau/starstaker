@@ -72,6 +72,55 @@ namespace StarStaker.P0c.EditorTools
         [MenuItem("StarStaker/P0c/0c Start or restart local server: mini planet")]
         public static void StartPlanetServer() { StartServer("planet"); }
 
+        // ---- 主动 PvE 对局（pve-zone）：先在“PvE civilisation level”里选文明等级（记在编辑器偏好里，默认 1），再选一种地貌启动服务器；然后按 Play，在客户端里 JOIN ----
+        const string CivPref = "StarStaker.P0c.PveCiv";
+        static int PveCiv { get { return EditorPrefs.GetInt(CivPref, 1); } }
+        static void SetCiv(int level) { EditorPrefs.SetInt(CivPref, level); Debug.Log("[P0c] PvE civilisation level for the next server start: " + level); }
+        [MenuItem("StarStaker/P0c/PvE/civilisation level 1 (melee, scattered)")] public static void Civ1() { SetCiv(1); }
+        [MenuItem("StarStaker/P0c/PvE/civilisation level 2 (adds shooters)")] public static void Civ2() { SetCiv(2); }
+        [MenuItem("StarStaker/P0c/PvE/civilisation level 3 (squads from one side)")] public static void Civ3() { SetCiv(3); }
+        [MenuItem("StarStaker/P0c/PvE/civilisation level 4 (targets the weakest octant)")] public static void Civ4() { SetCiv(4); }
+        [MenuItem("StarStaker/P0c/PvE/civilisation level 5 (elite trios, air and ground together)")] public static void Civ5() { SetCiv(5); }
+        [MenuItem("StarStaker/P0c/PvE/Start or restart local PvE server: plain (hurricane)")] public static void StartPvePlain() { StartPve("plain"); }
+        [MenuItem("StarStaker/P0c/PvE/Start or restart local PvE server: desert (sandworm)")] public static void StartPveDesert() { StartPve("desert"); }
+        [MenuItem("StarStaker/P0c/PvE/Start or restart local PvE server: canyon (rainstorm)")] public static void StartPveCanyon() { StartPve("canyon"); }
+        [MenuItem("StarStaker/P0c/PvE/Start or restart local PvE server: archipelago (tides)")] public static void StartPveArchipelago() { StartPve("archipelago"); }
+        [MenuItem("StarStaker/P0c/PvE/Start or restart local PvE server: ruins (roof break)")] public static void StartPveRuins() { StartPve("ruins"); }
+        // ---- 测试用的对局选项（记在编辑器偏好里，下一次启动服务器时生效）：造出指定的情况，不必打完整局去等 ----
+        const string CasePref = "StarStaker.P0c.PveCase", MatesPref = "StarStaker.P0c.PveMates";
+        static void SetCase(string label, string sets) { EditorPrefs.SetString(CasePref, sets); Debug.Log("[P0c] PvE test case for the next server start: " + label + (sets.Length > 0 ? "  (" + sets + ")" : "")); }
+        static void SetMates(int n) { EditorPrefs.SetInt(MatesPref, n); Debug.Log("[P0c] bot teammates for the next PvE server start: " + n); }
+        [MenuItem("StarStaker/P0c/PvE test options/case: normal match (15 min)")] public static void CaseNormal() { SetCase(StarStaker.P0c.PveTestCases.Names[0], StarStaker.P0c.PveTestCases.Sets[0]); }
+        [MenuItem("StarStaker/P0c/PvE test options/case: chief at once, 70 m from the fortress")] public static void CaseChief() { SetCase(StarStaker.P0c.PveTestCases.Names[1], StarStaker.P0c.PveTestCases.Sets[1]); }
+        [MenuItem("StarStaker/P0c/PvE test options/case: chief alone (no other monsters)")] public static void CaseChiefAlone() { SetCase(StarStaker.P0c.PveTestCases.Names[2], StarStaker.P0c.PveTestCases.Sets[2]); }
+        [MenuItem("StarStaker/P0c/PvE test options/case: an elite every 30 s, 70 m from the fortress")] public static void CaseElites() { SetCase(StarStaker.P0c.PveTestCases.Names[3], StarStaker.P0c.PveTestCases.Sets[3]); }
+        [MenuItem("StarStaker/P0c/PvE test options/case: landform event within 20 s")] public static void CaseEvent() { SetCase(StarStaker.P0c.PveTestCases.Names[4], StarStaker.P0c.PveTestCases.Sets[4]); }
+        [MenuItem("StarStaker/P0c/PvE test options/case: no monsters (walk the map, events still run)")] public static void CaseEmpty() { SetCase(StarStaker.P0c.PveTestCases.Names[5], StarStaker.P0c.PveTestCases.Sets[5]); }
+        [MenuItem("StarStaker/P0c/PvE test options/case: heavy swarm from the start")] public static void CaseSwarm() { SetCase(StarStaker.P0c.PveTestCases.Names[6], StarStaker.P0c.PveTestCases.Sets[6]); }
+        [MenuItem("StarStaker/P0c/PvE test options/case: fortress 10 times tougher")] public static void CaseTough() { SetCase(StarStaker.P0c.PveTestCases.Names[7], StarStaker.P0c.PveTestCases.Sets[7]); }
+        [MenuItem("StarStaker/P0c/PvE test options/case: fortress falls fast (a tenth)")] public static void CaseWeak() { SetCase(StarStaker.P0c.PveTestCases.Names[8], StarStaker.P0c.PveTestCases.Sets[8]); }
+        [MenuItem("StarStaker/P0c/PvE test options/case: short match (3 min, chief in the last minute)")] public static void CaseShort() { SetCase(StarStaker.P0c.PveTestCases.Names[9], StarStaker.P0c.PveTestCases.Sets[9]); }
+        [MenuItem("StarStaker/P0c/PvE test options/bot teammates: 0")] public static void Mates0() { SetMates(0); }
+        [MenuItem("StarStaker/P0c/PvE test options/bot teammates: 1")] public static void Mates1() { SetMates(1); }
+        [MenuItem("StarStaker/P0c/PvE test options/bot teammates: 3")] public static void Mates3() { SetMates(3); }
+        // 调参候选文件（tuning/pve-candidate.txt）：自动测试（tools/pve-autotest）与试玩用同一个文件。打开后，下次启动 PvE 服务器时套上它
+        const string CandidatePref = "StarStaker.P0c.PveCandidate";
+        [MenuItem("StarStaker/P0c/PvE test options/tuning candidate file: use")] public static void CandidateOn() { EditorPrefs.SetBool(CandidatePref, true); Debug.Log("[P0c] the next PvE server start applies tuning/pve-candidate.txt"); }
+        [MenuItem("StarStaker/P0c/PvE test options/tuning candidate file: ignore")] public static void CandidateOff() { EditorPrefs.SetBool(CandidatePref, false); Debug.Log("[P0c] the next PvE server start ignores tuning/pve-candidate.txt"); }
+        /// <summary>一个服务器开所有玩法：客户端菜单里选八角笼、壳中斗、迷你星球或 PvE（地貌、文明等级、测试情况都在客户端选），换玩法不用重启。</summary>
+        [MenuItem("StarStaker/P0c/00 Start test server (all modes, pick in the client)")]
+        public static void StartAllModes()
+        {
+            StartServer("octagon --rooms" + (EditorPrefs.GetBool(CandidatePref, false) ? " --tuning-file \"" + Path.Combine(Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..")), "tuning", "pve-candidate.txt") + "\"" : ""));
+        }
+
+        static void StartPve(string landform)
+        {
+            string sets = EditorPrefs.GetBool(CandidatePref, false) ? " --tuning-file \"" + Path.Combine(Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..")), "tuning", "pve-candidate.txt") + "\"" : "";
+            foreach (string s in EditorPrefs.GetString(CasePref, "").Split(' ')) if (s.Length > 0) sets += " --set " + s;
+            StartServer("pve-zone --landform " + landform + " --civ " + PveCiv + " --bots " + EditorPrefs.GetInt(MatesPref, 0) + sets);
+        }
+
         static void StartServer(string arena)
         {
             // 先让正在运行的旧服务器退出（否则端口被占、文件被锁，新的编译不过）。旧版本没有这个接口时请手动关掉它的窗口
@@ -87,7 +136,7 @@ namespace StarStaker.P0c.EditorTools
             string proj = Path.Combine(repo, "server", "StarStaker.Server");
             if (!Directory.Exists(proj)) { Debug.LogError("[P0c] server project not found: " + proj); return; }
             string www = Path.Combine(repo, "unity", "StarStaker", "Builds", "P0c-Web");
-            string args = "/k dotnet run -c Release --project \"" + proj + "\" -- --results \"" + Path.Combine(repo, "results") + "\""
+            string args = "/k dotnet run -c Release --project \"" + proj + "\" -- --results \"" + Path.Combine(repo, "results") + "\" --data \"" + Path.Combine(repo, "data") + "\""
                 + (Directory.Exists(www) ? " --www \"" + www + "\"" : "") + " --arena " + arena;
             var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", args) { WorkingDirectory = repo, UseShellExecute = true };
             System.Diagnostics.Process.Start(psi);

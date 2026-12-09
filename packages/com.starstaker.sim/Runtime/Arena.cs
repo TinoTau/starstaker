@@ -62,7 +62,7 @@ namespace StarStaker.Sim
         void ResetPlayerCombatState(int i)
         {
             E[i].Shield = Rules.Units[E[i].Unit].MaxShield;
-            E[i].M = new MotorState { Pos = E[i].M.Pos, Facing = E[i].M.Facing, Flight = E[i].M.Flight, SafeLeft = Ticks(Rules.SafeInvulnSec) };
+            E[i].M = new MotorState { Pos = E[i].M.Pos, Facing = E[i].M.Facing, Flight = E[i].M.Flight, SafeLeft = Ticks(Rules.SafeInvulnSec), RogSpeed = (byte)MainLevel(i, Rog.Speed) };
             E[i].PendLeft = 0;
             E[i].FocusTicks = 0; E[i].FocusTarget = -1; E[i].BeamUntilTick = 0;
             E[i].StaggerCount = 0; E[i].StaggerImmuneUntil = 0;
@@ -101,7 +101,7 @@ namespace StarStaker.Sim
                 E[i].Kills = E[i].Deaths = E[i].RoundKills = E[i].RoundDeaths = 0; // 再次进入重新统计（ARE-10）
                 E[i].Golden = false; prevRoundGolden[i] = false;
                 ResetPlayerCombatState(i);
-                E[i].M.Pos = SpawnPoint(i);
+                E[i].M = OnGround(E[i].M, SpawnPoint(i));
                 inCount[q] = 0; LastInput[q] = default(InputCmd); LastSeq[q] = 0; LastClientTime[q] = 0;
                 Emit(MatchEventType.Joined, i, faction, E[i].M.Pos);
                 return i;
@@ -193,7 +193,7 @@ namespace StarStaker.Sim
                 // 全员满状态回到己方安全区；复活倒计时中的玩家取消倒计时，不计额外死亡（MAP-11）；视同复活，重新获得无敌（ARE-27）
                 E[i].Alive = true;
                 ResetPlayerCombatState(i);
-                E[i].M.Pos = SpawnPoint(i);
+                E[i].M = OnGround(E[i].M, SpawnPoint(i));
             }
             Emit(MatchEventType.TerrainChanged, next, 0, new Vec2(0, 0));
         }

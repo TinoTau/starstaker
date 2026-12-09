@@ -1,0 +1,170 @@
+// 主动 PvE 对局的规则数值（V0.26.9，PVE-01 至 PVE-37）。全部是占位：取自原型 P1k 给负责人看过的数字，或在旁边写明理由。
+// 逻辑在 Pve.cs（Simulation 的另一半）；这里只有数据。新增对局模式时换的是这份数据，不是逻辑（PVE-31）。
+using System;
+
+namespace StarStaker.Sim
+{
+    /// <summary>对局此刻处在哪一段。Swarm、Boss 是进行中；后三个是结局。</summary>
+    public enum PvePhase : byte
+    {
+        None = 0,      // 没有开 PvE 对局
+        Swarm = 1,     // 刷小怪与精英
+        Boss = 2,      // 最后一段：首领在场
+        Won = 3,       // 首领被击杀，对局立即结束（PVE-01）
+        TimeUp = 4,    // 时间到：首领撤退，堡垒外墙随机损伤（PVE-01）。算防守方胜利（PVE-58）
+        Lost = 5,      // 堡垒的八个象限全部被毁
+    }
+
+    /// <summary>地貌的招牌事件（WLD-114 至 117、PVE-13）。哪种地貌用哪一个，是 PveRules.Lands 里的数据。</summary>
+    public enum ZoneEvent : byte { None = 0, Hurricane = 1, Sandworm = 2, Flood = 3, Tide = 4, RoofBreak = 5 }
+
+    /// <summary>
+    /// 一级文明的行为方式（PVE-10：文明等级改变的是行为，不是数值）。五级的内容是 V0.26.9 里的提案表；等级越高，前面各级的行为都保留。
+    /// </summary>
+    public sealed class CivBehaviour
+    {
+        public bool Shooters;             // 2 级起：出现投射角色，隔着十几米停下来射击建筑和玩家，不贴上来
+        public bool Squads;               // 3 级起：成队进攻，一段时间内集中从同一侧的一段边界进来
+        public bool TargetWeakest;        // 4 级起：找堡垒最薄弱的象限打
+        public int EliteGroup = 1;        // 每次精英来的一队有几只：4 级起成小队，3 只一队（PVE-79；每队几只是占位）
+        public int EliteSquads = 1;       // 每次来几队：5 级 2 队，各从一侧来（PVE-79：“数量更多的精英小队”；几队是占位）
+        public bool AirGroundCoordinated; // 5 级：飞行的与地面的打同一个目标（不同种族合作，SPC-10）；之前飞行怪物各打各的，直奔堡垒中心
+    }
+
+    /// <summary>一种地貌在对局里的安排（WLD-96、97、101、114 至 117）。</summary>
+    public sealed class LandMatchRules
+    {
+        public ZoneEvent Event;
+        public float FlyerShare = 0.25f;          // 刷出的小怪里飞行的比例（原型：四分之一）
+        public float FlyersFromSec = 0f;          // 这一秒之前不出飞行怪物（遗迹：破顶之后才有）
+        public float GroundFromSec = 0f;          // 只在这两个时刻之间出地面怪物（群岛：退潮连通的那几分钟）
+        public float GroundUntilSec = float.MaxValue;
+    }
+
+    /// <summary>堡垒（PVE-07、08）：一圈方形的围墙，四面各有一个门。按中心分成八个象限：东西 × 南北 × 上下两层，各有一份耐久（单位表里的 fortress-octant）。</summary>
+    public sealed class FortRules
+    {
+        public float HalfSize = 24f;        // 围墙外沿到中心的距离（米）
+        public float WallThickness = 2f;
+        public float WallHeight = 6f;       // 墙高；上下两层各一半
+        public float GateHalfWidth = 3f;    // 四面正中各留一个门，半宽
+        public float FlattenMargin = 8f;    // 把围墙以外这么宽的一圈地面也整平到中心的高度
+        public float FlattenBlend = 16f;    // 再往外这么宽过渡回原来的地面
+        public float WeakPointOutside = 4f; // “最薄弱的象限”的进攻点：那个象限墙角外这么远
+    }
+
+    /// <summary>能源动物（PVE-12、SPC-18 至 21；数值是原型 P1k 的占位）。</summary>
+    public sealed class AnimalRules
+    {
+        public int MaxAlive = 4;
+        public float FirstSec = 45f;                         // 开局后多久出现第一只
+        public float EveryMinSec = 60f, EveryMaxSec = 120f;  // 之后每隔这么久一只
+        public float HighShare = 1f / 3f;                    // 高级的比例
+        public float SpawnDistMin = 40f, SpawnDistMax = 80f; // 出现在某名玩家周围这么远的地方
+        public float FleeRange = 25f;                        // 玩家进到这么近它就跑
+        public float FollowRange = 6f;                       // “紧跟”：离它不超过这么远
+        public float LowNeedMinSec = 10f, LowNeedMaxSec = 15f;   // 低级要紧跟这么久（PVE-12）
+        public float HighNeedMinSec = 15f, HighNeedMaxSec = 20f; // 高级
+        public float LoseMul = 2f;                           // 跟丢了，进度按这个倍率掉
+        public float LifeSec = 120f;                         // 这么久没被抓到就离开
+        public float EdgeMargin = 5f;
+    }
+
+    public sealed class PveRules
+    {
+        /// <summary>这份规则集有没有 PvE 对局（pve-zone 有）。</summary>
+        public bool Enabled;
+        /// <summary>这一局的文明等级（MatchParams.CivLevel）。0：没有土著，不开对局。</summary>
+        public int CivLevel;
+        public bool Active { get { return Enabled && CivLevel > 0; } }
+        /// <summary>地主小队的人数（MatchParams.Party，PVE-63）：全员入场时开战，开战后不再接受加入（PVE-51）。</summary>
+        public int Party;
+        public CivBehaviour Behaviour { get { return Civ[CivLevel]; } }
+
+        // ---- 节奏（PVE-01；原型 P1k 的占位）----
+        public float MatchSec = 900f;          // 一局 15 分钟
+        public float EliteEverySec = 180f;     // 精英每 3 分钟一只
+        public float BossLastSec = 180f;       // 最后 3 分钟出首领
+        public float SpawnBasePerSec = 1.5f;   // 开局每秒刷这么多只
+        public float SpawnRampPerMin = 1.2f;   // 每过一分钟，每秒多刷这么多只
+        // 小怪的刷新速度随地主小队的人数变（PVE-84，占位）：上面两个数是 4 人时的；人少时乘这个比例。此前不随人数变，单人对局面对的是 4 人份的怪
+        public float SpawnMul1 = 0.4f, SpawnMul2 = 0.6f, SpawnMul3 = 0.8f, SpawnMul4 = 1f;
+        public float SpawnMul(int party) { return party <= 1 ? SpawnMul1 : party == 2 ? SpawnMul2 : party == 3 ? SpawnMul3 : SpawnMul4; }
+        public int MaxMonsters = 320;          // 小怪同时在场的上限
+        public float SlotReuseSec = 2f;        // 被打掉的怪物，过这么久它的实体编号才给新刷的用（还锁着它的弹道先飞完）
+        public float ShooterShare = 0.25f;     // 2 级文明起：地面小怪里投射角色的比例
+        public float SpawnEdgeInset = 2f;      // 怪物出现在离产区边界这么远的地方（WLD-46）
+        public int SpawnTries = 10;            // 地面怪物的出生点要走得到堡垒：最多试这么多个位置
+        public float RematchAfterSec = 20f;    // 对局结束后过这么久，服务器自动再开一局（换一个随机种子，在场的人原样入场）。0：不自动再开
+        public float HeavyEntryDist = 0f;      // 大于 0：精英与首领不从边界来，直接在离堡垒这么远的地方登场（测试用：不必等它走完半张图）。0：照常
+        public float LandingDist = 120f;       // 精英与首领：从边界没有陆路可走（群岛涨潮时）就在离堡垒这么远、走得到的地方登场
+        public float SquadWindowSec = 25f;     // 3 级文明起：每隔这么久换一段边界
+        public float SquadCentreFrac = 0.7f;   // 这一段的中心在那条边上的位置范围（-1 到 1 里的 ±这么多）
+        public float SquadSpreadFrac = 0.125f; // 这一段的半宽（同上的单位）
+        public float RetreatDamageMinFrac = 0.1f, RetreatDamageMaxFrac = 0.5f; // 时间到、首领撤退时：还在的每个象限损失这么大比例的满耐久（随机）
+        // 精英小队随地主小队的人数变（PVE-82；按人数 0 到 4 取，0 不用）：2 人时队数不变、每队多 1 只；3 人时队数翻倍、每队只数不变；4 人时队数翻倍、每队多 1 只
+        public int[] PartySquadMul = { 1, 1, 1, 2, 2 };
+        public int[] PartyEliteExtra = { 0, 0, 1, 0, 1 };
+        public int Defenders = 0;              // 守方：堡垒属于这个玩家阵营
+        public float SiegeApproach = 30f;      // 土著离要拆的墙不到这么远时，不再跟着寻路场走，直接朝最近的那格墙去
+        public float HurricaneEdgeSpread = 8f; // 被吹到边缘的落点散布在这么大的范围里（避开深水与崖壁）
+        public float LandingSpread = 4f;       // 被洪水冲到出口、能源动物出现时，落点同样在这么大的范围里找空地
+        public float SiegeReach = 0.8f;        // 近战拆墙：武器距离加身体半径之外再放宽这么多（墙格是 1 米见方，量到格子中心）
+        public float PartHitSlack = 0.5f;      // 范围攻击（爆炸、横扫、机器人与怪物的近战）记到哪个部位：离攻击点最近、且不超过“部位半径 + 这么多”的那个
+        public int StateEverySnapshots = 6;    // 对局状态（时钟、象限耐久、首领部位等）每这么多次快照带一次（每秒 5 次）
+
+        public int NativeGrunt = MatchRuleSet.UnitNativeGrunt, NativeFlyer = MatchRuleSet.UnitNativeFlyer, NativeShooter = MatchRuleSet.UnitNativeShooter,
+                   NativeElite = MatchRuleSet.UnitNativeElite, NativeBoss = MatchRuleSet.UnitNativeBoss;
+
+        /// <summary>文明 0 到 5 级（0 级是占位，不开对局）。</summary>
+        public CivBehaviour[] Civ =
+        {
+            new CivBehaviour(),
+            new CivBehaviour(),
+            new CivBehaviour { Shooters = true },
+            new CivBehaviour { Shooters = true, Squads = true },
+            new CivBehaviour { Shooters = true, Squads = true, TargetWeakest = true, EliteGroup = 3 },
+            new CivBehaviour { Shooters = true, Squads = true, TargetWeakest = true, EliteGroup = 3, EliteSquads = 2, AirGroundCoordinated = true },
+        };
+
+        /// <summary>按 Landform 的数值取。平地没有招牌事件。</summary>
+        public LandMatchRules[] Lands =
+        {
+            new LandMatchRules { Event = ZoneEvent.None },                                             // Flat
+            new LandMatchRules { Event = ZoneEvent.Hurricane },                                        // Plain（WLD-114）
+            new LandMatchRules { Event = ZoneEvent.Sandworm },                                         // Desert（WLD-76、81 至 83）
+            new LandMatchRules { Event = ZoneEvent.Flood },                                            // Canyon（WLD-115）
+            new LandMatchRules { Event = ZoneEvent.Tide, FlyerShare = 0.25f },                         // Archipelago（WLD-96、116）：平时只有飞行怪物；地面怪物的时间窗是退潮那一段，由 MatchRuleSet.PveZone 按潮汐的数值填
+            new LandMatchRules { Event = ZoneEvent.RoofBreak, FlyersFromSec = 600f },                  // Ruins（WLD-97、117）：破顶之前只有地面怪物
+        };
+
+        public FortRules Fort = new FortRules();
+        public AnimalRules Animals = new AnimalRules();
+
+        // ---- 地貌事件的数值（原型 P1g、P1k 的占位）----
+        public float DisplaceSec = 2f;            // 被飓风卷走、被水冲走要这么久到目的地；期间不能行动，不掉护盾、不计死亡（PVE-55、61）
+        public float ShoreStep = 4f; public int ShoreRings = 64, ShoreDirections = 16; // 被水漫过时找最近干地：一圈一圈往外找的步长（米）、圈数、每圈的方向数
+        public float WaterStep = 0.25f;           // 水位按这么大的台阶变化（米）：每变一次寻路格要重算一遍，不能每个 tick 都变
+        // 飓风（平原，WLD-114）：每 3 分钟一次，路线随机；没躲好的被吹到产区边缘，没有伤害；经过堡垒时拆墙
+        public float HurricaneEverySec = 180f, HurricaneRadius = 18f, HurricaneSpeed = 20f;
+        public float HurricanePathFrac = 1.3f;    // 起点、终点在离地图中心“半边长 × 这么多”的圆上
+        public float HurricaneTurnRad = 0.8f;     // 终点大致在起点的正对面，左右偏这么多弧度以内
+        public float ShelterDist = 6f;            // PVE-09：离任何墙（堡垒、残墙、石桥）这么近算躲好了
+        public float HurricaneEdgeInset = 3f;     // 吹到离边界这么远的地方
+        public float HurricaneFortDps = 20f;      // 飓风罩住堡垒时，每个还在的象限每秒掉这么多耐久
+        // 沙虫（沙漠，WLD-76、81 至 83）：每 45 秒一轮，先有 10 秒沙面隆起的预兆，再用 6 秒穿过一段流沙带；碰到的不分敌我都被吃掉，飞在上空的没事
+        public float WormCycleSec = 45f, WormWarnSec = 10f, WormPassSec = 6f;
+        public float WormStretch = 70f;           // 这一轮经过的那一段流沙带的半长
+        public float WormBody = 48f, WormHead = 6f; // 虫头前方这么远、身后这么长的范围内都算碰到
+        public float WormAirClear = 0.5f;         // 脚底离地超过这么高算在上空
+        public float WormDamage = 100000f;        // 一口吃掉：远大于任何单位的血量
+        public float WormBossFraction = 0.25f;    // 首领被咬一口扣总血量的这个比例，每一轮沙虫只咬一次；剩余血量不够就死（PVE-59）
+        // 暴雨（峡谷，WLD-115）：第 10 分钟所有人被冲到峡谷出口；谷底的水位涨起来又退下去
+        public float FloodAtSec = 600f, FloodRiseSec = 10f, FloodHoldUntilSec = 660f, FloodFallUntilSec = 680f, FloodRise = 1.2f;
+        public float FloodMouthInset = 12f, FloodMouthSpread = 25f; // 冲到离出口一侧的边界这么远、再随机往里这么多
+        public float FloodBankOffset = 8f, FloodBankSpread = 6f;    // 落点在峡谷中线旁边这么远
+        // 破顶（遗迹，WLD-117）：第 10 分钟顶部破裂，飞行怪物从破口涌入；落石砸伤破口下面的所有单位（落石是自行决定的占位）
+        // 破顶的时刻就是 Lands 里遗迹的 FlyersFromSec（一个数，不写两遍）
+        public float RoofBreakRadius = 12f;         // 破顶特效的范围（只用于显示，PVE-60）
+    }
+}

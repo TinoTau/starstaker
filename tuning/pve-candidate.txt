@@ -1,0 +1,45 @@
+# PvE 调参候选：每行一条“路径=数值”，# 之后是注释。自动测试和试玩用的是同一个文件。
+#   自动测试：tools\pve-autotest.cmd            （与默认数值对比，并对照 tuning/pve-targets.txt）
+#   试玩：    Unity 菜单 StarStaker/P0c/PvE test options/tuning candidate file: use，再启动测试服务器
+# 路径的写法见 MatchRuleSet.ApplyTuning；写错会报错并列出可用的字段。
+# 数值满意后告诉 Claude“把候选写进默认值”，由它改规则集并清空本文件。
+
+# ---- 当前候选（2026-12-09 深夜，PVE-92）：精英改成先打玩家（PVE-91）之后重新量的一组。
+#      自动测试（平原，每格 4 局，有操作的打法）守方胜率，文明 1 / 3 / 5 级：单人 75% / 75% / 50%；2 人 100% / 100% / 25%；4 人 100% / 75% / 25%。
+#      精英血量 1100 已在 22:53 写进默认值（PVE-90）；机器人 20 台、每 8 秒一台的默认值下 3 级以上只有 0 到 25%；机器人 30 台、每 6 秒一台则几乎全胜。这一组还没有试玩过 ----
+Pods.TotalUnits=25                     # 默认 20。友军机器人上限
+Pods.ProduceEverySec=7                 # 默认 8。车间每隔几秒造一台
+
+# ---- 常用的旋钮（去掉行首的 # 即生效；等号右边写的是默认值）----
+# Weapons.native-claw.Damage=20           # 爪击每下伤害
+# Weapons.native-claw.WindupSec=0.5      # 爪击的前摇（秒）；0 为没有前摇、躲不开
+# Weapons.boss-fist.WindupSec=0.8        # 首领拳的前摇
+# NpcWindupReachSlack=0.3                # 前摇走完时，目标在“射程 + 这么多米”以内才算打中
+# Pve.MatchSec=900                    # 一局多少秒
+# Pve.BossLastSec=180                 # 首领在最后多少秒出场
+# Pve.EliteEverySec=180               # 每隔多少秒来一只精英
+# Pve.SpawnBasePerSec=1.5             # 开局每秒刷几只小怪
+# Pve.SpawnRampPerMin=1.2             # 每过一分钟，每秒多刷几只
+# Pve.MaxMonsters=320                 # 场上怪物上限
+# Pods.ProduceEverySec=8              # 车间每隔多少秒造一台机器人
+# Pods.TotalUnits=20                  # 友军机器人上限
+# Weapons.fort-turret.Damage=5        # 外墙武器每下伤害（每 0.5 秒一下）
+# Weapons.fort-turret.Range=20        # 外墙武器射程
+# Units.fortress-octant.MaxShield=8000   # 堡垒每个象限的耐久
+# Units.native-chief.MaxShield=15000     # 首领的血量
+# Units.native-elite.MaxShield=1100      # 精英的血量
+# Units.native-chief.Speed=3             # 首领的移速
+# Units.native-grunt.MaxShield=60        # 小怪的血量
+# Weapons.rifle.Damage=14                # 步枪每发伤害
+# ---- 局内成长（V0.27.1）----
+# Growth.DefaultSecondary=-1          # 这一局带的副武器：-1 不带，0 三角雷，1 烟雾弹，2 真眼，3 屏障，4 能量站
+# Growth.StartMainLevel=0             # 开局主武器三个维度的肉鸽等级（测试用，0 到 6）
+# Growth.ElementDropChance=0.05       # 小怪掉肉鸽元素的概率
+# Growth.RangePerLevel=0.08           # 范围：每级射程、爆炸半径大多少
+# Growth.SpeedPerLevel=0.08           # 速度：每级出手快多少
+# Growth.LifestealPerLevel=0.04       # 追踪（近战）：每级吸回伤害的比例
+# Weapons.tri-mine.Damage=150         # 三角雷的伤害
+# Weapons.tri-mine.BlastRadius=5      # 三角雷的爆炸半径
+# Growth.MaxElementsSolo=15            # 单人一局最多掉几个肉鸽元素（每多一人多 50%）
+# Pve.SpawnMul1=0.4                   # 单人对局的小怪数量是 4 人的多少（2 人 SpawnMul2=0.6，3 人 SpawnMul3=0.8）
+# Pve.Civ.4.EliteGroup=3              # 4 级文明每队精英几只（5 级：Pve.Civ.5.EliteGroup、Pve.Civ.5.EliteSquads）

@@ -19,7 +19,7 @@ namespace StarStaker.Sim
         public MotorState M;
         public float Shield;   // 角色只有护盾（GDD-01-R003.1）
         public int NextAttackTick, RespawnTick;      // 机器人与怪物的出手间隔按服务器时钟
-        public int PendTarget, PendLeft; public float PendAmount; public uint PendSeq; // 突进中尚未结算的近战出手
+        public int PendTarget, PendLeft, PendPart; public float PendAmount; public uint PendSeq; // 突进中尚未结算的近战出手（PendPart：出手时判定打中的部位，-1 为没有）
         public int FocusTarget, FocusTicks; public uint LastPulseSeq; // 激光聚焦：对同一目标持续命中的时间（GDD-02-R006.1）
         public int BeamUntilTick, BeamTarget;                          // 激光束的显示：到哪个 tick 为止、照着谁（-1 为没照到人）
         public bool PendFinisher;
@@ -31,6 +31,10 @@ namespace StarStaker.Sim
         public Vec2 OrderPos, OrderPos2;
         public int OrderTarget;
         public bool PatrolBack;
+        public Vec2 CarryFrom, CarryTo; public int CarryStartTick, CarryEndTick; // 机器人、怪物被飓风或水卷走的那一段：从哪到哪、哪两个 tick 之间（PVE-61）
+        public int WindTargetPlus1, WindPart;          // 机器人、怪物的近战前摇（M.WindLeft 在走）打算打谁（编号加 1，0 为没有在前摇）、打在哪个部位
+        public Vec2 LastDry;                           // 最近一次脚下不是深水时站的位置（PVE-55：被水漫过时送回这里）
+        public int SiegeOctant; public Vec2 SiegePos; // 土著正在拆的那一格墙：属于哪个象限（-1 为没有）、格子中心（PVE-08）
         public int Kills, Deaths;           // 本次进入以来的累计（ARE-09）
         public int RoundKills, RoundDeaths; // 当前回合（ARE-06）
     }
@@ -48,11 +52,16 @@ namespace StarStaker.Sim
         public uint ShotSeq;  // 发射它的那次输入的序号（玩家）
         public int Lock;      // 弹性命中：锁定的目标实体；-1 为未锁定
         public ushort Id;
+        public byte Band;     // 出手时出手者所在的高度分带（Terrain.Band；飞行中为 0）：WLD-80、86 按它判
+        public sbyte Part;    // 锁定的弹道：出手时瞄中的部位（-1 为没有）；没锁定的弹道打中哪个部位在碰到时按位置判
     }
 
     public struct PodState
     {
         public int Charges, NextChargeTick, Remaining, NextIndex, PodsUsed;
+        public int First;               // 这个阵营的机器人在实体表里从哪里开始（共 PodRules.TotalUnits 个）
+        public bool RallySet;           // 下过集合点；没下过时机器人在落点待命（GDD-06-R053）
+        public int Waiting, NextProduceTick; // PvE：车间已经造好、还没发出去的台数；下一台什么时候造好（GDD-06-R036）
     }
 
     public sealed partial class Simulation : ICommandSink
@@ -67,6 +76,8 @@ namespace StarStaker.Sim
         public readonly float Dt;
         public readonly bool[][] Vis;        // [阵营][实体]：该阵营当前是否看得见（GDD-01-R013）
         public readonly int[] FactionKills;
+        /// <summary>每个实体的部位状态；没有部位的单位为 null。实体换成带部位的单位时在 Spawn 里分配。</summary>
+        public readonly PartState[][] Parts;
         public readonly PodState[] Pods;
         public readonly Vec2[] Rally;        // 每个阵营的集合点：全队共用最后一次指令位置
         public IEventSink Events;
@@ -77,9 +88,11 @@ namespace StarStaker.Sim
         readonly Rng rng;
         readonly float maxSight;
         readonly int retargetTicks;
+        readonly float segmentPad; // 弹道查网格时的放宽量：不小于最大的身体（含部位）伸出范围加命中余量
 
         // 空间哈希
         const float CellSize = 6f;
+        const float SegmentPadMin = 1.2f; // 弹道查网格的放宽量至少这么多（身体半径加命中余量；见 segmentPad）
         readonly int gridN;
         readonly int[] cellStart;
         readonly int[] cellItems;
@@ -88,9 +101,10 @@ namespace StarStaker.Sim
         // 寻路距离场缓存
         readonly DistanceField[] fields = new DistanceField[8];
         int fieldBuildsThisTick;
+        public int NavFieldBuilds; // 开局以来重算过多少张寻路场（压测与测试读）
 
         // 指令队列
-        enum CmdKind : byte { RobotOrder, DeployPod }
+        enum CmdKind : byte { RobotOrder, DeployPod, UseElement, DropElement }
         struct Cmd
         {
             public CmdKind Kind;
@@ -98,7 +112,9 @@ namespace StarStaker.Sim
         }
         readonly List<Cmd> cmds = new List<Cmd>(256);
 
-        struct PendingDrop { public int Faction, LandTick, Start, N; public Vec2 Pos; }
+        struct PendingDrop { public int Faction, LandTick, Serial, N; public Vec2 Pos; }
+        int[] podOf;       // 实体 -> 它在哪一个还没落地的运兵舱里（舱的序号，0 为不在）
+        int podSerial;
         readonly List<PendingDrop> drops = new List<PendingDrop>(16);
 
         // 每个玩家席位的输入队列（抖动缓冲）
@@ -128,20 +144,28 @@ namespace StarStaker.Sim
             rng = new Rng(rules.Seed);
             var spawns = new Vec2[rules.Factions.Length];
             for (int f = 0; f < spawns.Length; f++) spawns[f] = rules.Factions[f].Spawn;
-            if (rules.TerrainTemplates != null && rules.TerrainTemplates.Length > 0)
+            if (rules.LandformTerrain)
+            {
+                Terrain = new Terrain(rules.ArenaSize);
+                Terrain.LoadZone(rules);
+            }
+            else if (rules.TerrainTemplates != null && rules.TerrainTemplates.Length > 0)
             {
                 Terrain = new Terrain(rules.ArenaSize);
                 Terrain.Shape = rules.MakeShape();
                 Terrain.LoadArenaTemplate(rules.TerrainTemplates[0], rules.Octagon, rules.Zones);
             }
             else Terrain = Terrain.Generate(rules.ArenaSize, rules.WallDensity, rng, spawns, rules.SpawnWallClearance);
-            Terrain.SightHeight = rules.SightHeight; Terrain.BodyHeight = rules.BodyHeight;
+            Terrain.ApplyRules(rules);
 
             int n = rules.Monsters;
             for (int f = 0; f < rules.Factions.Length; f++)
                 n += rules.Factions[f].Players + (rules.Factions[f].HasPods ? rules.Pods.TotalUnits : 0);
+            if (rules.Pve.Active) n += PveEntityCount(rules);
             Count = n;
             E = new Entity[n];
+            Parts = new PartState[n][];
+            podOf = new int[n];
             Vis = new bool[rules.FactionCount][];
             for (int f = 0; f < Vis.Length; f++) Vis[f] = new bool[n];
             FactionKills = new int[rules.FactionCount];
@@ -181,7 +205,7 @@ namespace StarStaker.Sim
                     Pods[f].Charges = rules.Pods.StartCharges;
                     Pods[f].NextChargeTick = Ticks(rules.Pods.ChargeIntervalSec);
                     Pods[f].Remaining = rules.Pods.TotalUnits;
-                    Pods[f].NextIndex = idx;
+                    Pods[f].NextIndex = idx; Pods[f].First = idx;
                     // 还没投放的机器人先记成第一个运兵舱的兵种；真正的兵种在投放时按运兵舱次序定（TryDeployPod）
                     for (int r = 0; r < rules.Pods.TotalUnits; r++)
                         Spawn(idx++, EntityKind.Robot, f, (short)rules.Pods.PodUnitDefs[0], fs.Spawn, false);
@@ -193,17 +217,26 @@ namespace StarStaker.Sim
                 Spawn(idx++, EntityKind.Monster, rules.WildFaction, (short)rules.MonsterUnit, p, true);
             }
 
-            float ms = 0;
-            for (int u = 0; u < rules.Units.Length; u++) ms = Math.Max(ms, rules.Units[u].SightRange);
+            if (rules.Pve.Active) InitPve(idx);
+            if (rules.Growth.Enabled) InitGrowth();
+
+            float ms = 0, reach = 0;
+            for (int u = 0; u < rules.Units.Length; u++)
+            {
+                ms = Math.Max(ms, rules.Units[u].SightRange);
+                reach = Math.Max(reach, rules.Units[u].Radius);
+                foreach (var part in rules.Units[u].Parts) reach = Math.Max(reach, (float)Math.Sqrt(part.Forward * part.Forward + part.Side * part.Side) + part.Radius);
+            }
             maxSight = ms;
+            segmentPad = Math.Max(SegmentPadMin, reach + rules.ProjectileHitPad);
 
             gridN = (int)Math.Ceiling(rules.ArenaSize / CellSize) + 1;
             cellStart = new int[gridN * gridN + 1];
             cellItems = new int[n];
             cellOf = new int[n];
-            for (int i = 0; i < fields.Length; i++) fields[i] = new DistanceField(Terrain.N);
+            for (int i = 0; i < fields.Length; i++) fields[i] = new DistanceField(Terrain.NavN);
 
-            DamageStages = new IDamageStage[] { new HostilityStage(), new InvulnerabilityStage(), new SingleHitCapStage() };
+            DamageStages = new IDamageStage[] { new HostilityStage(), new LevelBandStage(), new InvulnerabilityStage(), new BarrierStage(), new WeakPointStage(), new SingleHitCapStage() };
             win = WinEvaluators.Create(rules.WinEvaluator);
             InitArena();
             RebuildSpatial();
@@ -217,9 +250,21 @@ namespace StarStaker.Sim
         {
             E[i] = new Entity
             {
-                Kind = kind, Faction = (byte)faction, Unit = unit, M = new MotorState { Pos = pos }, Alive = deployed, Deployed = deployed,
+                Kind = kind, Faction = (byte)faction, Unit = unit, M = OnGround(new MotorState(), pos), Alive = deployed, Deployed = deployed,
                 Shield = Rules.Units[unit].MaxShield, ViewLag = -1f, Target = -1, OrderTarget = -1, Order = RobotOrderKind.Move, OrderPos = pos, OrderPos2 = pos,
+                SiegeOctant = -1, PendPart = -1,
             };
+            int parts = Rules.Units[unit].Parts.Length;
+            if (parts == 0) Parts[i] = null;
+            else if (Parts[i] == null || Parts[i].Length != parts) Parts[i] = new PartState[parts];
+            else Array.Clear(Parts[i], 0, parts);
+        }
+
+        /// <summary>把一份运动状态放到 pos 处的地面上（出生、复活、换地形、运兵舱落地都用它）。平地上高度就是 0。</summary>
+        MotorState OnGround(MotorState m, Vec2 pos)
+        {
+            m.Pos = pos; m.Y = Terrain.FieldHeight(pos.X, pos.Z); m.PeakY = m.Y;
+            return m;
         }
 
         Vec2 FindFree(Vec2 near, float spread)
@@ -258,6 +303,16 @@ namespace StarStaker.Sim
             cmds.Add(new Cmd { Kind = CmdKind.DeployPod, Faction = faction, Pos = pos, Pos2 = rally });
         }
 
+        public void SubmitUseElement(int entity, int dim, bool onSecondary)
+        {
+            cmds.Add(new Cmd { Kind = CmdKind.UseElement, Robot = entity, Target = dim, Faction = onSecondary ? 1 : 0 });
+        }
+
+        public void SubmitDropElement(int entity, int dim)
+        {
+            cmds.Add(new Cmd { Kind = CmdKind.DropElement, Robot = entity, Target = dim });
+        }
+
         void ApplyCommands()
         {
             for (int k = 0; k < cmds.Count; k++)
@@ -283,6 +338,12 @@ namespace StarStaker.Sim
                     case CmdKind.DeployPod:
                         TryDeployPod(c.Faction, c.Pos, c.Pos2);
                         break;
+                    case CmdKind.UseElement:
+                        UseElement(c.Robot, c.Target, c.Faction != 0);
+                        break;
+                    case CmdKind.DropElement:
+                        DiscardElement(c.Robot, c.Target);
+                        break;
                 }
             }
             cmds.Clear();
@@ -300,6 +361,7 @@ namespace StarStaker.Sim
         void TryDeployPod(int f, Vec2 pos, Vec2 rally)
         {
             if ((uint)f >= (uint)Rules.Factions.Length || !Rules.Factions[f].HasPods) return;
+            if (Rules.Pods.ProduceEverySec > 0f) { PlaceBeacon(f, pos, rally); return; } // PvE：运兵舱由车间自动发，这条指令是放信标（GDD-06-R037）
             int refuse = 0;
             if (Pods[f].Charges <= 0) refuse = RefusedNoCharge;
             else if (Pods[f].Remaining <= 0) refuse = RefusedNoUnits;
@@ -323,11 +385,43 @@ namespace StarStaker.Sim
             int n = Math.Min(Rules.Pods.PodSize, Pods[f].Remaining);
             var defs = Rules.Pods.PodUnitDefs;
             short unit = (short)defs[Pods[f].PodsUsed % defs.Length];
-            for (int k = 0; k < n; k++) E[Pods[f].NextIndex + k].Unit = unit;
-            drops.Add(new PendingDrop { Faction = f, LandTick = Tick + Ticks(Rules.Pods.DropDelaySec), Start = Pods[f].NextIndex, N = n, Pos = pos });
+            podSerial++;
+            for (int k = 0; k < n; k++) { E[Pods[f].NextIndex + k].Unit = unit; podOf[Pods[f].NextIndex + k] = podSerial; }
+            drops.Add(new PendingDrop { Faction = f, LandTick = Tick + Ticks(Rules.Pods.DropDelaySec), Serial = podSerial, N = n, Pos = pos });
             Pods[f].Charges--; Pods[f].Remaining -= n; Pods[f].NextIndex += n; Pods[f].PodsUsed++;
-            Rally[f] = rally;
+            Rally[f] = rally; Pods[f].RallySet = true;
             Emit(MatchEventType.PodCalled, f, n, pos);
+        }
+
+        /// <summary>
+        /// PvE 的车间（GDD-06-R036、R055）：每 ProduceEverySec 造好一台，在场的、在舱里的、待发的合计不超过 TotalUnits；
+        /// 每满 PodSize 台向信标发一舱，到上限时不足一舱也发。被打掉的机器人让出名额，车间接着造。对局没在进行（没开始、已结束）时停产。
+        /// </summary>
+        void ProducePods(int f)
+        {
+            if (Phase != PvePhase.Swarm && Phase != PvePhase.Boss) return;
+            var pr = Rules.Pods;
+            int fielded = 0;
+            for (int i = Pods[f].First; i < Pods[f].First + pr.TotalUnits; i++) if (E[i].Alive || podOf[i] != 0) fielded++;
+            if (fielded + Pods[f].Waiting < pr.TotalUnits && Tick >= Pods[f].NextProduceTick)
+            {
+                Pods[f].Waiting++;
+                Pods[f].NextProduceTick = Tick + Ticks(pr.ProduceEverySec);
+            }
+            if (Pods[f].Waiting < pr.PodSize && (Pods[f].Waiting == 0 || fielded + Pods[f].Waiting < pr.TotalUnits)) return;
+            // 信标不再合法（不在堡垒旁，附近也没有己方机器人）就回到默认落点（GDD-06-R054）
+            if (!BeaconValid(f, Beacon[f])) { Beacon[f] = DefaultBeacon(f); Emit(MatchEventType.BeaconPlaced, f, 0, Beacon[f]); }
+            int n = Math.Min(pr.PodSize, Pods[f].Waiting), taken = 0;
+            short unit = (short)pr.PodUnitDefs[Pods[f].PodsUsed % pr.PodUnitDefs.Length];
+            podSerial++;
+            for (int i = Pods[f].First; i < Pods[f].First + pr.TotalUnits && taken < n; i++)
+            {
+                if (E[i].Alive || podOf[i] != 0) continue;
+                E[i].Unit = unit; podOf[i] = podSerial; taken++;
+            }
+            drops.Add(new PendingDrop { Faction = f, LandTick = Tick + Ticks(pr.DropDelaySec), Serial = podSerial, N = n, Pos = Beacon[f] });
+            Pods[f].Waiting -= n; Pods[f].PodsUsed++;
+            Emit(MatchEventType.PodCalled, f, n, Beacon[f]);
         }
 
         void UpdatePods()
@@ -335,6 +429,7 @@ namespace StarStaker.Sim
             for (int f = 0; f < Pods.Length; f++)
             {
                 if (!Rules.Factions[f].HasPods) continue;
+                if (Rules.Pods.ProduceEverySec > 0f) { ProducePods(f); continue; }
                 if (Tick >= Pods[f].NextChargeTick)
                 {
                     if (Pods[f].Charges < Rules.Pods.MaxCharges) Pods[f].Charges++;
@@ -345,13 +440,14 @@ namespace StarStaker.Sim
             {
                 var dr = drops[d];
                 if (Tick < dr.LandTick) continue;
-                for (int k = 0; k < dr.N; k++)
+                int first = Pods[dr.Faction].First;
+                for (int i = first; i < first + Rules.Pods.TotalUnits; i++)
                 {
-                    int i = dr.Start + k;
-                    E[i].M.Pos = FindFree(dr.Pos, Rules.Pods.LandingSpread);
-                    E[i].Alive = true; E[i].Deployed = true;
-                    E[i].Shield = Rules.Units[E[i].Unit].MaxShield;
-                    E[i].Order = RobotOrderKind.Move; E[i].OrderPos = Rally[dr.Faction]; E[i].Target = -1;
+                    if (podOf[i] != dr.Serial) continue;
+                    podOf[i] = 0;
+                    Vec2 at = FindFree(dr.Pos, Rules.Pods.LandingSpread);
+                    Spawn(i, EntityKind.Robot, dr.Faction, E[i].Unit, at, true); // 整个实体重新开始：被打掉的机器人让出的编号上不留旧状态
+                    E[i].OrderPos = Pods[dr.Faction].RallySet ? Rally[dr.Faction] : at; // 没下过集合点就在落点待命（GDD-06-R053）
                 }
                 Emit(MatchEventType.PodLanded, dr.Faction, dr.N, dr.Pos);
                 drops.RemoveAt(d);
@@ -366,6 +462,7 @@ namespace StarStaker.Sim
             ApplyCommands();
             UpdatePods();
             UpdateArenaClock();
+            if (Rules.Pve.Active) StepPve();
             UpdateRespawns();
             RebuildSpatial();
             if (Rules.VisibilityEveryTicks <= 1 || Tick % Rules.VisibilityEveryTicks == 0) UpdateVisibility();
@@ -373,6 +470,7 @@ namespace StarStaker.Sim
             PlayerActions();
             Move();
             StepProjectiles();
+            if (RogMain != null) StepGrowth();
             Regen();
             RecordHistory();
             if (!Ended)
@@ -400,10 +498,22 @@ namespace StarStaker.Sim
                 if (E[i].Kind == EntityKind.Player)
                 {
                     if (!Rules.PlayersRespawn) continue;
+                    int q = SlotOf[i];
+                    if (displaced != null && displaced[q])
+                    {
+                        // 被飓风卷走、被洪水冲走的玩家出现在目的地：不是死亡，护盾原样；运动状态同样整个换新（只留朝向与飞行等级）
+                        displaced[q] = false;
+                        E[i].M = new MotorState { Facing = E[i].M.Facing, Flight = E[i].M.Flight };
+                        E[i].PendLeft = 0; E[i].FocusTicks = 0; E[i].FocusTarget = -1; E[i].BeamUntilTick = 0; E[i].Target = -1;
+                        at = displaceTo[q];
+                    }
+                    else
+                    {
                     at = SpawnPoint(i);
                     // 重生是个人状态重置（PVE-33）：玩家操作造成的状态一律不带过死亡，全部交给唯一的复位函数。
                     // 以后有“存酒”这类明确带到下一次复活的增益时，在增益自己的状态里保留，不在这里抄回运动状态。
                     ResetPlayerCombatState(i); // 复活后在安全区内限时无敌（ARE-18）
+                    }
                 }
                 else
                 {
@@ -418,7 +528,7 @@ namespace StarStaker.Sim
                     E[i].StaggerCount = 0; E[i].StaggerImmuneUntil = 0;
                 }
                 E[i].Alive = true;
-                E[i].M.Pos = at;
+                E[i].M = OnGround(E[i].M, at);
                 Emit(MatchEventType.Respawn, i, 0, E[i].M.Pos);
             }
         }
@@ -437,7 +547,7 @@ namespace StarStaker.Sim
             Array.Clear(cellStart, 0, cellStart.Length);
             for (int i = 0; i < Count; i++)
             {
-                if (!E[i].Alive || !E[i].Deployed) { cellOf[i] = -1; continue; }
+                if (!E[i].Alive || !E[i].Deployed || E[i].Kind == EntityKind.Structure) { cellOf[i] = -1; continue; } // 建筑不是身体：不进网格
                 int c = CellIndex(E[i].M.Pos);
                 cellOf[i] = c;
                 cellStart[c + 1]++;
@@ -465,7 +575,62 @@ namespace StarStaker.Sim
         /// <summary>最近的敌对实体。visFaction >= 0 时只考虑该阵营看得见的。</summary>
         ArenaShape Shape { get { return Terrain.Shape; } }
 
-        public int NearestHostile(Vec2 p, float range, int faction, int visFaction)
+        /// <summary>
+        /// 以 centre 为中心把四周分成东、北、西、南四面：每一面在 range 以内有多少个 faction 看得见的敌对单位（count），其中离 centre 最近的那个在哪（nearest）。
+        /// 守堡垒的指挥用它决定往每一面派多少机器人。
+        /// </summary>
+        public void ThreatsBySide(Vec2 centre, float range, int faction, int[] count, Vec2[] nearest)
+        {
+            var best = new float[4];
+            for (int k = 0; k < 4; k++) { count[k] = 0; best[k] = float.MaxValue; }
+            bool[] vis = Vis[faction];
+            for (int j = 0; j < Count; j++)
+            {
+                if (!Body(j) || !vis[j] || !Rules.IsHostile(faction, E[j].Faction)) continue;
+                Vec2 d = E[j].M.Pos - centre;
+                float d2 = d.LenSq;
+                if (d2 > range * range) continue;
+                int side = SideOf(d);
+                count[side]++;
+                if (d2 < best[side]) { best[side] = d2; nearest[side] = E[j].M.Pos; }
+            }
+        }
+
+        /// <summary>位移 d 朝哪一面：0 东、1 北（Z 正向）、2 西、3 南。</summary>
+        public static int SideOf(Vec2 d) { return Math.Abs(d.X) >= Math.Abs(d.Z) ? (d.X >= 0f ? 0 : 2) : (d.Z >= 0f ? 1 : 3); }
+
+        /// <summary>离 p 最近、正在近战前摇的敌对机器人或怪物（range 以内）；没有返回 -1。机器人玩家用它决定要不要躲。</summary>
+        public int NearestWindingHostile(Vec2 p, float range, int faction)
+        {
+            int best = -1; float bestD = range * range;
+            for (int j = 0; j < Count; j++)
+            {
+                if (E[j].WindTargetPlus1 == 0 || !E[j].Alive || !Rules.IsHostile(faction, E[j].Faction)) continue;
+                float d = (E[j].M.Pos - p).LenSq;
+                if (d < bestD) { bestD = d; best = j; }
+            }
+            return best;
+        }
+
+        public int NearestHostile(Vec2 p, float range, int faction, int visFaction) { return NearestHostile(p, range, faction, visFaction, false); }
+
+        /// <summary>faction 一方看得见、离 p 不超过 range 的敌对玩家里最近的一个；没有返回 -1。烟同样挡得住（GDD-03-R009.1）。</summary>
+        public int NearestHostilePlayer(Vec2 p, float range, int faction)
+        {
+            int best = -1; float bestD = range * range;
+            for (int q = 0; q < SlotEntity.Length; q++)
+            {
+                int j = SlotEntity[q];
+                if (!E[j].Alive || !E[j].Deployed || !Vis[faction][j] || !Rules.IsHostile(faction, E[j].Faction)) continue;
+                float d = Vec2.DistSq(p, E[j].M.Pos);
+                if (d >= bestD || (smokeCount > 0 && SmokeHides(faction, p, E[j].M.Pos))) continue;
+                bestD = d; best = j;
+            }
+            return best;
+        }
+
+        /// <summary>同上；skipFlyers 为真时不算天生会飞的单位（UnitDef.FlyHeight 大于 0，它们不会落地）：地面上的近战单位索敌时用它，否则会追着头顶够不着的目标满图跑。</summary>
+        public int NearestHostile(Vec2 p, float range, int faction, int visFaction, bool skipFlyers)
         {
             if (Shape.Shell)
             {
@@ -498,7 +663,9 @@ namespace StarStaker.Sim
                     int j = cellItems[k];
                     if (!E[j].Alive || !Rules.IsHostile(faction, E[j].Faction)) continue;
                     if (vis != null && !vis[j]) continue;
+                    if (skipFlyers && Rules.Units[E[j].Unit].FlyHeight > 0f) continue;
                     float d = Vec2.DistSq(p, E[j].M.Pos);
+                    if (d < best && smokeCount > 0 && SmokeHides(faction, p, E[j].M.Pos)) continue; // 隔着烟看不见（GDD-03-R009.1）
                     if (d < best) { best = d; bi = j; }
                 }
             }
@@ -518,6 +685,7 @@ namespace StarStaker.Sim
                     vis[t] = AnyViewer(f, E[t].M.Pos, E[t].M.Y);
                 }
             }
+            if (RogMain != null) EyeVisibility();
         }
 
         bool AnyViewer(int f, Vec2 p, float py)
@@ -562,11 +730,32 @@ namespace StarStaker.Sim
         {
             for (int i = 0; i < Count; i++)
             {
-                if (E[i].Kind == EntityKind.Player || !E[i].Alive || !E[i].Deployed) continue;
+                if (E[i].Kind == EntityKind.Player || E[i].Kind == EntityKind.Structure || !E[i].Alive || !E[i].Deployed) continue;
                 // 硬直：与玩家同一份状态（MotorState）、同一个生效函数；期间不移动、不索敌、不出手（PVE-34）
                 PlayerMotor.ApplyPending(ref E[i].M, ActionSeq(i));
-                if (E[i].M.StaggerLeft > 0) { E[i].M.StaggerLeft--; E[i].M.Vel = new Vec2(0, 0); continue; }
+                if (Tick < E[i].CarryEndTick)
+                {
+                    // 被卷走的途中（PVE-61）：沿直线贴着地面被带到目的地，期间什么也做不了
+                    float k = (Tick + 1 - E[i].CarryStartTick) / (float)(E[i].CarryEndTick - E[i].CarryStartTick);
+                    E[i].M = OnGround(E[i].M, E[i].CarryFrom + (E[i].CarryTo - E[i].CarryFrom) * k);
+                    E[i].M.Vel = new Vec2(0, 0); E[i].M.VelY = 0f;
+                    continue;
+                }
+                if (E[i].M.StaggerLeft > 0) { E[i].M.StaggerLeft--; E[i].M.Vel = new Vec2(0, 0); E[i].M.WindLeft = 0; E[i].WindTargetPlus1 = 0; continue; } // 硬直打断前摇
+                if (E[i].WindTargetPlus1 > 0)
+                {
+                    // 近战前摇（PVE-67：看得见、躲得开）：原地站住；前摇走完时目标还在够得着的范围里才打中，走开了就落空
+                    E[i].M.Vel = new Vec2(0, 0);
+                    if (--E[i].M.WindLeft > 0) continue;
+                    int wt = E[i].WindTargetPlus1 - 1; E[i].WindTargetPlus1 = 0;
+                    var ww = Rules.Weapons[Rules.Units[E[i].Unit].Weapon];
+                    if (Body(wt) && Rules.IsHostile(E[i].Faction, E[wt].Faction) && (E[wt].M.Pos - E[i].M.Pos).Len <= ww.Range + Rules.NpcWindupReachSlack
+                        && (Parts[wt] != null || Math.Abs(E[wt].M.Y - E[i].M.Y) <= Rules.MeleeVertical) && !Terrain.BandsApart(BandOf(i), BandOf(wt)))
+                        Damage(i, E[i].Faction, BandOf(i), wt, ww, ww.Damage * PartMul(i, PartEffect.DamageMul), 0, 0, E[i].WindPart);
+                    continue;
+                }
                 var def = Rules.Units[E[i].Unit];
+                if (def.Brain == UnitBrain.Animal) { AnimalBrain(i, def); continue; }
                 int f = E[i].Faction;
                 bool robot = E[i].Kind == EntityKind.Robot;
                 bool canFight = !(robot && E[i].Order == RobotOrderKind.Repair);
@@ -577,7 +766,20 @@ namespace StarStaker.Sim
                     else if (robot && E[i].Order == RobotOrderKind.Attack && ValidTarget(E[i].OrderTarget) && Vis[f][E[i].OrderTarget]
                              && Rules.IsHostile(f, E[E[i].OrderTarget].Faction))
                         E[i].Target = E[i].OrderTarget;
-                    else E[i].Target = NearestHostile(E[i].M.Pos, def.AggroRange, f, f);
+                    else if (def.HuntsPlayers && Terrain.HasFort)
+                    {
+                        // 先打视野里的玩家；没有玩家就不找单位（下面会去拆墙）；堡垒的墙都没了才打别的（机器人）
+                        E[i].Target = NearestHostilePlayer(E[i].M.Pos, def.SightRange, f);
+                        if (E[i].Target < 0 && Terrain.OctantMask == 0) E[i].Target = NearestHostile(E[i].M.Pos, def.AggroRange, f, f, true);
+                    }
+                    else
+                    {
+                        // 地面上的近战单位不找天生会飞的目标（够不着，它们也不会落地）
+                        bool meleeOnGround = Rules.Weapons[def.Weapon].ProjectileSpeed <= 0f && def.FlyHeight <= 0f;
+                        E[i].Target = NearestHostile(E[i].M.Pos, def.AggroRange, f, f, meleeOnGround);
+                    }
+                    // 奉命去某处（移动指令）的机器人不追出离那一点 RobotLeashDist 以外：否则会被引得越走越远，丢下要守的地方
+                    if (robot && E[i].Order == RobotOrderKind.Move && E[i].Target >= 0 && Vec2.DistSq(E[E[i].Target].M.Pos, E[i].OrderPos) > Rules.RobotLeashDist * Rules.RobotLeashDist) E[i].Target = -1;
                 }
 
                 Vec2 desired = new Vec2(0, 0);
@@ -587,40 +789,69 @@ namespace StarStaker.Sim
                     var w = Rules.Weapons[def.Weapon];
                     Vec2 to = E[t].M.Pos - E[i].M.Pos;
                     float d = to.Len;
-                    bool los = Terrain.Los(E[i].M.Pos, E[t].M.Pos);
+                    bool los = Terrain.Los(E[i].M.Pos, E[i].M.Y + Rules.SightHeight, E[t].M.Pos, E[t].M.Y + Rules.SightHeight);
                     E[i].M.Facing = (float)Math.Atan2(to.Z, to.X);
-                    if (d <= w.Range && los) Attack(i, t, w, def.Weapon);
-                    else desired = to.Normalized;
+                    // 近战还要在纵向够得着（与玩家的近战同一个数 MeleeVertical）：头顶上飞着的目标打不到
+                    float range = w.Range;
+                    int part = -1;
+                    bool reach;
+                    if (w.ProjectileSpeed > 0f) reach = d <= range;
+                    else if (Parts[t] == null) reach = d <= range && Math.Abs(E[t].M.Y - E[i].M.Y) <= Rules.MeleeVertical;
+                    else
+                    {
+                        // 有部位的目标：近战够不够得着、打在哪个部位，与玩家的近战同一个函数（HitGeometry.MeleeUnit）
+                        float pd2;
+                        reach = HitGeometry.MeleeUnit(Rules, Shape, E[i].M.Pos, E[i].M.Y, d > 1e-4f ? to * (1f / d) : to, range, Rules.Units[E[t].Unit], E[t].M.Pos, E[t].M.Y, E[t].M.Facing, out pd2, out part);
+                    }
+                    // 隔着高度分带打不到的目标（WLD-80）不出手，继续靠近：找路下到谷底或上到崖顶
+                    if (reach && los && !Terrain.BandsApart(BandOf(i), BandOf(t))) Attack(i, t, w, def.Weapon, part);
+                    else desired = SteerTo(i, E[t].M.Pos);
                 }
                 else if (robot)
                 {
                     switch (E[i].Order)
                     {
                         case RobotOrderKind.Move:
-                            if (Vec2.DistSq(E[i].M.Pos, E[i].OrderPos) > Rules.RobotArriveDist * Rules.RobotArriveDist) desired = SteerTo(E[i].M.Pos, E[i].OrderPos);
+                            if (Vec2.DistSq(E[i].M.Pos, E[i].OrderPos) > Rules.RobotArriveDist * Rules.RobotArriveDist) desired = SteerTo(i, E[i].OrderPos);
                             break;
                         case RobotOrderKind.Follow:
                             if (ValidTarget(E[i].OrderTarget) && Vec2.DistSq(E[i].M.Pos, E[E[i].OrderTarget].M.Pos) > Rules.RobotFollowDist * Rules.RobotFollowDist)
-                                desired = (E[E[i].OrderTarget].M.Pos - E[i].M.Pos).Normalized;
+                                desired = SteerTo(i, E[E[i].OrderTarget].M.Pos);
                             break;
                         case RobotOrderKind.Patrol:
                         {
                             Vec2 dest = E[i].PatrolBack ? E[i].OrderPos : E[i].OrderPos2;
                             if (Vec2.DistSq(E[i].M.Pos, dest) < Rules.PatrolTurnDist * Rules.PatrolTurnDist) E[i].PatrolBack = !E[i].PatrolBack;
-                            else desired = SteerTo(E[i].M.Pos, dest);
+                            else desired = SteerTo(i, dest);
                             break;
                         }
                         // Repair：停止作战并主动维修（GDD-06-R012.1）。维修对象与速度尚无规则，P0b 只实现“停止作战”。
                     }
                 }
-                E[i].M.Vel = desired * def.Speed;
+                else if (f == Rules.WildFaction && Terrain.HasFort) desired = NativeAdvance(i, def); // 土著没有可打的单位：去拆堡垒（PVE-08、10）
+                E[i].M.Vel = desired * (def.Speed * PartMul(i, PartEffect.SpeedMul));
             }
         }
 
-        Vec2 SteerTo(Vec2 from, Vec2 to)
+        /// <summary>
+        /// 机器人、怪物朝 to 走该往哪个方向（唯一的寻路入口）。会飞的直接飞过去；地面单位能走直线就走直线（Terrain.WalkClear），
+        /// 否则沿朝 to 的寻路场绕路（陡坡、深水、墙都绕开）；寻路场这一 tick 来不及算、或者根本走不到时，朝 to 直走。
+        /// </summary>
+        Vec2 SteerTo(int i, Vec2 to) { return SteerTo(i, to, null); }
+
+        /// <summary>同上；known 不为 null 时用这张已经算好的寻路场（朝堡垒的那张常备），不去共用的几张里找。</summary>
+        Vec2 SteerTo(int i, Vec2 to, DistanceField known)
         {
-            if (Terrain.Los(from, to)) return (to - from).Normalized;
-            var fld = GetField((int)Math.Floor(to.X), (int)Math.Floor(to.Z));
+            Vec2 from = E[i].M.Pos;
+            if (Rules.Units[E[i].Unit].FlyHeight > 0f) return (to - from).Normalized;
+            return WalkDir(from, to, known);
+        }
+
+        /// <summary>地面上从 from 去 to 的方向（SteerTo 的地面那一半；机器人玩家经 WorldView.WalkDir 也用它）。</summary>
+        public Vec2 WalkDir(Vec2 from, Vec2 to, DistanceField known)
+        {
+            if (Terrain.WalkClear(from, to)) return (to - from).Normalized;
+            var fld = known ?? GetField(to);
             if (fld != null)
             {
                 var d = fld.Direction(from);
@@ -629,21 +860,34 @@ namespace StarStaker.Sim
             return (to - from).Normalized;
         }
 
-        DistanceField GetField(int cx, int cz)
+        /// <summary>
+        /// 朝 goal 的寻路场。所有单位共用这几张：终点正好在 goal 那一格的直接用；否则终点离 goal 不超过 NavGoalReuseDist、
+        /// 并且算出来还不到 NavRefreshSec 的也可以用（目标在移动，成百个单位追它只需要隔一阵重算一张）。都没有就重算一张，每 tick 最多一张。
+        /// </summary>
+        DistanceField GetField(Vec2 goal)
         {
-            if ((uint)cx >= (uint)Terrain.N || (uint)cz >= (uint)Terrain.N) return null;
-            int cell = cz * Terrain.N + cx;
-            DistanceField lru = fields[0];
+            float cellSize = Terrain.NavCell;
+            int n = Terrain.NavN, cx = (int)Math.Floor(goal.X / cellSize), cz = (int)Math.Floor(goal.Z / cellSize);
+            if ((uint)cx >= (uint)n || (uint)cz >= (uint)n) return null;
+            int cell = cz * n + cx;
+            DistanceField lru = fields[0], near = null;
+            float nearD = Rules.NavGoalReuseDist * Rules.NavGoalReuseDist;
+            int fresh = Ticks(Rules.NavRefreshSec);
             for (int i = 0; i < fields.Length; i++)
             {
                 var fl = fields[i];
-                if (fl.TargetCell == cell && fl.TerrainVersion == Terrain.Version) { fl.LastUsedTick = Tick; return fl; }
                 if (fl.LastUsedTick < lru.LastUsedTick) lru = fl;
+                if (fl.TargetCell < 0 || fl.TerrainVersion != Terrain.Version) continue;
+                if (fl.TargetCell == cell) { fl.LastUsedTick = Tick; return fl; }
+                if (Tick - fl.BuiltTick > fresh) continue;
+                float d = Vec2.DistSq(new Vec2((fl.TargetCell % n + 0.5f) * cellSize, (fl.TargetCell / n + 0.5f) * cellSize), goal);
+                if (d <= nearD) { nearD = d; near = fl; }
             }
+            if (near != null) { near.LastUsedTick = Tick; return near; }
             if (fieldBuildsThisTick >= 1) return null; // 每 tick 最多重建一张，避免尖峰
-            fieldBuildsThisTick++;
+            fieldBuildsThisTick++; NavFieldBuilds++;
             lru.Build(Terrain, cx, cz);
-            lru.LastUsedTick = Tick;
+            lru.LastUsedTick = Tick; lru.BuiltTick = Tick;
             return lru;
         }
 
@@ -692,6 +936,8 @@ namespace StarStaker.Sim
         {
             var def = Rules.Units[E[i].Unit];
             Vec2 prePos = E[i].M.Pos; float preY = E[i].M.Y;
+            bool growth = RogMain != null;
+            if (growth) E[i].M.RogSpeed = (byte)MainLevel(i, Rog.Speed);
             PlayerMotor.ApplyPending(ref E[i].M, seq);
             var res = PlayerMotor.Step(ref E[i].M, c, Terrain, Rules, def, E[i].Faction);
             E[i].ViewLag = viewTick >= 0f ? Math.Max(0f, Tick - viewTick) : -1f;
@@ -703,7 +949,7 @@ namespace StarStaker.Sim
                 lastDamageHit = false;
                 if (!E[pt].Alive || !E[pt].Deployed) EmitHit(i, pt, E[i].PendSeq, 0, HitVerdict.TargetGone, 0f);
                 else if (!Terrain.Los(E[i].M.Pos, E[i].M.Y + Rules.SightHeight, E[pt].M.Pos, E[pt].M.Y + Rules.SightHeight)) EmitHit(i, pt, E[i].PendSeq, 0, HitVerdict.Blocked, 0f);
-                else Damage(i, E[i].Faction, pt, pw, E[i].PendAmount, E[i].PendSeq, 0);
+                else Damage(i, E[i].Faction, BandOf(i), pt, pw, E[i].PendAmount, E[i].PendSeq, 0, E[i].PendPart);
                 if (lastDamageHit && E[i].PendFinisher && pw.StaggerSec > 0f) Stagger(i, pt, pw.StaggerSec);
                 if (!lastDamageHit) E[i].M.HangLeft = 0; // 没打中：不滞留（ARN-19）
             }
@@ -711,9 +957,13 @@ namespace StarStaker.Sim
             float safeFall = Rules.FallSafeHeight(E[i].M.Flight);
             if (res.Fell > safeFall && E[i].Alive) FallDamage(i, (res.Fell - safeFall) * Rules.FallDamagePerM);
             if (!E[i].Alive) return;
+            if (growth && (c.Buttons & InputCmd.Secondary) != 0) UseSecondary(i);
             if (!res.FiredLight && !res.FiredHeavy) return;
 
             var w = Rules.Weapons[def.Weapon];
+            // 肉鸽（GDD-04）：范围维度放大射程与爆炸半径；远程的追踪维度放宽瞄准的容许范围。没有成长的规则集里两个倍率都是 1
+            float rmul = growth ? Rules.Growth.RangeMul(MainLevel(i, Rog.Range)) : 1f;
+            float tolMul = growth && w.Class == DamageClass.Ranged ? 1f + Rules.Growth.AimAssistPerLevel * MainLevel(i, Rog.Track) : 1f;
             float amount = res.FiredHeavy ? w.HeavyDamage * (res.Overheated ? w.OverheatMultiplier : 1f) : w.Damage;
             if (res.FiredHeavy && w.ChargeMaxSec > 0f) amount *= w.ChargeMinMul + (1f - w.ChargeMinMul) * res.Charge01; // 蓄得越久越重
             // 终结技：伤害按消耗的势能层数放大；双手锤的终结技造成硬直（GDD-02-R002、R004.1）。蓄力本身只加伤害，不造成硬直
@@ -734,23 +984,24 @@ namespace StarStaker.Sim
                 if (rewind < 0f) rewind = 0f; else if (rewind > cap) rewind = cap;
                 if (rewind > PosHist - 2) rewind = PosHist - 2;
             }
-            if (w.Hitscan && res.FiredHeavy) FireSweep(i, dir, w, amount, seq, rewind);
-            else if (w.Hitscan) FireBeam(i, dir, w, amount, seq, rewind, c);
-            else if (w.ArcGravity > 0f) FireArc(i, dir, w, def.Weapon, amount, seq, rewind, c);
+            if (w.Hitscan && res.FiredHeavy) FireSweep(i, dir, w, amount, seq, rewind, rmul);
+            else if (w.Hitscan) FireBeam(i, dir, w, amount, seq, rewind, c, rmul, tolMul);
+            else if (w.ArcGravity > 0f) FireArc(i, dir, w, def.Weapon, amount, seq, rewind, c, rmul, tolMul);
             else if (w.ProjectileSpeed <= 0f)
             {
                 // 判定用的是出手前的位置加上突进距离：突进够得着的目标也算瞄中
                 Vec2 from = prePos;
-                float reach = w.Range + res.Lunged;
+                float reach = w.Range * rmul + res.Lunged;
                 float hitY = preY + res.LungedY; // 突进结束时所在的高度
-                int t = MeleeTarget(i, from, hitY, dir, reach, rewind);
+                int part;
+                int t = MeleeTarget(i, from, hitY, dir, reach, rewind, out part);
                 if (t < 0 && res.Lunged > 0f) E[i].M.HangLeft = Math.Min(E[i].M.HangLeft, Math.Max(1, Ticks(w.LungeSec)));
                 if (t >= 0)
                 {
-                    if (res.Lunged > 0f) { E[i].PendTarget = t; E[i].PendLeft = Math.Max(1, Ticks(w.LungeSec)); E[i].PendAmount = amount; E[i].PendSeq = seq; E[i].PendFinisher = staggers; }
+                    if (res.Lunged > 0f) { E[i].PendTarget = t; E[i].PendPart = part; E[i].PendLeft = Math.Max(1, Ticks(w.LungeSec)); E[i].PendAmount = amount; E[i].PendSeq = seq; E[i].PendFinisher = staggers; }
                     else
                     {
-                        Damage(i, E[i].Faction, t, w, amount, seq, 0);
+                        Damage(i, E[i].Faction, BandOf(i), t, w, amount, seq, 0, part);
                         if (staggers && lastDamageHit) Stagger(i, t, w.StaggerSec);
                     }
                 }
@@ -760,17 +1011,21 @@ namespace StarStaker.Sim
                 float pitch = c.AutoPitch ? 0f : c.PitchRad;
                 float cp = (float)Math.Cos(pitch);
                 SpawnProjectile(i, dir * cp, (float)Math.Sin(pitch), w, def.Weapon, amount, seq);
+                float range = w.Range * rmul;
+                if (rmul != 1f) Proj[ProjCount - 1].DieTick = Tick + Ticks(range / w.ProjectileSpeed);
                 // 出手那一刻就决定是否瞄中；瞄中则锁定，弹道会追到目标身上
-                int lockOn = AimTarget(i, dir, w.Range, rewind, c.AutoPitch, pitch);
-                if (lockOn >= 0) { Proj[ProjCount - 1].Lock = lockOn; Proj[ProjCount - 1].DieTick = Tick + Ticks(Rules.LockedShotLifeMul * w.Range / w.ProjectileSpeed) + Ticks(Rules.LockedShotGraceSec); }
+                int lockPart;
+                int lockOn = AimTarget(i, dir, range, rewind, c.AutoPitch, pitch, tolMul, out lockPart);
+                if (lockOn >= 0) { Proj[ProjCount - 1].Lock = lockOn; Proj[ProjCount - 1].Part = (sbyte)lockPart; Proj[ProjCount - 1].DieTick = Tick + Ticks(Rules.LockedShotLifeMul * range / w.ProjectileSpeed) + Ticks(Rules.LockedShotGraceSec); }
             }
         }
 
         /// <summary>激光：出手即到。对同一目标持续命中则伤害逐渐升高，失焦或换目标即重置（GDD-02-R006.1）。</summary>
-        void FireBeam(int i, Vec2 dir, WeaponDef w, float amount, uint seq, float rewind, InputCmd c)
+        void FireBeam(int i, Vec2 dir, WeaponDef w, float amount, uint seq, float rewind, InputCmd c, float rmul, float tolMul)
         {
             float pitch = c.AutoPitch ? 0f : c.PitchRad;
-            int t = AimTarget(i, dir, w.Range, rewind, c.AutoPitch, pitch);
+            int part;
+            int t = AimTarget(i, dir, w.Range * rmul, rewind, c.AutoPitch, pitch, tolMul, out part);
             int pulse = Math.Max(1, Ticks(w.CooldownSec));
             // 按出手者自己的输入序号算间隔：网络卡顿不算停火
             bool paused = seq - E[i].LastPulseSeq > (uint)(pulse * w.FocusBreakPulses);
@@ -779,28 +1034,28 @@ namespace StarStaker.Sim
             E[i].FocusTarget = t; E[i].BeamTarget = t; E[i].BeamUntilTick = Tick + pulse + Ticks(w.BeamShowGraceSec);
             if (t < 0) return;
             float f = w.FocusSec > 0f ? Math.Min(1f, E[i].FocusTicks / (w.FocusSec * Rules.TickHz)) : 0f;
-            Damage(i, E[i].Faction, t, w, amount * (1f + (w.FocusMaxMul - 1f) * f), seq, 0);
+            Damage(i, E[i].Faction, BandOf(i), t, w, amount * (1f + (w.FocusMaxMul - 1f) * f), seq, 0, part);
             if (lastDamageHit) E[i].FocusTicks += pulse; else E[i].FocusTicks = 0; // 被闪避：失焦
         }
 
         /// <summary>激光重击：横扫面前的扇形，命中的敌人都受伤并硬直（GDD-02-R006.3）。闪避中的人不受影响。</summary>
-        void FireSweep(int i, Vec2 dir, WeaponDef w, float amount, uint seq, float rewind)
+        void FireSweep(int i, Vec2 dir, WeaponDef w, float amount, uint seq, float rewind, float rmul)
         {
             Vec2 a = E[i].M.Pos; float ay = E[i].M.Y + Rules.SightHeight;
             E[i].BeamTarget = -2; E[i].BeamUntilTick = Tick + Ticks(w.SweepShowSec); E[i].FocusTicks = 0; // -2：横扫
             for (int j = 0; j < Count; j++)
             {
-                if (j == i || !E[j].Alive || !E[j].Deployed || !Rules.IsHostile(E[i].Faction, E[j].Faction)) continue;
+                if (j == i || !Body(j) || !Rules.IsHostile(E[i].Faction, E[j].Faction)) continue;
                 Vec2 p; float py;
                 if (!PastPos(j, rewind, out p, out py)) continue;
                 py += Rules.SightHeight;
                 Vec2 h; float hy;
                 Shape.Local(a, ay, p, py, out h, out hy);
                 float d = h.Len;
-                if (d > w.SweepRange + Rules.Units[E[j].Unit].Radius || Math.Abs(hy) > w.SweepVertical) continue;
+                if (d > w.SweepRange * rmul + Rules.Units[E[j].Unit].Radius || Math.Abs(hy) > w.SweepVertical) continue;
                 if (d > w.SweepPointBlank && Vec2.Dot(h, dir) / d < w.SweepCos) continue;
                 if (!Terrain.Los(a, ay, p, py)) continue;
-                Damage(i, E[i].Faction, j, w, amount, seq, 0);
+                Damage(i, E[i].Faction, BandOf(i), j, w, amount, seq, 0, PartNear(j, a, ay));
                 if (lastDamageHit) Stagger(i, j, w.StaggerSec);
             }
         }
@@ -849,13 +1104,14 @@ namespace StarStaker.Sim
         }
 
         /// <summary>榴弹：抛射。俯仰由客户端给；没有给（触屏、机器人）时朝瞄中的目标取低弹道，没瞄中就按武器的默认仰角抛出。</summary>
-        void FireArc(int i, Vec2 dir, WeaponDef w, int weaponId, float amount, uint seq, float rewind, InputCmd c)
+        void FireArc(int i, Vec2 dir, WeaponDef w, int weaponId, float amount, uint seq, float rewind, InputCmd c, float rmul, float tolMul)
         {
             float pitch;
             if (!c.AutoPitch) pitch = c.PitchRad;
             else
             {
-                int t = AimTarget(i, dir, w.Range, rewind, true, 0f);
+                int part;
+                int t = AimTarget(i, dir, w.Range, rewind, true, 0f, tolMul, out part);
                 if (t >= 0)
                 {
                     Vec2 ar; float ary;
@@ -871,16 +1127,18 @@ namespace StarStaker.Sim
             Proj[ProjCount - 1].Arc = true;
             Proj[ProjCount - 1].DieTick = Tick + Ticks(w.ArcLifeSec);
             Proj[ProjCount - 1].Damage = amount * (1f + w.HighArcBonus * hi);
-            Proj[ProjCount - 1].Blast = w.BlastRadius * (1f + w.HighArcBonus * hi);
+            Proj[ProjCount - 1].Blast = w.BlastRadius * (1f + w.HighArcBonus * hi) * rmul; // 榴弹的范围维度放大爆炸半径（射程由初速决定，不变）
         }
 
         /// <summary>爆炸：范围内的敌方都受伤；不伤队友也不伤自己（CMB-09）；掩体挡得住。</summary>
         void Explode(int p, Vec2 at, float y)
         {
-            float radius = Proj[p].Blast;
-            int owner = Proj[p].Owner, faction = Proj[p].Faction;
-            var w = Rules.Weapons[Proj[p].Weapon];
-            float amount = Proj[p].Damage; uint seq = Proj[p].ShotSeq; int id = Proj[p].Id;
+            BlastAt(Proj[p].Owner, Proj[p].Faction, Proj[p].Band, Rules.Weapons[Proj[p].Weapon], Proj[p].Damage, Proj[p].Blast, Proj[p].ShotSeq, Proj[p].Id, at, y);
+        }
+
+        /// <summary>在 at 处、高度 y 炸开一次（榴弹落点、三角雷）：唯一的爆炸结算。</summary>
+        void BlastAt(int owner, int faction, int band, WeaponDef w, float amount, float radius, uint seq, int id, Vec2 at, float y)
+        {
             if (Events != null)
             {
                 var e = new MatchEvent { Tick = Tick, Type = MatchEventType.Explode, A = owner, B = (int)(radius * 10f),
@@ -890,13 +1148,13 @@ namespace StarStaker.Sim
             float ey = y + Rules.BlastLosLift;
             for (int j = 0; j < E.Length; j++)
             {
-                if (!E[j].Alive || !E[j].Deployed || !Rules.IsHostile(faction, E[j].Faction)) continue;
+                if (!Body(j) || !Rules.IsHostile(faction, E[j].Faction)) continue;
                 float reach = radius + Rules.Units[E[j].Unit].Radius;
                 Vec2 xr; float dy;
                 Shape.Local(at, y, E[j].M.Pos, E[j].M.Y + Rules.SightHeight, out xr, out dy);
                 if (xr.LenSq + dy * dy > reach * reach) continue;
                 if (!Terrain.Los(at, ey, E[j].M.Pos, E[j].M.Y + Rules.SightHeight)) continue;
-                Damage(owner, faction, j, w, amount, seq, id);
+                Damage(owner, faction, band, j, w, amount, seq, id, PartNear(j, at, y));
                 if (lastDamageHit && w.StaggerSec > 0f) Stagger(owner, j, w.StaggerSec); // 爆炸带冲击（CMB-16）
             }
         }
@@ -930,22 +1188,22 @@ namespace StarStaker.Sim
         /// 瞄中了谁（弹性命中，NET-02）：沿瞄准方向的射线，对着 rewind 个 tick 之前各个敌对实体的位置判定，取瞄得最准的那个。
         /// 激光、直射弹道的锁定、俯仰交给服务器的榴弹都用它。几何在 HitGeometry.Aim，客户端预测用的是同一个函数。
         /// </summary>
-        int AimTarget(int attacker, Vec2 dir, float range, float rewind, bool autoPitch, float pitch)
+        int AimTarget(int attacker, Vec2 dir, float range, float rewind, bool autoPitch, float pitch, float tolMul, out int part)
         {
+            part = -1;
             Vec2 a = E[attacker].M.Pos;
             float ay = E[attacker].M.Y + Rules.SightHeight;
             float cp = (float)Math.Cos(pitch), sp = (float)Math.Sin(pitch);
             int best = -1; float bestOff = float.MaxValue;
             for (int j = 0; j < Count; j++)
             {
-                if (j == attacker || !E[j].Alive || !E[j].Deployed || !Rules.IsHostile(E[attacker].Faction, E[j].Faction)) continue;
+                if (j == attacker || !Body(j) || !Rules.IsHostile(E[attacker].Faction, E[j].Faction)) continue;
                 Vec2 p; float py;
                 if (!PastPos(j, rewind, out p, out py)) continue;
-                py += Rules.SightHeight;
-                float off;
-                if (!HitGeometry.Aim(Rules, Shape, a, ay, dir, cp, sp, autoPitch, range, p, py, Rules.Units[E[j].Unit].Radius, out off) || off >= bestOff) continue;
-                if (!Terrain.Los(a, ay, p, py)) continue;
-                bestOff = off; best = j;
+                float off, aimY; int k; Vec2 aimPos;
+                if (!HitGeometry.AimUnit(Rules, Shape, a, ay, dir, cp, sp, autoPitch, range, Rules.Units[E[j].Unit], Parts[j], p, py, E[j].M.Facing, tolMul, out off, out k, out aimPos, out aimY) || off >= bestOff) continue;
+                if (!Terrain.Los(a, ay, aimPos, aimY)) continue;
+                bestOff = off; best = j; part = k;
             }
             return best;
         }
@@ -954,35 +1212,41 @@ namespace StarStaker.Sim
         /// 近战打中了谁：射程内、正面扇形内、无遮挡的敌对实体里最近的一个，位置取 rewind 个 tick 之前的。
         /// 几何在 HitGeometry.Melee，客户端预测用的是同一个函数。
         /// </summary>
-        int MeleeTarget(int attacker, Vec2 from, float fromY, Vec2 dir, float range, float rewind)
+        int MeleeTarget(int attacker, Vec2 from, float fromY, Vec2 dir, float range, float rewind, out int part)
         {
+            part = -1;
             int best = -1; float bestD = float.MaxValue;
             for (int j = 0; j < Count; j++)
             {
-                if (j == attacker || !E[j].Alive || !E[j].Deployed || !Rules.IsHostile(E[attacker].Faction, E[j].Faction)) continue;
+                if (j == attacker || !Body(j) || !Rules.IsHostile(E[attacker].Faction, E[j].Faction)) continue;
                 Vec2 p; float py;
                 if (!PastPos(j, rewind, out p, out py)) continue;
-                float d2;
-                if (!HitGeometry.Melee(Rules, Shape, from, fromY, dir, range, p, py, Rules.Units[E[j].Unit].Radius, out d2)) continue;
+                float d2; int k;
+                if (!HitGeometry.MeleeUnit(Rules, Shape, from, fromY, dir, range, Rules.Units[E[j].Unit], p, py, E[j].M.Facing, out d2, out k)) continue;
                 if (!Terrain.Los(from, fromY + Rules.SightHeight, p, py + Rules.SightHeight)) continue;
-                if (d2 < bestD) { bestD = d2; best = j; }
+                if (d2 < bestD) { bestD = d2; best = j; part = k; }
             }
             return best;
         }
 
-        void Attack(int i, int t, WeaponDef w, int weaponId)
+        /// <summary>机器人、怪物朝单位 t 出手一次（冷却没好就不出）。part：近战打在目标的哪个部位（-1 为没有）。</summary>
+        void Attack(int i, int t, WeaponDef w, int weaponId, int part)
         {
             if (Tick < E[i].NextAttackTick) return;
             E[i].NextAttackTick = Tick + Ticks(w.CooldownSec);
-            if (w.ProjectileSpeed <= 0f) Damage(i, E[i].Faction, t, w, w.Damage, 0, 0);
-            else
-            {
-                // 朝目标身体中心射击（目标可能在空中）
-                Vec2 h = E[t].M.Pos - E[i].M.Pos;
-                float dy = E[t].M.Y - E[i].M.Y, hl = h.Len, l3 = (float)Math.Sqrt(hl * hl + dy * dy);
-                if (l3 < 1e-4f) SpawnProjectile(i, h.Normalized, 0f, w, weaponId, w.Damage, 0);
-                else SpawnProjectile(i, h * (1f / l3), dy / l3, w, weaponId, w.Damage, 0);
-            }
+            float amount = w.Damage * PartMul(i, PartEffect.DamageMul);
+            if (w.ProjectileSpeed <= 0f && w.WindupSec > 0f) { E[i].M.WindLeft = Ticks(w.WindupSec); E[i].WindTargetPlus1 = t + 1; E[i].WindPart = part; return; } // 有前摇的近战：先举手，走完再结算
+            if (w.ProjectileSpeed <= 0f) Damage(i, E[i].Faction, BandOf(i), t, w, amount, 0, 0, part);
+            else Shoot(i, E[t].M.Pos, E[t].M.Y - E[i].M.Y, w, weaponId, amount); // 朝目标身体中心射击（目标可能在空中）：两人的枪口、身体中心离脚底一样高，所以高度差就是脚底的高度差
+        }
+
+        /// <summary>机器人、怪物朝一个点射出一发不锁定的弹道。pos：那一点的地面坐标；dy：它比枪口高多少。</summary>
+        void Shoot(int i, Vec2 pos, float dy, WeaponDef w, int weaponId, float amount)
+        {
+            Vec2 h = pos - E[i].M.Pos;
+            float hl = h.Len, l3 = (float)Math.Sqrt(hl * hl + dy * dy);
+            if (l3 < 1e-4f) SpawnProjectile(i, h.Normalized, 0f, w, weaponId, amount, 0);
+            else SpawnProjectile(i, h * (1f / l3), dy / l3, w, weaponId, amount, 0);
         }
 
         /// <summary>dir 是三维单位方向的水平分量，dirY 是纵向分量。</summary>
@@ -993,18 +1257,102 @@ namespace StarStaker.Sim
             Proj[ProjCount++] = new Projectile
             {
                 Pos = E[owner].M.Pos, Vel = dir * w.ProjectileSpeed, Y = E[owner].M.Y + Rules.SightHeight, VelY = dirY * w.ProjectileSpeed, Owner = owner, Faction = E[owner].Faction,
-                Weapon = (short)weaponId, DieTick = Tick + Ticks(w.Range / w.ProjectileSpeed), Damage = amount, ShotSeq = shotSeq, Id = nextProjId++, Lock = -1,
+                Weapon = (short)weaponId, DieTick = Tick + Ticks(w.Range / w.ProjectileSpeed), Damage = amount, ShotSeq = shotSeq, Id = nextProjId++, Lock = -1, Part = -1, Band = (byte)BandOf(owner),
             };
         }
 
         // ------------------------------------------------------------------ 伤害管线（TDD-05 A4）
         public void Damage(int source, int sourceFaction, int target, WeaponDef w) { Damage(source, sourceFaction, target, w, w.Damage, 0, 0); }
 
+        /// <summary>出手即结算的攻击（近战、激光、机器人与怪物的近战）：出手者的高度分带取此刻的。</summary>
         public void Damage(int source, int sourceFaction, int target, WeaponDef w, float amount, uint shotSeq, int projId)
+        {
+            Damage(source, sourceFaction, BandOf(source), target, w, amount, shotSeq, projId, -1);
+        }
+
+        /// <summary>活着、在场、有身体的实体：瞄准、近战、横扫、爆炸只对它们判定。建筑没有身体（它的墙在地形里），打它走 Terrain.OctantHit、NearestWall。</summary>
+        bool Body(int j) { return E[j].Alive && E[j].Deployed && E[j].Kind != EntityKind.Structure; }
+
+        /// <summary>范围攻击与机器人、怪物的近战记到目标的哪个部位（HitGeometry.NearestPart）；目标没有部位返回 -1。</summary>
+        int PartNear(int target, Vec2 p, float y)
+        {
+            if (Parts[target] == null) return -1;
+            return HitGeometry.NearestPart(Rules.Units[E[target].Unit], E[target].M.Pos, E[target].M.Y, E[target].M.Facing, p, y, Rules.Pve.PartHitSlack);
+        }
+
+        /// <summary>实体 i 身上所有已经生效的部位效果里，种类为 effect 的倍率连乘；没有部位的单位是 1。</summary>
+        float PartMul(int i, PartEffect effect)
+        {
+            var st = Parts[i];
+            if (st == null) return 1f;
+            var defs = Rules.Units[E[i].Unit].Parts;
+            float m = 1f;
+            for (int k = 0; k < st.Length; k++)
+            {
+                if (st[k].Stage >= PartState.Broken && defs[k].BreakEffect == effect) m *= defs[k].BreakValue;
+            }
+            return m;
+        }
+
+        /// <summary>
+        /// 一笔已经结算的伤害记到部位上（PVE-17 至 20、26）：完好的部位累计“破坏”，任何武器都算；已破坏、可断裂的部位累计“断裂”，只有能断裂的武器算（WeaponDef.Severs）。
+        /// 部位的累计与总血量分开；跨过门槛时发事件、掉材料、让部位效果生效。
+        /// </summary>
+        void HitPart(int source, int target, int part, float amount, WeaponDef w)
+        {
+            var def = Rules.Units[E[target].Unit];
+            var pd = def.Parts[part];
+            bool severed;
+            if (Parts[target][part].Stage == PartState.Intact)
+            {
+                Parts[target][part].BreakDamage += amount;
+                if (Parts[target][part].BreakDamage < pd.BreakFraction * def.MaxShield) return;
+                Parts[target][part].Stage = PartState.Broken; severed = false;
+            }
+            else if (Parts[target][part].Stage == PartState.Broken && pd.SeverFraction > 0f && w.Severs)
+            {
+                Parts[target][part].SeverDamage += amount;
+                if (Parts[target][part].SeverDamage < pd.SeverFraction * def.MaxShield) return;
+                Parts[target][part].Stage = PartState.Severed; severed = true;
+            }
+            else return;
+            int material = severed ? pd.SeverMaterial : pd.BreakMaterial;
+            if (severed) PartsSevered++; else PartsBroken++;
+            if (material >= 0 && MaterialTally != null) MaterialTally[material]++;
+            if (Events != null)
+            {
+                Vec2 c; float cy;
+                HitGeometry.PartCentre(pd, E[target].M.Pos, E[target].M.Y, E[target].M.Facing, out c, out cy);
+                var e = new MatchEvent { Tick = Tick, Type = severed ? MatchEventType.PartSevered : MatchEventType.PartBroken, A = source, B = target, C = part, D = material < 0 ? 255 : material, X = c.X, Z = c.Z };
+                Events.OnEvent(in e);
+                if (material >= 0) { e.Type = MatchEventType.MaterialDrop; e.C = material; e.D = part; Events.OnEvent(in e); }
+            }
+            if (!severed && pd.BreakEffect == PartEffect.Stagger) Stagger(source, target, pd.BreakValue);
+        }
+        public int PartsBroken, PartsSevered; // 开局以来破坏、断裂了多少个部位（结算与测试读）
+
+        /// <summary>
+        /// 实体此刻在哪个高度分带（Terrain.Band：0 不在任何一带，1 低处，2 高处）。飞行中的玩家、会飞的机器人与怪物不在任何一带（WLD-80：飞行单位不受限）。
+        /// </summary>
+        public int BandOf(int e)
+        {
+            if (e < 0) return 0;
+            if (E[e].Kind == EntityKind.Player ? E[e].M.Hover : Rules.Units[E[e].Unit].FlyHeight > 0f) return 0;
+            return Terrain.Band(E[e].M.Y);
+        }
+
+        /// <summary>所有伤害的唯一入口。sourceBand：出手那一刻出手者的高度分带（弹道把它带在身上）。</summary>
+        public void Damage(int source, int sourceFaction, int sourceBand, int target, WeaponDef w, float amount, uint shotSeq, int projId)
+        {
+            Damage(source, sourceFaction, sourceBand, target, w, amount, shotSeq, projId, -1);
+        }
+
+        /// <summary>同上，part 是这一击打中的部位（目标单位定义里的序号；-1 为没有打在部位上，只扣总血量）。</summary>
+        public void Damage(int source, int sourceFaction, int sourceBand, int target, WeaponDef w, float amount, uint shotSeq, int projId, int part)
         {
             lastDamageHit = false;
             if (!E[target].Alive) return;
-            var c = new DamageCtx { Source = source, SourceFaction = sourceFaction, Target = target, Amount = amount, Class = w.Class, Flags = w.Flags };
+            var c = new DamageCtx { Source = source, SourceFaction = sourceFaction, SourceBand = sourceBand, Target = target, Amount = amount, Class = w.Class, Flags = w.Flags, Part = part };
             for (int s = 0; s < DamageStages.Length; s++)
             {
                 DamageStages[s].Apply(this, ref c);
@@ -1017,7 +1365,9 @@ namespace StarStaker.Sim
             if (c.Amount <= 0f) return;
             E[target].Shield -= c.Amount;
             lastDamageHit = true;
+            if (RogMain != null && w.Class == DamageClass.Melee && source >= 0 && E[source].Kind == EntityKind.Player) Lifesteal(source, c.Amount);
             EmitHit(source, target, shotSeq, projId, HitVerdict.Hit, c.Amount);
+            if (part >= 0 && source >= 0 && E[source].Kind == EntityKind.Player) HitPart(source, target, part, c.Amount, w); // 只有玩家的攻击计入部位（PVE-62）
             if (E[target].Shield > 0f) return;
             Die(source, sourceFaction, target);
         }
@@ -1042,6 +1392,8 @@ namespace StarStaker.Sim
             if (source >= 0) { E[source].Kills++; E[source].RoundKills++; }
             if (sourceFaction >= 0) FactionKills[sourceFaction]++;
             Emit(MatchEventType.Kill, source, target, E[target].M.Pos);
+            if (Rules.Pve.Active) PveDeath(source, target);
+            if (RogMain != null) GrowthDeath(source, sourceFaction, target);
             if (Rules.RoundSec > 0f) UpdateGolden();
         }
 
@@ -1061,11 +1413,36 @@ namespace StarStaker.Sim
             for (int i = 0; i < Count; i++)
             {
                 if (cellOf[i] < 0 || !E[i].Alive || E[i].Kind == EntityKind.Player) continue; // 玩家已在 StepPlayer 中移动
-                float r = Rules.Units[E[i].Unit].Radius;
-                float nx = E[i].M.Pos.X + E[i].M.Vel.X * Dt;
-                if (nx > r && nx < max - r && !Terrain.CircleBlocked(nx, E[i].M.Pos.Z, r)) E[i].M.Pos.X = nx;
-                float nz = E[i].M.Pos.Z + E[i].M.Vel.Z * Dt;
-                if (nz > r && nz < max - r && !Terrain.CircleBlocked(E[i].M.Pos.X, nz, r)) E[i].M.Pos.Z = nz;
+                var def = Rules.Units[E[i].Unit];
+                float r = def.Radius;
+                bool flying = def.FlyHeight > 0f;
+                // 与玩家同一条通行规则（Terrain.MoveBlocked）；涉水减速也相同（WLD-87）。会飞的悬在地面以上，所以坡、水都碰不到它
+                float step = Dt * (!flying && Terrain.WaterLevel - E[i].M.Y > Rules.ShallowWaterDepth ? Rules.ShallowWaterSpeedFactor : 1f);
+                Vec2 from = E[i].M.Pos; float y = E[i].M.Y;
+                float nx = from.X + E[i].M.Vel.X * step;
+                if (nx > r && nx < max - r && !Terrain.MoveBlocked(from.X, from.Z, nx, from.Z, r, y))
+                {
+                    E[i].M.Pos.X = nx;
+                    float f1 = Terrain.FieldHeight(nx, from.Z);
+                    if (f1 > y) y = f1;
+                }
+                float nz = from.Z + E[i].M.Vel.Z * step;
+                if (nz > r && nz < max - r && !Terrain.MoveBlocked(E[i].M.Pos.X, from.Z, E[i].M.Pos.X, nz, r, y)) E[i].M.Pos.Z = nz;
+                // 高度：会飞的保持在地面或水面以上 FlyHeight（不超过天花板）；地面单位站在地面上，走下可行走的坡时贴着地面，落差更大则按重力坠落
+                Vec2 at = E[i].M.Pos;
+                if (flying)
+                {
+                    E[i].M.Y = Math.Min(Rules.Ceiling, Math.Max(Terrain.FieldHeight(at.X, at.Z), Terrain.WaterLevel) + def.FlyHeight);
+                    continue;
+                }
+                float ground = Terrain.Ground(at.X, at.Z, r, E[i].M.Y);
+                if (E[i].M.Y - ground > Rules.MaxWalkSlope * (at - from).Len + Terrain.StepEps)
+                {
+                    E[i].M.VelY -= Rules.Gravity * Dt;
+                    E[i].M.Y += E[i].M.VelY * Dt;
+                    if (E[i].M.Y > ground) continue;
+                }
+                E[i].M.Y = ground; E[i].M.VelY = 0f;
             }
             // 单位互相挤开（一遍）
             for (int i = 0; i < Count; i++)
@@ -1082,13 +1459,32 @@ namespace StarStaker.Sim
                     {
                         int j = cellItems[k];
                         if (j <= i || !E[j].Alive) continue;
-                        if (!Rules.PlayerBodiesCollide && (E[i].Kind == EntityKind.Player || E[j].Kind == EntityKind.Player)) continue;
-                        float rr = ri + Rules.Units[E[j].Unit].Radius;
+                        // 谁和谁有碰撞体积（PVE-47、64，所有场地同一条）：
+                        // 玩家与玩家互相穿过；玩家与自己一方的机器人互相穿过（友军不挡路）；
+                        // 玩家碰到敌方的机器人、怪物，碰到能源动物：对方被挤开、被挡住，玩家自己不被推（NET-01：自己的角色不因别人挤过来而被服务器纠正）；
+                        // 挤不动的单位（首领）谁也穿不过：碰到它的一方被挡开，玩家也一样；
+                        // 其余的机器人、怪物之间各让一半。
+                        bool pi = E[i].Kind == EntityKind.Player, pj = E[j].Kind == EntityKind.Player;
+                        if (pi && pj) continue;
+                        UnitDef di = Rules.Units[E[i].Unit], dj = Rules.Units[E[j].Unit];
+                        if (di.Immovable && dj.Immovable) continue;
+                        bool solid = di.Immovable || dj.Immovable;
+                        if ((pi || pj) && !solid && !Rules.IsHostile(E[i].Faction, E[j].Faction) && (pi ? dj : di).Brain != UnitBrain.Animal) continue;
+                        float rr = ri + dj.Radius;
                         Vec2 d = E[j].M.Pos - E[i].M.Pos;
                         float d2 = d.LenSq;
                         if (d2 >= rr * rr) continue;
                         float dist = (float)Math.Sqrt(d2);
                         Vec2 push = dist > 1e-4f ? d * ((rr - dist) * 0.5f / dist) : new Vec2(0.01f * ((i & 1) == 0 ? 1 : -1), 0.01f);
+                        if (pi || pj || solid)
+                        {
+                            // 有玩家参与时看高度：一个在天上一个在地上，碰不到
+                            float hi = di.Height > 0f ? di.Height : Rules.BodyHeight, hj = dj.Height > 0f ? dj.Height : Rules.BodyHeight;
+                            if ((pi || pj) && (E[i].M.Y >= E[j].M.Y + hj || E[j].M.Y >= E[i].M.Y + hi)) continue;
+                            bool moveJ = di.Immovable || (!dj.Immovable && pi); // 让路的一方：挤不动的不让；否则是不是玩家的那一方
+                            if (moveJ) TryNudge(j, push * 2f, dj.Radius); else TryNudge(i, new Vec2(-push.X * 2f, -push.Z * 2f), ri);
+                            continue;
+                        }
                         TryNudge(i, new Vec2(-push.X, -push.Z), ri);
                         TryNudge(j, push, rr - ri);
                     }
@@ -1100,7 +1496,8 @@ namespace StarStaker.Sim
         {
             float nx = E[i].M.Pos.X + d.X, nz = E[i].M.Pos.Z + d.Z;
             if (nx <= r || nz <= r || nx >= Rules.ArenaSize - r || nz >= Rules.ArenaSize - r) return;
-            if (E[i].Kind == EntityKind.Player ? PlayerMotor.Blocked(nx, nz, r, Terrain, Rules.Zones, E[i].Faction, E[i].M.Y) : Terrain.CircleBlocked(nx, nz, r)) return;
+            Vec2 from = E[i].M.Pos;
+            if (E[i].Kind == EntityKind.Player ? PlayerMotor.Blocked(from, nx, nz, r, Terrain, Rules.Zones, E[i].Faction, E[i].M.Y) : Terrain.MoveBlocked(from.X, from.Z, nx, nz, r, E[i].M.Y)) return;
             E[i].M.Pos.X = nx; E[i].M.Pos.Z = nz;
         }
 
@@ -1116,11 +1513,26 @@ namespace StarStaker.Sim
                     int t = Proj[p].Lock;
                     float speed = Rules.Weapons[Proj[p].Weapon].ProjectileSpeed;
                     bool gone = false;
-                    if (Tick >= Proj[p].DieTick || !E[t].Alive || !E[t].Deployed) { gone = true; EmitHit(Proj[p].Owner, t, Proj[p].ShotSeq, Proj[p].Id, HitVerdict.TargetGone, 0f); }
-                    else if (!Terrain.Los(a, Proj[p].Y, E[t].M.Pos, E[t].M.Y + Rules.SightHeight)) { gone = true; EmitHit(Proj[p].Owner, t, Proj[p].ShotSeq, Proj[p].Id, HitVerdict.Blocked, 0f); }
-                    if (!gone && HitGeometry.Chase(Shape, ref Proj[p].Pos, ref Proj[p].Y, ref Proj[p].Vel, ref Proj[p].VelY, E[t].M.Pos, E[t].M.Y + Rules.SightHeight, speed, Dt, Rules.Units[E[t].Unit].Radius))
+                    // 追的是出手时瞄中的那一点：身体中心；瞄中的是部位时是那个部位的球心（首领的头在 8 米高处，不能朝它脚边飞）
+                    Vec2 aimAt = E[t].M.Pos; float aimY = E[t].M.Y + Rules.SightHeight, aimRadius = Rules.Units[E[t].Unit].Radius;
+                    if (Proj[p].Part >= 0)
                     {
-                        Damage(Proj[p].Owner, Proj[p].Faction, t, Rules.Weapons[Proj[p].Weapon], Proj[p].Damage, Proj[p].ShotSeq, Proj[p].Id);
+                        var part = Rules.Units[E[t].Unit].Parts[Proj[p].Part];
+                        HitGeometry.PartCentre(part, E[t].M.Pos, E[t].M.Y, E[t].M.Facing, out aimAt, out aimY);
+                        aimRadius = part.Radius;
+                    }
+                    if (Tick >= Proj[p].DieTick || !E[t].Alive || !E[t].Deployed) { gone = true; EmitHit(Proj[p].Owner, t, Proj[p].ShotSeq, Proj[p].Id, HitVerdict.TargetGone, 0f); }
+                    else if (!Terrain.Los(a, Proj[p].Y, aimAt, aimY)) { gone = true; EmitHit(Proj[p].Owner, t, Proj[p].ShotSeq, Proj[p].Id, HitVerdict.Blocked, 0f); }
+                    if (!gone && barrierCount > 0)
+                    {
+                        // 屏障挡敌方的弹道（GDD-03-R016.2）：这一步要走的那一小段穿过屏障就停在那里
+                        Vec2 toAim = aimAt - a; float al = toAim.Len;
+                        Vec2 stepEnd = al <= speed * Dt ? aimAt : a + toAim * (speed * Dt / al);
+                        if (BarrierStops(Proj[p].Faction, a, stepEnd, Proj[p].Damage)) { gone = true; EmitHit(Proj[p].Owner, t, Proj[p].ShotSeq, Proj[p].Id, HitVerdict.Blocked, 0f); }
+                    }
+                    if (!gone && HitGeometry.Chase(Shape, ref Proj[p].Pos, ref Proj[p].Y, ref Proj[p].Vel, ref Proj[p].VelY, aimAt, aimY, speed, Dt, aimRadius))
+                    {
+                        Damage(Proj[p].Owner, Proj[p].Faction, Proj[p].Band, t, Rules.Weapons[Proj[p].Weapon], Proj[p].Damage, Proj[p].ShotSeq, Proj[p].Id, Proj[p].Part);
                         gone = true;
                     }
                     if (gone) Proj[p] = Proj[--ProjCount];
@@ -1131,24 +1543,38 @@ namespace StarStaker.Sim
                 // 在弹道当前所在处的坐标系里前进一步；壳体里换算回内壁坐标
                 Vec2 b; float pya = Proj[p].Y, pyb;
                 Shape.FromLocal(a, pya, Proj[p].Vel * Dt, Proj[p].VelY * Dt, out b, out pyb);
-                bool dead = Tick >= Proj[p].DieTick || pyb < 0f || !Terrain.Los(a, pya, b, pyb) || Terrain.BlocksAt(b, pyb)
-                            || (arc && pyb > Rules.Ceiling + Rules.ArcCeilingMargin);
+                if (barrierCount > 0 && BarrierStops(Proj[p].Faction, a, b, Proj[p].Damage))
+                {
+                    if (arc) Explode(p, a, Math.Max(Terrain.FieldHeight(a.X, a.Z), pya)); // 榴弹撞在屏障上：就地爆炸
+                    Proj[p] = Proj[--ProjCount]; continue;
+                }
+                // 落到地面（Terrain.BlocksAt 含地面高度）、撞上掩体或山坡、飞出天花板；榴弹飞进另一个高度分带的上空会被当场引爆（WLD-86）
+                bool dead = Tick >= Proj[p].DieTick || !Terrain.Los(a, pya, b, pyb) || Terrain.BlocksAt(b, pyb)
+                            || (arc && pyb > Rules.Ceiling + Rules.ArcCeilingMargin)
+                            || (arc && Terrain.BandsApart(Proj[p].Band, Terrain.Band(Terrain.FieldHeight(b.X, b.Z))));
                 if (!dead)
                 {
                     float pym = (pya + pyb) * 0.5f;
-                    int hit = SegmentHit(a, b, Proj[p].Faction, pym);
+                    int part;
+                    int hit = SegmentHit(a, b, Proj[p].Faction, pym, out part);
                     if (hit >= 0)
                     {
                         if (arc) { Explode(p, E[hit].M.Pos, E[hit].M.Y + Rules.SightHeight); Proj[p] = Proj[--ProjCount]; continue; }
                         int owner = Proj[p].Owner;
-                        Damage(owner, Proj[p].Faction, hit, Rules.Weapons[Proj[p].Weapon], Proj[p].Damage, Proj[p].ShotSeq, Proj[p].Id);
+                        Damage(owner, Proj[p].Faction, Proj[p].Band, hit, Rules.Weapons[Proj[p].Weapon], Proj[p].Damage, Proj[p].ShotSeq, Proj[p].Id, part);
                         dead = true;
                     }
+                }
+                else if (!arc && Terrain.HasFort)
+                {
+                    // 直射弹道撞上了堡垒的墙：伤害记到那个象限上（同一条伤害管线；自己人的子弹过不了阵营那一关）
+                    int octant = Terrain.OctantHit(a, pya, b, pyb);
+                    if (octant >= 0) Damage(Proj[p].Owner, Proj[p].Faction, Proj[p].Band, octFirst + octant, Rules.Weapons[Proj[p].Weapon], Proj[p].Damage, Proj[p].ShotSeq, Proj[p].Id, -1);
                 }
                 if (dead)
                 {
                     // 榴弹落地、撞到掩体或天花板：在上一个位置爆炸（不会炸在掩体里面）
-                    if (arc) Explode(p, a, Math.Max(0f, pya));
+                    if (arc) Explode(p, a, Math.Max(Terrain.FieldHeight(a.X, a.Z), pya));
                     Proj[p] = Proj[--ProjCount]; continue;
                 }
                 Shape.Carry(a, b, ref Proj[p].Vel, ref Proj[p].VelY); // 方向在真实空间里不变
@@ -1160,8 +1586,9 @@ namespace StarStaker.Sim
         /// 没有锁定的弹道（没瞄中的直射弹道、榴弹、机器人与怪物的射击）这一小段擦到了谁：按各实体此刻的位置判，取最靠前的。
         /// 几何在 HitGeometry.Segment，客户端预测用的是同一个函数。平面场地用空间网格筛候选；弯曲场地的地面坐标不连续，逐个实体判。
         /// </summary>
-        int SegmentHit(Vec2 a, Vec2 b, int faction, float y)
+        int SegmentHit(Vec2 a, Vec2 b, int faction, float y, out int part)
         {
+            part = -1;
             int best = -1; float bestT = 2f;
             if (Shape.Shell)
             {
@@ -1173,7 +1600,7 @@ namespace StarStaker.Sim
                 }
                 return best;
             }
-            const float pad = 1.2f; // 网格查询的放宽量：不小于最大的身体半径加命中余量
+            float pad = segmentPad;
             int x0 = Math.Max(0, (int)((Math.Min(a.X, b.X) - pad) / CellSize)), x1 = Math.Min(gridN - 1, (int)((Math.Max(a.X, b.X) + pad) / CellSize));
             int z0 = Math.Max(0, (int)((Math.Min(a.Z, b.Z) - pad) / CellSize)), z1 = Math.Min(gridN - 1, (int)((Math.Max(a.Z, b.Z) + pad) / CellSize));
             for (int z = z0; z <= z1; z++)
@@ -1184,8 +1611,8 @@ namespace StarStaker.Sim
                 {
                     int j = cellItems[k];
                     if (!E[j].Alive || !Rules.IsHostile(faction, E[j].Faction)) continue;
-                    float t;
-                    if (HitGeometry.Segment(Rules, Shape, a, b, y, E[j].M.Pos, E[j].M.Y, Rules.Units[E[j].Unit].Radius, out t) && t < bestT) { bestT = t; best = j; }
+                    float t; int hitPart;
+                    if (HitGeometry.SegmentUnit(Rules, Shape, a, b, y, Rules.Units[E[j].Unit], E[j].M.Pos, E[j].M.Y, E[j].M.Facing, out t, out hitPart) && t < bestT) { bestT = t; best = j; part = hitPart; }
                 }
             }
             return best;

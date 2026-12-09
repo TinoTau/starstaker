@@ -1,0 +1,191 @@
+// 对局内的数据（TEL-10）：服务器旁听对局的事件流，一局（PvE）或一个回合（PvP）结束时写出汇总。
+// 只读模拟的状态，不改它；记什么字段见 Schema.cs。
+using System;
+using System.Security.Cryptography;
+using System.Text;
+using StarStaker.Sim;
+using StarStaker.Sim.Net;
+
+namespace StarStaker.Telemetry
+{
+    public sealed class MatchRecorder : IEventSink
+    {
+        readonly ArenaHost host;
+        readonly Recorder rec;
+        readonly Func<int, long> accountOf;   // 实体编号 → 账号编号；机器人玩家、怪物返回 0
+        readonly string gameVersion, group;
+        /// <summary>首领血量曲线每隔多少秒记一个点。</summary>
+        public float BossSampleSec = 30f;
+
+        RecordContext ctx;
+        readonly float[] dealt, taken; readonly int[] hits, kills, deaths, staggers, appearTick, grade;
+        int startTick, nextBossSample;
+        float bossSpawn, bossFirstHit, bossDead;
+        int elitesKilled, robotsLost, pods, beacons, animalsAppeared, animalsCaptured, displacedPlayers, displacedOthers, playerDeaths, roundKills;
+        bool running;
+
+        public MatchRecorder(ArenaHost host, Recorder rec, string gameVersion, string group, Func<int, long> accountOf)
+        {
+            this.host = host; this.rec = rec; this.gameVersion = gameVersion; this.group = group; this.accountOf = accountOf;
+            int n = host.Sim.E.Length;
+            dealt = new float[n]; taken = new float[n]; hits = new int[n]; kills = new int[n]; deaths = new int[n]; staggers = new int[n]; appearTick = new int[n]; grade = new int[n];
+            Begin(host.Sim.Tick);
+            running = !host.Rules.Pve.Active; // PvP：回合一直在跑；PvE：等开战
+        }
+
+        /// <summary>参数版本（TEL-02）：规则集名字加数值覆盖表的指纹。同样的参数得到同样的编号。</summary>
+        public static string TuningId(MatchRuleSet rules)
+        {
+            using (var sha = SHA256.Create())
+            {
+                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(rules.Name + "\n" + string.Join(";", rules.Tuning)));
+                var sb = new StringBuilder();
+                for (int k = 0; k < 6; k++) sb.Append(h[k].ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        void Begin(int tick)
+        {
+            var r = host.Rules;
+            ctx = new RecordContext { GameVersion = gameVersion, Protocol = Proto.Version, RuleSet = r.Name, TuningId = TuningId(r), Tuning = string.Join(";", r.Tuning), Group = group, MatchId = Guid.NewGuid().ToString("N") };
+            Array.Clear(dealt, 0, dealt.Length); Array.Clear(taken, 0, taken.Length); Array.Clear(hits, 0, hits.Length); Array.Clear(kills, 0, kills.Length);
+            Array.Clear(deaths, 0, deaths.Length); Array.Clear(staggers, 0, staggers.Length);
+            for (int i = 0; i < appearTick.Length; i++) appearTick[i] = -1;
+            startTick = tick; nextBossSample = 0;
+            bossSpawn = bossFirstHit = bossDead = -1f;
+            elitesKilled = robotsLost = pods = beacons = animalsAppeared = animalsCaptured = displacedPlayers = displacedOthers = playerDeaths = roundKills = 0;
+        }
+
+        float Sec(int tick) { return (tick - startTick) / (float)host.Rules.TickHz; }
+        bool Valid(int e) { return e >= 0 && e < dealt.Length; }
+        void Write(Record r) { rec.Add(ctx, r, Schema.Source.Server); }
+
+        public void OnEvent(in MatchEvent e)
+        {
+            var sim = host.Sim; var rules = host.Rules;
+            bool pve = rules.Pve.Active;
+            switch (e.Type)
+            {
+                case MatchEventType.PvePhase:
+                    if (e.A == (int)PvePhase.Swarm && !running) { Begin(e.Tick); running = true; }
+                    if (e.A == (int)PvePhase.Boss && bossSpawn < 0f) bossSpawn = Sec(e.Tick);
+                    break;
+                case MatchEventType.RoundStart:
+                    if (!pve) { EndRound(e.Tick, e.A - 1); Begin(e.Tick); }
+                    break;
+                case MatchEventType.Hit:
+                    if (!running || e.V <= 0f) break;
+                    if (Valid(e.A)) { dealt[e.A] += e.V; hits[e.A]++; }
+                    if (Valid(e.B)) taken[e.B] += e.V;
+                    if (pve && e.B == sim.BossEntity && bossFirstHit < 0f) bossFirstHit = Sec(e.Tick);
+                    break;
+                case MatchEventType.Stagger:
+                    if (running && e.V > 0f && Valid(e.B)) staggers[e.B]++;
+                    break;
+                case MatchEventType.Kill:
+                    if (!running || !Valid(e.B)) break;
+                    if (Valid(e.A)) kills[e.A]++;
+                    deaths[e.B]++; roundKills++;
+                    if (sim.E[e.B].Kind == EntityKind.Player) playerDeaths++;
+                    if (sim.E[e.B].Kind == EntityKind.Robot) robotsLost++;
+                    if (pve && sim.E[e.B].Unit == rules.Pve.NativeElite) elitesKilled++;
+                    if (pve && e.B == sim.BossEntity) bossDead = Sec(e.Tick);
+                    break;
+                case MatchEventType.OctantDestroyed:
+                    Write(new Record("pve.octant").Set("octant", e.B).Set("second", Sec(e.Tick)));
+                    break;
+                case MatchEventType.PartBroken:
+                case MatchEventType.PartSevered:
+                {
+                    var unit = rules.Units[sim.E[e.B].Unit];
+                    var r = new Record("pve.part") { Account = Valid(e.A) ? accountOf(e.A) : 0 };
+                    r.Set("unit", unit.Name).Set("part", unit.Parts[e.C].Name).Set("stage", e.Type == MatchEventType.PartSevered ? "severed" : "broken").Set("second", Sec(e.Tick))
+                     .Set("weapon", Valid(e.A) ? rules.Weapons[rules.Units[sim.E[e.A].Unit].Weapon].Name : "");
+                    Write(r);
+                    break;
+                }
+                case MatchEventType.ZoneEvent:
+                    if (running) Write(new Record("pve.zone_event").Set("event", ((ZoneEvent)e.A).ToString()).Set("stage", ((ZoneStage)e.B).ToString()).Set("second", Sec(e.Tick)));
+                    break;
+                case MatchEventType.Displaced:
+                    if (Valid(e.A) && sim.E[e.A].Kind == EntityKind.Player) displacedPlayers++; else displacedOthers++;
+                    break;
+                case MatchEventType.AnimalAppeared:
+                    if (Valid(e.A)) { appearTick[e.A] = e.Tick; grade[e.A] = e.B; animalsAppeared++; }
+                    break;
+                case MatchEventType.AnimalCaptured:
+                    animalsCaptured++;
+                    if (Valid(e.B) && appearTick[e.B] >= 0)
+                    {
+                        Write(new Record("animal") { Account = Valid(e.A) ? accountOf(e.A) : 0 }.Set("grade", e.C).Set("result", "captured").Set("seconds", (e.Tick - appearTick[e.B]) / (float)rules.TickHz));
+                        appearTick[e.B] = -1;
+                    }
+                    break;
+                case MatchEventType.AnimalLeft:
+                    if (Valid(e.A) && appearTick[e.A] >= 0)
+                    {
+                        Write(new Record("animal").Set("grade", grade[e.A]).Set("result", "left").Set("seconds", (e.Tick - appearTick[e.A]) / (float)rules.TickHz));
+                        appearTick[e.A] = -1;
+                    }
+                    break;
+                case MatchEventType.PodLanded: pods++; break;
+                case MatchEventType.BeaconPlaced: beacons++; break;
+                case MatchEventType.MatchEnd:
+                    if (pve && running) { EndPve(e.Tick, (PvePhase)e.B); running = false; }
+                    break;
+            }
+        }
+
+        /// <summary>每个服务器 tick 调一次（在宿主的 Tick 之后）：按间隔记首领的血量。</summary>
+        public void AfterTick()
+        {
+            var sim = host.Sim;
+            if (!running || !host.Rules.Pve.Active || sim.BossEntity < 0 || !sim.E[sim.BossEntity].Alive) return;
+            if (sim.Tick < nextBossSample) return;
+            nextBossSample = sim.Tick + (int)(BossSampleSec * host.Rules.TickHz);
+            Write(new Record("pve.boss_health").Set("second", Sec(sim.Tick)).Set("left_01", sim.E[sim.BossEntity].Shield / host.Rules.Units[sim.E[sim.BossEntity].Unit].MaxShield));
+        }
+
+        void Players(int tick, string mode, int winner)
+        {
+            var sim = host.Sim;
+            for (int i = 0; i < sim.E.Length; i++)
+            {
+                if (sim.E[i].Kind != EntityKind.Player || !sim.E[i].Deployed) continue;
+                var r = new Record("match.player") { Account = accountOf(i) };
+                r.Set("mode", mode).Set("unit", host.Rules.Units[sim.E[i].Unit].Name).Set("seconds", Sec(tick)).Set("kills", kills[i]).Set("deaths", deaths[i])
+                 .Set("damage_dealt", dealt[i]).Set("damage_taken", taken[i]).Set("hits", hits[i]).Set("staggers_taken", staggers[i]).Set("won", winner >= 0 && sim.E[i].Faction == winner);
+                Write(r);
+            }
+        }
+
+        void EndPve(int tick, PvePhase outcome)
+        {
+            var sim = host.Sim; var rules = host.Rules;
+            float fort = 0f, full = rules.Units[MatchRuleSet.UnitOctant].MaxShield * Terrain.Octants;
+            for (int k = 0; k < Terrain.Octants; k++) { var o = sim.E[sim.OctantEntity(k)]; if (o.Alive) fort += o.Shield; }
+            var boss = sim.E[sim.BossEntity];
+            var r = new Record("pve.match");
+            r.Set("landform", rules.Landform.ToString()).Set("civ", rules.Pve.CivLevel).Set("party", rules.Pve.Party).Set("outcome", outcome.ToString()).Set("seconds", Sec(tick))
+             .Set("octants_lost", sim.OctantsLost).Set("fort_left_01", fort / full).Set("monsters_killed", sim.NativeKills).Set("elites_spawned", sim.ElitesSpawned).Set("elites_killed", elitesKilled)
+             .Set("boss_spawn_s", bossSpawn).Set("boss_first_hit_s", bossFirstHit).Set("boss_dead_s", bossDead)
+             .Set("boss_left_01", bossSpawn < 0f ? 1f : bossDead >= 0f ? 0f : boss.Shield / rules.Units[boss.Unit].MaxShield)
+             .Set("parts_broken", sim.PartsBroken).Set("parts_severed", sim.PartsSevered).Set("pods_landed", pods).Set("robots_lost", robotsLost).Set("beacons", beacons)
+             .Set("animals_appeared", animalsAppeared).Set("animals_captured", animalsCaptured).Set("displaced_players", displacedPlayers).Set("displaced_others", displacedOthers).Set("player_deaths", playerDeaths);
+            Write(r);
+            Players(tick, "pve", sim.Winner);
+        }
+
+        void EndRound(int tick, int round)
+        {
+            if (round < 1 || tick <= startTick) return;
+            var sim = host.Sim;
+            int players = 0;
+            for (int i = 0; i < sim.E.Length; i++) if (sim.E[i].Kind == EntityKind.Player && sim.E[i].Deployed) players++;
+            if (players == 0) return;
+            Write(new Record("pvp.round").Set("round", round).Set("seconds", Sec(tick)).Set("players", players).Set("kills", roundKills));
+            Players(tick, "pvp", -1);
+        }
+    }
+}

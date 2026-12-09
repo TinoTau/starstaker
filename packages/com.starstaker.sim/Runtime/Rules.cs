@@ -5,7 +5,8 @@ using System.Collections.Generic;
 
 namespace StarStaker.Sim
 {
-    public enum EntityKind : byte { Player = 0, Robot = 1, Monster = 2 }
+    /// <summary>Structure：建筑（堡垒的象限）。它有耐久、走同一条伤害管线，但不是身体：不进空间网格，不被索敌、不被挤开，也不在快照的实体段里。</summary>
+    public enum EntityKind : byte { Player = 0, Robot = 1, Monster = 2, Structure = 3 }
     public enum DamageClass : byte { Melee = 0, Ranged = 1, Fixed = 2 }
 
     /// <summary>攻击来源上的标记（TDD-05 A4）。只由数据授予。</summary>
@@ -55,7 +56,7 @@ namespace StarStaker.Sim
         public float SweepCos = 0.766f;       // 横扫的半角余弦：左右各 40 度（占位）
         public float SweepVertical = 2f;      // 横扫在垂直方向够得着的范围（米）
         public float SweepPointBlank = 0.3f;  // 贴身到这个距离以内不再看角度（米）
-        public float SweepShowSec = 0.2f;     // 横扫在别人画面上显示多久
+        public float SweepShowSec = 0.25f;    // 横扫显示多久：自己和别人的画面用同一个数（PVE-48）
         public float LungeStopRangeFraction = 0.6f; // 朝目标突进时停在离目标“射程 × 这个比例”的地方，不冲过头
         public float BurstGraceSec = 4f / 30f;      // 连发：上一发的冷却结束后再过这么久之内又出手，仍算连发
         // ---- 激光枪（GDD-02-R006；数值占位） ----
@@ -72,6 +73,7 @@ namespace StarStaker.Sim
         public float HighArcSpanRad = 0.7854f;    // 再抬高这么多（45 度，即到 75 度）加成到顶；线性，占位
         public float ArcDefaultPitchRad = 0.5236f;// 俯仰交给服务器而又没瞄中任何目标时的出手仰角（30 度）
         public float ArcLifeSec = 6f;             // 抛射弹最长飞行时间，到时在空中爆炸
+        public bool Severs;               // 这把武器的伤害能否计入部位的“断裂”（PVE-18、19）：单手剑、步枪、激光器能；锤子、榴弹炮只能造成“破坏”
     }
 
     public sealed class UnitDef
@@ -84,6 +86,53 @@ namespace StarStaker.Sim
         public float SightRange;   // 占位
         public float AggroRange;   // 占位
         public int Weapon;
+        public float FlyHeight;    // 大于 0：会飞的机器人、怪物，悬停在地面（或水面）以上这么高；不受坡度、水、流沙限制，也不受高度分带限制（WLD-80）
+        public UnitBrain Brain;    // 机器人、怪物的个体行为：作战（默认），或能源动物（见到玩家就跑，被紧跟够久即被捕获，PVE-12）
+        public bool HuntsPlayers;  // 索敌的先后（PVE-91，精英）：视野里有玩家就打玩家；没有就去拆墙，不理会机器人；墙都没了才打机器人
+        public bool Immovable;     // 吹不动、挤不动（首领）：飓风不卷它；别的单位碰到它是自己被挡开，它不让路，谁也穿不过它（PVE-64）
+        public float Height;       // 身体有多高（米），只用于判断“一个在天上一个在地上碰不碰得到”。0：用规则集的 BodyHeight
+        /// <summary>可破坏部位（PVE-17 至 26）：有部位的单位，命中判定按部位的体积来（打中哪个部位由命中几何决定），没有的按身体。</summary>
+        public PartDef[] Parts = new PartDef[0];
+        // ---- 首领的肉鸽技能与副武器（PVE-04）：放到下一步（PVE-15）。这里只留有名字的空位，没有任何行为 ----
+        public string RoguelikeSkill = "";   // 空：没有
+        public int SecondaryWeapon = -1;     // -1：没有
+    }
+
+    public enum UnitBrain : byte { Fighter = 0, Animal = 1 }
+
+    /// <summary>一个单位实例身上一个部位的状态（PVE-24 第 3 条）：累计的破坏伤害、破坏之后累计的可断裂伤害、处在哪一步。与总血量分开累计。</summary>
+    public struct PartState
+    {
+        public const byte Intact = 0, Broken = 1, Severed = 2;
+        public float BreakDamage, SeverDamage;
+        public byte Stage;
+    }
+
+    /// <summary>部位被破坏之后，单位身上发生什么变化（数值在 PartDef 的 BreakValue 里）。断裂没有这类效果（PVE-44）。</summary>
+    public enum PartEffect : byte
+    {
+        None = 0,
+        Stagger = 1,    // 当场硬直这么多秒（走统一的硬直函数）
+        WeakPoint = 2,  // 露出弱点：此后打在这个部位上的伤害乘这个倍率
+        DamageMul = 3,  // 这个单位的出手伤害乘这个倍率
+        SpeedMul = 4,   // 移速乘这个倍率
+    }
+
+    /// <summary>
+    /// 一个可破坏部位的定义（PVE-24：写在单位定义上，首领、精英、以后任何单位用同一套）。
+    /// 体积是一个球：球心在单位自己的坐标系里（Forward 沿朝向，Side 向左，Up 离脚底的高度），半径 Radius。
+    /// 破坏：打在这个部位上的任何伤害都累计，累计到“总血量 × BreakFraction”即被破坏。
+    /// 断裂：SeverFraction 大于 0 的部位在被破坏之后，再累计“总血量 × SeverFraction”的可断裂伤害（WeaponDef.Severs）即断裂；等于 0 的永远不会断（手、脚，PVE-26）。
+    /// </summary>
+    public sealed class PartDef
+    {
+        public string Name;
+        public float Forward, Side, Up, Radius;
+        public float BreakFraction;
+        public float SeverFraction;
+        public float SeverLength;      // 断裂时断掉这个部位的多长一截（0 到 1，只用于显示）；断裂不改变单位的动作与数值（PVE-44）
+        public PartEffect BreakEffect; public float BreakValue;
+        public int BreakMaterial = -1, SeverMaterial = -1; // 破坏、断裂时掉落的材料（MatchRuleSet.Materials 的序号）；-1 为不掉
     }
 
     /// <summary>运兵舱规则（TDD-05 A13）。默认值来自 GDD-06-R027、R028。</summary>
@@ -97,6 +146,11 @@ namespace StarStaker.Sim
         public float DropDelaySec = 3f;        // 用户裁决 2026-12-05
         public float MaxDistFromFriendly = 15f; // 占位：“己方单位附近”的距离
         public float LandingSpread = 3f;       // 落地时机器人散布在落点周围这么大的范围内（米）
+        // ---- PvE：车间持续生产，自动投放（GDD-06-R036、R037、R053 至 R055）。ProduceEverySec 为 0 的规则集（PvP）不用这几项 ----
+        public float ProduceEverySec = 0f;     // 大于 0：每这么久生产一台；在场与待发的合计不超过 TotalUnits；每满 PodSize 台自动向信标发一舱，到上限时不足一舱也发
+        public float BeaconFortDist = 60f;     // 占位：信标离堡垒中心不超过这么远算“在堡垒旁”
+        public float BeaconRobotDist = 20f;    // 占位：或者离某台己方机器人不超过这么远
+        public float DefaultBeaconOutside = 12f; // 占位：默认落点在堡垒南墙外这么远
         public int[] PodUnitDefs = { MatchRuleSet.UnitRobotMelee }; // 每个运兵舱的兵种（GDD-06-R029）；按投放次序循环使用
     }
 
@@ -138,6 +192,15 @@ namespace StarStaker.Sim
         public float LagCompMaxMs;    // 延迟补偿上限（服务器启动参数 --lagcomp）
         public float RoundSec;        // 回合秒数（--round）
         public int RoundsPerTerrain;  // 每多少回合轮换地形（--rounds-per-terrain）
+        public Landform Landform;     // 产区地图的地貌（--landform）；只对由地貌生成地形的规则集有意义
+        public int TerrainSeed;       // 产区地图的种子（--terrain-seed）：同一个产区每次进入都是同一张图（WLD-89），与对局的随机种子 Seed 无关
+        /// <summary>
+        /// 对规则集里任何数值的覆盖，每条是“字段路径=数值”（MatchRuleSet.ApplyTuning 说明写法）。测试对局用它造出指定的情况（--set），
+        /// 上线后按收集到的数据调参也走这里：服务器在握手里原样发给客户端，两边用同一个函数套上去，所以预测仍然一致。null 或空：不覆盖。
+        /// </summary>
+        public string[] Tuning;
+        public int Party;             // 主动 PvE：地主小队的人数 1 到 4（--party，PVE-63）。全员到齐开战，开战后不再接受加入（PVE-51）。不开 PvE 对局时为 0
+        public int CivLevel;          // 星球的文明等级 1 到 5（--civ）：决定土著的行为方式（PVE-10）。0：这颗星球没有土著，不开 PvE 对局（只有地形）
     }
 
     public sealed class MatchRuleSet
@@ -203,6 +266,22 @@ namespace StarStaker.Sim
         public float RoundSec = 0f;                // 回合长度（ARE-06）；0 为不分回合
         public int RoundsPerTerrain = 0;           // 每多少个回合轮换地形（MAP-04）；0 为不轮换
         public string[] TerrainTemplates;          // 地形模板（MAP-02）；为空时用随机墙段
+        // ---- 产区地图（WLD-74 起）：地形由（地貌、边长 ArenaSize、种子）生成，服务器与客户端各自生成同一张 ----
+        public bool LandformTerrain;               // 地形来自地貌生成（Terrain.LoadLandform），不用模板与随机墙段
+        public Landform Landform;                  // 哪种地貌（因局而变：MatchParams）
+        public int TerrainSeed;                    // 地图种子（因局而变：MatchParams）
+        public LandformRules Land = new LandformRules(); // 地貌的形状数值（全部占位）
+        // ---- 在有高度、有水的地面上移动（数值均为占位；平地上不起作用）----
+        public float MaxWalkSlope = 1.11f;         // 走得上去的最大坡度（高差 ÷ 水平距离，按最陡的方向量）：约 48 度（P1g 原型的取值）。更陡的是崖壁，斜着走也上不去
+        public float ShallowWaterDepth = 0.15f;    // 脚底在水面以下超过这么多算涉水（WLD-87）
+        public float ShallowWaterSpeedFactor = 0.5f; // 涉水时的移速倍率
+        public float DeepWaterDepth = 0.8f;        // 水深超过这么多，地面单位过不去（WLD-87）
+        public float EdgeBuffer = 0f;              // 场地边缘的缓冲带宽度（米，PVE-53）：玩家不能主动往里走得更深（被卷进去的可以走出来）；机器人、怪物不受限。0 为没有
+        // ---- 地面单位绕路（寻路格与寻路场；数值均为占位）----
+        public float NavCellSize = 1f;             // 寻路格的边长（米）。平地上是 1 米，就是占用网格；768 米的产区用 2 米
+        public float NavSlopeMargin = 0.9f;        // 寻路时把坡度上限打这个折扣：留一点余量，免得把单位带到差一点走不上去的坡上
+        public float NavRefreshSec = 0.5f;         // 目标在移动时，朝它的寻路场最多用这么久就重算
+        public float NavGoalReuseDist = 6f;        // 目标离某张寻路场的终点不超过这么远，就共用那一张（成百个单位追同一个目标只算一张）
         public bool RemoveOnConsecutiveGolden;     // 连续两回合金边者被移出（ARE-21、ARE-29）
         // ---- 命中判定（PVE-30、PVE-32）：所有规则集走同一条路径，就是八角笼的那一条；下面的默认值就是八角笼的数值 ----
         /// <summary>
@@ -241,7 +320,8 @@ namespace StarStaker.Sim
         public const int MaxFlight = 10;     // 飞行等级沿用装备词条的分级，满级 10（ARN-22）
         // 场地天花板：脚底能到的最高处（ARN-17、ARN-23）。占位取法：3 级滞空的近战跳到最高点再朝上突进，刚好够得着天花板处的人，2 级够不着：
         // 3 级跳跃高度 1.2/0.7 = 1.71，加突进 2.5（ARN-28），加近战垂直范围 1.5，留 0.1 余量。实际数值试玩后定
-        public float Ceiling = 5.61f;
+        public const float OctagonCeiling = 5.61f;
+        public float Ceiling = OctagonCeiling;
         public float FlySpeed = 4f;          // 飞行的上升速度
         public float DiveSpeed = 10f;        // 飞行的下降（俯冲）速度（ARN-12、ARN-20）
         public float DiveAccel = 30f;        // 下落中朝地面加速
@@ -251,6 +331,8 @@ namespace StarStaker.Sim
         public float FallSafeHeight(int flight) { return flight >= MaxFlight ? float.MaxValue : JumpHeight / GravityScale(flight) + FallSafeMargin; }
         public float FallSafeMargin = 0.05f; // 比自己的跳跃高度多出这么多以内不算坠落（米）
         public float FallDamagePerM = 10f;
+        public float RobotLeashDist = 45f;       // 移动指令下的机器人只打离指令地点这么近以内的目标（占位）
+        public float NpcWindupReachSlack = 0.3f; // 机器人、怪物的近战前摇走完时，目标在“射程 + 这么多米”以内才算打中（占位）
         public float MeleeVertical = 1.5f;   // 近战在垂直方向够得着的范围
         public float SightHeight = 0.8f;     // 枪口、视线、被瞄准的那一点离脚底的高度：低于 1 米的掩体，所以掩体挡得住地面上的人
         public float BodyHeight = 1.8f;      // 身高，唯一的定义：地形（头顶能不能过）与弹道的纵向命中范围（脚底到脚底加身高）都用它
@@ -259,8 +341,10 @@ namespace StarStaker.Sim
         public float GravityScale(int flight) { return flight >= MaxFlight ? 0f : 1f - flight / (float)MaxFlight; }
 
         // ---- 单位与武器的编号：唯一的定义处。数值表（DefaultUnits、DefaultWeapons）按这些名字填，别处一律用名字，不写数字 ----
-        public const int WeaponSword = 0, WeaponRifle = 1, WeaponClaw = 2, WeaponBolter = 3, WeaponLaser = 4, WeaponGrenade = 5, WeaponHammer = 6, WeaponCount = 7;
-        public const int UnitRifle = 0, UnitSword = 1, UnitMonster = 2, UnitRobotMelee = 3, UnitRobotRanged = 4, UnitLaser = 5, UnitGrenade = 6, UnitHammer = 7, UnitCount = 8;
+        public const int WeaponSword = 0, WeaponRifle = 1, WeaponClaw = 2, WeaponBolter = 3, WeaponLaser = 4, WeaponGrenade = 5, WeaponHammer = 6,
+                         WeaponNativeClaw = 7, WeaponNativeDart = 8, WeaponNativeSling = 9, WeaponEliteMaul = 10, WeaponBossFist = 11, WeaponNone = 12, WeaponEnvironment = 13, WeaponFortTurret = 14, WeaponTriMine = 15, WeaponCount = 16;
+        public const int UnitRifle = 0, UnitSword = 1, UnitMonster = 2, UnitRobotMelee = 3, UnitRobotRanged = 4, UnitLaser = 5, UnitGrenade = 6, UnitHammer = 7,
+                         UnitNativeGrunt = 8, UnitNativeFlyer = 9, UnitNativeShooter = 10, UnitNativeElite = 11, UnitNativeBoss = 12, UnitAnimalLow = 13, UnitAnimalHigh = 14, UnitOctant = 15, UnitCount = 16;
         /// <summary>玩家入场时可选的单位：步枪、剑、激光枪、榴弹炮、双手锤（CMB-08：目前只在入场时选）。陪练机器人也按这个次序轮换。</summary>
         public static readonly int[] PlayerUnits = { UnitRifle, UnitSword, UnitLaser, UnitGrenade, UnitHammer };
         public static bool IsPlayerUnit(int u) { return Array.IndexOf(PlayerUnits, u) >= 0; }
@@ -285,17 +369,27 @@ namespace StarStaker.Sim
         public float StaggerResetSec = 8f;                        // 这么久没有再被硬直，次数清零
 
         public float ElasticTolerance(float targetRadius, float distance) { return targetRadius + ElasticPad + distance * ElasticAngle; }
-        /// <summary>玩家之间是否互相挤占。关闭后自己的角色不会因为别人挤过来而被服务器纠正（NET-01）。</summary>
-        public bool PlayerBodiesCollide = true;
         public int KillTarget = 0;
         public WeaponDef[] Weapons;
         public UnitDef[] Units;
 
         public int WildFaction { get { return Factions.Length; } }
-        public int FactionCount { get { return Factions.Length + 1; } }
+        /// <summary>中立阵营（能源动物）：与谁都不敌对。只有开了 PvE 对局的规则集里有成员。</summary>
+        public int NeutralFaction { get { return Factions.Length + 1; } }
+        public int FactionCount { get { return Factions.Length + (Pve.Active ? 2 : 1); } }
+        /// <summary>主动 PvE 对局的全部数值（PveRules.cs）。Active 为假的规则集里它不起任何作用。</summary>
+        public PveRules Pve = new PveRules();
+        /// <summary>材料的名字（占位）：部位破坏、断裂时掉落的东西，事件里用序号指它。</summary>
+        public string[] Materials = { "native-crest", "native-shell", "native-claw", "native-greave", "native-tail-scale", "native-tail", "native-hide", "native-core" };
+        public const int MatCrest = 0, MatShell = 1, MatClaw = 2, MatGreave = 3, MatTailScale = 4, MatTail = 5,
+                         MatHide = 6,  // 普通素材：小怪按概率掉（占位，PVE-75）
+                         MatCore = 7;  // 稀有素材：小怪小概率掉、精英必掉（占位，PVE-75；GDD-06-R004.1）
+        /// <summary>局内成长：肉鸽、副武器、素材（GrowthRules.cs）。Enabled 为假的规则集里它不起任何作用。</summary>
+        public GrowthRules Growth = new GrowthRules();
 
         public bool IsHostile(int a, int b)
         {
+            if (Pve.Active && (a == NeutralFaction || b == NeutralFaction)) return false;
             if (Hostile != null) return Hostile[a, b];
             return a != b;
         }
@@ -307,18 +401,18 @@ namespace StarStaker.Sim
             w[WeaponSword] = new WeaponDef { Name = "sword",  Class = DamageClass.Melee,  Damage = 40f, HeavyDamage = 90f, HeavyCooldownSec = 1.1f, Range = 2.4f, CooldownSec = 0.45f, ProjectileSpeed = 0f,
                                 // 连续挥砍时每 0.45 秒前冲 2.5 米、期间不能另外走动：约 5.6 米/秒，快过开火中的枪手，慢过转身就跑的枪手
                                 FireStallSec = 0.30f, HeavyStallSec = 0.25f, FireMoveFactor = 0f, LungeMax = 2.5f, LungeCooldownSec = 0f, DodgeDistanceMul = 1.6f, Momentum = true, FinisherDodgeCdSec = 0.5f,
-                                WindupSec = 0.12f, HeavyWindupSec = 0.25f };
+                                WindupSec = 0.12f, HeavyWindupSec = 0.25f, Severs = true };
             w[WeaponRifle] = new WeaponDef { Name = "rifle",  Class = DamageClass.Ranged, Damage = 14f, HeavyDamage = 45f, HeavyCooldownSec = 0.9f, HeatMax = 5, OverheatMultiplier = 2f, Range = 16f /* 攻击范围，占位（CMB-07）：约为场地的三分之一 */, CooldownSec = 0.25f, ProjectileSpeed = 60f,
                                 // 可以持续扫射；开火期间移速减半；15 发打空或重击之后换弹
                                 FireStallSec = 0.35f, HeavyStallSec = 0.35f, FireMoveFactor = 0.5f, MagSize = 15, ReloadSec = 1.5f,
-                                WindupSec = 0.15f, HeavyWindupSec = 0.3f, BurstSkipsWindup = true, BurstMoveFactor = 0.3f };
+                                WindupSec = 0.15f, HeavyWindupSec = 0.3f, BurstSkipsWindup = true, BurstMoveFactor = 0.3f, Severs = true };
             w[WeaponClaw] = new WeaponDef { Name = "claw",   Class = DamageClass.Melee,  Damage = 25f, Range = 2.0f, CooldownSec = 0.9f, ProjectileSpeed = 0f };
             w[WeaponBolter] = new WeaponDef { Name = "bolter", Class = DamageClass.Ranged, Damage = 12f, Range = 22f,  CooldownSec = 0.5f, ProjectileSpeed = 45f };
             // 激光枪：每 0.1 秒一次脉冲，起始约 30 点/秒，持续聚焦 3 秒升到 3 倍；持续输出时移速减半（CMB-02）；重击（横扫，GDD-02-R006.3）尚未实现
             w[WeaponLaser] = new WeaponDef { Name = "laser",  Class = DamageClass.Ranged, Damage = 3f, Range = 14f, CooldownSec = 0.1f, ProjectileSpeed = 0f, Hitscan = true, FocusSec = 3f, FocusMaxMul = 3f,
                                 FireStallSec = 0.2f, FireMoveFactor = 0.5f, WindupSec = 0.2f, HeavyWindupSec = 0.35f, BurstSkipsWindup = true, BurstMoveFactor = 0.35f,
                                 // 重击为横扫：打到面前扇形里的所有敌人，造成硬直（GDD-02-R006.3）
-                                HeavyDamage = 20f, HeavyCooldownSec = 1.5f, HeavyStallSec = 0.4f, StaggerSec = 0.6f, SweepRange = 8f };
+                                HeavyDamage = 20f, HeavyCooldownSec = 1.5f, HeavyStallSec = 0.4f, StaggerSec = 0.6f, SweepRange = 8f, Severs = true };
             // 榴弹炮：仅有轻击（GDD-02-R007.1）；出手原地停顿（CMB-03）；初速 18 米/秒，最远约 14 米
             w[WeaponGrenade] = new WeaponDef { Name = "grenade", Class = DamageClass.Ranged, Damage = 50f, Range = 16.5f, CooldownSec = 1.2f, ProjectileSpeed = 19.72f /* 同样的仰角落点远五分之一（CMB-24）：初速 18 × √1.2 */, MobaArcDistance = 8.5f /* 实际落点约 7.9 米，与其他视角 75 度高抛的落点一致（CMB-29） */, ArcGravity = 24f, BlastRadius = 2.5f, HighArcBonus = 0.5f,
                                 FireStallSec = 0.4f, FireMoveFactor = 0f, WindupSec = 0.25f, WindupMoveFactor = 0.3f, StaggerSec = 0.4f /* 爆炸带冲击：炸到的人硬直（CMB-16） */ };
@@ -326,6 +420,20 @@ namespace StarStaker.Sim
             w[WeaponHammer] = new WeaponDef { Name = "hammer", Class = DamageClass.Melee, Damage = 70f, HeavyDamage = 135f /* 近战单次伤害上限是护盾的 45%（GDD-01-R009.1），再高也无效 */, HeavyCooldownSec = 0.7f, Range = 3.2f, CooldownSec = 0.55f, ProjectileSpeed = 0f,
                                 FireStallSec = 0.35f, HeavyStallSec = 0.4f, FireMoveFactor = 0f, ChargeMaxSec = 1.2f, StaggerSec = 0.8f, DodgeDistanceMul = 1.3f, Momentum = true, WindupSec = 0.18f,
                                 LungeMax = 2.5f, LungeCooldownSec = 0f /* 轻击带突进（CMB-20）；距离与剑相同，占位 */ };
+            // ---- 土著的武器（PvE；数值是原型 P1k 给负责人看过的占位：小怪每秒 5、飞行每秒 4、投射每 2 秒 10、精英每秒 25、首领每秒 60）----
+            w[WeaponNativeClaw]  = new WeaponDef { Name = "native-claw",  Class = DamageClass.Melee,  Damage = 20f /* PVE-70 */, Range = 1.8f, CooldownSec = 1f, WindupSec = 0.5f /* 前摇（占位，PVE-67）：走开就落空，硬直能打断 */ };
+            w[WeaponNativeDart]  = new WeaponDef { Name = "native-dart",  Class = DamageClass.Ranged, Damage = 4f,  Range = 12f,  CooldownSec = 1f, ProjectileSpeed = 30f };
+            w[WeaponNativeSling] = new WeaponDef { Name = "native-sling", Class = DamageClass.Ranged, Damage = 10f, Range = 14f,  CooldownSec = 2f, ProjectileSpeed = 30f };
+            w[WeaponEliteMaul]   = new WeaponDef { Name = "elite-maul",   Class = DamageClass.Melee,  Damage = 25f, Range = 2.6f, CooldownSec = 1f, WindupSec = 0.6f /* PVE-87：精英与首领同小怪一样有前摇；0.6 秒是占位 */ };
+            w[WeaponBossFist]    = new WeaponDef { Name = "boss-fist",    Class = DamageClass.Melee,  Damage = 60f, Range = 5f,   CooldownSec = 1f, WindupSec = 0.8f /* 占位 */ };
+            w[WeaponNone]        = new WeaponDef { Name = "none",         Class = DamageClass.Fixed };   // 不出手的单位（建筑、能源动物）
+            // 环境造成的伤害（沙虫、飓风拆墙、破顶的落石、首领撤退时的外墙损伤）：数额由事件给，不受单次伤害上限限制
+            // 堡垒外墙上的武器（PVE-72，占位：GDD-07 尚未展开）：每个还在的象限一座，每隔 CooldownSec 打一下 Range 以内最近的敌人，直接命中，飞行的也打
+            // 数值是 PVE-76（用户 2026-12-09 试玩后把候选值转正）：每下 5、射程 20 米
+            w[WeaponFortTurret]  = new WeaponDef { Name = "fort-turret",  Class = DamageClass.Ranged, Damage = 5f, Range = 20f, CooldownSec = 0.5f };
+            // 三角雷（GDD-03-R004）：落地后过一小段引信爆炸。伤害与半径是占位；固定伤害，不受单次伤害上限限制（上限是针对玩家之间的，PvP 里用它时再定）
+            w[WeaponTriMine]     = new WeaponDef { Name = "tri-mine",     Class = DamageClass.Fixed, Damage = 150f, BlastRadius = 5f, StaggerSec = 0.4f };
+            w[WeaponEnvironment] = new WeaponDef { Name = "environment",  Class = DamageClass.Fixed, Flags = DamageFlags.BypassSingleHitCap };
             return w;
         }
 
@@ -340,7 +448,43 @@ namespace StarStaker.Sim
             u[UnitLaser]       = new UnitDef { Name = "player-laser",   MaxShield = 300f, RegenPerSec = 6f, Speed = 6f, Radius = 0.45f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponLaser };
             u[UnitGrenade]     = new UnitDef { Name = "player-grenade", MaxShield = 300f, RegenPerSec = 6f, Speed = 6f, Radius = 0.45f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponGrenade };
             u[UnitHammer]      = new UnitDef { Name = "player-hammer",  MaxShield = 300f, RegenPerSec = 6f, Speed = 6f, Radius = 0.45f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponHammer };
+            // ---- 土著（PvE；血量与移速是原型 P1k 的占位：小怪 60、飞行 40、投射 45、精英 1500、首领 15000）。文明等级不改这张表（PVE-10）----
+            u[UnitNativeGrunt]   = new UnitDef { Name = "native-grunt",   MaxShield = 60f,    Speed = 4.5f, Radius = 0.6f, SightRange = 25f, AggroRange = 20f, Weapon = WeaponNativeClaw };
+            u[UnitNativeFlyer]   = new UnitDef { Name = "native-flyer",   MaxShield = 40f,    Speed = 6f,   Radius = 0.6f, SightRange = 25f, AggroRange = 20f, Weapon = WeaponNativeDart, FlyHeight = 10f };
+            u[UnitNativeShooter] = new UnitDef { Name = "native-shooter", MaxShield = 45f,    Speed = 4.5f, Radius = 0.6f, SightRange = 25f, AggroRange = 20f, Weapon = WeaponNativeSling };
+            u[UnitNativeElite]   = new UnitDef { Name = "native-elite",   MaxShield = 1100f /* PVE-90：用户 2026-12-09 22:53“精英血量 1100写进默认值吧”；原为 1500 */,  Speed = 4f,   Radius = 1.3f, SightRange = 30f, AggroRange = 20f, Weapon = WeaponEliteMaul, HuntsPlayers = true };
+            u[UnitNativeBoss]    = new UnitDef { Name = "native-chief",   MaxShield = 15000f, Speed = 3f,   Radius = 3.2f, SightRange = 40f, AggroRange = 20f, Weapon = WeaponBossFist, Immovable = true, Height = 9f, Parts = ChiefParts() };
+            // 能源动物（SPC-18 至 21）：低级每秒 5 米，走路追得上；高级每秒 9 米，要靠飞行、闪避或移速加成
+            u[UnitAnimalLow]     = new UnitDef { Name = "energy-animal",      MaxShield = 100f, Speed = 5f, Radius = 0.6f, SightRange = 25f, Weapon = WeaponNone, Brain = UnitBrain.Animal };
+            u[UnitAnimalHigh]    = new UnitDef { Name = "energy-animal-high", MaxShield = 100f, Speed = 9f, Radius = 0.7f, SightRange = 25f, Weapon = WeaponNone, Brain = UnitBrain.Animal };
+            // 堡垒的一个象限（PVE-07、08）：2000 耐久，按“20 只小怪（每秒 5）围攻 20 秒”算出；不恢复
+            u[UnitOctant]        = new UnitDef { Name = "fortress-octant", MaxShield = 8000f /* PVE-70；PVE-08：约 20 只小怪围攻 20 秒拆掉一个象限 */, Radius = 1f, Weapon = WeaponNone };
             return u;
+        }
+
+        // ---- 首领的部位（PVE-21、22、26；全部占位）----
+        public const float PartBreakFraction = 0.06f;  // 破坏：累计伤害达到总血量的 6%（PVE-20 的换算）
+        public const float PartSeverFraction = 0.09f;  // 断裂：破坏之后再累计总血量 9% 的可断裂伤害
+        public const float PartSeverLength = 1f / 3f;  // 断裂只断掉约三分之一（PVE-44）
+        public const int PartHead = 0, PartChest = 1, PartHandL = 2, PartHandR = 3, PartFootL = 4, PartFootR = 5, PartTail = 6;
+
+        /// <summary>
+        /// 巨大化的土著首领（PVE-23），约 9 米高：头、胸壳、双手、双脚只可破坏（手脚是护甲损坏，PVE-26）；尾巴可破坏、可断裂（造型有尾巴，PVE-22）。
+        /// 破坏、断裂之后的变化（占位）：头被破坏当场硬直 3 秒；胸壳破了露出弱点，此后打胸伤害 1.5 倍；每只手破了出手伤害乘 0.8；每只脚破了移速乘 0.8；
+        /// 尾巴破坏掉鳞，可断裂；断裂只断一小截、只有视觉变化，不改动作与数值（PVE-44）。可断裂的只有尾巴和翅膀，这个造型没有翅膀。每次破坏、断裂掉一份材料。
+        /// </summary>
+        static PartDef[] ChiefParts()
+        {
+            var p = new PartDef[7];
+            p[PartHead]  = new PartDef { Name = "head",       Forward = 0.5f,  Side = 0f,    Up = 8.2f, Radius = 1.3f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.Stagger,   BreakValue = 3f,   BreakMaterial = MatCrest };
+            p[PartChest] = new PartDef { Name = "chest-shell", Forward = 0f,   Side = 0f,    Up = 5f,   Radius = 2.5f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.WeakPoint, BreakValue = 1.5f, BreakMaterial = MatShell };
+            p[PartHandL] = new PartDef { Name = "hand-left",  Forward = 1.5f,  Side = 3f,    Up = 4.2f, Radius = 1.2f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.DamageMul, BreakValue = 0.8f, BreakMaterial = MatClaw };
+            p[PartHandR] = new PartDef { Name = "hand-right", Forward = 1.5f,  Side = -3f,   Up = 4.2f, Radius = 1.2f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.DamageMul, BreakValue = 0.8f, BreakMaterial = MatClaw };
+            p[PartFootL] = new PartDef { Name = "foot-left",  Forward = 1.6f,  Side = 1.5f,  Up = 0.9f, Radius = 1.5f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.SpeedMul,  BreakValue = 0.8f, BreakMaterial = MatGreave };
+            p[PartFootR] = new PartDef { Name = "foot-right", Forward = 1.6f,  Side = -1.5f, Up = 0.9f, Radius = 1.5f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.SpeedMul,  BreakValue = 0.8f, BreakMaterial = MatGreave };
+            p[PartTail]  = new PartDef { Name = "tail",       Forward = -3.2f, Side = 0f,    Up = 1.6f, Radius = 1.4f, BreakFraction = PartBreakFraction, BreakMaterial = MatTailScale,
+                                         SeverFraction = PartSeverFraction, SeverLength = PartSeverLength, SeverMaterial = MatTail };
+            return p;
         }
 
         static MatchRuleSet Base(string name, float size)
@@ -351,7 +495,7 @@ namespace StarStaker.Sim
         // ---------- 规则集的身份：名字 + MatchParams。按名字取规则集只有这一个入口 ----------
         public static readonly string[] Names =
         {
-            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots",
+            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots",
         };
 
         /// <summary>按名字取规则集（各量取默认值）。不认识的名字直接报错。</summary>
@@ -369,6 +513,8 @@ namespace StarStaker.Sim
                 case "zone-4v4": return ZonePvp();
                 case "zone-4v4-200robots": return ZonePvpWorstCase();
                 case "zone-4v4-400robots": return ZoneDouble();
+                case "pve-zone": return PveZone();
+                case "pve-zone-400robots": return PveZoneStress();
                 default: throw new ArgumentException("unknown rule set '" + name + "'. Known rule sets: " + string.Join(", ", Names));
             }
         }
@@ -379,13 +525,100 @@ namespace StarStaker.Sim
             var r = Create(name);
             r.Seed = p.Seed; r.Monsters = p.Monsters; r.DynamicJoin = p.DynamicJoin;
             r.LagCompMaxMs = p.LagCompMaxMs; r.RoundSec = p.RoundSec; r.RoundsPerTerrain = p.RoundsPerTerrain;
+            r.Landform = p.Landform; r.TerrainSeed = p.TerrainSeed;
+            if (p.CivLevel < 0 || p.CivLevel >= r.Pve.Civ.Length) throw new ArgumentException("civilisation level " + p.CivLevel + " is not one of 0 to " + (r.Pve.Civ.Length - 1));
+            if (p.CivLevel > 0 && !r.Pve.Enabled) throw new ArgumentException("rule set '" + name + "' has no PvE match, so it takes no civilisation level");
+            r.Pve.CivLevel = p.CivLevel;
+            int seats = r.Factions[r.Pve.Defenders].Players;
+            if (p.CivLevel > 0 ? (p.Party < 1 || p.Party > seats) : p.Party != 0)
+                throw new ArgumentException(p.CivLevel > 0 ? "a PvE match needs a party of 1 to " + seats + " players, got " + p.Party : "party size " + p.Party + " was given but no PvE match is opened (civilisation level 0)");
+            r.Pve.Party = p.Party;
+            if (r.Pve.Active) for (int f = 0; f < r.Factions.Length; f++) r.Factions[f].HasPods = true; // 开了对局才有车间与运兵舱
+            r.Tuning = p.Tuning ?? new string[0];
+            for (int k = 0; k < r.Tuning.Length; k++) ApplyTuning(r, r.Tuning[k]);
+            if (r.LandformTerrain) r.ApplyLandform();
             return r;
+        }
+
+        /// <summary>这一局套用的数值覆盖（MatchParams.Tuning），按套用的次序。</summary>
+        public string[] Tuning = new string[0];
+
+        /// <summary>
+        /// 套一条数值覆盖，写法是“路径=数值”。路径用点分开，从规则集出发逐级走公开字段：Pve.MatchSec=300、Pve.Fort.HalfSize=30、MaxWalkSlope=1.2。
+        /// 走到数组时下一段选元素：有 Name 的（单位、武器）用名字，Units.native-chief.Speed=6、Weapons.rifle.Damage=20；
+        /// 按地貌排的表用地貌的名字，Pve.Lands.Canyon.FlyerShare=0.5；别的用序号，Pve.Civ.3.Squads=false。
+        /// 数值按字段的类型读（整数、小数、true/false、枚举的名字）。路径或数值不对时报错并说明哪一段不对，不会悄悄忽略。
+        /// </summary>
+        /// <summary>把调参文件的内容拆成覆盖条目：每行一条“路径=数值”，空行与 # 开头的行跳过，行内 # 之后是注释。只做拆分，对不对由 ApplyTuning 在开局时检查。</summary>
+        public static string[] ParseTuning(string text)
+        {
+            var list = new List<string>();
+            foreach (string raw in text.Split('\n'))
+            {
+                int hash = raw.IndexOf('#');
+                string line = (hash >= 0 ? raw.Substring(0, hash) : raw).Trim();
+                if (line.Length > 0) list.Add(line.Replace(" ", ""));
+            }
+            return list.ToArray();
+        }
+
+        public static void ApplyTuning(MatchRuleSet rules, string item)
+        {
+            int eq = item.IndexOf('=');
+            if (eq <= 0) throw new ArgumentException("tuning '" + item + "' is not of the form path=value");
+            string[] parts = item.Substring(0, eq).Trim().Split('.');
+            string text = item.Substring(eq + 1).Trim();
+            object o = rules;
+            for (int k = 0; k < parts.Length; k++)
+            {
+                string part = parts[k];
+                bool last = k == parts.Length - 1;
+                var list = o as Array;
+                if (list != null)
+                {
+                    int at = -1, n;
+                    var nameField = list.GetType().GetElementType().GetField("Name");
+                    Landform lf;
+                    if (nameField != null) { for (int e = 0; e < list.Length; e++) if (list.GetValue(e) != null && (string)nameField.GetValue(list.GetValue(e)) == part) at = e; }
+                    else if (int.TryParse(part, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out n)) at = n;
+                    else if (Enum.TryParse(part, true, out lf)) at = (int)lf;
+                    if (at < 0 || at >= list.Length || list.GetValue(at) == null) throw new ArgumentException("tuning '" + item + "': no element '" + part + "' in that table");
+                    if (last) throw new ArgumentException("tuning '" + item + "' stops at a table element; name a field of it");
+                    o = list.GetValue(at);
+                    continue;
+                }
+                var field = o.GetType().GetField(part);
+                if (field == null || field.IsStatic || field.IsLiteral)
+                {
+                    var names = new List<string>();
+                    foreach (var f in o.GetType().GetFields()) if (!f.IsStatic) names.Add(f.Name);
+                    throw new ArgumentException("tuning '" + item + "': " + o.GetType().Name + " has no field '" + part + "'. Its fields: " + string.Join(", ", names));
+                }
+                if (!last)
+                {
+                    o = field.GetValue(o);
+                    if (o == null || o.GetType().IsValueType || o is string) throw new ArgumentException("tuning '" + item + "': '" + part + "' is a value, not something with fields");
+                    continue;
+                }
+                var t = field.FieldType;
+                object value;
+                try
+                {
+                    value = t.IsEnum ? Enum.Parse(t, text, true) : t == typeof(bool) ? (object)bool.Parse(text) : Convert.ChangeType(text, t, System.Globalization.CultureInfo.InvariantCulture);
+                }
+                catch (Exception ex) when (ex is FormatException || ex is InvalidCastException || ex is OverflowException || ex is ArgumentException)
+                {
+                    throw new ArgumentException("tuning '" + item + "': '" + text + "' is not a valid " + t.Name + " for " + part);
+                }
+                if (!(t.IsPrimitive || t.IsEnum)) throw new ArgumentException("tuning '" + item + "': '" + part + "' is a " + t.Name + ", only numbers, true/false and named choices can be set");
+                field.SetValue(o, value);
+            }
         }
 
         /// <summary>这份规则集里因局而变的量的当前值。</summary>
         public MatchParams Params
         {
-            get { return new MatchParams { Seed = Seed, Monsters = Monsters, DynamicJoin = DynamicJoin, LagCompMaxMs = LagCompMaxMs, RoundSec = RoundSec, RoundsPerTerrain = RoundsPerTerrain }; }
+            get { return new MatchParams { Seed = Seed, Monsters = Monsters, DynamicJoin = DynamicJoin, LagCompMaxMs = LagCompMaxMs, RoundSec = RoundSec, RoundsPerTerrain = RoundsPerTerrain, Landform = Landform, TerrainSeed = TerrainSeed, CivLevel = Pve.CivLevel, Party = Pve.Party, Tuning = Tuning }; }
         }
 
         /// <summary>
@@ -420,6 +653,62 @@ namespace StarStaker.Sim
                 if (d != null) return d;
             }
             return null;
+        }
+
+        /// <summary>
+        /// 由地貌决定的量：各阵营的出生点（这张地图的出生点）与飞行高度上限（遗迹限高同八角笼，WLD-23；其余地貌用 Land.FlightCeiling）。
+        /// 地貌与种子定下来之后调一次（PveZone 的默认值、Create 带 MatchParams 时）。
+        /// </summary>
+        void ApplyLandform()
+        {
+            Vec2 spawn = Terrain.LandformSpawn(Landform, ArenaSize, TerrainSeed, Land);
+            for (int f = 0; f < Factions.Length; f++) Factions[f].Spawn = spawn;
+            Ceiling = Landform == Landform.Ruins ? OctagonCeiling : Land.FlightCeiling;
+        }
+
+        /// <summary>
+        /// 主动 PvE 的产区（PVE-02、PVE-05）：768 米，一个玩家阵营最多 4 人、随时加入；怪物是野怪阵营，开局数量由 MatchParams.Monsters 给（默认 0，刷怪在下一步）。
+        /// 地形由地貌与种子生成。手感数值全部沿用默认值，也就是八角笼的数值（PVE-32）。
+        /// </summary>
+        public static MatchRuleSet PveZone()
+        {
+            var r = Base("pve-zone", 768f);
+            r.LandformTerrain = true;
+            r.Landform = Landform.Plain; r.TerrainSeed = 1;
+            r.WallDensity = 0f;
+            r.DynamicJoin = true;
+            r.Monsters = 0;
+            r.NavCellSize = 2f;
+            r.EdgeBuffer = 6f;                  // 占位（PVE-53）
+            r.Factions = new[] { new FactionSetup { Players = 4 } };
+            // 主动 PvE 对局（PVE-01 起）：文明等级（MatchParams.CivLevel）大于 0 时开。机器人由车间持续生产、每满一舱自动投放（GDD-06-R036、R055）
+            r.Pve.Enabled = true;
+            var isles = r.Pve.Lands[(int)Landform.Archipelago];   // 群岛只在退潮连通的那一段出地面怪物（WLD-96）：时间窗取自潮汐的数值
+            isles.GroundFromSec = r.Land.TideLowSec; isles.GroundUntilSec = r.Land.TideLowSec + r.Land.TideHoldSec;
+            r.Pods.TotalUnits = 20;             // PVE-76（用户 2026-12-09 试玩后转正）：20 台。规则库 GDD-06-R001.2 写的是最多 50 台，本来就待产区尺寸测试后复核（CF-09）；这里是占位，规则库未改
+            r.Pods.ProduceEverySec = 8f;        // PVE-76：每 8 秒生产一台（原型 P1k 是 2 秒）
+            r.Growth.Enabled = true;            // 局内成长：肉鸽、副武器、素材（PVE-73 起）
+            r.Pods.StartCharges = 0; r.Pods.MaxCharges = 0; // PvE 没有“次数”：生产满一舱就发
+            r.Pods.PodUnitDefs = new[] { UnitRobotMelee, UnitRobotRanged };
+            r.ApplyLandform();
+            return r;
+        }
+
+        /// <summary>
+        /// 压测场景，不是玩法：产区里玩家一方带 400 台机器人，开场即可全部投放。用来量 768 米地图上几百个地面单位寻路、移动的开销与带宽。
+        /// </summary>
+        public static MatchRuleSet PveZoneStress()
+        {
+            var r = PveZone();
+            r.Name = "pve-zone-400robots";
+            r.Pve.Enabled = false; r.Growth.Enabled = false; r.Pods = new PodRules();
+            r.Factions[0].HasPods = true;
+            r.Pods.TotalUnits = 400;
+            r.Pods.StartCharges = 40;
+            r.Pods.MaxCharges = 40;
+            r.Pods.DropDelaySec = 0.5f;
+            r.Pods.PodUnitDefs = new[] { UnitRobotMelee, UnitRobotRanged };
+            return r;
         }
 
         /// <summary>产区 PvP：4v4，每方 100 台机器人，按 GDD-06-R027/R028 的正常节奏投放。</summary>
@@ -477,7 +766,6 @@ namespace StarStaker.Sim
             r.RoundSec = 180f;           // ARE-06
             r.RoundsPerTerrain = 10;     // MAP-04
             r.RemoveOnConsecutiveGolden = true; // ARE-21
-            r.PlayerBodiesCollide = false; // NET-01
             // 平面模拟只能表达不含高低差的模板；中央高台、沟壑、阶梯平台待有高度后补（MAP-02）
             r.TerrainTemplates = new[] { "staggered", "pillars", "ring" };
             r.Factions = new[]

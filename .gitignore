@@ -34,3 +34,6 @@ TestResults/
 # OS
 .DS_Store
 Thumbs.db
+
+# 服务器本机的数据收集与账号库（V0.27.0）：不进版本库
+/data/

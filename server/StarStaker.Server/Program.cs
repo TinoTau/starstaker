@@ -1,10 +1,15 @@
 // 八角笼服务器（P0c）。一个进程一个八角笼实例：
-//   /ws           对局的 WebSocket
+//   /ws           对局的 WebSocket。带 --rooms 启动时可以加查询串选一个房间，不必重启服务器换玩法：
+//                 /ws?mode=octagon|shell|planet|pve[&landform=plain..][&civ=1..5][&bots=N][&party=N][&set=路径=数值]...
+//                 同样的查询串进同一个房间；房间在第一个人连上时创建，空了 RoomIdleSec 秒后关掉。不带查询串进命令行指定的那一个
 //   /status       运行状态（JSON）
 //   /p0c-result   客户端上传测量结果（POST），存到 results/
+//   /account/register、/account/login   注册、登录（POST，JSON：name、password）；登录返回令牌（V0.27.0）
+//   /telemetry    客户端上报对局之外的活动（POST，带令牌；记录种类见 StarStaker.Telemetry/Schema.cs）
 //   其余路径      托管网页构建（带跨域隔离响应头，支持 Unity 的 .br/.gz 压缩文件）
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -19,6 +24,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using StarStaker.Sim;
 using StarStaker.Sim.Net;
+using StarStaker.Telemetry;
 using SIPSorcery.Net;
 
 static class Program
@@ -51,39 +57,144 @@ static class Program
     static double tickMsSum, tickMsMax; static long tickCount;
     static double Now { get { return clock.Elapsed.TotalMilliseconds; } }
 
+    /// <summary>
+    /// 按场地与选项开一个对局宿主（命令行的那一个、--rooms 的每个房间共用）。arena：octagon、shell、planet、cylinder，或规则集的名字。
+    /// 负数、null 表示“没给”：用规则集的默认。选项不合规则集时抛 ArgumentException 并说明原因。
+    /// </summary>
+    static ArenaHost MakeHost(string arena, string landform, int terrainSeed, int monsters, int civ, int party, int bots, string[] tuning, float lagComp, float roundSec, int roundsPerTerrain)
+    {
+        // 四个场地的词各对应一个规则集；别的取值就是规则集的名字，不认识的名字由 MatchRuleSet.Create 报错并列出认识的
+        string ruleSet = arena == "octagon" ? "public-arena" : arena == "shell" ? "shell-arena" : arena == "planet" ? "mini-planet" : arena == "cylinder" ? "cylinder-arena" : arena;
+        var p = MatchRuleSet.Create(ruleSet).Params;
+        if (lagComp >= 0f) p.LagCompMaxMs = lagComp;
+        if (roundSec > 0) p.RoundSec = roundSec;
+        if (roundsPerTerrain > 0) p.RoundsPerTerrain = roundsPerTerrain;
+        if (landform != null) p.Landform = (Landform)Enum.Parse(typeof(Landform), landform, true);
+        if (terrainSeed >= 0) p.TerrainSeed = terrainSeed;
+        if (monsters >= 0) p.Monsters = monsters;
+        // 有 PvE 对局的规则集默认开一局 1 级文明的；civ 0 明确不开。没有 PvE 对局的规则集给了文明等级由 MatchRuleSet.Create 报错
+        if (civ >= 0) p.CivLevel = civ; else if (MatchRuleSet.Create(ruleSet).Pve.Enabled) p.CivLevel = 1;
+        if (p.CivLevel > 0) p.Party = party;
+        p.Tuning = tuning;
+        var rules = MatchRuleSet.Create(ruleSet, p);
+        if (!rules.LandformTerrain && (landform != null || terrainSeed >= 0)) throw new ArgumentException("landform and terrain seed apply to rule sets with generated terrain (pve-zone); '" + ruleSet + "' has fixed terrain");
+        if (!rules.DynamicJoin) throw new ArgumentException("rule set '" + ruleSet + "' starts with every seat taken, so nobody could join over the network");
+        // 没有指定机器人数量时：把所有队伍填满，留一个位置给玩家；PvE 对局里玩家是一队，默认不放机器人玩家
+        if (bots < 0) { int slots = 0; for (int f = 0; f < rules.Factions.Length; f++) slots += rules.Factions[f].Players; bots = rules.Pve.Active ? 0 : slots - 1; }
+        return new ArenaHost(rules, Math.Max(0, Math.Min(15, bots)));
+    }
+
+    // ---- 房间（--rooms）：一个进程里同时开多个对局，客户端用查询串选，换玩法不用重启服务器。只给本机测试用 ----
+    sealed class Room { public string Key; public ArenaHost Host; public MatchRecorder Recorder; public int BadSeen; public double EmptySinceMs = -1; }
+    static readonly List<Room> rooms = new List<Room>();   // 第 0 个是命令行指定的那一个，永不关；其余按需创建。由 gate 保护
+    static bool roomsEnabled; static string tuningFile;
+    const double RoomIdleSec = 5;                           // 房间空了这么久就关掉（PvE 开战后不能再进，留着也没用）
+    const int MaxRooms = 8;
+    static string gameVersion = "", recordGroup = "default";
+
+    static Room AddRoom(string key, ArenaHost h)
+    {
+        var room = new Room { Key = key, Host = h, Recorder = new MatchRecorder(h, telemetry, gameVersion, recordGroup, entity => 0 /* 对局握手还不带账号：登录接进握手之后在这里返回账号编号 */) };
+        h.Tap = room.Recorder;
+        rooms.Add(room);
+        return room;
+    }
+
+    /// <summary>按查询串找到或创建房间。没有查询串：命令行的那一个。选项不对时抛 ArgumentException。调用方持有 gate。</summary>
+    static Room RoomFor(IQueryCollection q)
+    {
+        if (q.Count == 0) return rooms[0];
+        if (!roomsEnabled) throw new ArgumentException("this server was started without --rooms; connect to /ws without a query");
+        string mode = q["mode"].ToString();
+        if (mode != "octagon" && mode != "shell" && mode != "planet" && mode != "pve") throw new ArgumentException("mode must be octagon, shell, planet or pve, got '" + mode + "'");
+        string landform = q.ContainsKey("landform") ? q["landform"].ToString() : null;
+        int civ = q.ContainsKey("civ") ? int.Parse(q["civ"].ToString(), CultureInfo.InvariantCulture) : -1;
+        int bots = q.ContainsKey("bots") ? int.Parse(q["bots"].ToString(), CultureInfo.InvariantCulture) : -1;
+        int party = q.ContainsKey("party") ? int.Parse(q["party"].ToString(), CultureInfo.InvariantCulture) : 1;
+        var sets = new List<string>();
+        // 调参候选文件（--tuning-file）对每个 PvE 房间生效，并且在开房间时重新读：改了文件，退出再进就是新数值，不用重启服务器
+        if (mode == "pve" && tuningFile != null) sets.AddRange(MatchRuleSet.ParseTuning(File.ReadAllText(tuningFile)));
+        foreach (string v in q["set"]) sets.Add(v);
+        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set") throw new ArgumentException("unknown room option '" + k + "'");
+        string key = mode + "|" + landform + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
+        foreach (var r in rooms) if (r.Key == key) return r;
+        if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
+        var h = MakeHost(mode == "pve" ? "pve-zone" : mode, landform, -1, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
+        if (h.Rules.TickHz != rooms[0].Host.Rules.TickHz) throw new ArgumentException("rule set '" + h.Rules.Name + "' ticks at " + h.Rules.TickHz + " Hz, the server loop at " + rooms[0].Host.Rules.TickHz);
+        Console.WriteLine("room opened: " + key);
+        return AddRoom(key, h);
+    }
+
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+        var botTuning = new List<string>(); var tuning = new List<string>();
+        string dataDir = "data", group = "default"; int keepDays = 90;
         bool botsGiven = false; int port = 8080, bots = 7; float lagComp = -1f /* 小于 0：用规则集的默认值 */, roundSec = -1; int roundsPerTerrain = -1;
-        string www = null, results = "results", arena = "octagon";
+        string www = null, results = "results", arena = "octagon", landform = null; int terrainSeed = -1, monsters = -1, civ = -1, party = 1;
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i], v = i + 1 < args.Length ? args[i + 1] : null;
             if (a == "--port") { port = int.Parse(v); i++; }
             else if (a == "--bots") { bots = int.Parse(v); botsGiven = true; i++; }
+            else if (a == "--set") { tuning.Add(v); i++; }              // 覆盖规则集里的一个数值：--set 路径=数值，可以给多次（写法见 MatchRuleSet.ApplyTuning）。例：--set Pve.MatchSec=240
+            else if (a == "--tuning-file") { tuning.AddRange(MatchRuleSet.ParseTuning(File.ReadAllText(v))); tuningFile = v; i++; } // 从文件读覆盖（每行一条，# 为注释）；自动测试与试玩用同一个文件
+            else if (a == "--bot") { botTuning.Add(v); i++; }           // 机器人玩家的打法参数：--bot 字段=数值，可以给多次（字段见 BotDifficulty，PVE-49）
             else if (a == "--lagcomp") { lagComp = float.Parse(v, CultureInfo.InvariantCulture); i++; }
             else if (a == "--round") { roundSec = float.Parse(v, CultureInfo.InvariantCulture); i++; }
             else if (a == "--rounds-per-terrain") { roundsPerTerrain = int.Parse(v); i++; }
             else if (a == "--www") { www = v; i++; }
-            else if (a == "--arena") { arena = v; i++; } // octagon（默认）、shell（壳中斗：球壳）、planet（迷你星球）、cylinder（最初的圆筒原型）
+            else if (a == "--arena") { arena = v; i++; } // octagon（默认）、shell（壳中斗：球壳）、planet（迷你星球）、cylinder（最初的圆筒原型），或规则集的名字（例如 pve-zone）
+            else if (a == "--landform") { landform = v; i++; }        // 产区的地貌：flat、plain、desert、canyon、archipelago、ruins
+            else if (a == "--terrain-seed") { terrainSeed = int.Parse(v); i++; }
+            else if (a == "--monsters") { monsters = int.Parse(v); i++; }
+            else if (a == "--party") { party = int.Parse(v); i++; }     // 主动 PvE 的小队人数 1 到 4（默认 1）：全员入场时开战，开战后不再接受加入
+            else if (a == "--civ") { civ = int.Parse(v); i++; }        // 文明等级 1 到 5：开 PvE 对局（pve-zone 默认 1）；0：不开对局，只有地形
             else if (a == "--results") { results = v; i++; }
+            else if (a == "--rooms") roomsEnabled = true;                // 允许客户端用 /ws?mode=... 选房间（本机测试用）：一个服务器同时开多种玩法
+            else if (a == "--data") { dataDir = v; i++; }                // 数据收集与账号的 SQLite 文件放在哪个目录（默认 data）
+            else if (a == "--telemetry-keep-days") { keepDays = int.Parse(v); i++; } // 收集的数据保留多少天，更早的定期清掉（默认 90）
+            else if (a == "--group") { group = v; i++; }                 // 分组对比：这台服务器开的对局记在哪一组名下（默认 default）
             else if (a == "--help" || a == "-h")
             {
                 Console.WriteLine("StarStaker.Server [--port 8080] [--bots 7] [--www <网页构建目录>] [--lagcomp 300]");
                 Console.WriteLine("                  [--round 180] [--rounds-per-terrain 10] [--results results]");
-                Console.WriteLine("  --bots   陪练机器人数量（0-8）。有玩家进来时自动让出席位。");
+                Console.WriteLine("                  [--arena octagon|shell|planet|cylinder|<规则集名字>] [--landform plain] [--terrain-seed 1] [--monsters 0] [--civ 1] [--party 1] [--set 路径=数值]... [--bot 字段=数值]...");
+                Console.WriteLine("  --arena  场地。四个词之外的取值当作规则集的名字（" + string.Join("、", MatchRuleSet.Names) + "）；不认识的名字报错。");
+                Console.WriteLine("  --landform、--terrain-seed  产区（pve-zone）的地貌与地图种子：flat、plain、desert、canyon、archipelago、ruins。");
+                Console.WriteLine("  --civ    文明等级 1 到 5：在 pve-zone 上开一局主动 PvE（默认 1）；0 为不开对局。例：--arena pve-zone --landform canyon --civ 3");
+                Console.WriteLine("  --bots   陪练机器人数量（0-8）。有玩家进来时自动让出席位。PvE 对局默认 0（机器人玩家是队友）。");
                 Console.WriteLine("  --round  回合秒数。测试地形轮换时可以调短，例如 --round 20 --rounds-per-terrain 2");
                 return 0;
             }
         }
 
-        var rules = arena == "shell" ? MatchRuleSet.SphereArena() : arena == "planet" ? MatchRuleSet.PlanetArena() : arena == "cylinder" ? MatchRuleSet.ShellArena() : MatchRuleSet.PublicArena();
-        // 没有指定机器人数量时：把所有队伍填满，留一个位置给玩家
-        if (!botsGiven) { int slots = 0; for (int f = 0; f < rules.Factions.Length; f++) slots += rules.Factions[f].Players; bots = slots - 1; }
-        if (lagComp >= 0f) rules.LagCompMaxMs = lagComp;
-        if (roundSec > 0) rules.RoundSec = roundSec;
-        if (roundsPerTerrain > 0) rules.RoundsPerTerrain = roundsPerTerrain;
-        host = new ArenaHost(rules, Math.Max(0, Math.Min(15, bots)));
+        foreach (string t in tuning) Console.WriteLine("rule override: " + t);
+        host = MakeHost(arena, landform, terrainSeed, monsters, civ, party, botsGiven ? bots : -1, tuning.ToArray(), lagComp, roundSec, roundsPerTerrain);
+        var rules = host.Rules;
+        foreach (string kv in botTuning)
+        {
+            int eq = kv.IndexOf('=');
+            var field = eq > 0 ? typeof(BotDifficulty).GetField(kv.Substring(0, eq)) : null;
+            if (field == null)
+            {
+                var names = new List<string>(); foreach (var f in typeof(BotDifficulty).GetFields()) names.Add(f.Name);
+                throw new ArgumentException("--bot " + kv + ": expected field=value; fields are " + string.Join(", ", names));
+            }
+            field.SetValue(host.BotTuning, Convert.ChangeType(kv.Substring(eq + 1), field.FieldType, CultureInfo.InvariantCulture));
+            Console.WriteLine("bot tuning: " + field.Name + " = " + field.GetValue(host.BotTuning));
+        }
+
+        // 数据收集与账号（V0.27.0）：存在本机的 SQLite 文件里；启动时和之后每 6 小时清一次过期数据
+        dataDir = Path.GetFullPath(dataDir);
+        Directory.CreateDirectory(dataDir);
+        var recordStore = new SqliteRecordStore(Path.Combine(dataDir, "telemetry.db"));
+        accounts = new AccountStore(Path.Combine(dataDir, "accounts.db"));
+        telemetry = new Recorder(recordStore);
+        gameVersion = typeof(Program).Assembly.GetName().Version.ToString(); recordGroup = group;
+        AddRoom("", host);
+        activityContext = new RecordContext { GameVersion = gameVersion, Protocol = Proto.Version, RuleSet = "", TuningId = "", Tuning = "", Group = group, MatchId = "" };
+        var purge = new Timer(_ => { int n = recordStore.Purge(DateTime.UtcNow.AddDays(-keepDays)); if (n > 0) Console.WriteLine("telemetry: removed " + n + " records older than " + keepDays + " days"); }, null, TimeSpan.Zero, TimeSpan.FromHours(6));
 
         var loop = new Thread(GameLoop) { IsBackground = true, Name = "arena" };
         loop.Start();
@@ -103,7 +214,14 @@ static class Program
             if (path == "/ws")
             {
                 if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
-                using (var ws = await ctx.WebSockets.AcceptWebSocketAsync()) await Serve(ws);
+                Room room;
+                try { lock (gate) room = RoomFor(ctx.Request.Query); }
+                catch (Exception e) when (e is ArgumentException || e is FormatException)
+                {
+                    Console.WriteLine("room refused (" + ctx.Request.QueryString + "): " + e.Message);
+                    ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync(e.Message); return;
+                }
+                using (var ws = await ctx.WebSockets.AcceptWebSocketAsync()) await Serve(ws, room.Host);
                 return;
             }
             if (path == "/shutdown")
@@ -123,13 +241,75 @@ static class Program
                 lock (gate)
                 {
                     json = "{\"tick\":" + host.Sim.Tick + ",\"sessions\":" + host.SessionCount + ",\"players\":" + host.Sim.AliveCount()
-                        + ",\"round\":" + host.Sim.RoundIndex + ",\"terrain\":\"" + host.Rules.TerrainTemplates[host.Sim.TerrainIndex] + "\""
+                        + ",\"round\":" + host.Sim.RoundIndex + ",\"terrain\":\"" + (host.Rules.LandformTerrain ? host.Rules.Landform + "-" + host.Rules.TerrainSeed : host.Rules.TerrainTemplates[host.Sim.TerrainIndex]) + "\""
                         + ",\"tickMsAvg\":" + (tickCount > 0 ? tickMsSum / tickCount : 0).ToString("0.###", CultureInfo.InvariantCulture)
                         + ",\"tickMsMax\":" + tickMsMax.ToString("0.###", CultureInfo.InvariantCulture)
                         + ",\"protocol\":" + Proto.Version + ",\"dataChannels\":" + openChannels + ",\"badMessages\":" + host.BadMessages
-                        + ",\"lagCompMaxMs\":" + host.Rules.LagCompMaxMs.ToString(CultureInfo.InvariantCulture) + "}";
+                        + ",\"lagCompMaxMs\":" + host.Rules.LagCompMaxMs.ToString(CultureInfo.InvariantCulture)
+                        + (host.Rules.Pve.Active ? ",\"civ\":" + host.Rules.Pve.CivLevel + ",\"pvePhase\":\"" + host.Sim.Phase + "\",\"pveSecondsLeft\":" + host.Sim.MatchTicksLeft / host.Rules.TickHz
+                            + ",\"monsters\":" + host.Sim.MonstersAlive + ",\"nativeKills\":" + host.Sim.NativeKills + ",\"octantsLost\":" + host.Sim.OctantsLost : "") + "}";
                 }
                 await ctx.Response.WriteAsync(json);
+                return;
+            }
+            if ((path == "/account/register" || path == "/account/login") && ctx.Request.Method == "POST")
+            {
+                ctx.Response.ContentType = "application/json";
+                string source = ctx.Connection.RemoteIpAddress != null ? ctx.Connection.RemoteIpAddress.ToString() : "?";
+                if (!accounts.Allow(source, DateTime.UtcNow)) { ctx.Response.StatusCode = 429; await ctx.Response.WriteAsync("{\"error\":\"too many attempts, wait a minute\"}"); return; }
+                System.Text.Json.JsonDocument doc = await ReadJson(ctx, 4096);
+                if (doc == null) return;
+                using (doc)
+                {
+                    System.Text.Json.JsonElement n, pw;
+                    string name = doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object && doc.RootElement.TryGetProperty("name", out n) && n.ValueKind == System.Text.Json.JsonValueKind.String ? n.GetString() : null;
+                    string password = doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object && doc.RootElement.TryGetProperty("password", out pw) && pw.ValueKind == System.Text.Json.JsonValueKind.String ? pw.GetString() : null;
+                    if (path == "/account/register")
+                    {
+                        long id;
+                        string bad = accounts.Register(name, password, out id);
+                        if (bad != null) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync("{\"error\":" + System.Text.Json.JsonSerializer.Serialize(bad) + "}"); return; }
+                        await ctx.Response.WriteAsync("{\"account\":" + id + "}");
+                    }
+                    else
+                    {
+                        string token = accounts.Login(name, password, DateTime.UtcNow);
+                        if (token == null) { ctx.Response.StatusCode = 401; await ctx.Response.WriteAsync("{\"error\":\"wrong account name or password\"}"); return; }
+                        await ctx.Response.WriteAsync("{\"token\":\"" + token + "\"}");
+                    }
+                }
+                return;
+            }
+            if (path == "/telemetry" && ctx.Request.Method == "POST")
+            {
+                ctx.Response.ContentType = "application/json";
+                string auth = ctx.Request.Headers["Authorization"].ToString();
+                long account = accounts.AccountOf(auth.StartsWith("Bearer ", StringComparison.Ordinal) ? auth.Substring(7) : null, DateTime.UtcNow);
+                if (account == 0) { ctx.Response.StatusCode = 401; await ctx.Response.WriteAsync("{\"error\":\"log in first\"}"); return; }
+                System.Text.Json.JsonDocument doc = await ReadJson(ctx, 16384);
+                if (doc == null) return;
+                using (doc)
+                {
+                    string bad = null; Record rec = null;
+                    System.Text.Json.JsonElement kind, fields;
+                    if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object || !doc.RootElement.TryGetProperty("kind", out kind) || kind.ValueKind != System.Text.Json.JsonValueKind.String
+                        || !doc.RootElement.TryGetProperty("fields", out fields) || fields.ValueKind != System.Text.Json.JsonValueKind.Object) bad = "expected {\"kind\": text, \"fields\": {...}}";
+                    else
+                    {
+                        rec = new Record(kind.GetString()) { Account = account };
+                        foreach (var f in fields.EnumerateObject())
+                        {
+                            if (f.Value.ValueKind == System.Text.Json.JsonValueKind.String) rec.Set(f.Name, f.Value.GetString());
+                            else if (f.Value.ValueKind == System.Text.Json.JsonValueKind.Number) rec.Set(f.Name, f.Value.GetDouble());
+                            else if (f.Value.ValueKind == System.Text.Json.JsonValueKind.True || f.Value.ValueKind == System.Text.Json.JsonValueKind.False) rec.Set(f.Name, f.Value.GetBoolean());
+                            else { bad = "field '" + f.Name + "' is neither a number, a text nor true/false"; break; }
+                        }
+                        if (bad == null) bad = Schema.Check(rec, Schema.Source.Client);
+                    }
+                    if (bad != null) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync("{\"error\":" + System.Text.Json.JsonSerializer.Serialize(bad) + "}"); return; }
+                    telemetry.Add(activityContext, rec, Schema.Source.Client);
+                    await ctx.Response.WriteAsync("{\"ok\":true}");
+                }
                 return;
             }
             if (path == "/p0c-result" && ctx.Request.Method == "POST")
@@ -151,10 +331,27 @@ static class Program
 
         Console.WriteLine("StarStaker arena server");
         Console.WriteLine("  ws://localhost:" + port + "/ws    status: http://localhost:" + port + "/status");
-        Console.WriteLine("  arena " + rules.Name + "  |  bots " + host.WantedBots + "  |  " + "rewind cap " + rules.LagCompMaxMs + " ms  |  protocol v" + StarStaker.Sim.Net.Proto.Version + "  |  round " + rules.RoundSec + " s  |  terrain every " + rules.RoundsPerTerrain + " rounds");
+        Console.WriteLine("  arena " + rules.Name + "  |  bots " + host.WantedBots + "  |  " + "rewind cap " + rules.LagCompMaxMs + " ms  |  protocol v" + StarStaker.Sim.Net.Proto.Version + "  |  round " + rules.RoundSec + " s  |  terrain every " + rules.RoundsPerTerrain + " rounds"
+            + (rules.Pve.Active ? "  |  PvE match: " + rules.Landform + ", civilisation " + rules.Pve.CivLevel + ", " + rules.Pve.MatchSec + " s, starts when the first player joins" : ""));
         Console.WriteLine(wwwRoot != null ? "  web build: " + wwwRoot + "  ->  http://localhost:" + port + "/" : "  no --www given: only the game socket is served");
         app.Run();
+        GC.KeepAlive(purge);
         return 0;
+    }
+
+    static AccountStore accounts; static Recorder telemetry; static RecordContext activityContext;
+    static int telemetryFailedSeen;
+
+    /// <summary>读请求体里的 JSON。太大回 413，不是 JSON 回 400，这两种情况返回 null（响应已经写好）。</summary>
+    static async Task<System.Text.Json.JsonDocument> ReadJson(HttpContext ctx, int maxBytes)
+    {
+        using (var ms = new MemoryStream())
+        {
+            await ctx.Request.Body.CopyToAsync(ms);
+            if (ms.Length > maxBytes) { ctx.Response.StatusCode = 413; await ctx.Response.WriteAsync("{\"error\":\"request larger than " + maxBytes + " bytes\"}"); return null; }
+            try { return System.Text.Json.JsonDocument.Parse(ms.ToArray()); }
+            catch (System.Text.Json.JsonException) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync("{\"error\":\"the request body is not JSON\"}"); return null; }
+        }
     }
 
     static int badSeen;
@@ -171,8 +368,18 @@ static class Program
                 long t0 = Stopwatch.GetTimestamp();
                 lock (gate)
                 {
-                    host.Tick(now);
-                    if (host.BadMessages != badSeen) { badSeen = host.BadMessages; Console.WriteLine("bad client message #" + badSeen + ": " + host.LastBadMessage); }
+                    for (int k = rooms.Count - 1; k >= 0; k--)
+                    {
+                        var room = rooms[k];
+                        room.Host.Tick(now);
+                        room.Recorder.AfterTick();
+                        if (room.Host.BadMessages != room.BadSeen) { room.BadSeen = room.Host.BadMessages; Console.WriteLine("bad client message #" + room.BadSeen + (room.Key.Length > 0 ? " in room " + room.Key : "") + ": " + room.Host.LastBadMessage); }
+                        if (k == 0) continue;
+                        if (room.Host.SessionCount > 0) room.EmptySinceMs = -1;
+                        else if (room.EmptySinceMs < 0) room.EmptySinceMs = now;
+                        else if (now - room.EmptySinceMs > RoomIdleSec * 1000) { rooms.RemoveAt(k); Console.WriteLine("room closed: " + room.Key); }
+                    }
+                    if (telemetry.Failed != telemetryFailedSeen) { telemetryFailedSeen = telemetry.Failed; Console.WriteLine("telemetry: " + telemetryFailedSeen + " records could not be stored: " + telemetry.LastError); }
                 }
                 double ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
                 tickMsSum += ms; tickCount++; if (ms > tickMsMax) tickMsMax = ms;
@@ -181,13 +388,13 @@ static class Program
             }
             else
             {
-                lock (gate) host.Pump(now); // 放行到时间的模拟延迟数据
+                lock (gate) foreach (var room in rooms) room.Host.Pump(now); // 放行到时间的模拟延迟数据
                 Thread.Sleep(1);
             }
         }
     }
 
-    static async Task Serve(WebSocket ws)
+    static async Task Serve(WebSocket ws, ArenaHost host)
     {
         var box = new WsOutbox();
         int id;
@@ -225,7 +432,7 @@ static class Program
                     if (n > 0 && n <= r.Count - 3)
                     {
                         if (pc != null) { try { pc.close(); } catch { } }
-                        pc = await StartRtc(box, id, Encoding.UTF8.GetString(buf, 3, n));
+                        pc = await StartRtc(host, box, id, Encoding.UTF8.GetString(buf, 3, n));
                     }
                     continue;
                 }
@@ -253,7 +460,7 @@ static class Program
 
     static int openChannels;
 
-    static async Task<RTCPeerConnection> StartRtc(WsOutbox box, int id, string offerSdp)
+    static async Task<RTCPeerConnection> StartRtc(ArenaHost host, WsOutbox box, int id, string offerSdp)
     {
         try
         {

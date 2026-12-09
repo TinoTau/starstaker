@@ -1,0 +1,87 @@
+// 记什么（TEL-08）：所有记录的种类与字段集中定义在这一个文件里。要加、要删字段或种类，只改这里。
+// 存储是“公共字段 + 一段 JSON”，所以增删字段不需要改库结构；旧数据按它自己的 Schema 版本解读。
+using System;
+using System.Collections.Generic;
+
+namespace StarStaker.Telemetry
+{
+    /// <summary>一条记录：种类 + 字段。字段的值只能是数字、文本、true/false。</summary>
+    public sealed class Record
+    {
+        public string Kind;
+        public long Account;                 // 账号编号；0：没有（机器人玩家、对局本身的汇总）
+        public readonly Dictionary<string, object> Fields = new Dictionary<string, object>();
+        public Record(string kind) { Kind = kind; }
+        public Record Set(string field, object value) { Fields[field] = value; return this; }
+    }
+
+    /// <summary>每条记录都带的上下文（TEL-02）：当时跑的是哪一局、哪份参数。</summary>
+    public sealed class RecordContext
+    {
+        public string GameVersion = "";
+        public int Protocol;
+        public string RuleSet = "";
+        public string TuningId = "";         // 参数版本：规则集名字与数值覆盖表的指纹
+        public string Tuning = "";           // 数值覆盖表原文（分号分隔）
+        public string Group = "default";     // 分组对比（TEL-09）：这一局属于哪一组
+        public string MatchId = "";          // 一局一个；对局之外的活动为空
+    }
+
+    public static class Schema
+    {
+        /// <summary>记录格式的版本。改了某个字段的含义（不是单纯增删）时加一。</summary>
+        public const int Version = 1;
+
+        public enum Source { Server, Client }
+
+        public sealed class KindDef { public Source From; public string[] Fields; }
+
+        static KindDef Server(params string[] fields) { return new KindDef { From = Source.Server, Fields = fields }; }
+        static KindDef Client(params string[] fields) { return new KindDef { From = Source.Client, Fields = fields }; }
+
+        /// <summary>
+        /// 全部记录种类。Server：服务器自己从对局里记，客户端无法伪造；Client：对局之外的活动，由客户端上报（只用于统计，不用于结算）。
+        /// 时间一律是秒；“_s”结尾的是开局后第几秒，-1 表示没有发生。
+        /// </summary>
+        public static readonly Dictionary<string, KindDef> Kinds = new Dictionary<string, KindDef>
+        {
+            // ---- 主动 PvE（V0.26.9）----
+            { "pve.match", Server("landform", "civ", "party", "outcome", "seconds", "octants_lost", "fort_left_01", "monsters_killed", "elites_spawned", "elites_killed",
+                                  "boss_spawn_s", "boss_first_hit_s", "boss_dead_s", "boss_left_01", "parts_broken", "parts_severed", "pods_landed", "robots_lost", "beacons",
+                                  "animals_appeared", "animals_captured", "displaced_players", "displaced_others", "player_deaths") },
+            { "pve.octant", Server("octant", "second") },
+            { "pve.part", Server("unit", "part", "stage", "second", "weapon") },          // 首领的部位被破坏、被斩断：哪个部位、第几秒、谁的什么武器（账号在公共字段里）
+            { "pve.zone_event", Server("event", "stage", "second") },
+            { "pve.boss_health", Server("second", "left_01") },                           // 首领血量曲线：每 BossSampleSec 一个点
+            // ---- 捕获能源动物 ----
+            { "animal", Server("grade", "result", "seconds") },                           // result：captured、left；seconds：从出现到有结果
+            // ---- 每名玩家在一局（PvE）或一个回合（PvP）里的表现 ----
+            { "match.player", Server("mode", "unit", "seconds", "kills", "deaths", "damage_dealt", "damage_taken", "hits", "staggers_taken", "won") },
+            // ---- PvP ----
+            { "pvp.round", Server("round", "seconds", "players", "kills") },
+            // ---- 对局之外（客户端上报，TEL-10）----
+            { "activity.zone", Client("landform", "seconds", "cells_visited", "blocked", "fell_in_water", "falls") },      // 游历产区；cells_visited：32×32 格里到过的格子，文本
+            { "activity.flight", Client("from", "to", "distance", "seconds", "fast_travel", "interrupted", "map_opens") }, // 飞船的一段航程
+            { "activity.minigame", Client("venue", "seconds", "won", "streak") },                                         // 居民区的小游戏
+            { "scene", Client("scene", "seconds") },                                                                      // 在某个场景里待了多久
+            { "client.perf", Client("platform", "fps_p50", "fps_p05", "disconnects", "crashes") },
+        };
+
+        /// <summary>检查一条记录：种类是否存在、来源是否相符、字段是否都在定义里、值的类型是否允许。有问题返回原因，没有返回 null。</summary>
+        public static string Check(Record r, Source from)
+        {
+            KindDef def;
+            if (r.Kind == null || !Kinds.TryGetValue(r.Kind, out def)) return "unknown record kind '" + r.Kind + "'";
+            if (def.From != from) return "record kind '" + r.Kind + "' is written by the " + def.From.ToString().ToLowerInvariant() + ", not the " + from.ToString().ToLowerInvariant();
+            foreach (var kv in r.Fields)
+            {
+                if (Array.IndexOf(def.Fields, kv.Key) < 0) return "record kind '" + r.Kind + "' has no field '" + kv.Key + "'";
+                object v = kv.Value;
+                if (!(v is string || v is bool || v is int || v is long || v is float || v is double)) return "field '" + kv.Key + "' of '" + r.Kind + "' is neither a number, a text nor true/false";
+                if (v is string && ((string)v).Length > 4096) return "field '" + kv.Key + "' of '" + r.Kind + "' is longer than 4096 characters";
+                if ((v is float && (float.IsNaN((float)v) || float.IsInfinity((float)v))) || (v is double && (double.IsNaN((double)v) || double.IsInfinity((double)v)))) return "field '" + kv.Key + "' of '" + r.Kind + "' is not a finite number";
+            }
+            return null;
+        }
+    }
+}

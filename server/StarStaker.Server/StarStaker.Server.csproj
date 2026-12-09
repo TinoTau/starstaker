@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../StarStaker.Sim/StarStaker.Sim.csproj" />
+    <ProjectReference Include="../StarStaker.Telemetry/StarStaker.Telemetry.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- WebRTC 数据通道（不可靠传输）。纯 C# 实现，不需要本机库 -->

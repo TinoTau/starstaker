@@ -219,7 +219,7 @@ namespace StarStaker.Sim.Tests
             foreach (var w in r.Weapons)
             {
                 Assert.Equal(4, PlayerMotor.Ticks(w.BurstGraceSec, 30));    // 原来写的是“冷却 + 4”
-                Assert.Equal(6, PlayerMotor.Ticks(w.SweepShowSec, 30));     // 原来写的是 Tick + 6
+                Assert.Equal(8, PlayerMotor.Ticks(w.SweepShowSec, 30));     // 原来写的是 Tick + 6（0.2 秒）；PVE-48 统一为 0.25 秒，向上取整是 8
                 Assert.Equal(2, PlayerMotor.Ticks(w.BeamShowGraceSec, 30)); // 原来写的是 pulse + 2
                 Assert.Equal(180, PlayerMotor.Ticks(w.ArcLifeSec, 30));
             }

@@ -95,10 +95,12 @@ namespace StarStaker.P0c
             arenaSize = rules.ArenaSize;
             zones.Clear(); zones.AddRange(rules.Zones);
             Shape = t.Shape;
+            for (int i = 0; i < land.Length; i++) land[i] = null;
             if (Shape.Sphere) { BuildSphere(t); return; }
             floor2 = null;
             if (Shape.Shell) { BuildShell(t); return; }
             floor = null;
+            if (t.H != null) { BuildLandform(t, rules); return; }
             var wv = new List<Vector3>(); var wn = new List<Vector3>(); var wi = new List<int>();
             var rv = new List<Vector3>(); var rn = new List<Vector3>(); var ri = new List<int>();
             int n = t.N;
@@ -124,6 +126,63 @@ namespace StarStaker.P0c
                 AddBox(fv, fn, fi, new Vector3(arenaSize * 0.5f, -0.25f, arenaSize * 0.5f), new Vector3(arenaSize + 40f, 0.5f, arenaSize + 40f));
                 floor = ToMesh(null, fv, fn, fi);
             }
+        }
+
+        // 产区地形（有高度场）：地面按“低、中、高、流沙、浅水、深水”分成六张网，各用一种颜色画（不依赖顶点色或贴图）；
+        // 水面画在水位的高度上；天然障碍（石桥、残墙）按 Terrain.Obstacles 画成方块。水位变化时整张重建。占位画法
+        readonly Mesh[] land = new Mesh[6];
+        readonly Color[] landCol = new Color[6];
+
+        void BuildLandform(StarStaker.Sim.Terrain t, MatchRuleSet rules)
+        {
+            int n = t.HN; float cell = t.Cell;
+            float lo = float.MaxValue, hi = float.MinValue;
+            for (int i = 0; i < t.H.Length; i++) { if (t.H[i] < lo) lo = t.H[i]; if (t.H[i] > hi) hi = t.H[i]; }
+            if (lo < t.WaterLevel) lo = t.WaterLevel; // 水下的地面不参与分色
+            float span = Mathf.Max(1f, hi - lo);
+            var lv = new List<Vector3>[6]; var ln = new List<Vector3>[6]; var li = new List<int>[6];
+            for (int c = 0; c < 6; c++) { lv[c] = new List<Vector3>(); ln[c] = new List<Vector3>(); li[c] = new List<int>(); }
+            for (int cz = 0; cz < n; cz++)
+                for (int cx = 0; cx < n; cx++)
+                {
+                    int k = cz * (n + 1) + cx;
+                    float h00 = t.H[k], h10 = t.H[k + 1], h01 = t.H[k + n + 1], h11 = t.H[k + n + 2];
+                    float mid = (h00 + h10 + h01 + h11) * 0.25f, depth = t.WaterLevel - mid;
+                    int cls;
+                    if (depth > rules.DeepWaterDepth) cls = 5;
+                    else if (depth > rules.ShallowWaterDepth) cls = 4;
+                    else if (t.Surface[cz * n + cx] == StarStaker.Sim.Terrain.SurfaceQuicksand) cls = 3;
+                    else { float g = (mid - lo) / span; cls = g < 0.33f ? 0 : g < 0.66f ? 1 : 2; }
+                    if (cls >= 4) { h00 = t.WaterLevel; h10 = t.WaterLevel; h01 = t.WaterLevel; h11 = t.WaterLevel; }
+                    float x0 = cx * cell, z0 = cz * cell, x1 = x0 + cell, z1 = z0 + cell;
+                    var a = new Vector3(x0, h00, z0); var b = new Vector3(x1, h10, z0); var c2 = new Vector3(x0, h01, z1); var d = new Vector3(x1, h11, z1);
+                    Vector3 nrm = Vector3.Cross(c2 - a, b - a).normalized;
+                    int b0 = lv[cls].Count;
+                    lv[cls].Add(a); lv[cls].Add(b); lv[cls].Add(c2); lv[cls].Add(d);
+                    for (int q = 0; q < 4; q++) ln[cls].Add(nrm);
+                    li[cls].Add(b0); li[cls].Add(b0 + 2); li[cls].Add(b0 + 1);
+                    li[cls].Add(b0 + 1); li[cls].Add(b0 + 2); li[cls].Add(b0 + 3);
+                }
+            for (int c = 0; c < 6; c++) land[c] = ToMesh(null, lv[c], ln[c], li[c]);
+            Color low = FloorCol, high = FloorCol * 1.25f;
+            switch (rules.Landform)
+            {
+                case Landform.Plain: low = new Color(0.27f, 0.42f, 0.24f); high = new Color(0.47f, 0.52f, 0.24f); break;
+                case Landform.Desert: low = new Color(0.82f, 0.72f, 0.50f); high = new Color(0.70f, 0.52f, 0.36f); break;
+                case Landform.Canyon: low = new Color(0.52f, 0.48f, 0.42f); high = new Color(0.64f, 0.38f, 0.28f); break;
+                case Landform.Archipelago: low = new Color(0.85f, 0.80f, 0.60f); high = new Color(0.35f, 0.55f, 0.28f); break;
+                case Landform.Ruins: low = new Color(0.38f, 0.40f, 0.36f); high = new Color(0.46f, 0.48f, 0.44f); break;
+            }
+            landCol[0] = low; landCol[1] = Color.Lerp(low, high, 0.5f); landCol[2] = high;
+            landCol[3] = new Color(0.66f, 0.52f, 0.30f); landCol[4] = new Color(0.32f, 0.58f, 0.72f); landCol[5] = new Color(0.10f, 0.26f, 0.46f);
+            var wv = new List<Vector3>(); var wn = new List<Vector3>(); var wi = new List<int>();
+            for (int i = 0; i < t.Obstacles.Length; i++)
+            {
+                var ob = t.Obstacles[i];
+                AddBox(wv, wn, wi, new Vector3((ob.MinX + ob.MaxX) * 0.5f, (ob.Bottom + ob.Top) * 0.5f, (ob.MinZ + ob.MaxZ) * 0.5f), new Vector3(ob.MaxX - ob.MinX, ob.Top - ob.Bottom, ob.MaxZ - ob.MinZ));
+            }
+            walls = ToMesh(walls, wv, wn, wi);
+            rim = ToMesh(rim, new List<Vector3>(), new List<Vector3>(), new List<int>());
         }
 
         Mesh floor2; // 球壳的地面分成深浅两色的格子，移动时才看得出自己在动
@@ -322,6 +381,7 @@ namespace StarStaker.P0c
         {
             DrawRaw(floor, lit, Matrix4x4.identity, FloorCol);
             DrawRaw(floor2, lit, Matrix4x4.identity, FloorCol * 1.25f);
+            for (int i = 0; i < land.Length; i++) DrawRaw(land[i], lit, Matrix4x4.identity, landCol[i]);
             DrawRaw(walls, lit, Matrix4x4.identity, WallCol);
             DrawRaw(rim, lit, Matrix4x4.identity, RimCol);
             for (int i = 0; i < zones.Count; i++)
@@ -460,14 +520,69 @@ namespace StarStaker.P0c
             bool monster = kind == EntityKind.Monster;
             Color body = monster ? new Color(0.62f, 0.30f, 0.78f) : Color.Lerp(FactionColor(faction), new Color(0.5f, 0.5f, 0.5f), 0.35f);
             float d = radius * 2f, h = monster ? 1.2f : unit == MatchRuleSet.UnitRobotRanged ? 1.6f : 1.3f;
+            float wide = d; // 身体的横向宽度（飞行怪物是扁的）
+            // PvE 的土著与能源动物：各有一个占位的形状与颜色，一眼分得出（等美术定稿）
+            if (unit == MatchRuleSet.UnitNativeFlyer) { body = new Color(0.45f, 0.75f, 0.95f); h = 0.5f; wide = d * 1.6f; }
+            else if (unit == MatchRuleSet.UnitNativeShooter) { body = new Color(0.85f, 0.45f, 0.75f); h = 1.7f; d *= 0.7f; wide = d; }
+            else if (unit == MatchRuleSet.UnitNativeElite) { body = new Color(0.95f, 0.75f, 0.2f); h = 3.2f; }
+            else if (unit == MatchRuleSet.UnitNativeBoss) { body = new Color(0.75f, 0.18f, 0.18f); h = 9f; d = radius * 1.2f; wide = d; }
+            else if (unit == MatchRuleSet.UnitAnimalLow) { body = new Color(0.3f, 0.85f, 0.55f); h = 0.9f; }
+            else if (unit == MatchRuleSet.UnitAnimalHigh) { body = new Color(1f, 0.85f, 0.3f); h = 1.2f; }
             float yaw = -facing * Mathf.Rad2Deg;
-            Draw(box, lit, Trs(p + Vector3.up * (h * 0.5f), yaw, new Vector3(d, h, d)), body);
+            Draw(box, lit, Trs(p + Vector3.up * (h * 0.5f), yaw, new Vector3(d, h, wide)), body);
             // 朝向：正面伸出的一小块
             Draw(box, lit, Trs(p + Vector3.up * (h * 0.7f), yaw, Vector3.one) * Matrix4x4.TRS(new Vector3(radius, 0, 0), Quaternion.identity, new Vector3(d * 0.5f, 0.18f, 0.18f)), new Color(0.14f, 0.15f, 0.18f));
             // 护盾条
             Draw(box, unlit, Trs(p + Vector3.up * (h + 0.35f), 0, new Vector3(1.0f, 0.08f, 0.08f)), new Color(0.1f, 0.1f, 0.1f));
             float w = Mathf.Max(0.02f, 1.0f * Mathf.Clamp01(shield01));
             Draw(box, unlit, Trs(p + new Vector3(-(1.0f - w) * 0.5f, h + 0.35f, -0.01f), 0, new Vector3(w, 0.11f, 0.11f)), monster ? new Color(0.9f, 0.35f, 0.35f) : new Color(0.35f, 0.9f, 1f));
+        }
+
+        /// <summary>
+        /// 带部位的单位（首领）：每个部位在它的位置上画一个方块（位置的算法与命中判定是同一个函数 HitGeometry.PartCentre）。
+        /// 完好是浅色，已破坏是橙色并缩小，已断裂的不画。stage 为 null（还没收到对局状态）时都按完好画。
+        /// </summary>
+        public void DrawParts(Vector3 p, float facing, PartDef[] parts, byte[] stage)
+        {
+            float yaw = -facing * Mathf.Rad2Deg;
+            for (int k = 0; k < parts.Length; k++)
+            {
+                int st = stage != null && k < stage.Length ? stage[k] : PartState.Intact;
+                Vec2 c; float cy;
+                HitGeometry.PartCentre(parts[k], new Vec2(p.x, p.z), p.y, facing, out c, out cy);
+                if (st == PartState.Severed)
+                {
+                    // 断裂（PVE-44）：只断掉一小截（PartDef.SeverLength），剩下的照画但短一截，朝外的一端画一块暗红的断口。占位画法
+                    float keep = parts[k].Radius * 1.1f * (1f - parts[k].SeverLength);
+                    Vector3 at = new Vector3(c.X, cy, c.Z), outward = new Vector3(c.X - p.x, 0f, c.Z - p.z).normalized;
+                    Draw(box, lit, Trs(at - outward * (parts[k].Radius * parts[k].SeverLength * 0.5f), yaw, new Vector3(keep, keep, keep)), new Color(0.7f, 0.4f, 0.15f));
+                    Draw(box, lit, Trs(at + outward * (keep * 0.5f - parts[k].Radius * parts[k].SeverLength * 0.5f), yaw, new Vector3(keep * 0.6f, keep * 0.6f, keep * 0.6f)), new Color(0.6f, 0.05f, 0.05f));
+                    continue;
+                }
+                float size = parts[k].Radius * (st == PartState.Broken ? 1.1f : 1.5f);
+                Draw(box, lit, Trs(new Vector3(c.X, cy, c.Z), yaw, new Vector3(size, size, size)), st == PartState.Broken ? new Color(1f, 0.55f, 0.15f) : new Color(0.9f, 0.82f, 0.7f));
+            }
+        }
+
+        /// <summary>
+        /// 堡垒的围墙：每个象限画两段墙（那一角的两条边，各从门边到墙角），下层与上层各一层；颜色按耐久从绿到红，被毁的象限不画。
+        /// 尺寸取自规则集（FortRules）与地形（中心、墙脚与两层的高度），与碰撞用的墙格是同一份数据。
+        /// </summary>
+        public void DrawFort(StarStaker.Sim.Terrain t, FortRules f, float[] octant01)
+        {
+            if (octant01 == null) return;
+            float half = t.FortHalf, thick = f.WallThickness, gate = f.GateHalfWidth, len = half - gate;
+            for (int k = 0; k < octant01.Length; k++)
+            {
+                if (octant01[k] <= 0f) continue;
+                float sx = (k & 1) != 0 ? 1f : -1f, sz = (k & 4) != 0 ? 1f : -1f;
+                bool upper = StarStaker.Sim.Terrain.OctantUpper(k);
+                float y0 = upper ? t.StructMid : t.FortBase, y1 = upper ? t.StructTop : t.StructMid, yc = (y0 + y1) * 0.5f, hh = y1 - y0;
+                Color col = Color.Lerp(new Color(0.75f, 0.25f, 0.2f), new Color(0.55f, 0.62f, 0.68f), Mathf.Clamp01(octant01[k]));
+                // 沿 z 方向的那一段（在 x = ±half 的边上），与沿 x 方向的那一段
+                Draw(box, lit, Trs(new Vector3(t.FortCentre.X + sx * (half - thick * 0.5f), yc, t.FortCentre.Z + sz * (gate + len * 0.5f)), 0, new Vector3(thick, hh, len)), col);
+                Draw(box, lit, Trs(new Vector3(t.FortCentre.X + sx * (gate + len * 0.5f), yc, t.FortCentre.Z + sz * (half - thick * 0.5f)), 0, new Vector3(len, hh, thick)), col);
+            }
         }
 
         public void DrawProjectile(Vector3 p, float angle, bool mine)

@@ -1,0 +1,19 @@
+# 自动调参：打小怪要有操作（PVE-67）。运行 tools\pve-autotune.cmd，结果写进 tuning/pve-candidate.txt。
+# 目标与范围都是占位，等负责人定。格式说明见 server/P1k.PveMatch/Program.cs 的“自动调参”一节。
+
+# ---- 目标 ----
+goal mindless_kills_pct   ..70      # 无脑打法的玩家击杀数不超过有操作打法的 70%
+goal mindless_kd_pct      ..60      # 无脑打法每死一次换来的击杀不超过有操作打法的 60%
+goal player_kill_share_pct 30..     # 玩家亲手击杀占全部击杀的三成以上（现在约一成，其余是友军机器人打的）
+goal defenders_win_pct    40..80    # 有操作的打法下，守方胜率在这个范围里
+
+# ---- 可以动的数值：路径  下限..上限  起点（现在的默认值）----
+param Weapons.native-claw.Damage      5..40     20     # 近战小怪每下伤害
+param Weapons.native-sling.Damage     10..50    10     # 投射小怪每发伤害
+param Units.native-grunt.MaxShield    40..160   60     # 近战小怪的血量
+param Units.native-grunt.Speed        3.5..6.5  4.5    # 近战小怪的移速（玩家约 6）
+param Pve.SpawnBasePerSec             0.8..3.0  1.5    # 开局每秒刷几只
+param Pods.ProduceEverySec            2.0..8.0  2.0    # 车间每隔几秒造一台友军机器人（越大机器人越少）
+param Pods.TotalUnits                 20..50    50     # 友军机器人上限
+
+iterations 30

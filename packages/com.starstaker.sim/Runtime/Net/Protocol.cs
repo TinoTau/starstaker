@@ -13,15 +13,15 @@ namespace StarStaker.Sim.Net
 
     public static class Proto
     {
-        public const byte Version = 17;
+        public const byte Version = 24;
         // 客户端 -> 服务器
-        public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5;
+        public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9; // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
         public const byte CRtcOffer = 6, SRtcAnswer = 8;
         // 服务器 -> 客户端
-        public const byte SWelcome = 1, SSnapshot = 2, STerrain = 3, SPong = 4, SRemoved = 5, SFull = 6, SEvents = 7, SReject = 9;
+        public const byte SWelcome = 1, SSnapshot = 2, STerrain = 3, SPong = 4, SRemoved = 5, SFull = 6, SEvents = 7, SReject = 9, SLandform = 10;
         /// <summary>SReject 的原因：握手或入场请求被拒绝，服务器不会再回别的。消息体是 u8 原因 + u8 服务器的协议版本（这两个字节的位置不随版本变）。</summary>
-        public const byte RejectVersion = 1, RejectUnit = 2, RejectSide = 3, RejectMalformed = 4;
+        public const byte RejectVersion = 1, RejectUnit = 2, RejectSide = 3, RejectMalformed = 4, RejectInProgress = 5;
         public const byte SideAuto = 255, SideSpectator = 254;
         public const byte TierNone = 255;
         /// <summary>实体编号在线上是 u16。最后两个值有专门的含义，所以一场对局最多 65534 个实体。</summary>
@@ -35,8 +35,11 @@ namespace StarStaker.Sim.Net
         public const int MaxNameChars = 16;
         // 实体标志位（u16，高 8 位空着）。FBeam：正在发射激光，这一行后面多一个 u16 是照着的目标（NoEntity 为没照到人，BeamSweep 为横扫）
         public const int FAlive = 1, FGolden = 2, FSafe = 4, FDodge = 8, FHidden = 16, FBeam = 32, FStagger = 64, FWindup = 128;
-        /// <summary>实体种类的个数：快照里每个种类一段，按 EntityKind 的次序。</summary>
-        public static readonly int KindCount = Enum.GetValues(typeof(EntityKind)).Length;
+        /// <summary>
+        /// 快照里按种类分段的实体种类个数：有身体的三种（玩家、机器人、怪物），按 EntityKind 的次序。
+        /// 建筑（EntityKind.Structure，排在它们后面）不在其中：它不会动，耐久在对局状态段里（WritePve）。
+        /// </summary>
+        public static readonly int KindCount = (int)EntityKind.Structure;
 
         /// <summary>
         /// 玩家运动状态（MotorState 的全部字段）在线上的唯一写法；ReadMotor 是唯一读法。服务器写快照、客户端读快照都调这两个函数。
@@ -52,6 +55,7 @@ namespace StarStaker.Sim.Net
             w.U8(m.StaggerLeft); w.U8(m.PendStagger); w.U32(m.PendStaggerSeq); w.U8(m.ChargeTicks);
             w.U8((m.Momentum & 3) | (m.LastAct << 2)); w.U8(Math.Min(255, m.ChainLeft));
             w.U8(m.WindLeft); w.U8((m.WindHeavy ? 1 : 0) | (m.WindLungeTarget ? 2 : 0) | (m.Bursting ? 4 : 0)); w.U8(m.WindLunge); w.F32(m.WindLungePitch); w.U8(m.BurstLeft); w.U8(m.GlideLeft);
+            w.U8(m.RogSpeed);
         }
 
         public static MotorState ReadMotor(ref R r)
@@ -70,6 +74,7 @@ namespace StarStaker.Sim.Net
             m.WindLeft = r.U8();
             int wf = r.U8(); m.WindHeavy = (wf & 1) != 0; m.WindLungeTarget = (wf & 2) != 0; m.Bursting = (wf & 4) != 0;
             m.WindLunge = (byte)r.U8(); m.WindLungePitch = r.F32(); m.BurstLeft = r.U8(); m.GlideLeft = r.U8();
+            m.RogSpeed = (byte)r.U8();
             return m;
         }
 
@@ -81,6 +86,9 @@ namespace StarStaker.Sim.Net
             var p = rules.Params;
             w.Str(rules.Name);
             w.U32((uint)p.Seed); w.U16(p.Monsters); w.U8(p.DynamicJoin ? 1 : 0); w.F32(p.LagCompMaxMs); w.F32(p.RoundSec); w.U16(p.RoundsPerTerrain);
+            w.U8((int)p.Landform); w.U32((uint)p.TerrainSeed); w.U8(p.CivLevel); w.U8(p.Party);
+            if (p.Tuning.Length > 255) throw new InvalidOperationException(p.Tuning.Length + " tuning entries do not fit the welcome message (at most 255)");
+            w.U8(p.Tuning.Length); for (int k = 0; k < p.Tuning.Length; k++) w.Str(p.Tuning[k]);
         }
 
         /// <summary>名字不认识时 MatchRuleSet.Create 报错（服务器与客户端不是同一版代码）。</summary>
@@ -89,6 +97,10 @@ namespace StarStaker.Sim.Net
             string name = r.Str();
             var p = new MatchParams();
             p.Seed = (int)r.U32(); p.Monsters = r.U16(); p.DynamicJoin = r.U8() != 0; p.LagCompMaxMs = r.F32(); p.RoundSec = r.F32(); p.RoundsPerTerrain = r.U16();
+            int landform = r.U8();
+            if (!Enum.IsDefined(typeof(Landform), (byte)landform)) throw new ProtocolException("welcome names landform " + landform + ", which this client does not know");
+            p.Landform = (Landform)landform; p.TerrainSeed = (int)r.U32(); p.CivLevel = r.U8(); p.Party = r.U8();
+            p.Tuning = new string[r.U8()]; for (int k = 0; k < p.Tuning.Length; k++) p.Tuning[k] = r.Str();
             return MatchRuleSet.Create(name, p);
         }
 
@@ -122,6 +134,23 @@ namespace StarStaker.Sim.Net
             return c;
         }
 
+        // ------------------------------------------------------------------ 由地貌生成的地形：不传高度数据，只传“是哪一张”与当前水位
+        // SLandform：u8 地貌、f32 边长、u32 种子、f32 水位、u8 堡垒还在的象限（Terrain.OctantMask）。象限被毁时同样重发这一条。
+        // （原）SLandform：u8 地貌、f32 边长、u32 种子、f32 水位。客户端用同一段生成代码（Terrain.LoadLandform）造出逐位相同的高度场；
+        // 水位变化（潮汐、暴雨）时服务器重发这一条，客户端只改水位。
+
+        public static void WriteLandform(ref W w, MatchRuleSet rules, Terrain t)
+        {
+            w.U8(SLandform); w.U8((int)rules.Landform); w.F32(rules.ArenaSize); w.U32((uint)rules.TerrainSeed); w.F32(t.WaterLevel); w.U8(t.HasFort ? t.OctantMask : 0);
+        }
+
+        public static LandformHeader ReadLandform(ref R r)
+        {
+            var h = new LandformHeader();
+            h.Landform = r.U8(); h.Size = r.F32(); h.Seed = (int)r.U32(); h.WaterLevel = r.F32(); h.Octants = r.U8();
+            return h;
+        }
+
         // ------------------------------------------------------------------ 快照：唯一的写法与读法
         // 服务器（ArenaHost）对每个连接调 WriteSnapshot；客户端（ClientCore）按同样的次序调 ReadSnapshotHeader、ReadEntity、ReadProjectile、ReadEvent。
         // 压测工具量带宽、测试核对内容，用的也是这几个函数，所以量到的、测到的就是真实客户端收到的格式。
@@ -132,7 +161,7 @@ namespace StarStaker.Sim.Net
         //   机器人、怪物：只写活着的、观看者阵营看得见的，并且轮流写：离观看者不超过 SnapshotNearRange 的每 SnapshotNearEvery 次快照轮到一次，
         //     更远的每 SnapshotFarEvery 次轮到一次（按实体编号错开，每次快照的大小差不多）。观战者没有位置，全部按“远”处理。
         //   弹道：离观看者不超过 SnapshotNearRange 的，以及他自己发出的、锁定他的，每次都写。观战者全收。
-        // 位置按场地边长量化成 u16（768 米场地约 1.2 厘米一格），高度按厘米量化成 u16；超出范围的贴到边上。
+        // 位置按场地边长量化成 u16（768 米场地约 1.2 厘米一格），高度按厘米量化成 u16（零点偏移 100 米，见 QHeight）；超出范围的贴到边上。
 
         static int QPos(float v, float arenaSize)
         {
@@ -143,12 +172,17 @@ namespace StarStaker.Sim.Net
 
         static float DPos(int q, float arenaSize) { return q * (arenaSize / 65535f); }
 
+        /// <summary>高度按厘米量化成 u16，零点在 HeightBiasCm：能表示 -100 米到 555 米（河床、海底在 0 以下）。超出范围的贴到边上。</summary>
+        public const int HeightBiasCm = 10000;
+
         static int QHeight(float y)
         {
             if (float.IsNaN(y)) throw new InvalidOperationException("snapshot: a height is NaN");
-            float q = y * 100f;
-            return q <= 0f ? 0 : q >= 65535f ? 65535 : (int)q;
+            double q = Math.Floor(y * 100f) + HeightBiasCm;
+            return q <= 0 ? 0 : q >= 65535 ? 65535 : (int)q;
         }
+
+        static float DHeight(int q) { return (q - HeightBiasCm) * 0.01f; }
 
         /// <summary>事件里的实体编号（或阵营、数量、原因）：-1 表示“没有”，写成 NoEntity。装不下的值直接报错，不截断。</summary>
         static int WireRef(int v)
@@ -233,6 +267,166 @@ namespace StarStaker.Sim.Net
             }
 
             if (events != null) WriteEvents(ref w, events, viewer, rules.ArenaSize); else w.U16(0);
+            if (rules.Pve.Active)
+            {
+                bool full = turn % rules.Pve.StateEverySnapshots == 0;
+                WritePve(ref w, sim, full);
+                if (full && sim.GrowthOn) WriteGrowth(ref w, sim, viewer);
+            }
+        }
+
+        // ------------------------------------------------------------------ PvE 对局状态段：只有开了 PvE 对局的规则集的快照带它，在事件段后面
+        // u8 这一次带不带（每 StateEverySnapshots 次快照带一次）。带的时候：
+        //   u8 阶段（PvePhase）、u16 剩余 tick、u16 在场小怪、u16 击杀的土著、u8 已出场的精英、u8 捕获的能源动物、u8 在场的机器人、u8 车间里待发的；
+        //   8 × u8 象限耐久（0 到 255）；u16 u16 信标位置；
+        //   u8 地貌事件标志（1 飓风 2 暴雨已发生 4 顶已破 8 沙脊连通）、u8 沙虫阶段（ZoneStage）、u16 u16 事件位置（飓风中心；沙虫的虫头）；
+        //   u16 首领实体（不在场为 NoEntity）、u16 首领血量（0 到 65535）、u8 部位数、每个部位 u8（高 2 位：阶段；低 6 位：这一阶段的进度 0 到 63）；
+        //   u8 能源动物数、每只 u16 实体 + u8 捕获进度（0 到 255）。
+        public const int ZoneHurricane = 1, ZoneFlooded = 2, ZoneRoofBroken = 4, ZoneLandBridges = 8;
+
+        static void WritePve(ref W w, Simulation sim, bool full)
+        {
+            w.U8(full ? 1 : 0);
+            if (!full) return;
+            var rules = sim.Rules;
+            int f = rules.Pve.Defenders, robots = 0;
+            for (int i = sim.Pods[f].First; i < sim.Pods[f].First + rules.Pods.TotalUnits; i++) if (sim.E[i].Alive) robots++;
+            w.U8((int)sim.Phase); w.U16(sim.MatchTicksLeft); w.U16(sim.MonstersAlive); w.U16(Math.Min(65535, sim.NativeKills));
+            w.U8(sim.ElitesSpawned); w.U8(Math.Min(255, sim.AnimalsCaptured)); w.U8(robots); w.U8(sim.Pods[f].Waiting);
+            float octFull = rules.Units[MatchRuleSet.UnitOctant].MaxShield;
+            for (int k = 0; k < Terrain.Octants; k++) w.U8((int)Math.Ceiling(255f * sim.E[sim.OctantEntity(k)].Shield / octFull));
+            w.U16(QPos(sim.Beacon[f].X, rules.ArenaSize)); w.U16(QPos(sim.Beacon[f].Z, rules.ArenaSize));
+            w.U8((sim.HurricaneOn ? ZoneHurricane : 0) | (sim.Flooded ? ZoneFlooded : 0) | (sim.RoofBroken ? ZoneRoofBroken : 0) | (sim.LandBridges ? ZoneLandBridges : 0));
+            w.U8((int)sim.WormStage);
+            Vec2 at = sim.HurricaneOn ? sim.HurricanePos : new Vec2(sim.WormHeadX, sim.WormCentreX);
+            w.U16(QPos(at.X, rules.ArenaSize)); w.U16(QPos(at.Z, rules.ArenaSize));
+            int boss = sim.BossEntity;
+            bool bossHere = sim.E[boss].Alive;
+            var bossDef = rules.Units[sim.E[boss].Unit];
+            w.U16(bossHere ? boss : NoEntity); w.U16(bossHere ? (int)(65535f * sim.E[boss].Shield / bossDef.MaxShield) : 0);
+            w.U8(bossDef.Parts.Length);
+            for (int k = 0; k < bossDef.Parts.Length; k++)
+            {
+                var st = sim.Parts[boss][k];
+                float done = st.Stage == PartState.Intact ? st.BreakDamage / (bossDef.Parts[k].BreakFraction * bossDef.MaxShield)
+                           : st.Stage == PartState.Broken && bossDef.Parts[k].SeverFraction > 0f ? st.SeverDamage / (bossDef.Parts[k].SeverFraction * bossDef.MaxShield) : 0f;
+                w.U8((st.Stage << 6) | (int)Math.Min(63f, 63f * done));
+            }
+            int countAt = w.N; w.U8(0);
+            int n = 0;
+            for (int i = sim.AnimalFirst; i < sim.AnimalFirst + sim.AnimalSlots; i++)
+            {
+                float prog = sim.AnimalProgress(i);
+                if (prog < 0f) continue;
+                w.U16(i); w.U8((int)Math.Min(255f, 255f * prog));
+                n++;
+            }
+            w.B[countAt] = (byte)n;
+        }
+
+        // ------------------------------------------------------------------ 局内成长段：开了成长的规则集里，跟在带内容的 PvE 对局状态段后面（同样每秒 5 次）
+        //   u8 带不带观看者自己的成长状态（观战时不带）。带的时候：u8 副武器（255 为没有）、u8 现有次数、u16 离下一次充好还有多少 tick（0 为没在充）、
+        //     3 × u8 主武器三个维度的等级、3 × u8 副武器的、u8 带着的元素（按维度的位）、u16 能量站增益还剩多少 tick；
+        //   u8 地上的元素数，每个 u16 X、u16 Z、u8 维度；
+        //   u8 场上的副武器实体数，每个 u8 种类、u8 阵营、u16 X、u16 Z、u8 朝向、u16 半径（厘米；烟是此刻散到的半径）、u8 护盾比例、u16 宽度（厘米）、u8 弯过的角度（255 为一整圈）、
+        //     u16 还剩多少 tick（三角雷：离爆炸；别的：离消失；65535 为不会自己消失）；
+        //   u8 素材种数，每种 u16 这一局掉了多少份。
+
+        static void WriteGrowth(ref W w, Simulation sim, int viewer)
+        {
+            var rules = sim.Rules;
+            int q = viewer >= 0 ? sim.SlotOf[viewer] : -1;
+            w.U8(q >= 0 ? 1 : 0);
+            if (q >= 0)
+            {
+                w.U8(sim.SecKind[q] < 0 ? 255 : sim.SecKind[q]); w.U8(sim.SecCharges[q]);
+                w.U16(sim.SecReadyTick[q] == 0 ? 0 : Math.Min(65535, Math.Max(1, sim.SecReadyTick[q] - sim.Tick)));
+                for (int d = 0; d < Rog.Dims; d++) w.U8(sim.RogMain[q][d]);
+                for (int d = 0; d < Rog.Dims; d++) w.U8(sim.RogSec[q][d]);
+                int carry = 0;
+                for (int d = 0; d < Rog.Dims; d++) if (sim.Carry[q][d]) carry |= 1 << d;
+                w.U8(carry);
+                w.U16(Math.Min(65535, Math.Max(0, sim.BuffUntilTick[q] - sim.Tick)));
+            }
+            w.U8(sim.PickupCount);
+            for (int k = 0; k < sim.PickupCount; k++) { w.U16(QPos(sim.Pickups[k].Pos.X, rules.ArenaSize)); w.U16(QPos(sim.Pickups[k].Pos.Z, rules.ArenaSize)); w.U8(sim.Pickups[k].Dim); }
+            w.U8(sim.ObjectCount);
+            for (int k = 0; k < sim.ObjectCount; k++)
+            {
+                var o = sim.Objects[k];
+                float fa = o.Facing % 6.28318548f; if (fa < 0) fa += 6.28318548f;
+                float radius = o.Kind == SecondaryKind.Smoke ? sim.SmokeRadius(in o) : o.Radius;
+                int end = o.Kind == SecondaryKind.Mine ? o.ArmTick : o.DieTick;
+                w.U8((int)o.Kind); w.U8(o.Faction); w.U16(QPos(o.Pos.X, rules.ArenaSize)); w.U16(QPos(o.Pos.Z, rules.ArenaSize));
+                w.U8((int)(fa * (256f / 6.28318548f)) & 255); w.U16((int)Math.Min(65535f, radius * 100f));
+                w.U8(o.MaxHp > 0f ? (int)Math.Ceiling(255f * Math.Max(0f, o.Hp) / o.MaxHp) : 0);
+                w.U16((int)Math.Min(65535f, o.Width * 100f)); w.U8((int)Math.Round(255f * o.Arc / 6.28318548f));
+                w.U16(end == int.MaxValue ? 65535 : Math.Min(65534, Math.Max(0, end - sim.Tick)));
+            }
+            w.U8(sim.MaterialTally.Length);
+            for (int k = 0; k < sim.MaterialTally.Length; k++) w.U16(Math.Min(65535, sim.MaterialTally[k]));
+        }
+
+        /// <summary>读局内成长段（紧跟在带内容的 PvE 对局状态段后面，只有开了成长的规则集有）。</summary>
+        public static void ReadGrowth(ref R r, float arenaSize, ref GrowthView v)
+        {
+            v.Own = r.U8() != 0;
+            if (v.Main == null) { v.Main = new int[Rog.Dims]; v.Sec = new int[Rog.Dims]; v.Carry = new bool[Rog.Dims]; }
+            if (v.Own)
+            {
+                int kind = r.U8();
+                v.SecKind = kind == 255 ? -1 : kind; v.Charges = r.U8(); v.ReadyTicks = r.U16();
+                for (int d = 0; d < Rog.Dims; d++) v.Main[d] = r.U8();
+                for (int d = 0; d < Rog.Dims; d++) v.Sec[d] = r.U8();
+                int carry = r.U8();
+                for (int d = 0; d < Rog.Dims; d++) v.Carry[d] = (carry & (1 << d)) != 0;
+                v.BuffTicks = r.U16();
+            }
+            v.Pickups = r.U8();
+            if (v.PickupPos == null || v.PickupPos.Length < v.Pickups) { v.PickupPos = new Vec2[Math.Max(16, v.Pickups)]; v.PickupDim = new byte[v.PickupPos.Length]; }
+            for (int k = 0; k < v.Pickups; k++) { v.PickupPos[k] = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize)); v.PickupDim[k] = (byte)r.U8(); }
+            v.Objects = r.U8();
+            if (v.Obj == null || v.Obj.Length < v.Objects) v.Obj = new ObjectView[Math.Max(16, v.Objects)];
+            for (int k = 0; k < v.Objects; k++)
+            {
+                var o = new ObjectView();
+                int kind = r.U8();
+                if (kind > (int)SecondaryKind.Station) throw new ProtocolException("growth state names secondary weapon " + kind + ", which this client does not know");
+                o.Kind = (SecondaryKind)kind; o.Faction = r.U8();
+                o.Pos = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
+                o.Facing = r.U8() * (6.28318548f / 256f); o.Radius = r.U16() * 0.01f; o.Hp01 = r.U8() / 255f;
+                o.Width = r.U16() * 0.01f; o.Arc = r.U8() * (6.28318548f / 255f); o.TicksLeft = r.U16();
+                v.Obj[k] = o;
+            }
+            int mats = r.U8();
+            if (v.Materials == null || v.Materials.Length != mats) v.Materials = new int[mats];
+            for (int k = 0; k < mats; k++) v.Materials[k] = r.U16();
+            v.Seen = true;
+        }
+
+        /// <summary>读 PvE 对局状态段。这一次没带内容时 v 原样不动，返回 false。</summary>
+        public static bool ReadPve(ref R r, float arenaSize, ref PveView v)
+        {
+            if (r.U8() == 0) return false;
+            v.Phase = (PvePhase)r.U8(); v.TicksLeft = r.U16(); v.Monsters = r.U16(); v.Kills = r.U16();
+            v.Elites = r.U8(); v.Captured = r.U8(); v.Robots = r.U8(); v.PodWaiting = r.U8();
+            if (v.Octant01 == null) v.Octant01 = new float[Terrain.Octants];
+            for (int k = 0; k < Terrain.Octants; k++) v.Octant01[k] = r.U8() / 255f;
+            v.Beacon = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
+            int flags = r.U8();
+            v.Hurricane = (flags & ZoneHurricane) != 0; v.Flooded = (flags & ZoneFlooded) != 0; v.RoofBroken = (flags & ZoneRoofBroken) != 0; v.LandBridges = (flags & ZoneLandBridges) != 0;
+            v.Worm = (ZoneStage)r.U8();
+            v.ZonePos = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
+            int boss = r.U16();
+            v.Boss = boss == NoEntity ? -1 : boss; v.Boss01 = r.U16() / 65535f;
+            int parts = r.U8();
+            if (v.PartStage == null || v.PartStage.Length != parts) { v.PartStage = new byte[parts]; v.Part01 = new float[parts]; }
+            for (int k = 0; k < parts; k++) { int b = r.U8(); v.PartStage[k] = (byte)(b >> 6); v.Part01[k] = (b & 63) / 63f; }
+            v.Animals = r.U8();
+            if (v.AnimalId == null || v.AnimalId.Length < v.Animals) { v.AnimalId = new int[v.Animals]; v.Animal01 = new float[v.Animals]; }
+            for (int k = 0; k < v.Animals; k++) { v.AnimalId[k] = r.U16(); v.Animal01[k] = r.U8() / 255f; }
+            v.Seen = true;
+            return true;
         }
 
         public static SnapshotHeader ReadSnapshotHeader(ref R r)
@@ -270,7 +464,7 @@ namespace StarStaker.Sim.Net
             if (!hidden && (sim.E[i].M.WindLeft > 0 || sim.E[i].M.ChargeTicks > 0)) flags |= FWindup;
             w.U16(i); w.U16(flags); w.U8(sim.E[i].Unit); w.U8(sim.E[i].Faction);
             w.U16(hidden ? 0 : QPos(sim.E[i].M.Pos.X, rules.ArenaSize)); w.U16(hidden ? 0 : QPos(sim.E[i].M.Pos.Z, rules.ArenaSize));
-            w.U16(hidden ? 0 : QHeight(sim.E[i].M.Y));
+            w.U16(QHeight(hidden ? 0f : sim.E[i].M.Y));
             float fa = sim.E[i].M.Facing % 6.28318548f; if (fa < 0) fa += 6.28318548f;
             w.U8(hidden ? 0 : (int)(fa * (256f / 6.28318548f)) & 255);
             w.U8(hidden ? 0 : (int)(255f * sim.E[i].Shield / rules.Units[sim.E[i].Unit].MaxShield));
@@ -288,7 +482,7 @@ namespace StarStaker.Sim.Net
             };
             e.Unit = r.U8(); e.Faction = r.U8();
             e.Pos = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
-            e.Y = r.U16() * 0.01f;
+            e.Y = DHeight(r.U16());
             e.Facing = r.U8() * (6.28318548f / 256f);
             e.Shield01 = r.U8() / 255f;
             if ((flags & FBeam) != 0) { int bt = r.U16(); e.Beam = true; e.BeamTarget = bt == NoEntity ? -1 : bt == BeamSweep ? -2 : bt; }
@@ -302,7 +496,7 @@ namespace StarStaker.Sim.Net
             var p = new WireProjectile();
             p.Id = r.U16();
             p.Pos = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
-            p.Y = r.U16() * 0.01f;
+            p.Y = DHeight(r.U16());
             p.Angle = r.U16() * (6.28318548f / 65536f);
             p.Weapon = r.U8(); p.Owner = r.U16(); p.Lock = r.U16();
             if (p.Lock == NoEntity) p.Lock = -1;
@@ -355,7 +549,41 @@ namespace StarStaker.Sim.Net
         public int RoundIndex, RoundTicksLeft, TerrainTicksLeft, TerrainIndex;
     }
 
+    /// <summary>客户端眼里的 PvE 对局状态（Proto.ReadPve 填）：画对局时钟、堡垒象限、首领部位、地貌事件、能源动物的进度用。</summary>
+    public struct PveView
+    {
+        public bool Seen;                 // 收到过至少一次
+        public PvePhase Phase; public int TicksLeft, Monsters, Kills, Elites, Captured, Robots, PodWaiting;
+        public float[] Octant01;          // 八个象限的耐久比例；0 为已毁
+        public Vec2 Beacon;
+        public bool Hurricane, Flooded, RoofBroken, LandBridges; public ZoneStage Worm; public Vec2 ZonePos; // ZonePos：飓风中心；沙虫时 X 是虫头、Z 是这一轮那一段的中点（都是 x 坐标）
+        public int Boss; public float Boss01; // 首领的实体（不在场为 -1）与血量比例
+        public byte[] PartStage; public float[] Part01; // 首领各部位：PartState 的阶段，与这一阶段的进度
+        public int Animals; public int[] AnimalId; public float[] Animal01;
+    }
+
+    /// <summary>场上的一个副武器实体在客户端眼里的样子（Proto.ReadGrowth 填）。</summary>
+    public struct ObjectView
+    {
+        public SecondaryKind Kind; public int Faction; public Vec2 Pos;
+        public float Facing, Radius, Hp01, Width, Arc;
+        public int TicksLeft;             // 三角雷：离爆炸；别的：离消失；65535 为不会自己消失
+    }
+
+    /// <summary>客户端眼里的局内成长（Proto.ReadGrowth 填）：自己的副武器与肉鸽等级、地上的元素、场上的副武器实体、这一局的素材清单。</summary>
+    public struct GrowthView
+    {
+        public bool Seen, Own;
+        public int SecKind, Charges, ReadyTicks, BuffTicks;   // SecKind：-1 为没带副武器
+        public int[] Main, Sec; public bool[] Carry;          // 按维度（Rog.Range、Speed、Track）
+        public int Pickups; public Vec2[] PickupPos; public byte[] PickupDim;
+        public int Objects; public ObjectView[] Obj;
+        public int[] Materials;           // 按 MatchRuleSet.Materials 的序号
+    }
+
     public struct TerrainChunk { public int TemplateIndex, GridN; public bool Complete; }
+
+    public struct LandformHeader { public int Landform, Seed, Octants; public float Size, WaterLevel; } // Octants：堡垒还在的象限（没有堡垒为 0）
 
     public struct WireProjectile { public int Id, Weapon, Owner, Lock; public Vec2 Pos; public float Y, Angle; }
 

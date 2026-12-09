@@ -1,10 +1,12 @@
 // 地形：1 米格子的占用网格。墙块是标准格子（P0-PLAN：只做标准碰撞体墙块）。
 // 视线（GDD-01-R013.1 遮挡）与碰撞都查这张网格；格子可被清除，为分区摧毁留位置。
+// 产区地图另有一张高度场（地面高度存在格子顶点上）、一个水位、每格的地表种类；八角笼这类平地没有高度场，地面高度处处为 0、没有水。
+// 地貌的生成在 Landform.cs（同一个类的另一半）。
 using System;
 
 namespace StarStaker.Sim
 {
-    public sealed class Terrain
+    public sealed partial class Terrain
     {
         public readonly int N;
         public readonly float Size;
@@ -12,6 +14,109 @@ namespace StarStaker.Sim
         public int Version; // 地形变化时递增，寻路场据此失效（TDD-05 A12）
         public ArenaShape Shape = ArenaShape.Flat; // 场地形状；壳体上 X 方向首尾相接
         int Wx(int cx) { if (!Shape.Shell || Shape.Sphere) return cx; cx %= N; return cx < 0 ? cx + N : cx; }
+
+        // ---------- 高度场、水位、地表种类（产区地图；平地没有，H 为 null）----------
+        public const float NoWater = -1000f;
+        public const byte SurfaceNormal = 0, SurfaceQuicksand = 1;
+        public float Cell;                 // 高度场格子的边长（米）
+        public int HN;                     // 每边的格子数；高度存在 (HN+1)×(HN+1) 个顶点上
+        public float[] H;                  // 顶点的地面高度；null 表示平地（高度处处为 0）
+        public byte[] Surface;             // 每个高度场格子的地表种类（HN×HN）：SurfaceNormal、SurfaceQuicksand
+        public float WaterLevel = NoWater; // 当前水面高度；NoWater 为没有水
+        float invCell;
+        /// <summary>
+        /// 高度分带（WLD-80、86）：脚底低于 BandLowBelow 的算“低处”（谷底），高于 BandHighAbove 的算“高处”（崖顶）。
+        /// 一高一低的两个地面单位不能互相攻击（Simulation 的伤害管线里只有一处用它）。默认两个数在无穷远，所有人都不在任何一带。
+        /// </summary>
+        public float BandLowBelow = float.NegativeInfinity, BandHighAbove = float.PositiveInfinity;
+        public int Band(float feetY) { return feetY < BandLowBelow ? 1 : feetY > BandHighAbove ? 2 : 0; }
+        public static bool BandsApart(int a, int b) { return a != 0 && b != 0 && a != b; }
+
+        // 走路的规则数值。唯一的定义在规则集；持有地形的一方用 ApplyRules 照规则集设置（与 BodyHeight、SightHeight 同一处）
+        public float MaxWalkSlope = 1f, DeepWaterDepth = 1f, NavCell = 1f, NavSlopeMargin = 1f;
+        public float EdgeBuffer, ArenaSize;
+        /// <summary>离场地最近的边还有多远。</summary>
+        public float EdgeDistance(float x, float z) { return Math.Min(Math.Min(x, z), Math.Min(ArenaSize - x, ArenaSize - z)); }
+        /// <summary>坡度与台阶判断的数值容差（米），不是玩法数值。StepEps：贴地下坡时允许的误差；ClimbEps：地面比脚底高出不到这么多不算“上坡”。</summary>
+        public const float StepEps = 0.05f, ClimbEps = 0.001f;
+
+        /// <summary>照规则集设置地形要用到的数值。模拟与客户端在创建地形的同一处各调一次。</summary>
+        public void ApplyRules(MatchRuleSet rules)
+        {
+            SightHeight = rules.SightHeight; BodyHeight = rules.BodyHeight;
+            MaxWalkSlope = rules.MaxWalkSlope; DeepWaterDepth = rules.DeepWaterDepth; EdgeBuffer = rules.EdgeBuffer; ArenaSize = rules.ArenaSize;
+            if (NavCell != rules.NavCellSize || NavSlopeMargin != rules.NavSlopeMargin) { NavCell = rules.NavCellSize; NavSlopeMargin = rules.NavSlopeMargin; navVersion = -1; }
+        }
+
+        /// <summary>水位变化（潮汐、暴雨）。模拟调它；Version 递增，寻路场随之失效，宿主把新水位发给客户端。</summary>
+        public void SetWaterLevel(float level)
+        {
+            if (level == WaterLevel) return;
+            WaterLevel = level; Version++;
+        }
+
+        /// <summary>高度场在 (x,z) 处的地面高度（双线性插值）；平地为 0。不含掩体、顶棚这些格子的顶面（那是 Ground）。</summary>
+        public float FieldHeight(float x, float z)
+        {
+            if (H == null) return 0f;
+            float fx = x * invCell, fz = z * invCell, max = HN - 0.001f;
+            if (fx < 0f) fx = 0f; else if (fx > max) fx = max;
+            if (fz < 0f) fz = 0f; else if (fz > max) fz = max;
+            int ix = (int)fx, iz = (int)fz;
+            float tx = fx - ix, tz = fz - iz;
+            int k = iz * (HN + 1) + ix;
+            float a = H[k] + (H[k + 1] - H[k]) * tx, b = H[k + HN + 1] + (H[k + HN + 2] - H[k + HN + 1]) * tx;
+            return a + (b - a) * tz;
+        }
+
+        /// <summary>高度场在 (x,z) 处的坡度（高差 ÷ 水平距离，取最陡的方向）；平地为 0。</summary>
+        public float Slope(float x, float z)
+        {
+            if (H == null) return 0f;
+            float fx = x * invCell, fz = z * invCell, max = HN - 0.001f;
+            if (fx < 0f) fx = 0f; else if (fx > max) fx = max;
+            if (fz < 0f) fz = 0f; else if (fz > max) fz = max;
+            int ix = (int)fx, iz = (int)fz;
+            float tx = fx - ix, tz = fz - iz;
+            int k = iz * (HN + 1) + ix;
+            float gx = ((H[k + 1] - H[k]) * (1f - tz) + (H[k + HN + 2] - H[k + HN + 1]) * tz) * invCell;
+            float gz = ((H[k + HN + 1] - H[k]) * (1f - tx) + (H[k + HN + 2] - H[k + 1]) * tx) * invCell;
+            return (float)Math.Sqrt(gx * gx + gz * gz);
+        }
+
+        /// <summary>(x,z) 处的地面是不是陡得走不上去（崖壁）。按最陡的方向算，所以斜着走也上不去。</summary>
+        public bool Steep(float x, float z) { return H != null && Slope(x, z) > MaxWalkSlope; }
+
+        /// <summary>(x,z) 处的水深；没有水或在水面以上为负数。</summary>
+        public float WaterDepth(float x, float z) { return WaterLevel - FieldHeight(x, z); }
+
+        /// <summary>(x,z) 处是不是流沙（WLD-75）。</summary>
+        public bool Quicksand(float x, float z)
+        {
+            if (Surface == null) return false;
+            int cx = (int)(x * invCell), cz = (int)(z * invCell);
+            return (uint)cx < (uint)HN && (uint)cz < (uint)HN && Surface[cz * HN + cx] == SurfaceQuicksand;
+        }
+
+        /// <summary>
+        /// 从 (fx,fz) 到 (tx,tz)、脚底在 y 高度、半径 r 的身体能不能过去：玩家与机器人、怪物共用的唯一通行规则。
+        /// 挡住的情况：掩体、墙、顶棚（Blocked3）；要去的地方地面比脚底高，而且那里是陡坡（坡度超过上限的崖壁；在空中撞上崖壁也一样）；
+        /// 脚底在水面以下、要走进比脚下更深的深水（WLD-87：深水过不去；已经在深水里的只能往浅处走）。
+        /// 脚底在水面以上（飞行、跳跃）不受水的限制；往下走永远不挡，走下陡坡就是坠落（PlayerMotor 按离开可行走地面时的高度算落差）。
+        /// </summary>
+        public bool MoveBlocked(float fx, float fz, float tx, float tz, float r, float y)
+        {
+            if (Blocked3(tx, tz, r, y)) return true;
+            if (H == null) return false;
+            float ht = FieldHeight(tx, tz);
+            if (ht > y + ClimbEps && Slope(tx, tz) > MaxWalkSlope) return true;
+            if (y <= WaterLevel)
+            {
+                float depth = WaterLevel - ht;
+                if (depth > DeepWaterDepth && depth > WaterLevel - FieldHeight(fx, fz)) return true;
+            }
+            return false;
+        }
 
         // ---------- 球面场地（壳中斗、迷你星球）上的掩体：格子在球面上会变形，所以掩体记成一个个带朝向的方块 ----------
         // 一处掩体由几个方块拼成。种类（用户裁定：要有高低差和墙角，也要有顶部防护；ARN-30、ARN-38、ARN-39）：
@@ -58,9 +163,10 @@ namespace StarStaker.Sim
             return false;
         }
 
-        /// <summary>地面坐标 p、高度 y 的点有没有被地形挡住（弹道用）。</summary>
+        /// <summary>地面坐标 p、高度 y 的点有没有被地形挡住（弹道用）：在地面以下，或在掩体、墙、顶棚里面。</summary>
         public bool BlocksAt(Vec2 p, float y)
         {
+            if (y < FieldHeight(p.X, p.Z)) return true; // 钻进了地面
             if (Shape.Sphere) return SphereBlocksPoint(Shape.World(p, y));
             return BlocksSpan((int)Math.Floor(p.X), (int)Math.Floor(p.Z), y, y);
         }
@@ -183,10 +289,13 @@ namespace StarStaker.Sim
             cx = Wx(cx);
             if ((uint)cx >= (uint)N || (uint)cz >= (uint)N) return true;
             byte k = solid[cz * N + cx];
-            return k == 1 || k == 2; // 顶棚下面是空的，不算实心
+            return k == 1 || k == 2 || k == KindWall || k == KindWallLower; // 顶棚、只剩上层的墙下面是空的，不算实心
         }
 
-        // 格子的种类：0 空地，1 掩体（高 CoverHeight），2 不可越过的边界，3 顶棚（离地 RoofBottom 到 RoofTop 的一块板，下面可以站人）
+        // 格子的种类：0 空地，1 掩体（高 CoverHeight），2 不可越过的边界，3 顶棚（离地 RoofBottom 到 RoofTop 的一块板，下面可以站人）；
+        // 建筑的墙（Fortress.cs）分上下两层：4 两层都在（实心到 StructTop），5 只剩下层（实心到 StructMid），6 只剩上层（StructMid 到 StructTop 的一块板，下面可以走）
+        public const byte KindWall = 4, KindWallLower = 5, KindWallUpper = 6;
+        public float StructMid, StructTop; // 建筑的墙两层的分界与墙顶（绝对高度）
         public float RoofBottom = 2.2f, RoofTop = 2.5f;
         /// <summary>
         /// 身高，与只给两个地面坐标的视线查询（机器人、怪物、机器人玩家的索敌）在弯曲场地上取的视线高度。
@@ -207,6 +316,9 @@ namespace StarStaker.Sim
             if (k == 0) return false;
             if (k == 1) return CoverHeight > lo;
             if (k == 3) return hi >= RoofBottom && lo <= RoofTop;
+            if (k == KindWall) return StructTop > lo;
+            if (k == KindWallLower) return StructMid > lo;
+            if (k == KindWallUpper) return hi >= StructMid && lo <= StructTop;
             return true;
         }
 
@@ -214,13 +326,18 @@ namespace StarStaker.Sim
         public float Headroom(float x, float z, float r, float y)
         {
             if (Shape.Sphere) { float sg, sh; SphereBody(x, z, r, y, out sg, out sh); return sh; }
-            if (y + BodyHeight > RoofBottom) return float.MaxValue; // 已经在板子的高度或更高
+            bool underRoof = y + BodyHeight <= RoofBottom; // 否则已经在板子的高度或更高
             int x0 = (int)Math.Floor(x - r), x1 = (int)Math.Floor(x + r);
             int z0 = (int)Math.Floor(z - r), z1 = (int)Math.Floor(z + r);
+            float room = float.MaxValue;
             for (int cz = z0; cz <= z1; cz++)
                 for (int cx = x0; cx <= x1; cx++)
-                    if (Kind(cx, cz) == 3) return RoofBottom - BodyHeight;
-            return float.MaxValue;
+                {
+                    int k = Kind(cx, cz);
+                    if (k == 3 && underRoof) return RoofBottom - BodyHeight;
+                    if (k == KindWallUpper && y + BodyHeight <= StructMid) room = StructMid - BodyHeight; // 只剩上层的墙：从下面走过时头顶到板底为止
+                }
+            return room;
         }
 
         public const float Tall = 1000f;
@@ -231,7 +348,7 @@ namespace StarStaker.Sim
             cx = Wx(cx);
             if ((uint)cx >= (uint)N || (uint)cz >= (uint)N) return Tall;
             byte v = solid[cz * N + cx];
-            return v == 0 || v == 3 ? 0f : v == 1 ? CoverHeight : Tall;
+            return v == 0 || v == 3 || v == KindWallUpper ? 0f : v == 1 ? CoverHeight : v == KindWall ? StructTop : v == KindWallLower ? StructMid : Tall;
         }
 
         /// <summary>脚底在 y 高度的圆是否被挡住：碰到比脚底高的格子。</summary>
@@ -243,10 +360,16 @@ namespace StarStaker.Sim
             for (int cz = z0; cz <= z1; cz++)
                 for (int cx = x0; cx <= x1; cx++)
                 {
-                    if (Kind(cx, cz) == 3)
+                    int k = Kind(cx, cz);
+                    if (k == 0) continue; // 空地：挡不挡由地面高度决定（MoveBlocked），这里只管格子里的东西
+                    if (k == 3)
                     {
                         // 顶棚：身体碰到那块板才算挡住；站在板上面、或者整个人在板下面都可以通过
                         if (y + BodyHeight > RoofBottom && y < RoofTop - 0.05f) return true;
+                    }
+                    else if (k == KindWallUpper)
+                    {
+                        if (y + BodyHeight > StructMid && y < StructTop - 0.05f) return true;
                     }
                     else if (Height(cx, cz) > y + 0.05f) return true;
                 }
@@ -256,23 +379,25 @@ namespace StarStaker.Sim
         /// <summary>圆脚下的地面高度（圆盖住的格子里最高的那个；边界墙不算）。</summary>
         public float Ground(float x, float z, float r) { return Ground(x, z, r, 0f); }
 
-        /// <summary>脚底在 y 高度时脚下的地面：人在顶棚上方时，顶棚的上表面就是地面。</summary>
+        /// <summary>脚底在 y 高度时脚下的地面：高度场（圆心处），与圆盖住的掩体顶面里最高的；人在顶棚上方时，顶棚的上表面就是地面。</summary>
         public float Ground(float x, float z, float r, float y)
         {
             if (Shape.Sphere) { float sg, sh; SphereBody(x, z, r, y, out sg, out sh); return sg; }
             int x0 = (int)Math.Floor(x - r), x1 = (int)Math.Floor(x + r);
             int z0 = (int)Math.Floor(z - r), z1 = (int)Math.Floor(z + r);
-            float g = 0f;
+            float g = FieldHeight(x, z);
             for (int cz = z0; cz <= z1; cz++)
                 for (int cx = x0; cx <= x1; cx++)
                 {
-                    float h = Kind(cx, cz) == 3 ? (y >= RoofTop - 0.05f ? RoofTop : 0f) : Height(cx, cz);
-                    if (h < Tall && h > g) g = h;
+                    int k = Kind(cx, cz);
+                    if (k == 0 || k == 2 || (k == 3 && y < RoofTop - 0.05f) || (k == KindWallUpper && y < StructTop - 0.05f)) continue; // 空地与顶棚下面：就是高度场；边界墙不能站
+                    float h = k == 3 ? RoofTop : k == 1 ? CoverHeight : k == KindWallLower ? StructMid : StructTop;
+                    if (h > g) g = h;
                 }
             return g;
         }
 
-        /// <summary>三维视线：沿途格子的顶面高于连线则被挡。起点和终点所在的格子不算。</summary>
+        /// <summary>三维视线：沿途格子的顶面高于连线则被挡，地面（高度场）高于连线也被挡。起点和终点所在的格子不算。水不挡视线。</summary>
         public bool Los(Vec2 a, float ay, Vec2 b, float by)
         {
             if (Shape.Shell) return LosShell(a, ay, b, by);
@@ -291,8 +416,10 @@ namespace StarStaker.Sim
                 float tin;
                 if (tmx < tmz) { tin = tmx; tmx += tdx; x += sx; } else { tin = tmz; tmz += tdz; z += sz; }
                 if (x == x1 && z == z1) return true;
+                if (tin >= 1f) return true; // 已经走过终点：终点正好落在格子的角上时，上面那一步可能从角的另一侧迈过去，不能接着往终点后面查
                 float tout = Math.Min(1f, Math.Min(tmx, tmz));
                 float ya = ay + (by - ay) * tin, yb = ay + (by - ay) * tout;
+                if (H != null && ya < FieldHeight(a.X + dx * tin, a.Z + dz * tin)) return false; // 连线钻进了地面：中间隔着山丘、崖壁
                 if (BlocksSpan(x, z, Math.Min(ya, yb), Math.Max(ya, yb))) return false;
             }
             return true;
@@ -374,9 +501,13 @@ namespace StarStaker.Sim
             Version++;
         }
 
-        /// <summary>圆是否与墙重叠（近似为外接正方形）。半径可大于半格，因此按格子范围检查而不是只查四角。</summary>
+        /// <summary>
+        /// 这个位置能不能放下一个半径 r 的东西（出生点、运兵舱落点用）：与墙重叠（近似为外接正方形），或在深水里、在崖壁上，都不行。
+        /// 半径可大于半格，因此按格子范围检查而不是只查四角。
+        /// </summary>
         public bool CircleBlocked(float x, float z, float r)
         {
+            if (WaterDepth(x, z) > DeepWaterDepth || Steep(x, z)) return true;
             if (Shape.Sphere) return Blocked3(x, z, r, 0f);
             int x0 = (int)Math.Floor(x - r), x1 = (int)Math.Floor(x + r);
             int z0 = (int)Math.Floor(z - r), z1 = (int)Math.Floor(z + r);
@@ -386,10 +517,11 @@ namespace StarStaker.Sim
             return false;
         }
 
-        /// <summary>两点之间是否无遮挡（网格 DDA）。</summary>
+        /// <summary>站在地面上的两点之间是否无遮挡（只给两个地面坐标的查询：机器人玩家的索敌）。有高度场时按两点各自的地面高度走三维视线。</summary>
         public bool Los(Vec2 a, Vec2 b)
         {
             if (Shape.Shell) return LosShell(a, SightHeight, b, SightHeight);
+            if (H != null) return Los(a, FieldHeight(a.X, a.Z) + SightHeight, b, FieldHeight(b.X, b.Z) + SightHeight);
             int x = (int)Math.Floor(a.X), z = (int)Math.Floor(a.Z);
             int x1 = (int)Math.Floor(b.X), z1 = (int)Math.Floor(b.Z);
             float dx = b.X - a.X, dz = b.Z - a.Z;
@@ -543,27 +675,97 @@ namespace StarStaker.Sim
             }
             Version++;
         }
+
+        // ---------- 寻路格（地面单位绕路用）----------
+        // 边长 NavCell 的格子：格子里有墙、或格子的中心与四角里有一处在深水里、有一处的坡度超过上限（按 NavSlopeMargin 留余量），就不能走。
+        // 陡坡上下都不走，所以寻路不会把单位带下悬崖。地形变化（Version）后在下一次查询时重算。平地上 NavCell 是 1 米，这张表就是占用网格本身。
+        int navVersion = -1, navN;
+        bool[] navBlocked;
+        public int NavN { get { return (int)Math.Ceiling(Size / NavCell); } }
+
+        void EnsureNav()
+        {
+            if (navVersion == Version) return;
+            navVersion = Version;
+            navN = NavN;
+            if (navBlocked == null || navBlocked.Length != navN * navN) navBlocked = new bool[navN * navN];
+            float steep = MaxWalkSlope * NavSlopeMargin;
+            for (int cz = 0; cz < navN; cz++)
+                for (int cx = 0; cx < navN; cx++)
+                {
+                    bool blocked = false;
+                    int x1 = (int)Math.Ceiling((cx + 1) * NavCell) - 1, z1 = (int)Math.Ceiling((cz + 1) * NavCell) - 1;
+                    for (int z = (int)(cz * NavCell); z <= z1 && !blocked; z++)
+                        for (int x = (int)(cx * NavCell); x <= x1; x++)
+                            if (Solid(x, z)) { blocked = true; break; }
+                    // 取中心与四角五处：寻路比实际的通行规则（MoveBlocked，逐点判断）保守，单位不会被带到差一点过不去的地方
+                    for (int k = 0; H != null && !blocked && k < 5; k++)
+                    {
+                        float mx = (cx + (k == 0 ? 0.5f : k < 3 ? 0f : 1f)) * NavCell, mz = (cz + (k == 0 ? 0.5f : (k & 1) == 0 ? 1f : 0f)) * NavCell;
+                        blocked = WaterDepth(mx, mz) > DeepWaterDepth || Slope(mx, mz) > steep;
+                    }
+                    navBlocked[cz * navN + cx] = blocked;
+                }
+        }
+
+        /// <summary>寻路格 (cx,cz) 能不能走。范围之外不能走。</summary>
+        public bool NavOpen(int cx, int cz)
+        {
+            EnsureNav();
+            return (uint)cx < (uint)navN && (uint)cz < (uint)navN && !navBlocked[cz * navN + cx];
+        }
+
+        /// <summary>
+        /// 地面单位能不能从 a 沿直线走到 b（寻路格上的 DDA）：沿途经过的每一格都要能走。能就直接走，不能才用寻路场。
+        /// 平地上它与只看掩体的视线查询 Los(a, b) 是同一回事；有高度场时还要求沿途没有崖壁与深水（看得见不等于走得到）。
+        /// </summary>
+        public bool WalkClear(Vec2 a, Vec2 b)
+        {
+            if (Shape.Shell) return Los(a, b);
+            EnsureNav();
+            float inv = 1f / NavCell;
+            float ax = a.X * inv, az = a.Z * inv, bx = b.X * inv, bz = b.Z * inv;
+            int x = (int)Math.Floor(ax), z = (int)Math.Floor(az);
+            int x1 = (int)Math.Floor(bx), z1 = (int)Math.Floor(bz);
+            float dx = bx - ax, dz = bz - az;
+            int sx = dx > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1;
+            float tdx = dx != 0 ? Math.Abs(1f / dx) : float.MaxValue;
+            float tdz = dz != 0 ? Math.Abs(1f / dz) : float.MaxValue;
+            float tmx = dx != 0 ? ((dx > 0 ? x + 1 - ax : ax - x) * tdx) : float.MaxValue;
+            float tmz = dz != 0 ? ((dz > 0 ? z + 1 - az : az - z) * tdz) : float.MaxValue;
+            int guard = 2 * navN + 4;
+            while (guard-- > 0)
+            {
+                if (x == x1 && z == z1) return true;
+                if (tmx < tmz) { tmx += tdx; x += sx; } else { tmz += tdz; z += sz; }
+                if (!NavOpen(x, z)) return false;
+            }
+            return true;
+        }
     }
 
-    /// <summary>到某个目标格子的距离场（广度优先）。机器人在看不见目标时沿它前进。</summary>
+    /// <summary>到某个目标寻路格的距离场（广度优先）。地面单位走不了直线时沿它前进。哪些格子能走来自 Terrain 的寻路格。</summary>
     public sealed class DistanceField
     {
         public readonly int N;
         public readonly ushort[] Dist;
         public int TargetCell = -1;
         public int TerrainVersion = -1;
-        public int LastUsedTick;
+        public int LastUsedTick, BuiltTick;
         readonly int[] queue;
+        Terrain terrain;
         const ushort Unreached = ushort.MaxValue;
 
         public DistanceField(int n) { N = n; Dist = new ushort[n * n]; queue = new int[n * n]; }
 
         public void Build(Terrain t, int cx, int cz)
         {
+            if (t.NavN != N) throw new InvalidOperationException("distance field of " + N + " cells built on a terrain with " + t.NavN + " navigation cells a side");
             for (int i = 0; i < Dist.Length; i++) Dist[i] = Unreached;
+            terrain = t;
             TargetCell = cz * N + cx;
             TerrainVersion = t.Version;
-            if (t.Solid(cx, cz)) return;
+            if (!t.NavOpen(cx, cz)) return;
             int head = 0, tail = 0;
             Dist[TargetCell] = 0;
             queue[tail++] = TargetCell;
@@ -572,17 +774,26 @@ namespace StarStaker.Sim
                 int c = queue[head++];
                 int x = c % N, z = c / N;
                 ushort d = (ushort)(Dist[c] + 1);
-                if (x > 0 && Dist[c - 1] == Unreached && !t.Solid(x - 1, z)) { Dist[c - 1] = d; queue[tail++] = c - 1; }
-                if (x < N - 1 && Dist[c + 1] == Unreached && !t.Solid(x + 1, z)) { Dist[c + 1] = d; queue[tail++] = c + 1; }
-                if (z > 0 && Dist[c - N] == Unreached && !t.Solid(x, z - 1)) { Dist[c - N] = d; queue[tail++] = c - N; }
-                if (z < N - 1 && Dist[c + N] == Unreached && !t.Solid(x, z + 1)) { Dist[c + N] = d; queue[tail++] = c + N; }
+                if (x > 0 && Dist[c - 1] == Unreached && t.NavOpen(x - 1, z)) { Dist[c - 1] = d; queue[tail++] = c - 1; }
+                if (x < N - 1 && Dist[c + 1] == Unreached && t.NavOpen(x + 1, z)) { Dist[c + 1] = d; queue[tail++] = c + 1; }
+                if (z > 0 && Dist[c - N] == Unreached && t.NavOpen(x, z - 1)) { Dist[c - N] = d; queue[tail++] = c - N; }
+                if (z < N - 1 && Dist[c + N] == Unreached && t.NavOpen(x, z + 1)) { Dist[c + N] = d; queue[tail++] = c + N; }
             }
+        }
+
+        /// <summary>从 pos 走不走得到目标。</summary>
+        public bool Reached(Vec2 pos)
+        {
+            float cell = terrain.NavCell;
+            int x = (int)Math.Floor(pos.X / cell), z = (int)Math.Floor(pos.Z / cell);
+            return (uint)x < (uint)N && (uint)z < (uint)N && Dist[z * N + x] != Unreached;
         }
 
         /// <summary>从 pos 朝目标走的方向；到达或不可达时返回零向量。</summary>
         public Vec2 Direction(Vec2 pos)
         {
-            int x = (int)Math.Floor(pos.X), z = (int)Math.Floor(pos.Z);
+            float cell = terrain.NavCell;
+            int x = (int)Math.Floor(pos.X / cell), z = (int)Math.Floor(pos.Z / cell);
             if ((uint)x >= (uint)N || (uint)z >= (uint)N) return new Vec2(0, 0);
             int c = z * N + x;
             ushort best = Dist[c];
@@ -602,7 +813,7 @@ namespace StarStaker.Sim
             }
             if (bx == 0 && bz == 0) return new Vec2(0, 0);
             // 朝下一格的中心走，避免贴墙卡住
-            var target = new Vec2(x + bx + 0.5f, z + bz + 0.5f);
+            var target = new Vec2((x + bx + 0.5f) * cell, (z + bz + 0.5f) * cell);
             return (target - pos).Normalized;
         }
     }

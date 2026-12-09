@@ -16,6 +16,13 @@ namespace StarStaker.Sim
         public static bool Aim(MatchRuleSet rules, ArenaShape shape, Vec2 a, float ay, Vec2 dir, float cosPitch, float sinPitch, bool autoPitch,
                                float range, Vec2 p, float py, float radius, out float off)
         {
+            return Aim(rules, shape, a, ay, dir, cosPitch, sinPitch, autoPitch, range, p, py, radius, 1f, out off);
+        }
+
+        /// <summary>同上；tolMul 把容许范围放大这么多倍（远程武器“追踪”维度的自动瞄准，GDD-04-R002.1）。1 为不放大。</summary>
+        public static bool Aim(MatchRuleSet rules, ArenaShape shape, Vec2 a, float ay, Vec2 dir, float cosPitch, float sinPitch, bool autoPitch,
+                               float range, Vec2 p, float py, float radius, float tolMul, out float off)
+        {
             off = float.MaxValue;
             // 目标相对出手者的位置，按出手者所在处的“上”来分水平与纵向（壳体里两人的“上”方向不同）
             Vec2 h; float hy;
@@ -28,14 +35,14 @@ namespace StarStaker.Sim
                 if (t < 0f) t = 0f;
                 float d3 = (float)Math.Sqrt(h.LenSq + hy * hy);
                 if (d3 > range) return false;
-                off = (float)Math.Sqrt(Vec2.DistSq(dir * t, h)) / rules.ElasticTolerance(radius, t);
+                off = (float)Math.Sqrt(Vec2.DistSq(dir * t, h)) / (rules.ElasticTolerance(radius, t) * tolMul);
             }
             else
             {
                 t = (h.X * dir.X + h.Z * dir.Z) * cosPitch + hy * sinPitch;
                 if (t < 0f || t > range) return false;
                 float ex = dir.X * cosPitch * t - h.X, ez = dir.Z * cosPitch * t - h.Z, ey = sinPitch * t - hy;
-                off = (float)Math.Sqrt(ex * ex + ez * ez + ey * ey) / rules.ElasticTolerance(radius, t);
+                off = (float)Math.Sqrt(ex * ex + ez * ez + ey * ey) / (rules.ElasticTolerance(radius, t) * tolMul);
             }
             return !(off > 1f);
         }
@@ -61,6 +68,12 @@ namespace StarStaker.Sim
         /// </summary>
         public static bool Segment(MatchRuleSet rules, ArenaShape shape, Vec2 a, Vec2 b, float y, Vec2 p, float feetY, float radius, out float t)
         {
+            return Segment(rules, shape, a, b, y, p, feetY, radius, rules.BodyHeight, out t);
+        }
+
+        /// <summary>同上，纵向范围的高度由调用方给（身体是 BodyHeight；部位是它那个球的直径）。</summary>
+        public static bool Segment(MatchRuleSet rules, ArenaShape shape, Vec2 a, Vec2 b, float y, Vec2 p, float feetY, float radius, float height, out float t)
+        {
             t = 0f;
             float r = radius + rules.ProjectileHitPad;
             if (shape.Shell)
@@ -69,14 +82,14 @@ namespace StarStaker.Sim
                 shape.Local(p, feetY, a, y, out la, out lay);
                 shape.Local(p, feetY, b, y, out lb, out lby);
                 float lmid = (lay + lby) * 0.5f;
-                if (lmid < -rules.ProjectileHitPad || lmid > rules.BodyHeight + rules.ProjectileHitPad) return false;
+                if (lmid < -rules.ProjectileHitPad || lmid > height + rules.ProjectileHitPad) return false;
                 Vec2 lab = lb - la; float ll = lab.LenSq;
                 t = ll > 1e-8f ? -Vec2.Dot(la, lab) / ll : 0f;
                 if (t < 0f) t = 0f; else if (t > 1f) t = 1f;
                 return (la + lab * t).LenSq <= r * r;
             }
             float above = y - feetY; // 弹道相对目标脚底的高度：身体占 0 到 BodyHeight
-            if (above < -rules.ProjectileHitPad || above > rules.BodyHeight + rules.ProjectileHitPad) return false;
+            if (above < -rules.ProjectileHitPad || above > height + rules.ProjectileHitPad) return false;
             Vec2 ab = b - a; float len2 = ab.LenSq;
             t = len2 > 1e-8f ? Vec2.Dot(p - a, ab) / len2 : 0f;
             if (t < 0f) t = 0f; else if (t > 1f) t = 1f;
@@ -99,6 +112,101 @@ namespace StarStaker.Sim
             shape.FromLocal(pos, y, to * (k * dt), ty * k * dt, out np, out npy);
             pos = np; y = npy;
             return false;
+        }
+
+        // ------------------------------------------------------------------ 对一个单位判定：有部位的按部位的体积，没有的按身体（PVE-24）
+        // 下面三个函数把上面的瞄准线、近战、弹道线段各包一层：单位没有部位时就是原来对身体的那一次判定（part 返回 -1）；
+        // 有部位时对每个部位的球各判一次，返回打中的那个部位。服务器与客户端预测都从这里进。
+        // 部位的位置按单位的朝向摆在平面场地的坐标里；带部位的单位目前只出现在平面场地（产区）上。
+
+        /// <summary>部位的球心在场地里的位置。pos、feetY、facing：单位的位置、脚底高度、朝向。</summary>
+        public static void PartCentre(PartDef part, Vec2 pos, float feetY, float facing, out Vec2 c, out float cy)
+        {
+            float cos = (float)Math.Cos(facing), sin = (float)Math.Sin(facing);
+            c = new Vec2(pos.X + cos * part.Forward - sin * part.Side, pos.Z + sin * part.Forward + cos * part.Side);
+            cy = feetY + part.Up;
+        }
+
+        /// <summary>部位已经没有可打的进度了：断裂了，或者破坏了而它不会断裂。自动取俯仰的瞄准优先选还有进度的部位。</summary>
+        public static bool PartFinished(PartDef def, in PartState st) { return st.Stage == PartState.Severed || (st.Stage == PartState.Broken && def.SeverFraction <= 0f); }
+
+        /// <summary>
+        /// 瞄准线对一个单位。state 是它各部位的状态（客户端没有时传 null：都当作完好）。aimY 返回瞄中的那一点的高度（身体中心或部位球心）。
+        /// 同时瞄中几个部位时：先取还有进度的，再取瞄得最准的。
+        /// </summary>
+        public static bool AimUnit(MatchRuleSet rules, ArenaShape shape, Vec2 a, float ay, Vec2 dir, float cosPitch, float sinPitch, bool autoPitch, float range,
+                                   UnitDef def, PartState[] state, Vec2 pos, float feetY, float facing, out float off, out int part, out Vec2 aimPos, out float aimY)
+        {
+            return AimUnit(rules, shape, a, ay, dir, cosPitch, sinPitch, autoPitch, range, def, state, pos, feetY, facing, 1f, out off, out part, out aimPos, out aimY);
+        }
+
+        public static bool AimUnit(MatchRuleSet rules, ArenaShape shape, Vec2 a, float ay, Vec2 dir, float cosPitch, float sinPitch, bool autoPitch, float range,
+                                   UnitDef def, PartState[] state, Vec2 pos, float feetY, float facing, float tolMul, out float off, out int part, out Vec2 aimPos, out float aimY)
+        {
+            part = -1; aimPos = pos; aimY = feetY + rules.SightHeight;
+            if (def.Parts.Length == 0) return Aim(rules, shape, a, ay, dir, cosPitch, sinPitch, autoPitch, range, pos, aimY, def.Radius, tolMul, out off);
+            off = float.MaxValue;
+            bool bestFinished = true;
+            for (int k = 0; k < def.Parts.Length; k++)
+            {
+                Vec2 c; float cy, o;
+                PartCentre(def.Parts[k], pos, feetY, facing, out c, out cy);
+                if (!Aim(rules, shape, a, ay, dir, cosPitch, sinPitch, autoPitch, range, c, cy, def.Parts[k].Radius, tolMul, out o)) continue;
+                bool finished = state != null && PartFinished(def.Parts[k], in state[k]);
+                if (part >= 0 && (finished != bestFinished ? finished : o >= off)) continue;
+                part = k; off = o; bestFinished = finished; aimPos = c; aimY = cy;
+            }
+            return part >= 0;
+        }
+
+        /// <summary>近战对一个单位。部位在纵向上按它那个球的范围算够不够得着。d2 是到打中的那一处（身体或部位球心）的水平距离平方。</summary>
+        public static bool MeleeUnit(MatchRuleSet rules, ArenaShape shape, Vec2 from, float fromY, Vec2 dir, float range,
+                                     UnitDef def, Vec2 pos, float feetY, float facing, out float d2, out int part)
+        {
+            part = -1;
+            if (def.Parts.Length == 0) return Melee(rules, shape, from, fromY, dir, range, pos, feetY, def.Radius, out d2);
+            d2 = float.MaxValue;
+            for (int k = 0; k < def.Parts.Length; k++)
+            {
+                Vec2 c; float cy, d, r = def.Parts[k].Radius;
+                PartCentre(def.Parts[k], pos, feetY, facing, out c, out cy);
+                float nearY = fromY < cy - r ? cy - r : fromY > cy + r ? cy + r : fromY; // 球在纵向上离出手者最近的那个高度
+                if (!Melee(rules, shape, from, fromY, dir, range, c, nearY, r, out d) || d >= d2) continue;
+                d2 = d; part = k;
+            }
+            return part >= 0;
+        }
+
+        /// <summary>一小段弹道对一个单位。t 是最先擦到的位置。</summary>
+        public static bool SegmentUnit(MatchRuleSet rules, ArenaShape shape, Vec2 a, Vec2 b, float y, UnitDef def, Vec2 pos, float feetY, float facing, out float t, out int part)
+        {
+            part = -1;
+            if (def.Parts.Length == 0) return Segment(rules, shape, a, b, y, pos, feetY, def.Radius, out t);
+            t = float.MaxValue;
+            for (int k = 0; k < def.Parts.Length; k++)
+            {
+                Vec2 c; float cy, tt, r = def.Parts[k].Radius;
+                PartCentre(def.Parts[k], pos, feetY, facing, out c, out cy);
+                if (!Segment(rules, shape, a, b, y, c, cy - r, r, 2f * r, out tt) || tt >= t) continue;
+                t = tt; part = k;
+            }
+            return part >= 0;
+        }
+
+        /// <summary>
+        /// 范围攻击（爆炸、横扫）与机器人、怪物的近战记到哪个部位：离攻击点 (p, py) 最近的部位，球面离它不超过 slack；都更远返回 -1（只扣总血量）。
+        /// </summary>
+        public static int NearestPart(UnitDef def, Vec2 pos, float feetY, float facing, Vec2 p, float py, float slack)
+        {
+            int best = -1; float bestD = slack;
+            for (int k = 0; k < def.Parts.Length; k++)
+            {
+                Vec2 c; float cy;
+                PartCentre(def.Parts[k], pos, feetY, facing, out c, out cy);
+                float dy = cy - py, d = (float)Math.Sqrt(Vec2.DistSq(c, p) + dy * dy) - def.Parts[k].Radius;
+                if (d <= bestD) { bestD = d; best = k; }
+            }
+            return best;
         }
     }
 }

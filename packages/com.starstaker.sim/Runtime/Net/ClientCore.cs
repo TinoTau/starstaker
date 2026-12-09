@@ -72,6 +72,9 @@ namespace StarStaker.Sim.Net
         public MotorState Predicted;
         public MotorResult LastResult;
         public readonly NetMetrics M = new NetMetrics();
+        /// <summary>PvE 对局的状态（时钟、阶段、象限、首领部位、地貌事件、能源动物）。只有开了 PvE 对局的规则集里有内容（Pve.Seen）。</summary>
+        public PveView Pve;
+        public GrowthView Growth;
         public readonly List<ClientEvent> Events = new List<ClientEvent>(); // 由使用者读取后清空
 
         // ---- 预测历史 ----
@@ -118,6 +121,27 @@ namespace StarStaker.Sim.Net
             if (name.Length > Proto.MaxNameChars) name = name.Substring(0, Proto.MaxNameChars); // 名字只用来显示：取前面这么多个字符
             var w = new W(dst);
             w.U8(Proto.CHello); w.U8(Proto.Version); w.U8(side); w.U8(unit); w.U8(tier); w.Str(name); w.U8(flight);
+            return w.N;
+        }
+
+        /// <summary>把己方的信标（运兵舱落点，同时是集合点）放到 pos（PvE）。服务器按“堡垒旁或己方机器人附近”校验，不合法时发 PodRefused 事件。</summary>
+        public int WriteBeacon(byte[] dst, Vec2 pos)
+        {
+            var w = new W(dst); w.U8(Proto.CBeacon); w.F32(pos.X); w.F32(pos.Z);
+            return w.N;
+        }
+
+        /// <summary>用掉带着的一个肉鸽元素，给主武器（onSecondary 为假）或副武器的那个维度升一级。</summary>
+        public int WriteUseElement(byte[] dst, int dim, bool onSecondary)
+        {
+            var w = new W(dst); w.U8(Proto.CUseElement); w.U8(dim); w.U8(onSecondary ? 1 : 0);
+            return w.N;
+        }
+
+        /// <summary>把带着的一个肉鸽元素扔在脚下给别人。</summary>
+        public int WriteDropElement(byte[] dst, int dim)
+        {
+            var w = new W(dst); w.U8(Proto.CDropElement); w.U8(dim);
             return w.N;
         }
 
@@ -215,6 +239,7 @@ namespace StarStaker.Sim.Net
             {
                 case Proto.SWelcome: ReadWelcome(ref r); r.Done(); break;
                 case Proto.STerrain: ReadTerrain(ref r); r.Done(); break;
+                case Proto.SLandform: ReadLandform(ref r); r.Done(); break;
                 case Proto.SSnapshot: if (Welcomed) ReadSnapshot(ref r, nowMs); break; // 不可靠通道上的快照可能比握手先到：握手之前的丢弃
                 case Proto.SRemoved: RemovedReason = r.U8(); r.Done(); Entity = -1; Faction = -1; break;
                 case Proto.SFull: r.Done(); Full = true; break;
@@ -226,6 +251,7 @@ namespace StarStaker.Sim.Net
                     RejectText = Rejected == Proto.RejectVersion ? "server speaks protocol " + serverVersion + ", this client speaks " + Proto.Version + ": update the client build"
                                : Rejected == Proto.RejectUnit ? "the server refused the chosen weapon (not a player unit)"
                                : Rejected == Proto.RejectSide ? "the server refused the chosen side (no such team in this match)"
+                               : Rejected == Proto.RejectInProgress ? "this PvE match has already started; nobody can join after the start"
                                : Rejected == Proto.RejectMalformed ? "the server could not read our request (protocol " + serverVersion + " on the server, " + Proto.Version + " here)"
                                : "the server refused the request (reason " + Rejected + ")";
                     break;
@@ -242,11 +268,33 @@ namespace StarStaker.Sim.Net
             int n = chunk.GridN;
             TerrainIndex = chunk.TemplateIndex;
             if (Terrain == null || Terrain.N != n) Terrain = new Terrain(n);
-            Terrain.Shape = Shape; Terrain.SightHeight = Rules.SightHeight; Terrain.BodyHeight = Rules.BodyHeight;
+            Terrain.Shape = Shape; Terrain.ApplyRules(Rules);
             if (Shape.Shell) Terrain.CoverHeight = Terrain.RoofTop; // 壳体里的掩体比人高（ARN-30）
             if (Shape.Sphere) Terrain.LoadSphere(Rules.TerrainTemplates[TerrainIndex], Rules.Zones); // 球壳的掩体两边用同一段代码、同一个模板名生成，不靠传输
             else Terrain.LoadBits(terrainRx);
             terrainRx = null;
+            TerrainVersionSeen++;
+        }
+
+        /// <summary>
+        /// 由地貌生成的地形：服务器只说“是哪一张”和当前水位。高度场由这里用服务器的同一段代码生成（逐位相同）；之后再收到只改水位。
+        /// 消息里的地貌、边长、种子必须与握手里的规则集一致，否则两边不是同一张图。
+        /// </summary>
+        void ReadLandform(ref R r)
+        {
+            if (!Welcomed) throw new ProtocolException("terrain arrived before the welcome");
+            var h = Proto.ReadLandform(ref r);
+            if (!Rules.LandformTerrain || h.Landform != (int)Rules.Landform || h.Size != Rules.ArenaSize || h.Seed != Rules.TerrainSeed)
+                throw new ProtocolException("server terrain is landform " + h.Landform + ", " + h.Size + " m, seed " + h.Seed + "; the rule set '" + Rules.Name + "' from the welcome "
+                    + (Rules.LandformTerrain ? "says landform " + (int)Rules.Landform + ", " + Rules.ArenaSize + " m, seed " + Rules.TerrainSeed : "has no generated terrain"));
+            if (Terrain == null)
+            {
+                Terrain = new Terrain(Rules.ArenaSize);
+                Terrain.ApplyRules(Rules);
+                Terrain.LoadZone(Rules);
+            }
+            Terrain.SetWaterLevel(h.WaterLevel);
+            if (Terrain.HasFort) Terrain.SetOctants(h.Octants); // 被毁的象限：墙格清掉，不再挡自己的预测
             TerrainVersionSeen++;
         }
 
@@ -260,7 +308,7 @@ namespace StarStaker.Sim.Net
             int entityCount = r.U16();
             // 规则集：握手里是名字加因局而变的量，这里用服务器开局时的同一个函数造出同一份（Proto.ReadRuleSet）
             Rules = Proto.ReadRuleSet(ref r);
-            Shape = Rules.MakeShape(); Terrain = null; terrainRx = null;
+            Shape = Rules.MakeShape(); Terrain = null; terrainRx = null; Pve = default(PveView); Growth = default(GrowthView);
             if (entityCount != EntityCount)
             {
                 // 样本表按服务器的实体总数分配：再多的实体也不会被丢掉
@@ -274,6 +322,7 @@ namespace StarStaker.Sim.Net
             Welcomed = true;
             Alive = false; // 第一个快照到来之前不做预测
             lastAck = 0; nextSeq = 1;
+            System.Array.Clear(hSeq, 0, hSeq.Length); System.Array.Clear(hLive, 0, hLive.Length); // 上一局的预测历史不带进这一局
             tickOffsetMs = double.MaxValue;
         }
 
@@ -328,6 +377,7 @@ namespace StarStaker.Sim.Net
             }
 
             ReadEvents(ref r, nowMs);
+            if (Rules.Pve.Active && Proto.ReadPve(ref r, Rules.ArenaSize, ref Pve) && Rules.Growth.Enabled) Proto.ReadGrowth(ref r, Rules.ArenaSize, ref Growth);
             r.Done();
         }
 
@@ -373,12 +423,13 @@ namespace StarStaker.Sim.Net
                 rttAvg = rttAvg <= 0f ? rtt : rttAvg + (rtt - rttAvg) * 0.1f;
                 lastAck = ack;
             }
-            if (!alive || ack == 0 || nextSeq - ack > Hist - 2)
+            if (!alive || nextSeq - ack > Hist - 2)
             {
-                // 死亡、刚入场：直接采用服务器状态
+                // 死亡、积压过多：直接采用服务器状态
                 Predicted = sv;
                 return;
             }
+            // 服务器还没处理过我的任何输入（ack 为 0）时走下面同一条路：从服务器状态起把已发出的输入全部重放（PVE-43）
             int h = (int)(ack % Hist);
             // 只有“当时活着并且本地执行过”的那条历史才能拿来和服务器比对
             if (wasAlive && hSeq[h] == ack && hLive[h])
@@ -433,6 +484,14 @@ namespace StarStaker.Sim.Net
             // 多久没收到就算不在场：玩家每次快照都有；机器人、怪物在远处时每 SnapshotFarEvery 次才轮到一次
             int quiet = buf[h].E.Kind == EntityKind.Player ? 2 : Rules.SnapshotFarEvery * Rules.SnapshotEveryTicks + 2;
             if (lastSeenTick[id] < ServerTick - quiet) return false;
+            if (buf[h].E.Kind != EntityKind.Player)
+            {
+                // 远处的机器人、怪物样本稀（每 SnapshotFarEvery 次快照一个）：把它们的显示时刻再往回拨“样本间隔 − 近处的间隔”，
+                // 让显示时刻总落在两个样本之间，移动是连续的而不是一跳一跳（PVE-52）。近处的不受影响
+                Sample prev = buf[(h - 1 + Buf) % Buf];
+                int extra = prev.E.Present && prev.Tick < buf[h].Tick ? buf[h].Tick - prev.Tick - Rules.SnapshotNearEvery * Rules.SnapshotEveryTicks : 0;
+                if (extra > 0) rt -= Math.Min(extra, (Rules.SnapshotFarEvery - Rules.SnapshotNearEvery) * Rules.SnapshotEveryTicks);
+            }
             // 从最新往回找：第一个不晚于 rt 的样本 a，以及它后面的 b
             Sample b = buf[h], a = b;
             if (b.Tick <= rt) { e = b.E; starved = rt - b.Tick > 1.0; return e.Present; } // 没有更新的数据：停在最后一个样本
@@ -616,7 +675,7 @@ namespace StarStaker.Sim.Net
             if (w.Hitscan && LastResult.FiredHeavy)
             {
                 // 激光横扫：一次打到多人，不做单发的命中预测，只画出横扫，结果以服务器为准
-                OwnSweepUntilMs = nowMs + 250.0;
+                OwnSweepUntilMs = nowMs + w.SweepShowSec * 1000.0;
                 return;
             }
             M.Shots++;
@@ -674,10 +733,11 @@ namespace StarStaker.Sim.Net
             for (int id = 0; id < EntityCount; id++)
             {
                 RemoteEntity e; bool st;
-                if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || e.Faction == Faction) continue;
-                float py = e.Y + Rules.SightHeight, off;
-                if (!HitGeometry.Aim(Rules, Shape, a, ay, dir, cp, sp, autoPitch, range, e.Pos, py, Rules.Units[e.Unit].Radius, out off) || off >= bestOff) continue;
-                if (!Terrain.Los(a, ay, e.Pos, py)) continue;
+                if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || !Rules.IsHostile(Faction, e.Faction)) continue;
+                float off;
+                int part; Vec2 aimPos; float aimY;
+                if (!HitGeometry.AimUnit(Rules, Shape, a, ay, dir, cp, sp, autoPitch, range, Rules.Units[e.Unit], null, e.Pos, e.Y, e.Facing, out off, out part, out aimPos, out aimY) || off >= bestOff) continue;
+                if (!Terrain.Los(a, ay, aimPos, aimY)) continue;
                 bestOff = off; best = id;
             }
             return best;
@@ -695,9 +755,10 @@ namespace StarStaker.Sim.Net
             for (int id = 0; id < EntityCount; id++)
             {
                 RemoteEntity e; bool st;
-                if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || e.Faction == Faction) continue;
+                if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || !Rules.IsHostile(Faction, e.Faction)) continue;
                 float d2;
-                if (!HitGeometry.Melee(Rules, Shape, from, fromY, dir, range, e.Pos, e.Y, Rules.Units[e.Unit].Radius, out d2)) continue;
+                int part;
+                if (!HitGeometry.MeleeUnit(Rules, Shape, from, fromY, dir, range, Rules.Units[e.Unit], e.Pos, e.Y, e.Facing, out d2, out part)) continue;
                 if (!Terrain.Los(from, fromY + Rules.SightHeight, e.Pos, e.Y + Rules.SightHeight)) continue;
                 if (d2 < bestD) { bestD = d2; best = id; }
             }
@@ -732,15 +793,16 @@ namespace StarStaker.Sim.Net
                     Vec2 a = g.Pos, b; float gya = g.Y, gyb;
                     Shape.FromLocal(a, gya, g.Vel * dt, g.VelY * dt, out b, out gyb);
                     float gym = (gya + gyb) * 0.5f;
-                    if (nowMs >= g.DieAt || gyb < 0f || !Terrain.Los(a, gya, b, gyb) || Terrain.BlocksAt(b, gyb)) g.Done = true;
+                    if (nowMs >= g.DieAt || !Terrain.Los(a, gya, b, gyb) || Terrain.BlocksAt(b, gyb)) g.Done = true; // BlocksAt 含“落到地面以下”
                     else
                     {
                         // 对着画面上的敌人做线段检测（与服务器同一个几何函数）
                         for (int id = 0; id < EntityCount && !g.Done; id++)
                         {
                             RemoteEntity e; bool st; float t;
-                            if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || e.Faction == Faction) continue;
-                            if (HitGeometry.Segment(Rules, Shape, a, b, gym, e.Pos, e.Y, Rules.Units[e.Unit].Radius, out t)) { g.Hit = id; g.Done = true; }
+                            if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || !Rules.IsHostile(Faction, e.Faction)) continue;
+                            int part;
+                            if (HitGeometry.SegmentUnit(Rules, Shape, a, b, gym, Rules.Units[e.Unit], e.Pos, e.Y, e.Facing, out t, out part)) { g.Hit = id; g.Done = true; }
                         }
                         Shape.Carry(a, b, ref g.Vel, ref g.VelY);
                         g.Pos = b; g.Y = gyb;
