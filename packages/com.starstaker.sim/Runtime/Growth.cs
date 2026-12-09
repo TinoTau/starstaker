@@ -9,6 +9,7 @@ namespace StarStaker.Sim
     public struct FieldObject
     {
         public SecondaryKind Kind;
+        public int Id;             // 这一局里不重复的编号（从 1 起）：机器人、怪物用它记住自己在打哪一个
         public int Owner;          // 放它的玩家（实体编号）
         public byte Faction;
         public Vec2 Pos; public float Y;
@@ -16,9 +17,20 @@ namespace StarStaker.Sim
         public float Radius;       // 三角雷：爆炸半径；烟：散开之后的半径；真眼：侦测范围；能量站：触碰范围；屏障：弯曲时的半径（平直为 0）
         public float Width, Arc;   // 屏障：宽度（弧长）与弯过的角度（弧度；0 为平直，2π 为一整圈）
         public float Hp, MaxHp;    // 真眼、屏障、能量站的护盾
-        public int BornTick, ArmTick, DieTick; // ArmTick：三角雷到这个 tick 爆炸；烟到这个 tick 散到最大
+        public int BornTick, ArmTick, DieTick; // DieTick：到这个 tick 结束（三角雷爆炸，别的消失）；ArmTick：烟到这个 tick 散到最大
+        public Trait Traits;       // 放出时主人身上生效的套装效果（GDD-03；见 Secondary.cs）
+        public ObjFlags Flags;     // 套装效果落在它身上的性质：通用的规则（挡不挡、打不打得坏、看不看得见）只认这些标志
+        public float Body;         // 有实体的东西的半径（巨大化的三角雷）；0 为没有实体
+        public float Gravity;      // 大于 0：这么大范围里的敌对单位被轻微吸过来（三角雷 B2）
+        public int CarrierPlus1;   // 跟着哪个实体走（编号加 1；0 为不跟）：每个 tick 挪到它身前 Ahead 米处
+        public float Ahead;
+        public Trait Credit;       // 它造成的伤害额外记在这些效果名下（分裂出来的子雷记在“分裂”上）
+        public float Linger;       // 迷彩云：离开之后迷彩再留这么多秒（烟雾弹 B4）
+        public uint SeenBy;        // 隐形的实体：已经被哪些阵营的真眼发现过（按阵营的位；发现后永久显形，GDD-03-R012.2）
+        public int AspectSet;      // 它的行为由哪一组“效果”决定（Simulation.aspectSets 的序号）
         public int Uses;           // 能量站还能触发几次
         public uint Touched;       // 能量站：哪些席位的玩家已经领过（按席位的位）
+        public uint ClaimedOnce;   // 能量站：哪些席位的玩家领过至少一次（续杯会清 Touched，这个不清；数据收集用）
         public byte LvRange, LvSpeed, LvTrack; // 放出时主人这把副武器的三个等级
     }
 
@@ -82,7 +94,7 @@ namespace StarStaker.Sim
         public void Apply(Simulation s, ref DamageCtx c)
         {
             if (c.Class != DamageClass.Melee || c.Source < 0 || s.E[c.Target].Kind == EntityKind.Structure) return;
-            if (s.BarrierStops(c.SourceFaction, s.E[c.Source].M.Pos, s.E[c.Target].M.Pos, c.Amount)) { c.Cancelled = true; c.Verdict = HitVerdict.Blocked; }
+            if (s.ObjectStops(c.SourceFaction, s.E[c.Source].M.Pos, s.E[c.Target].M.Pos, c.Amount)) { c.Cancelled = true; c.Verdict = HitVerdict.Blocked; }
         }
     }
 
@@ -103,7 +115,7 @@ namespace StarStaker.Sim
         public int ElementsDropped;          // 这一局已经掉了多少个元素（上限见 GrowthRules.MaxElements，PVE-83）
         /// <summary>这一局掉了多少份素材，按 MatchRuleSet.Materials 的序号（PVE-75：只结算并显示，不入库）。</summary>
         public int[] MaterialTally;
-        int smokeCount, barrierCount, eyeCount;
+        int smokeCount, barrierCount, eyeCount, nextObjectId, blockerCount, solidCount;
         int[] markUntil; bool anyMarks;      // 真眼的标记（GDD-03-R012.3）：实体到哪个 tick 为止仍对守方可见
         Rng growthRng;                       // 掉落用自己的随机数：不打乱对局别处的随机序列
 
@@ -114,6 +126,7 @@ namespace StarStaker.Sim
             if (g.DefaultSecondary < -1 || g.DefaultSecondary > (int)SecondaryKind.Station) throw new ArgumentException("Growth.DefaultSecondary " + g.DefaultSecondary + " is not -1 (none) or one of 0 to " + (int)SecondaryKind.Station);
             if (g.StartMainLevel < 0 || g.StartMainLevel > g.MainMax || g.StartSecLevel < 0 || g.StartSecLevel > g.SecMax) throw new ArgumentException("Growth start levels " + g.StartMainLevel + "/" + g.StartSecLevel + " are outside 0 to " + g.MainMax + "/" + g.SecMax);
             RogMain = new byte[slots][]; RogSec = new byte[slots][]; Carry = new bool[slots][];
+            SecTraits = new Trait[slots]; BuffTraits = new Trait[slots]; BuffSaved = new int[slots]; BuffOwner = new int[slots];
             SecKind = new int[slots]; SecCharges = new int[slots]; SecReadyTick = new int[slots]; BuffUntilTick = new int[slots]; secLockTick = new int[slots];
             for (int q = 0; q < slots; q++)
             {
@@ -125,14 +138,23 @@ namespace StarStaker.Sim
                     RogMain[q][d] = (byte)Math.Max(g.StartMainLevel, one); RogSec[q][d] = (byte)g.StartSecLevel;
                 }
                 SecKind[q] = g.DefaultSecondary;
-                SecCharges[q] = g.DefaultSecondary >= 0 ? g.Capacity((SecondaryKind)g.DefaultSecondary) : 0;
+                SecTraits[q] = g.DefaultSecondary >= 0 ? g.TraitsFor((SecondaryKind)g.DefaultSecondary, g.SetA, g.SetB) : Trait.None;
+                RequireImplemented(SecTraits[q]);
             }
+            for (int q = 0; q < slots; q++) SecCharges[q] = SecKind[q] >= 0 ? SecCapacity(q) : 0;
             Objects = new FieldObject[g.MaxObjects];
             Pickups = new Pickup[g.MaxPickups];
             MaterialTally = new int[Rules.Materials.Length];
             markUntil = new int[Count];
+            InitStatus();
+            Worn = new Loadout[slots];
+            InitPerf(slots);
             growthRng = new Rng(Rules.Seed ^ 0x47524F57);
         }
+
+        /// <summary>这个席位的副武器现在的容量与单次充能时间：基础值（GDD-03-R001）经装备的充能次数、充能速度属性换算（R002.2）。</summary>
+        public int SecCapacity(int q) { var k = (SecondaryKind)SecKind[q]; return Rules.Equip.Capacity(Rules.Growth.Capacity(k), Attrs[q][Attr.ChargeCount]); }
+        public float SecChargeSec(int q) { var k = (SecondaryKind)SecKind[q]; return Rules.Equip.ChargeSec(Rules.Growth.ChargeSec(k), Rules.Growth.Capacity(k), Attrs[q][Attr.ChargeSpeed], Attrs[q][Attr.ChargeCount]); }
 
         /// <summary>玩家此刻主武器某个维度的等级：自己的等级，能量站的增益期间再加 1，不超过上限（GDD-03-R019.2）。</summary>
         public int MainLevel(int entity, int dim)
@@ -205,10 +227,12 @@ namespace StarStaker.Sim
         /// </summary>
         void GrowthDeath(int source, int sourceFaction, int target)
         {
+            StatusDeath(target);
             if (E[target].Kind == EntityKind.Player)
             {
                 uint bit = 1u << SlotOf[target];
                 for (int k = 0; k < ObjectCount; k++) if (Objects[k].Kind == SecondaryKind.Station) Objects[k].Touched &= ~bit;
+                BuffDeath(target);
                 return;
             }
             if (E[target].Faction != Rules.WildFaction || target == BossEntity || sourceFaction < 0 || Rules.IsHostile(sourceFaction, Rules.Pve.Defenders)) return;
@@ -230,7 +254,7 @@ namespace StarStaker.Sim
         {
             int lv = MainLevel(source, Rog.Track);
             if (lv <= 0 || !E[source].Alive) return;
-            float max = Rules.Units[E[source].Unit].MaxShield;
+            float max = MaxShieldOf(source);
             E[source].Shield = Math.Min(max, E[source].Shield + dealt * Rules.Growth.LifestealPerLevel * lv);
         }
 
@@ -249,70 +273,7 @@ namespace StarStaker.Sim
             return at;
         }
 
-        void UseSecondary(int i)
-        {
-            int q = SlotOf[i];
-            var g = Rules.Growth;
-            if (Ended || SecKind[q] < 0 || SecCharges[q] <= 0 || Tick < secLockTick[q] || E[i].M.StaggerLeft > 0 || E[i].M.SafeLeft > 0) return;
-            var kind = (SecondaryKind)SecKind[q];
-            int lr = SecLevel(i, Rog.Range), ls = SecLevel(i, Rog.Speed), lt = SecLevel(i, Rog.Track);
-            float facing = E[i].M.Facing;
-            var dir = new Vec2((float)Math.Cos(facing), (float)Math.Sin(facing));
-            Vec2 pos = E[i].M.Pos;
-            float maxShield = Rules.Units[E[i].Unit].MaxShield;
-            var o = new FieldObject { Kind = kind, Owner = i, Faction = E[i].Faction, Facing = facing, BornTick = Tick, DieTick = int.MaxValue, LvRange = (byte)lr, LvSpeed = (byte)ls, LvTrack = (byte)lt };
-            switch (kind)
-            {
-                case SecondaryKind.Mine:
-                    o.Pos = ThrowPoint(pos, dir, g.Mine.ThrowDist * (1f + g.Mine.ThrowPerTrack * lt));
-                    o.Radius = Rules.Weapons[MatchRuleSet.WeaponTriMine].BlastRadius * (1f + g.Mine.BlastPerRange * lr);
-                    o.ArmTick = Tick + Ticks(g.Mine.FlightSec) + Ticks(Math.Max(g.Mine.FuseMinSec, g.Mine.FuseSec - g.Mine.FusePerSpeed * ls));
-                    break;
-                case SecondaryKind.Smoke:
-                    o.Pos = ThrowPoint(pos, dir, g.Smoke.ThrowDist);
-                    o.Radius = g.Smoke.Radius * (1f + g.Smoke.RadiusPerRange * lr);
-                    o.ArmTick = Tick + Math.Max(1, Ticks(g.Smoke.SpreadSec / (1f + g.Smoke.SpreadPerSpeed * ls)));
-                    o.DieTick = Tick + Ticks(g.Smoke.LifeSec + g.Smoke.LifePerTrack * lt);
-                    break;
-                case SecondaryKind.Eye:
-                {
-                    o.Pos = ThrowPoint(pos, dir, g.Eye.ThrowDist);
-                    o.Radius = g.Eye.Radius * (1f + g.Eye.RadiusPerRange * lr);
-                    o.Hp = o.MaxHp = maxShield * g.Eye.ShieldFraction;
-                    // 同时部署有上限（GDD-03-R015）：超出时最早放的那只消失
-                    int mine = 0;
-                    for (int k = 0; k < ObjectCount; k++) if (Objects[k].Kind == SecondaryKind.Eye && Objects[k].Owner == i) mine++;
-                    for (int k = 0; k < ObjectCount && mine >= g.Eye.MaxDeployed; k++)
-                        if (Objects[k].Kind == SecondaryKind.Eye && Objects[k].Owner == i) { RemoveObject(k); k--; mine--; }
-                    break;
-                }
-                case SecondaryKind.Barrier:
-                    o.Pos = pos + dir * g.Barrier.Ahead;
-                    o.Width = g.Barrier.Width * (1f + g.Barrier.WidthPerRange * lr);
-                    o.Arc = 6.2831853f * ls / g.SecMax;
-                    o.Radius = BarrierShape.Radius(o.Width, o.Arc, g.Barrier);
-                    o.Hp = o.MaxHp = maxShield * g.Barrier.ShieldFraction;
-                    o.DieTick = Tick + Ticks(GrowthRules.Stepped(lt, g.SecMax, g.Barrier.LifeSec, g.Barrier.LifeMinSec, g.Barrier.LifeMaxSec));
-                    break;
-                default:
-                    o.Pos = ThrowPoint(pos, dir, g.Station.Ahead);
-                    o.Radius = g.Station.TouchRadius * (1f + g.Station.TouchPerRange * lr);
-                    o.Hp = o.MaxHp = maxShield * g.Station.ShieldFraction;
-                    o.Uses = g.Station.Uses;
-                    o.DieTick = Tick + Ticks(GrowthRules.Linear(ls, g.SecMax, g.Station.LifeMinSec, g.Station.LifeMaxSec));
-                    break;
-            }
-            o.Y = Terrain.FieldHeight(o.Pos.X, o.Pos.Z);
-            if (ObjectCount == Objects.Length) RemoveObject(0); // 满了：最旧的消失
-            Objects[ObjectCount++] = o;
-            CountObjects();
-            SecCharges[q]--;
-            if (SecReadyTick[q] == 0) SecReadyTick[q] = Tick + Ticks(g.ChargeSec(kind)); // 串行充能，释放即开始恢复（GDD-03-R002.1）
-            secLockTick[q] = Tick + Ticks(g.SecondaryLockSec);
-            Emit(MatchEventType.SecondaryUsed, i, (int)kind, o.Pos);
-        }
-
-        void RemoveObject(int k)
+        public void RemoveObject(int k)
         {
             for (int j = k; j < ObjectCount - 1; j++) Objects[j] = Objects[j + 1];
             ObjectCount--;
@@ -321,13 +282,47 @@ namespace StarStaker.Sim
 
         void CountObjects()
         {
-            smokeCount = barrierCount = eyeCount = 0;
+            smokeCount = barrierCount = eyeCount = blockerCount = solidCount = 0;
             for (int k = 0; k < ObjectCount; k++)
             {
+                bool solid = (Objects[k].Flags & ObjFlags.Solid) != 0;
+                if (solid) solidCount++;
+                if (solid || Objects[k].Kind == SecondaryKind.Barrier) blockerCount++;
                 if (Objects[k].Kind == SecondaryKind.Smoke) smokeCount++;
                 else if (Objects[k].Kind == SecondaryKind.Barrier) barrierCount++;
                 else if (Objects[k].Kind == SecondaryKind.Eye) eyeCount++;
             }
+        }
+
+        /// <summary>
+        /// 实体 i 该打哪个副武器实体：敌方的、有护盾的（屏障、能量站；真眼隐形，没有敌方真眼发现它就看不见，GDD-03-R012.2；三角雷没有护盾）、
+        /// 在它的索敌范围里、没被烟挡住的里面最近的一个，并且要比它手上的单位目标 unitTarget 近。没有返回 -1，并清掉它记着的那一个。
+        /// </summary>
+        int TargetObject(int i, UnitDef def, int unitTarget)
+        {
+            Vec2 p = E[i].M.Pos;
+            float best = def.AggroRange * def.AggroRange;
+            if (unitTarget >= 0) best = Math.Min(best, Vec2.DistSq(p, E[unitTarget].M.Pos));
+            int found = -1;
+            for (int k = 0; k < ObjectCount; k++)
+            {
+                if (Objects[k].Kind != SecondaryKind.Barrier && Objects[k].Kind != SecondaryKind.Station) continue;
+                if ((Objects[k].Flags & ObjFlags.Indestructible) != 0) continue; // 打不坏的不去打（假设：规则库没有写土著对不可破坏屏障的反应）
+                if (!Rules.IsHostile(E[i].Faction, Objects[k].Faction)) continue;
+                float d = Vec2.DistSq(p, Objects[k].Pos);
+                if (d >= best || (smokeCount > 0 && SmokeHides(E[i].Faction, p, Objects[k].Pos))) continue;
+                best = d; found = k;
+            }
+            E[i].ObjTarget = found >= 0 ? Objects[found].Id : 0;
+            return found;
+        }
+
+        /// <summary>副武器实体挨了一下：护盾打空就消失。</summary>
+        void HitObject(int k, float damage)
+        {
+            if ((Objects[k].Flags & ObjFlags.Indestructible) != 0) return;
+            Objects[k].Hp -= damage;
+            if (Objects[k].Hp <= 0f) RemoveObject(k);
         }
 
         /// <summary>一团烟此刻散到多大。</summary>
@@ -362,23 +357,6 @@ namespace StarStaker.Sim
             return true;
         }
 
-        /// <summary>
-        /// attackerFaction 一方从 a 到 b 的这一击有没有被屏障挡下（GDD-03-R016.2：只挡敌方的攻击）。挡下的话这一击的伤害记在屏障的护盾上，打空了屏障消失。
-        /// </summary>
-        public bool BarrierStops(int attackerFaction, Vec2 a, Vec2 b, float damage)
-        {
-            if (barrierCount == 0 || attackerFaction < 0) return false;
-            for (int k = 0; k < ObjectCount; k++)
-            {
-                if (Objects[k].Kind != SecondaryKind.Barrier || !Rules.IsHostile(attackerFaction, Objects[k].Faction)) continue;
-                if (!BarrierShape.Crossed(Objects[k].Pos, Objects[k].Facing, Objects[k].Width, Objects[k].Arc, Rules.Growth.Barrier, a, b)) continue;
-                Objects[k].Hp -= damage;
-                if (Objects[k].Hp <= 0f) RemoveObject(k);
-                return true;
-            }
-            return false;
-        }
-
         /// <summary>真眼给它那一方提供视野（GDD-03-R012）；带追踪等级的真眼给范围内的敌人打上标记，离开范围后一段时间内仍看得见（R012.3）。在 UpdateVisibility 的末尾调。</summary>
         void EyeVisibility()
         {
@@ -399,7 +377,7 @@ namespace StarStaker.Sim
                 }
             }
             if (!anyMarks) return;
-            anyMarks = false;
+            anyMarks = false; // （下面重新数）
             for (int t = 0; t < Count; t++)
             {
                 if (markUntil[t] <= Tick) continue;
@@ -418,35 +396,12 @@ namespace StarStaker.Sim
                 if (SecKind[q] < 0 || SecReadyTick[q] == 0 || Tick < SecReadyTick[q]) continue;
                 var kind = (SecondaryKind)SecKind[q];
                 SecCharges[q]++;
-                SecReadyTick[q] = SecCharges[q] < g.Capacity(kind) ? Tick + Ticks(g.ChargeSec(kind)) : 0;
+                SecReadyTick[q] = SecCharges[q] < SecCapacity(q) ? Tick + Ticks(SecChargeSec(q)) : 0;
             }
-            // 场上的副武器
-            for (int k = ObjectCount - 1; k >= 0; k--)
-            {
-                var o = Objects[k];
-                if (o.Kind == SecondaryKind.Mine)
-                {
-                    if (Tick < o.ArmTick) continue;
-                    RemoveObject(k);
-                    var w = Rules.Weapons[MatchRuleSet.WeaponTriMine];
-                    BlastAt(o.Owner, o.Faction, Terrain.Band(o.Y), w, w.Damage, o.Radius, 0, 0, o.Pos, o.Y);
-                    continue;
-                }
-                if (Tick >= o.DieTick) { RemoveObject(k); continue; }
-                if (o.Kind != SecondaryKind.Station) continue;
-                float r2 = o.Radius * o.Radius;
-                for (int q = 0; q < SlotEntity.Length && Objects[k].Uses > 0; q++)
-                {
-                    int p = SlotEntity[q];
-                    if (!E[p].Alive || !E[p].Deployed || Rules.IsHostile(o.Faction, E[p].Faction) || (Objects[k].Touched & (1u << q)) != 0) continue;
-                    if (Vec2.DistSq(E[p].M.Pos, o.Pos) > r2) continue;
-                    Objects[k].Touched |= 1u << q; Objects[k].Uses--;
-                    // 重复领取叠加持续时间而非等级（GDD-03-R022.1）
-                    BuffUntilTick[q] = Math.Max(BuffUntilTick[q], Tick) + Ticks(GrowthRules.Linear(o.LvTrack, g.SecMax, g.Station.BuffMinSec, g.Station.BuffMaxSec));
-                    Emit(MatchEventType.StationBuff, p, 0, o.Pos);
-                }
-                if (Objects[k].Uses == 0) RemoveObject(k);
-            }
+            StepBuffs();
+            StepWearers();
+            StepObjects();
+            StepStatuses();
             // 地上的元素：过期的消失；走到跟前、那一种还没带着的玩家捡起来
             float pr2 = g.PickupRadius * g.PickupRadius;
             for (int k = PickupCount - 1; k >= 0; k--)

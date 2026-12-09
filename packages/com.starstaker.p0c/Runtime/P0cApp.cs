@@ -25,6 +25,9 @@ namespace StarStaker.P0c
         // 玩法选择（服务器带 --rooms 启动时）：0 = 服务器启动时指定的那一个；其余由客户端在连接地址的查询串里选，换玩法不用重启服务器
         int mode = 0, pveLandform = 0, pveCiv = 1, pveCase = 0, pveMates = 0;
         Vector2 menuScroll;
+        readonly int[] attrLevel = new int[Attr.Count]; // 测试用：六种装备属性里的五种各几级（滞空是下面的 flight level），装备库做出来之前由这里指定
+        static readonly string[] AttrSet = { "Equip.StartSpeed", "Equip.StartShield", "Equip.StartRegen", "Equip.StartChargeSpeed", "Equip.StartChargeCount" };
+        int setA = 0, setB = 0; // 测试用：当前副武器的 A 套、B 套各穿几件（0 / 2 / 4，合计不超过 6）
         int pveSecondary = -1, pveRogue = 0; // 测试用：这一局带哪种副武器（-1 不带）、开局的肉鸽等级（装备系统做出来之前由这里指定）
         static readonly string[] SecondaryNames = { "tri-mine", "smoke", "true eye", "barrier", "energy station" };
         static readonly Color[] RogColors = { new Color(1f, 0.55f, 0.2f), new Color(0.3f, 0.9f, 1f), new Color(0.75f, 0.45f, 1f) }; // 范围、速度、追踪
@@ -618,7 +621,7 @@ namespace StarStaker.P0c
                     var sPose = Animate(id, sp, sWind, true, s01, sHeavy, selfFired, selfFiredHeavy, core.Predicted.StaggerLeft > 0, core.Predicted.InvulnLeft > 0, clockMs < core.OwnBeamUntilMs, clockMs);
                     selfFired = false;
                     view.DrawPlayer(sp, core.Predicted.Facing, e.Faction, e.Unit, e.Golden, core.Predicted.SafeLeft > 0, core.Predicted.InvulnLeft > 0,
-                        core.Shield / core.Rules.Units[e.Unit].MaxShield, true, radius, sPose);
+                        core.Shield / (core.Rules.Units[e.Unit].MaxShield * core.Rules.Pve.PartyShield(e.Unit)), true, radius, sPose);
                     if (core.Predicted.WindLeft > 0 || core.Predicted.ChargeTicks > 0) view.DrawWindup(sp, radius);
                     if (core.Predicted.StaggerLeft > 0) view.DrawStun(sp, (float)clockMs);
                     continue;
@@ -837,14 +840,22 @@ namespace StarStaker.P0c
                 switch (o.Kind)
                 {
                     case SecondaryKind.Mine:
-                        view.DrawMarker(at + Vector3.up * 0.15f, new Color(1f, 0.2f, 0.15f), 0.8f);
-                        view.DrawBlast(at + Vector3.up * 0.1f, o.Radius, new Color(1f, 0.3f, 0.2f, 0.12f));
+                    {
+                        // 占位画法：隐形的画淡；巨大化的掩体画成一个大球；不炸的不画爆炸范围
+                        float alpha = (o.Flags & ObjFlags.Hidden) != 0 ? 0.35f : 1f;
+                        bool solid = (o.Flags & ObjFlags.Solid) != 0;
+                        float body = core.Rules.Growth.SetNumbers.GiantRadius;
+                        if (solid) view.DrawBlast(at + Vector3.up * body * 0.5f, body, new Color(0.55f, 0.2f, 0.15f, 0.85f * alpha));
+                        else view.DrawMarker(at + Vector3.up * 0.15f, new Color(1f, 0.2f, 0.15f, alpha), 0.8f);
+                        if ((o.Flags & ObjFlags.NoBlast) == 0) view.DrawBlast(at + Vector3.up * 0.1f, o.Radius, new Color(1f, 0.3f, 0.2f, 0.12f * alpha));
                         break;
+                    }
                     case SecondaryKind.Smoke:
                         view.DrawBlast(at + Vector3.up * 1f, o.Radius, new Color(0.6f, 0.6f, 0.62f, 0.45f));
                         break;
                     case SecondaryKind.Eye:
-                        view.DrawMarker(at + Vector3.up * 1.2f, new Color(0.3f, 1f, 0.5f), 0.6f);
+                        // 占位画法：隐形的画淡；头顶的眼（跟着主人、不隐形）画高一些
+                        view.DrawMarker(at + Vector3.up * ((o.Flags & ObjFlags.WithCarrier) != 0 && (o.Flags & ObjFlags.Hidden) == 0 ? core.Rules.Growth.SetNumbers.OverheadHeight : 1.2f), new Color(0.3f, 1f, 0.5f, (o.Flags & ObjFlags.Hidden) != 0 ? 0.4f : 1f), 0.6f);
                         break;
                     case SecondaryKind.Station:
                         view.DrawBlast(at + Vector3.up * 0.8f, 0.6f, new Color(1f, 0.9f, 0.3f, 0.8f));
@@ -852,7 +863,7 @@ namespace StarStaker.P0c
                         break;
                     case SecondaryKind.Barrier:
                     {
-                        var c = Color.Lerp(new Color(1f, 0.4f, 0.3f), new Color(0.4f, 0.75f, 1f), o.Hp01);
+                        var c = (o.Flags & ObjFlags.Solid) != 0 ? new Color(0.85f, 0.8f, 0.7f) : Color.Lerp(new Color(1f, 0.4f, 0.3f), new Color(0.4f, 0.75f, 1f), o.Hp01); // 物理掩体：不透明的浅色
                         int n = BarrierShape.Segments(o.Arc, bar);
                         for (int s = 0; s < n; s++)
                         {
@@ -1015,8 +1026,9 @@ namespace StarStaker.P0c
                 Panel(new Rect(bx, h - 126f, 600f, 30f));
                 GUI.Label(new Rect(bx + 12f, h - 121f, 60f, 20f), "shield", inkBold);
                 Fill(new Rect(bx + 66f, h - 117f, 440f, 12f), ClayGrey);
-                Fill(new Rect(bx + 66f, h - 117f, 440f * Mathf.Clamp01(core.Shield / def.MaxShield), 12f), ClayBlue);
-                GUI.Label(new Rect(bx + 512f, h - 121f, 84f, 20f), Mathf.CeilToInt(core.Shield) + " / " + Mathf.RoundToInt(def.MaxShield), inkBold);
+                float maxShield = def.MaxShield * rules.Equip.ShieldMul(rules.Equip.StartShield); // 装备库做出来之前，属性是这一局所有玩家相同的测试值
+                Fill(new Rect(bx + 66f, h - 117f, 440f * Mathf.Clamp01(core.Shield / maxShield), 12f), ClayBlue);
+                GUI.Label(new Rect(bx + 512f, h - 121f, 84f, 20f), Mathf.CeilToInt(core.Shield) + " / " + Mathf.RoundToInt(maxShield), inkBold);
 
                 float sx = bx + 14f, sy = h - 88f;
                 const float sw = 76f, gap = 8f;
@@ -1025,7 +1037,7 @@ namespace StarStaker.P0c
                 sx += sw + gap;
                 if (g.Seen && g.Own)
                 {
-                    string sec = g.SecKind < 0 ? "none" : g.Charges + " / " + rules.Growth.Capacity((SecondaryKind)g.SecKind);
+                    string sec = g.SecKind < 0 ? "none" : g.Charges + " / " + rules.Equip.Capacity(rules.Growth.Capacity((SecondaryKind)g.SecKind), rules.Equip.StartChargeCount);
                     if (g.SecKind >= 0 && g.Charges == 0 && g.ReadyTicks > 0) sec = Mathf.CeilToInt(g.ReadyTicks / (float)hz) + " s";
                     Slot(new Rect(sx, sy, sw, sw), g.SecKind < 0 ? "secondary" : SecondaryNames[g.SecKind], sec, "F", g.SecKind >= 0 && g.Charges > 0 ? new Color(1f, 0.93f, 0.75f) : Color.white);
                     sx += sw + gap + 10f;
@@ -1238,10 +1250,13 @@ namespace StarStaker.P0c
         {
             if (mode == 0) return "";
             string q = "?mode=" + ModeKeys[mode];
+            for (int a = 0; a < Attr.Count; a++) if (attrLevel[a] > 0) q += "&set=" + System.Uri.EscapeDataString(AttrSet[a] + "=" + attrLevel[a]);
             if (ModeKeys[mode] != "pve") return q;
             q += "&landform=" + LandformKeys[pveLandform] + "&civ=" + pveCiv + "&bots=" + pveMates;
             foreach (string s in PveTestCases.Sets[pveCase].Split(' ')) if (s.Length > 0) q += "&set=" + System.Uri.EscapeDataString(s);
             q += "&set=" + System.Uri.EscapeDataString("Growth.DefaultSecondary=" + pveSecondary);
+            if (setA > 0) q += "&set=" + System.Uri.EscapeDataString("Growth.SetA=" + setA);
+            if (setB > 0) q += "&set=" + System.Uri.EscapeDataString("Growth.SetB=" + setB);
             if (pveRogue > 0) q += "&set=" + System.Uri.EscapeDataString("Growth.StartMainLevel=" + pveRogue) + "&set=" + System.Uri.EscapeDataString("Growth.StartSecLevel=" + Mathf.Min(pveRogue, 5));
             return q;
         }
@@ -1275,11 +1290,23 @@ namespace StarStaker.P0c
                 GUILayout.Label("secondary weapon (F), starting roguelike level (test switches)", small);
                 pveSecondary = Choice(new[] { "none", SecondaryNames[0], SecondaryNames[1] }, new[] { -1, 0, 1 }, pveSecondary);
                 pveSecondary = Choice(new[] { SecondaryNames[2], SecondaryNames[3], SecondaryNames[4] }, new[] { 2, 3, 4 }, pveSecondary);
+                GUILayout.Label("set pieces for this secondary (A and B, 0 / 2 / 4 each, at most 6 together)", small);
+                GUILayout.BeginHorizontal(); GUILayout.Label("set A", small, GUILayout.Width(110)); setA = Choice(new[] { "0", "2", "4" }, new[] { 0, 2, 4 }, setA); GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal(); GUILayout.Label("set B", small, GUILayout.Width(110)); setB = Choice(new[] { "0", "2", "4" }, new[] { 0, 2, 4 }, setB); GUILayout.EndHorizontal();
+                if (setA + setB > 6) setB = 2; // 一共六件：4+4 不存在
                 pveRogue = Choice(new[] { "level 0", "3", "5", "6" }, new[] { 0, 3, 5, 6 }, pveRogue);
             }
             if (GUILayout.Button("JOIN  " + ModeNames[mode], GUILayout.Height(40))) Connect(); // 放在玩法选择下面：选项多的时候不会被挤出屏幕
             GUILayout.Label("weapon");
             unit = Choice(new[] { "rifle", "sword", "laser", "grenade", "hammer" }, new[] { MatchRuleSet.UnitRifle, MatchRuleSet.UnitSword, MatchRuleSet.UnitLaser, MatchRuleSet.UnitGrenade, MatchRuleSet.UnitHammer }, unit);
+            GUILayout.Label("equipment attributes, level 0 to 10 (test switches; need a mode other than server default)", small);
+            for (int a = 0; a < Attr.Count; a++)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(Attr.Names[a], small, GUILayout.Width(110));
+                attrLevel[a] = Choice(new[] { "0", "2", "4", "7", "10" }, new[] { 0, 2, 4, 7, 10 }, attrLevel[a]);
+                GUILayout.EndHorizontal();
+            }
             GUILayout.Label("flight level (test switch)");
             flight = Choice(new[] { "0", "1", "2", "3", "5", "10" }, new[] { 0, 1, 2, 3, 5, 10 }, flight);
             GUILayout.Label("simulated network (server side)");
@@ -1369,7 +1396,7 @@ namespace StarStaker.P0c
                 var wpn = c.Rules.Weapons[def.Weapon];
                 float y = h - 96;
                 if (!c.Alive) GUI.Label(new Rect(w * 0.5f - 160, h * 0.4f, 320, 30), "respawn in " + (c.RespawnTicks / hz + 1) + " s", big);
-                if (!pve) Bar(new Rect(14, y, 260, 18), c.Shield / def.MaxShield, new Color(0.35f, 0.9f, 1f), "shield " + Mathf.CeilToInt(c.Shield));
+                if (!pve) Bar(new Rect(14, y, 260, 18), c.Shield / (def.MaxShield * c.Rules.Equip.ShieldMul(c.Rules.Equip.StartShield)), new Color(0.35f, 0.9f, 1f), "shield " + Mathf.CeilToInt(c.Shield));
                 float cd = c.Predicted.DodgeCd / (float)(c.Rules.DodgeCooldownSec * hz);
                 if (!pve) Bar(new Rect(14, y + 24, 260, 14), 1f - cd, cd > 0 ? new Color(0.6f, 0.6f, 0.6f) : new Color(0.5f, 1f, 0.5f), cd > 0 ? "dodge " + (c.Predicted.DodgeCd / hz + 1) + " s" : "dodge ready");
                 if (wpn.HeatMax > 0 && !pve) Bar(new Rect(14, y + 44, 260, 14), c.Predicted.Heat / (float)wpn.HeatMax, c.Predicted.Heat >= wpn.HeatMax ? new Color(1f, 0.4f, 0.2f) : new Color(1f, 0.8f, 0.3f), c.Predicted.Heat >= wpn.HeatMax ? "OVERHEATED: heavy x2" : "heat");

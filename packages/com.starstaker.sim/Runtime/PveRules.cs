@@ -26,7 +26,7 @@ namespace StarStaker.Sim
         public bool Shooters;             // 2 级起：出现投射角色，隔着十几米停下来射击建筑和玩家，不贴上来
         public bool Squads;               // 3 级起：成队进攻，一段时间内集中从同一侧的一段边界进来
         public bool TargetWeakest;        // 4 级起：找堡垒最薄弱的象限打
-        public int EliteGroup = 1;        // 每次精英来的一队有几只：4 级起成小队，3 只一队（PVE-79；每队几只是占位）
+        public int EliteGroup = 1;        // 每次精英来的一队有几只：1 至 3 级两只一队（PVE-102：用户 2026-12-10“1-3级文明精英也应该成队来”），4 级起三只一队（PVE-79）；每队几只都是占位
         public int EliteSquads = 1;       // 每次来几队：5 级 2 队，各从一侧来（PVE-79：“数量更多的精英小队”；几队是占位）
         public bool AirGroundCoordinated; // 5 级：飞行的与地面的打同一个目标（不同种族合作，SPC-10）；之前飞行怪物各打各的，直奔堡垒中心
     }
@@ -110,6 +110,20 @@ namespace StarStaker.Sim
         public float HurricaneEdgeSpread = 8f; // 被吹到边缘的落点散布在这么大的范围里（避开深水与崖壁）
         public float LandingSpread = 4f;       // 被洪水冲到出口、能源动物出现时，落点同样在这么大的范围里找空地
         public float SiegeReach = 0.8f;        // 近战拆墙：武器距离加身体半径之外再放宽这么多（墙格是 1 米见方，量到格子中心）
+        public float BrokenPartDamageMul = 1.3f; // PVE-93、PVE-96：打已经被破坏的部位的伤害倍率。用户定在 1.25 到 1.35 之间（参照《怪物猎人》），取中间的 1.3
+        /// <summary>
+        /// 首领的护盾随小队人数变（PVE-97：四人打得最快，人少则削弱血量）：一人、两人、三人时是四人的多少倍；单位表里写的是四人的血量。默认都是 1（不变），候选值在 tuning/pve-candidate.txt。
+        /// 精英不用这个：精英按人数加数量（PVE-82），血量不变，本来就该被堡垒武器很快打死（PVE-100）。
+        /// </summary>
+        public float BossShieldMul1 = 1f, BossShieldMul2 = 1f, BossShieldMul3 = 1f;
+        /// <summary>这一局里单位 unit 的护盾倍率。</summary>
+        public float PartyShield(int unit)
+        {
+            if (!Active || unit != NativeBoss) return 1f;
+            return Party <= 1 ? BossShieldMul1 : Party == 2 ? BossShieldMul2 : Party == 3 ? BossShieldMul3 : 1f;
+        }
+        /// <summary>首领在离堡垒这么远的地方登场（PVE-101、PVE-106：用户 2026-12-10“boss刷新位置再近一点，给玩家更多攻击时间”）。40 米是占位；0：从地图边界走进来。</summary>
+        public float BossEntryDist = 40f;
         public float PartHitSlack = 0.5f;      // 范围攻击（爆炸、横扫、机器人与怪物的近战）记到哪个部位：离攻击点最近、且不超过“部位半径 + 这么多”的那个
         public int StateEverySnapshots = 6;    // 对局状态（时钟、象限耐久、首领部位等）每这么多次快照带一次（每秒 5 次）
 
@@ -120,9 +134,9 @@ namespace StarStaker.Sim
         public CivBehaviour[] Civ =
         {
             new CivBehaviour(),
-            new CivBehaviour(),
-            new CivBehaviour { Shooters = true },
-            new CivBehaviour { Shooters = true, Squads = true },
+            new CivBehaviour { EliteGroup = 2 },
+            new CivBehaviour { Shooters = true, EliteGroup = 2 },
+            new CivBehaviour { Shooters = true, Squads = true, EliteGroup = 2 },
             new CivBehaviour { Shooters = true, Squads = true, TargetWeakest = true, EliteGroup = 3 },
             new CivBehaviour { Shooters = true, Squads = true, TargetWeakest = true, EliteGroup = 3, EliteSquads = 2, AirGroundCoordinated = true },
         };

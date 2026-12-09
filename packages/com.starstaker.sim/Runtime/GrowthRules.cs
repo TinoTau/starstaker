@@ -40,7 +40,7 @@ namespace StarStaker.Sim
         public float SpreadPerSpeed = 0.25f;  // 每级速度快这么大比例
         public float LifeSec = 10f;           // 占位
         public float LifePerTrack = 2f;       // 每级追踪多这么多秒
-        public float SeeDist = 2.5f;          // 占位：贴到这么近，隔着烟也看得见
+        public float SeeDist = 0f;            // 隔着烟多近以内仍看得见。规则库只写“遮挡普通视野”（GDD-03-R009.1），没有贴近可见的说法：0。此前的 2.5 米是 Claude 自己加的，已去掉
     }
 
     /// <summary>真眼：部署后隐形，提供视野、看穿烟雾（GDD-03-R012）。范围提高侦测范围；追踪使目标离开范围后仍被标记 10 到 30 秒（R012.3）。</summary>
@@ -116,6 +116,7 @@ namespace StarStaker.Sim
         public float AimAssistPerLevel = 0.5f;   // 追踪（远程＝自动瞄准）：瞄准的容许范围放大（1 + 这么多 × 等级）倍
 
         public float SecondaryLockSec = 0.4f;    // 占位：两次使用副武器之间至少隔这么久（按住不放不会连着扔）
+        public float ObjectBodyRadius = 0.8f;    // 占位：机器人、怪物打副武器实体时，把它当成这么大的东西来量够不够得着
         public int MaxObjects = 32;              // 场上同时存在的副武器实体上限；满了最旧的消失
 
         public MineRules Mine = new MineRules();
@@ -128,6 +129,51 @@ namespace StarStaker.Sim
         public float CommonDropChance = 0.3f;    // 小怪掉普通素材的概率
         public float RareDropChance = 0.02f;     // 小怪掉稀有素材的概率（GDD-06-R004.1：PvE 机器人用普通怪物的稀有素材强化）
         public int EliteRareDrops = 1;           // 每只精英掉这么多份稀有素材
+
+        // ---- 套装（GDD-03 各副武器的 A、B 两套；GDD-05-R010）----
+        /// <summary>测试用：这一局每名玩家当前副武器的 A 套、B 套各穿了几件（0 到 4；合计不超过 6：五件防具加一条套装项链，GDD-05-R004.3 的 4+2）。装备库做出来之前由开局的数值覆盖指定。</summary>
+        public int SetA = 0, SetB = 0;
+        public SetRules SetNumbers = new SetRules();
+        /// <summary>角色身上的状态，按 StatusKind 的次序（Status.cs）。时长：GDD-03-R010.1、R014.1 与 GDD-04-R014（机器人为玩家的 1/4；怪物按机器人算，假设）。</summary>
+        public StatusDef[] Statuses =
+        {
+            new StatusDef { Name = "poison",  Effects = StatusEffect.NoRegen, PlayerSec = 60f, OtherSec = 15f, Spread = SpreadBy.Touch, TouchGap = 0.3f, SpreadTrait = Trait.SmokeContagion },
+            new StatusDef { Name = "cloak",   Effects = StatusEffect.Hidden, RevealSec = 1f },
+            new StatusDef { Name = "eye-tag", Effects = StatusEffect.Sight | StatusEffect.Revealed, PlayerSec = 15f, OtherSec = 3.75f, Spread = SpreadBy.Range, ClearedBySmoke = true, SpreadTrait = Trait.EyeSpread },
+        };
+        /// <summary>套装表：哪种副武器、哪一套、几件起效 → 哪个效果。玩家身上生效的效果是件数够了的各行的并集（TraitsFor）。</summary>
+        public SetEffect[] Sets =
+        {
+            new SetEffect { Name = "mine-A2",    Kind = SecondaryKind.Mine,    Set = 0, Pieces = 2, Trait = Trait.MineGiant },        // R005.1、R027
+            new SetEffect { Name = "mine-A4",    Kind = SecondaryKind.Mine,    Set = 0, Pieces = 4, Trait = Trait.MineSplit, Measure = "child mines spawned" },        // R005.3、R005.4
+            new SetEffect { Name = "mine-B2",    Kind = SecondaryKind.Mine,    Set = 1, Pieces = 2, Trait = Trait.MineStealth, Measure = "seconds hostile units were pulled (summed over units)" },      // R006.1 至 R006.3
+            new SetEffect { Name = "mine-B4",    Kind = SecondaryKind.Mine,    Set = 1, Pieces = 4, Trait = Trait.MineRemote, Measure = "manual detonations" },       // R006.4
+            new SetEffect { Name = "smoke-A2",   Kind = SecondaryKind.Smoke,   Set = 0, Pieces = 2, Trait = Trait.SmokePoison, Measure = "shield regeneration denied to poisoned units" },      // R010.1
+            new SetEffect { Name = "smoke-A4",   Kind = SecondaryKind.Smoke,   Set = 0, Pieces = 4, Trait = Trait.SmokeContagion, Measure = "infections passed on by touch" },   // R010.2
+            new SetEffect { Name = "smoke-B2",   Kind = SecondaryKind.Smoke,   Set = 1, Pieces = 2, Trait = Trait.SmokeCloak, Measure = "seconds friendly units were cloaked (summed over units)" },       // R011.1、R011.3
+            new SetEffect { Name = "smoke-B4",   Kind = SecondaryKind.Smoke,   Set = 1, Pieces = 4, Trait = Trait.SmokeCloakLinger }, // R011.2
+            new SetEffect { Name = "eye-A2",     Kind = SecondaryKind.Eye,     Set = 0, Pieces = 2, Trait = Trait.EyeOverhead },      // R013.1
+            new SetEffect { Name = "eye-A4",     Kind = SecondaryKind.Eye,     Set = 0, Pieces = 4, Trait = Trait.EyeRoaming },       // R013.2
+            new SetEffect { Name = "eye-B2",     Kind = SecondaryKind.Eye,     Set = 1, Pieces = 2, Trait = Trait.EyeAttach, Measure = "hostile units tagged by an eye" },        // R014.1 至 R014.3
+            new SetEffect { Name = "eye-B4",     Kind = SecondaryKind.Eye,     Set = 1, Pieces = 4, Trait = Trait.EyeSpread, Measure = "tags passed on from carrier to carrier" },        // R014.4
+            new SetEffect { Name = "barrier-A2", Kind = SecondaryKind.Barrier, Set = 0, Pieces = 2, Trait = Trait.BarrierFollow },    // R017.1
+            new SetEffect { Name = "barrier-A4", Kind = SecondaryKind.Barrier, Set = 0, Pieces = 4, Trait = Trait.BarrierShare, Measure = "shield given to friendly players" },     // R017.2
+            new SetEffect { Name = "barrier-B2", Kind = SecondaryKind.Barrier, Set = 1, Pieces = 2, Trait = Trait.BarrierSolid },     // R018.1
+            new SetEffect { Name = "barrier-B4", Kind = SecondaryKind.Barrier, Set = 1, Pieces = 4, Trait = Trait.BarrierFriendPass, Measure = "friendly attacks let through" },// R018.2
+            new SetEffect { Name = "station-A2", Kind = SecondaryKind.Station, Set = 0, Pieces = 2, Trait = Trait.StationRevive, Measure = "instant revives" },    // R020.1 至 R020.3
+            new SetEffect { Name = "station-A4", Kind = SecondaryKind.Station, Set = 0, Pieces = 4, Trait = Trait.StationRefill, Measure = "repeat claims of the same station" },    // R021.1
+            new SetEffect { Name = "station-B2", Kind = SecondaryKind.Station, Set = 1, Pieces = 2, Trait = Trait.StationPoisonWine, Measure = "shield regeneration denied during the buff" },// R021.2
+            new SetEffect { Name = "station-B4", Kind = SecondaryKind.Station, Set = 1, Pieces = 4, Trait = Trait.StationImmortal },  // R021.3
+        };
+
+        /// <summary>副武器 kind、A 套穿 a 件、B 套穿 b 件时生效的效果：表里这种副武器、件数够了的各行的并集。套装效果只对当前装备的副武器生效（GDD-05-R010.1）。</summary>
+        public Trait TraitsFor(SecondaryKind kind, int a, int b)
+        {
+            if (a < 0 || b < 0 || a > 4 || b > 4 || a + b > 6) throw new ArgumentException("set pieces A " + a + " and B " + b + " are not possible: each is 0 to 4 and together at most 6");
+            Trait t = Trait.None;
+            foreach (var e in Sets) if (e.Kind == kind && (e.Set == 0 ? a : b) >= e.Pieces) t |= e.Trait;
+            return t;
+        }
 
         public float ChargeSec(SecondaryKind k)
         {

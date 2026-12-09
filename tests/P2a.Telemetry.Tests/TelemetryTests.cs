@@ -79,6 +79,48 @@ namespace StarStaker.Telemetry.Tests
         }
 
         [Fact]
+        public void AMatchRecordsWhatEachPlayerWoreAndWhatTheirSetEffectsDid()
+        {
+            // EQP-26：词条与套装效果的表现进数据收集。一名玩家穿一身三角雷 4+2，开局就扔一颗分裂雷
+            var p = MatchRuleSet.Create("pve-zone").Params;
+            p.Landform = Landform.Plain; p.CivLevel = 1; p.Party = 1; p.Seed = 3;
+            p.Tuning = new[] { "Pve.MatchSec=40", "Pve.BossLastSec=10", "Pve.Animals.FirstSec=1000" };
+            var rules = MatchRuleSet.Create("pve-zone", p);
+            const string worn = "helmet:A:speed2+shield3:mine-A;necklace:set:mine-B;armor:A:shield4+regen1:mine-A;gloves:B:regen4:mine-A;legs:B:chargecount4:mine-A;shoes:C:speed3:mine-B;weapon:rifle:1-1-0;sec:mine";
+            using (var store = new SqliteRecordStore(TempFile("t.db")))
+            using (var rec = new Recorder(store))
+            {
+                var host = new ArenaHost(rules, 1);
+                var mr = new MatchRecorder(host, rec, "test-build", "group-a", entity => 1000 + entity);
+                host.Tap = mr;
+                double now = 0;
+                var buf = new byte[64];
+                var client = new ClientCore();
+                int id = host.Connect(new Sink());
+                host.Receive(id, buf, client.WriteHello(buf, rules.Pve.Defenders, MatchRuleSet.UnitRifle, Proto.TierNone, "p", 0), now);
+                int me = host.GetSession(id).Entity;
+                host.Sim.Wear(me, Loadout.Parse(worn));
+                host.Sim.SubmitInput(me, InputCmd.From(new Vec2(0, 0), 0f, InputCmd.Secondary), 1, 0, -1f);
+                for (int k = 0; k < 45 * rules.TickHz && !host.Sim.Ended; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
+                Assert.True(host.Sim.Ended);
+                rec.Flush();
+                Assert.Equal(0, rec.Failed);
+                string mine = "kind='match.loadout' AND account=" + (1000 + me);
+                Assert.Equal(1L, Count(store, mine));
+                Assert.Equal(worn, (string)store.Scalar("SELECT json_extract(data,'$.loadout') FROM records WHERE " + mine));
+                Assert.Equal(1L, Count(store, mine + " AND json_extract(data,'$.secondary')='mine' AND json_extract(data,'$.set_a')=4 AND json_extract(data,'$.set_b')=2"
+                    + " AND json_extract(data,'$.attr_speed')=5 AND json_extract(data,'$.attr_shield')=7 AND json_extract(data,'$.attr_regen')=5 AND json_extract(data,'$.attr_charge_count')=4 AND json_extract(data,'$.attr_flight')=0"
+                    + " AND json_extract(data,'$.rog_range')>=1 AND json_extract(data,'$.secondary_uses')>=1 AND json_extract(data,'$.mode')='pve'"));
+                // 身上生效的三个效果各一条；分裂的 special 是子雷数，并写明它数的是什么
+                Assert.Equal(3L, Count(store, "kind='match.set_effect' AND account=" + (1000 + me)));
+                Assert.Equal(1L, Count(store, "kind='match.set_effect' AND json_extract(data,'$.effect')='mine-A4' AND json_extract(data,'$.uses')>=1 AND json_extract(data,'$.special')>=6 AND json_extract(data,'$.measure')='child mines spawned'"));
+                Assert.Equal(1L, Count(store, "kind='match.set_effect' AND json_extract(data,'$.effect')='mine-A2'")); Assert.Equal(1L, Count(store, "kind='match.set_effect' AND json_extract(data,'$.effect')='mine-B2'"));
+                // 没有穿具体装备的玩家（补进来的机器人队友）也有一条，loadout 为空
+                Assert.True(Count(store, "kind='match.loadout' AND json_extract(data,'$.loadout')=''") >= 1);
+            }
+        }
+
+        [Fact]
         public void PvpRoundsLeaveOneRecordPerRoundAndPerPlayer()
         {
             var p = MatchRuleSet.Create("public-arena").Params;

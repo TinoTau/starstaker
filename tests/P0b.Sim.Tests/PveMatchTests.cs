@@ -167,7 +167,7 @@ namespace StarStaker.Sim.Tests
             Assert.False(one.Pve.Civ[1].Shooters); Assert.True(one.Pve.Civ[2].Shooters);
             Assert.False(one.Pve.Civ[2].Squads); Assert.True(one.Pve.Civ[3].Squads);
             Assert.False(one.Pve.Civ[3].TargetWeakest); Assert.True(one.Pve.Civ[4].TargetWeakest);
-            Assert.Equal(1, one.Pve.Civ[3].EliteGroup); Assert.Equal(3, one.Pve.Civ[4].EliteGroup); Assert.Equal(1, one.Pve.Civ[4].EliteSquads); Assert.Equal(3, one.Pve.Civ[5].EliteGroup); Assert.Equal(2, one.Pve.Civ[5].EliteSquads); // PVE-79
+            Assert.Equal(2, one.Pve.Civ[1].EliteGroup); Assert.Equal(2, one.Pve.Civ[3].EliteGroup); /* PVE-102 */ Assert.Equal(3, one.Pve.Civ[4].EliteGroup); Assert.Equal(1, one.Pve.Civ[4].EliteSquads); Assert.Equal(3, one.Pve.Civ[5].EliteGroup); Assert.Equal(2, one.Pve.Civ[5].EliteSquads); // PVE-79
             Assert.False(one.Pve.Civ[4].AirGroundCoordinated); Assert.True(one.Pve.Civ[5].AirGroundCoordinated);
             // 等级 0：没有土著，不开对局；pve-zone 之外的规则集不接受等级
             var none = Pve(Landform.Plain, 0);
@@ -205,18 +205,19 @@ namespace StarStaker.Sim.Tests
             Assert.InRange(at60, want60 - 12, want60);
             Assert.True(at60 - at30 > at30 + 10, "the second half-minute spawned " + (at60 - at30) + ", the first " + at30);
             Assert.Equal(PvePhase.Swarm, s.Phase);
-            Assert.Equal(1, s.ElitesSpawned);                      // 第 60 秒：第一只精英
+            int squad = r.Pve.Behaviour.EliteGroup;                // 每队几只读规则集（1 至 3 级两只一队，PVE-102）
+            Assert.Equal(squad, s.ElitesSpawned);                  // 第 60 秒：第一队精英
             Run(s, 180.5 - 60);
-            Assert.Equal(3, s.ElitesSpawned);
+            Assert.Equal(3 * squad, s.ElitesSpawned);
             Assert.False(s.E[s.BossEntity].Alive);
             Run(s, 60);                                            // 第 240 秒：最后 60 秒，首领登场，不再来精英
             Assert.Equal(PvePhase.Boss, s.Phase);
             Assert.True(s.E[s.BossEntity].Alive);
-            Assert.Equal(3, s.ElitesSpawned);
+            Assert.Equal(3 * squad, s.ElitesSpawned);
             Assert.True(s.MonstersAlive <= r.Pve.MaxMonsters);
             var phases = log.Of(MatchEventType.PvePhase);
             Assert.Equal(5, phases.Count);                         // 开局、三次精英、首领
-            for (int k = 1; k <= 3; k++) { Assert.Equal(k * 60 * hz, phases[k].Tick); Assert.Equal((int)PvePhase.Swarm, phases[k].A); Assert.Equal(1, phases[k].B); }
+            for (int k = 1; k <= 3; k++) { Assert.Equal(k * 60 * hz, phases[k].Tick); Assert.Equal((int)PvePhase.Swarm, phases[k].A); Assert.Equal(squad, phases[k].B); }
             Assert.Equal(240 * hz, phases[4].Tick); Assert.Equal((int)PvePhase.Boss, phases[4].A); Assert.Equal(s.BossEntity, phases[4].C);
             Assert.False(s.Ended);
         }
@@ -229,6 +230,7 @@ namespace StarStaker.Sim.Tests
             Log log;
             var s = Start(r, out log);
             int p = s.SlotEntity[0];
+            r.Pve.BossEntryDist = 0f;                              // 这条测的是结束的时刻：让首领从边界来，免得它先碰到堡垒
             Run(s, 31);
             Assert.Equal(PvePhase.Boss, s.Phase); Assert.True(s.E[s.BossEntity].Alive);
             int grunt = Native(s, r.Pve.NativeGrunt, 100f, 100f, true);
@@ -540,7 +542,7 @@ namespace StarStaker.Sim.Tests
                 Log log;
                 var s = Start(r, out log);
                 Run(s, 6);
-                int want = civ == 5 ? 6 : civ == 4 ? 3 : 1, alive = 0;   // PVE-79：4 级起成小队，5 级两队
+                int want = civ == 5 ? 6 : civ == 4 ? 3 : 2, alive = 0;   // PVE-79：4 级起三只一队，5 级两队；PVE-102：1 至 3 级两只一队
                 var where = new List<Vec2>();
                 for (int i = 0; i < s.BossEntity; i++) if (s.E[i].Alive && s.E[i].Unit == r.Pve.NativeElite) { alive++; where.Add(s.E[i].M.Pos); }
                 if (civ == 5) Assert.True(Vec2.DistSq(where[0], where[3]) > 100f * 100f, "the two squads entered at the same place");
@@ -598,9 +600,41 @@ namespace StarStaker.Sim.Tests
         }
 
         [Fact]
+        public void TheChiefsShieldScalesWithThePartyAndElitesKeepTheirs()
+        {
+            // PVE-97：单位表里是四人的血量，人少则削弱。默认倍率都是 1（不变）；这里用数值覆盖给出倍率。精英血量不随人数变（PVE-100）
+            float chief = MatchRuleSet.Create("pve-zone").Units[MatchRuleSet.UnitNativeBoss].MaxShield;
+            for (int party = 1; party <= 4; party++)
+            {
+                var r = Quiet(MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Desert, TerrainSeed = 1, CivLevel = 2, Party = party, DynamicJoin = true, LagCompMaxMs = 350f,
+                    Tuning = new[] { "Pve.BossShieldMul1=0.4", "Pve.BossShieldMul2=0.6", "Pve.BossShieldMul3=0.8", "Pve.BossEntryDist=60" } }));
+                r.Pve.MatchSec = 100f; r.Pve.EliteEverySec = 5f; r.Pve.BossLastSec = 80f;
+                Log log;
+                var s = Start(r, out log, Array.ConvertAll(new int[party], _ => Rifle));
+                Run(s, 6);
+                int elite = -1;
+                for (int i = 0; i < s.BossEntity; i++) if (s.E[i].Alive && s.E[i].Unit == r.Pve.NativeElite) elite = i;
+                Assert.Equal(EliteFull, s.MaxShieldOf(elite));
+                Assert.True(Vec2.DistSq(s.E[elite].M.Pos, s.Terrain.FortCentre) > 150f * 150f, "elites still come from the edge");
+                Run(s, 16);
+                Assert.Equal(PvePhase.Boss, s.Phase);
+                int boss = s.BossEntity, p = s.SlotEntity[0];
+                float bossMul = new[] { 0f, 0.4f, 0.6f, 0.8f, 1f }[party];
+                Assert.Equal(chief * bossMul, s.E[boss].Shield, 1);
+                Assert.InRange(Math.Sqrt(Vec2.DistSq(s.E[boss].M.Pos, s.Terrain.FortCentre)), 20.0, 61.0);   // 首领在离堡垒 60 米处登场（PVE-101），之后朝堡垒走了一小段
+                // 部位的破坏门槛跟着这一局的血量走：总血量的 6%
+                float need = chief * bossMul * MatchRuleSet.PartBreakFraction;
+                s.Damage(p, 0, 0, boss, r.Weapons[MatchRuleSet.WeaponRifle], need - 1f, 0, 0, MatchRuleSet.PartTail);
+                Assert.Equal(PartState.Intact, s.Parts[boss][MatchRuleSet.PartTail].Stage);
+                s.Damage(p, 0, 0, boss, r.Weapons[MatchRuleSet.WeaponRifle], 2f, 0, 0, MatchRuleSet.PartTail);
+                Assert.Equal(PartState.Broken, s.Parts[boss][MatchRuleSet.PartTail].Stage);
+            }
+        }
+
+        [Fact]
         public void ElitesScaleWithThePartySquadsDoubleAtThreeAndFourAndEachSquadGainsOneAtTwoAndFour()
         {
-            // PVE-82。文明 1 级（单人：1 队 1 只）与 5 级（单人：2 队各 3 只）
+            // PVE-82。文明 1 级（单人：1 队 2 只，PVE-102）与 5 级（单人：2 队各 3 只）
             foreach (int civ in new[] { 1, 5 })
                 for (int party = 1; party <= 4; party++)
                 {
@@ -609,7 +643,7 @@ namespace StarStaker.Sim.Tests
                     Log log;
                     var s = Start(r, out log, Array.ConvertAll(new int[party], _ => Rifle));
                     Run(s, 6);
-                    int squads = (civ == 5 ? 2 : 1) * (party >= 3 ? 2 : 1), per = (civ == 5 ? 3 : 1) + (party == 2 || party == 4 ? 1 : 0);
+                    int squads = (civ == 5 ? 2 : 1) * (party >= 3 ? 2 : 1), per = (civ == 5 ? 3 : 2) + (party == 2 || party == 4 ? 1 : 0);
                     Assert.Equal(squads * per, s.ElitesSpawned);
                 }
         }
@@ -1322,10 +1356,11 @@ namespace StarStaker.Sim.Tests
                 s.Damage(p, 0, 0, boss, w, 900f, 0, 0, tail);
                 Assert.Equal(PartState.Broken, s.Parts[boss][tail].Stage);
                 Assert.Single(log.Of(MatchEventType.PartBroken));
-                // 破坏那一下多出来的不带进断裂；之后再打总血量的 9%（1350）
-                s.Damage(p, 0, 0, boss, w, 1349f, 0, 0, tail);
+                // 破坏那一下多出来的不带进断裂；之后再打总血量的 9%（1350）。打已破坏的部位有 1.5 倍加成（PVE-93），断裂按加成后的伤害累计：898 × 1.5 = 1347，再 2 × 1.5 = 3
+                s.Rules.Pve.BrokenPartDamageMul = 1.5f;   // 这条测的是机制，倍率在这里写定（默认值是 1.3，PVE-96）
+                s.Damage(p, 0, 0, boss, w, 898f, 0, 0, tail);
                 Assert.Equal(PartState.Broken, s.Parts[boss][tail].Stage);
-                s.Damage(p, 0, 0, boss, w, 1f, 0, 0, tail);
+                s.Damage(p, 0, 0, boss, w, 2f, 0, 0, tail);
                 bool severs = weapon == MatchRuleSet.WeaponSword || weapon == MatchRuleSet.WeaponRifle || weapon == MatchRuleSet.WeaponLaser;
                 Assert.Equal(severs ? PartState.Severed : PartState.Broken, s.Parts[boss][tail].Stage);
                 Assert.Equal(severs ? 1350f : 0f, s.Parts[boss][tail].SeverDamage);   // 不能断裂的武器，伤害根本不计入断裂
@@ -1339,7 +1374,7 @@ namespace StarStaker.Sim.Tests
                 // 锤子打了再多也断不了；之后换剑，从 0 开始累计断裂
                 s.Damage(p, 0, 0, boss, w, 3000f, 0, 0, tail);
                 Assert.Equal(severs ? PartState.Severed : PartState.Broken, s.Parts[boss][tail].Stage);
-                Assert.Equal(15000f - 900f - 1350f - 3000f, s.E[boss].Shield);   // 总血量照常扣
+                Assert.Equal(15000f - 900f - 1350f - 4500f, s.E[boss].Shield);   // 总血量：破坏之前照常扣，破坏之后打这个部位都是 1.5 倍（PVE-93）
             }
         }
 
@@ -1383,7 +1418,8 @@ namespace StarStaker.Sim.Tests
             s.E[p].Shield = 300f; hitAt = -1;
             for (int k = 0; k < 90 && hitAt < 0; k++) { float sh = s.E[p].Shield; s.Step(); if (s.E[p].Shield < sh - 20f) hitAt = sh - s.E[p].Shield; }
             Assert.InRange(hitAt, 60 * 0.64 - 0.5, 60 * 0.64 + 0.5);
-            // 胸壳破了露出弱点：此后打胸 1.5 倍，打别处不变
+            // 打已经破坏的部位有加成（PVE-93，任何部位都一样；倍率在这里写定为 1.5，默认值是 1.3）；打还完好的部位不变
+            s.Rules.Pve.BrokenPartDamageMul = 1.5f;
             s.Damage(p, 0, 0, boss, rifle, 900f, 0, 0, MatchRuleSet.PartChest);
             float hp = s.E[boss].Shield;
             s.Damage(p, 0, 0, boss, rifle, 100f, 0, 0, MatchRuleSet.PartChest);

@@ -124,7 +124,7 @@ namespace StarStaker.Sim
             {
                 // 最后一段：首领登场，不再来精英
                 Phase = PvePhase.Boss;
-                Place(BossEntity, p.NativeBoss, BigEntry(Rules.Units[p.NativeBoss].Radius));
+                Place(BossEntity, p.NativeBoss, BigEntry(Rules.Units[p.NativeBoss].Radius, p.BossEntryDist));
                 EmitPhase(1, BossEntity);
             }
             else if (Phase == PvePhase.Swarm && MatchTick >= nextEliteTick)
@@ -135,7 +135,7 @@ namespace StarStaker.Sim
                 for (int q = 0; q < squads; q++)
                 {
                     // 每一队从自己的一侧来：成队进攻的文明（3 级起）这一刻集中在 squadSide 那一侧，后面的队依次换到对面、两旁
-                    Vec2 at = BigEntry(Rules.Units[p.NativeElite].Radius);
+                    Vec2 at = BigEntry(Rules.Units[p.NativeElite].Radius, 0f);
                     for (int k = 0; k < per; k++) Place(first + q * per + k, p.NativeElite, FindFree(at, p.LandingSpread));
                     if (q == 0) side = squadSide;
                     squadSide = (side + (q + 1) * 2 + (q + 1) / 2) % 4;
@@ -246,12 +246,13 @@ namespace StarStaker.Sim
         }
 
         /// <summary>精英与首领从哪里登场：能走陆路就从边界来；没有陆路（群岛涨潮时）就在离堡垒 LandingDist、走得到的地方上岸；都不行落在堡垒旁。</summary>
-        Vec2 BigEntry(float radius)
+        Vec2 BigEntry(float radius, float near)
         {
             var p = Rules.Pve;
             Vec2 at;
-            if (p.HeavyEntryDist <= 0f && GroundEntry(radius, out at)) return at;
-            float dist = p.HeavyEntryDist > 0f ? p.HeavyEntryDist : p.LandingDist;
+            if (p.HeavyEntryDist > 0f) near = p.HeavyEntryDist; // 测试用的旋钮：给了它，精英与首领都在这么远处登场
+            if (near <= 0f && GroundEntry(radius, out at)) return at;
+            float dist = near > 0f ? near : p.LandingDist;
             for (int k = 0; k < p.SpawnTries; k++)
             {
                 float a = rng.Range(0f, 6.2831853f);
@@ -341,6 +342,7 @@ namespace StarStaker.Sim
             if (d > (melee ? range + def.Radius + p.SiegeReach : range)) return to.Normalized;
             if (Tick < E[i].NextAttackTick) return new Vec2(0, 0);
             E[i].NextAttackTick = Tick + Ticks(w.CooldownSec);
+            StatusOnAttack(i);
             float amount = w.Damage * PartMul(i, PartEffect.DamageMul);
             if (melee) Damage(i, E[i].Faction, BandOf(i), octFirst + E[i].SiegeOctant, w, amount, 0, 0, -1);
             else Shoot(i, E[i].SiegePos, Terrain.OctantAimHeight(E[i].SiegeOctant) - (E[i].M.Y + Rules.SightHeight), w, def.Weapon, amount);
@@ -547,7 +549,7 @@ namespace StarStaker.Sim
                 if (i != BossEntity) { Damage(-1, -1, 0, i, env, p.WormDamage, 0, 0, -1); continue; }
                 if (wormBitBossCycle == wormCycle) continue;
                 wormBitBossCycle = wormCycle;
-                Damage(-1, -1, 0, i, env, p.WormBossFraction * Rules.Units[E[i].Unit].MaxShield, 0, 0, -1);
+                Damage(-1, -1, 0, i, env, p.WormBossFraction * MaxShieldOf(i), 0, 0, -1);
             }
         }
         int wormBitBossCycle = -1; // 这一轮沙虫已经咬过首领

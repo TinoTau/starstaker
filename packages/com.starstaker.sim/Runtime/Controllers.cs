@@ -53,6 +53,21 @@ namespace StarStaker.Sim
         public bool SecFull(int e, int dim) { return !Mine(e) || s.RogSec[s.SlotOf[e]][dim] >= s.Rules.Growth.SecMax; }
         /// <summary>副武器此刻能用的话是哪一种（SecondaryKind 的数值）；没带或没有次数返回 -1。</summary>
         public int SecondaryReady(int e) { return Mine(e) && s.SecCharges[s.SlotOf[e]] > 0 ? s.SecKind[s.SlotOf[e]] : -1; }
+        /// <summary>e 的副武器此刻带着哪些套装效果。</summary>
+        public Trait SecondaryTraits(int e) { return Mine(e) ? s.SecTraits[s.SlotOf[e]] : Trait.None; }
+        /// <summary>e 有没有等着遥控的实体在场（三角雷 B4）：0 没有；1 有，还不该引爆；2 有，而且它的爆炸范围里有敌人（不爆炸的掩体永远是 1）。有的时候再按副武器键是引爆，不是扔新的。</summary>
+        public int RemoteState(int e)
+        {
+            if (!Mine(e)) return 0;
+            int state = 0;
+            for (int k = 0; k < s.ObjectCount; k++)
+            {
+                if (s.Objects[k].Owner != e || (s.Objects[k].Flags & ObjFlags.Remote) == 0) continue;
+                state = 1;
+                if ((s.Objects[k].Flags & ObjFlags.NoBlast) == 0 && s.NearestHostile(s.Objects[k].Pos, s.Objects[k].Radius, Faction, -1) >= 0) return 2;
+            }
+            return state;
+        }
         /// <summary>离 e 最近、range 以内、他还捡得起来（那一种没带着）也用得上（主武器或副武器那个维度没满）的元素在哪；没有返回 false。</summary>
         public bool NearestPickup(int e, float range, out Vec2 pos)
         {
@@ -230,11 +245,16 @@ namespace StarStaker.Sim
                 switch (kind)
                 {
                     case (int)SecondaryKind.Mine: use = targetDist <= g.Mine.ThrowDist + v.Rules.Weapons[MatchRuleSet.WeaponTriMine].BlastRadius; break;
-                    case (int)SecondaryKind.Smoke: use = me.Shield < def.MaxShield * diff.SmokeBelowShield; break;
+                    case (int)SecondaryKind.Smoke:
+                        // 普通的烟是保命用的；带套装的烟（毒素、迷彩）是进攻用的：敌人进到扔得到的地方就扔
+                        use = me.Shield < def.MaxShield * diff.SmokeBelowShield || (v.SecondaryTraits(entity) != Trait.None && targetDist <= g.Smoke.ThrowDist + g.Smoke.Radius);
+                        break;
                     case (int)SecondaryKind.Eye: use = true; break;
                     case (int)SecondaryKind.Barrier: use = targetDist <= diff.BarrierWithin; break;
                     case (int)SecondaryKind.Station: use = targetDist <= diff.StationWithin; break;
                 }
+                int remote = v.RemoteState(entity);
+                if (remote != 0) use = remote == 2; // 有等着遥控的雷：只在炸得到人的时候按（按了是引爆）
                 if (use) buttons |= InputCmd.Secondary;
             }
             var cmd = InputCmd.From(move, aim, buttons, lunge);

@@ -20,6 +20,8 @@ namespace StarStaker.Telemetry
         RecordContext ctx;
         readonly float[] dealt, taken; readonly int[] hits, kills, deaths, staggers, appearTick, grade;
         int startTick, nextBossSample;
+        // 词条与套装效果的表现是模拟里一直累加的量：一局（一个回合）开始时记下当时的数，结束时写差值
+        EffectTally[][] effectBase; float[] regenBase; int[] usesBase;
         float bossSpawn, bossFirstHit, bossDead;
         int elitesKilled, robotsLost, pods, beacons, animalsAppeared, animalsCaptured, displacedPlayers, displacedOthers, playerDeaths, roundKills;
         bool running;
@@ -53,8 +55,54 @@ namespace StarStaker.Telemetry
             Array.Clear(deaths, 0, deaths.Length); Array.Clear(staggers, 0, staggers.Length);
             for (int i = 0; i < appearTick.Length; i++) appearTick[i] = -1;
             startTick = tick; nextBossSample = 0;
+            SnapshotPerf();
             bossSpawn = bossFirstHit = bossDead = -1f;
             elitesKilled = robotsLost = pods = beacons = animalsAppeared = animalsCaptured = displacedPlayers = displacedOthers = playerDeaths = roundKills = 0;
+        }
+
+        void SnapshotPerf()
+        {
+            var sim = host.Sim;
+            if (!sim.GrowthOn) return;
+            int slots = sim.Effects.Length;
+            if (effectBase == null) { effectBase = new EffectTally[slots][]; for (int q = 0; q < slots; q++) { effectBase[q] = new EffectTally[32]; for (int b = 0; b < 32; b++) effectBase[q][b] = new EffectTally(); } regenBase = new float[slots]; usesBase = new int[slots]; }
+            for (int q = 0; q < slots; q++)
+            {
+                for (int b = 0; b < 32; b++) { var from = sim.Effects[q][b]; var to = effectBase[q][b]; to.Uses = from.Uses; to.Dealt = from.Dealt; to.Blocked = from.Blocked; to.Special = from.Special; }
+                regenBase[q] = sim.Regenerated[q]; usesBase[q] = sim.SecondaryUses[q];
+            }
+        }
+
+        static readonly string[] SecondaryNames = { "mine", "smoke", "eye", "barrier", "station" };
+
+        /// <summary>一名玩家的装备与套装效果在这一局（这一回合）里的表现（EQP-26）。</summary>
+        void Loadouts(int i, string mode, int tick, bool won)
+        {
+            var sim = host.Sim; var rules = host.Rules;
+            int q = sim.SlotOf[i];
+            if (!sim.GrowthOn || q < 0) return;
+            string unit = rules.Units[sim.E[i].Unit].Name, secondary = sim.SecKind[q] < 0 ? "none" : SecondaryNames[sim.SecKind[q]];
+            int setA = 0, setB = 0;
+            foreach (var row in rules.Growth.Sets)
+                if ((int)row.Kind == sim.SecKind[q] && (sim.SecTraits[q] & row.Trait) != 0) { if (row.Set == 0) setA = Math.Max(setA, row.Pieces); else setB = Math.Max(setB, row.Pieces); }
+            var r = new Record("match.loadout") { Account = accountOf(i) };
+            r.Set("mode", mode).Set("unit", unit).Set("secondary", secondary).Set("set_a", setA).Set("set_b", setB).Set("loadout", sim.Worn[q] != null ? sim.Worn[q].ToString() : "")
+             .Set("attr_speed", (int)sim.Attrs[q][Attr.Speed]).Set("attr_shield", (int)sim.Attrs[q][Attr.Shield]).Set("attr_regen", (int)sim.Attrs[q][Attr.Regen])
+             .Set("attr_charge_speed", (int)sim.Attrs[q][Attr.ChargeSpeed]).Set("attr_charge_count", (int)sim.Attrs[q][Attr.ChargeCount]).Set("attr_flight", (int)sim.E[i].M.Flight)
+             .Set("rog_range", (int)sim.RogMain[q][Rog.Range]).Set("rog_speed", (int)sim.RogMain[q][Rog.Speed]).Set("rog_track", (int)sim.RogMain[q][Rog.Track])
+             .Set("seconds", Sec(tick)).Set("kills", kills[i]).Set("deaths", deaths[i]).Set("damage_dealt", dealt[i]).Set("damage_taken", taken[i])
+             .Set("regenerated", sim.Regenerated[q] - regenBase[q]).Set("secondary_uses", sim.SecondaryUses[q] - usesBase[q]).Set("won", won);
+            Write(r);
+            foreach (var row in rules.Growth.Sets)
+            {
+                if ((int)row.Kind != sim.SecKind[q] || (sim.SecTraits[q] & row.Trait) == 0) continue;
+                int bit = 0; for (uint v = (uint)row.Trait; v > 1; v >>= 1) bit++;
+                EffectTally now = sim.Effects[q][bit], was = effectBase[q][bit];
+                var e = new Record("match.set_effect") { Account = accountOf(i) };
+                e.Set("mode", mode).Set("unit", unit).Set("secondary", secondary).Set("set_a", setA).Set("set_b", setB).Set("effect", row.Name)
+                 .Set("uses", now.Uses - was.Uses).Set("damage_dealt", now.Dealt - was.Dealt).Set("damage_blocked", now.Blocked - was.Blocked).Set("special", now.Special - was.Special).Set("measure", row.Measure);
+                Write(e);
+            }
         }
 
         float Sec(int tick) { return (tick - startTick) / (float)host.Rules.TickHz; }
@@ -144,7 +192,7 @@ namespace StarStaker.Telemetry
             if (!running || !host.Rules.Pve.Active || sim.BossEntity < 0 || !sim.E[sim.BossEntity].Alive) return;
             if (sim.Tick < nextBossSample) return;
             nextBossSample = sim.Tick + (int)(BossSampleSec * host.Rules.TickHz);
-            Write(new Record("pve.boss_health").Set("second", Sec(sim.Tick)).Set("left_01", sim.E[sim.BossEntity].Shield / host.Rules.Units[sim.E[sim.BossEntity].Unit].MaxShield));
+            Write(new Record("pve.boss_health").Set("second", Sec(sim.Tick)).Set("left_01", sim.E[sim.BossEntity].Shield / sim.MaxShieldOf(sim.BossEntity)));
         }
 
         void Players(int tick, string mode, int winner)
@@ -157,6 +205,7 @@ namespace StarStaker.Telemetry
                 r.Set("mode", mode).Set("unit", host.Rules.Units[sim.E[i].Unit].Name).Set("seconds", Sec(tick)).Set("kills", kills[i]).Set("deaths", deaths[i])
                  .Set("damage_dealt", dealt[i]).Set("damage_taken", taken[i]).Set("hits", hits[i]).Set("staggers_taken", staggers[i]).Set("won", winner >= 0 && sim.E[i].Faction == winner);
                 Write(r);
+                Loadouts(i, mode, tick, winner >= 0 && sim.E[i].Faction == winner);
             }
         }
 
@@ -170,7 +219,7 @@ namespace StarStaker.Telemetry
             r.Set("landform", rules.Landform.ToString()).Set("civ", rules.Pve.CivLevel).Set("party", rules.Pve.Party).Set("outcome", outcome.ToString()).Set("seconds", Sec(tick))
              .Set("octants_lost", sim.OctantsLost).Set("fort_left_01", fort / full).Set("monsters_killed", sim.NativeKills).Set("elites_spawned", sim.ElitesSpawned).Set("elites_killed", elitesKilled)
              .Set("boss_spawn_s", bossSpawn).Set("boss_first_hit_s", bossFirstHit).Set("boss_dead_s", bossDead)
-             .Set("boss_left_01", bossSpawn < 0f ? 1f : bossDead >= 0f ? 0f : boss.Shield / rules.Units[boss.Unit].MaxShield)
+             .Set("boss_left_01", bossSpawn < 0f ? 1f : bossDead >= 0f ? 0f : boss.Shield / sim.MaxShieldOf(sim.BossEntity))
              .Set("parts_broken", sim.PartsBroken).Set("parts_severed", sim.PartsSevered).Set("pods_landed", pods).Set("robots_lost", robotsLost).Set("beacons", beacons)
              .Set("animals_appeared", animalsAppeared).Set("animals_captured", animalsCaptured).Set("displaced_players", displacedPlayers).Set("displaced_others", displacedOthers).Set("player_deaths", playerDeaths);
             Write(r);

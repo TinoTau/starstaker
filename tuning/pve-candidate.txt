@@ -10,6 +10,14 @@
 Pods.TotalUnits=25                     # 默认 20。友军机器人上限
 Pods.ProduceEverySec=7                 # 默认 8。车间每隔几秒造一台
 
+# ---- 挂起（2026-12-10，PVE-104）：首领的难度等蓝图搭建系统做出外墙武器的配置之后再调。下面这组是挂起前量出来的，留作起点，不要转正；
+#      要试的话去掉行首的 #。量法与结果见 docs/design/increments/V0.26.9_pve_match.md ----
+# Pve.BossEntryDist=60                   # 默认 0（从地图边界走进来）。首领在离堡垒 60 米处登场
+# Units.native-chief.MaxShield=33000     # 默认 15000。四人时的首领血量
+# Pve.BossShieldMul1=0.45                # 默认 1。单人的首领血量是四人的多少
+# Pve.BossShieldMul2=0.65
+# Pve.BossShieldMul3=0.85
+
 # ---- 常用的旋钮（去掉行首的 # 即生效；等号右边写的是默认值）----
 # Weapons.native-claw.Damage=20           # 爪击每下伤害
 # Weapons.native-claw.WindupSec=0.5      # 爪击的前摇（秒）；0 为没有前摇、躲不开
@@ -42,4 +50,4 @@ Pods.ProduceEverySec=7                 # 默认 8。车间每隔几秒造一台
 # Weapons.tri-mine.BlastRadius=5      # 三角雷的爆炸半径
 # Growth.MaxElementsSolo=15            # 单人一局最多掉几个肉鸽元素（每多一人多 50%）
 # Pve.SpawnMul1=0.4                   # 单人对局的小怪数量是 4 人的多少（2 人 SpawnMul2=0.6，3 人 SpawnMul3=0.8）
-# Pve.Civ.4.EliteGroup=3              # 4 级文明每队精英几只（5 级：Pve.Civ.5.EliteGroup、Pve.Civ.5.EliteSquads）
+# Pve.Civ.1.EliteGroup=2              # 1 级文明每队精英几只（2、3 级同样是 2；4 级 Pve.Civ.4.EliteGroup=3；5 级另有 Pve.Civ.5.EliteSquads=2 队）

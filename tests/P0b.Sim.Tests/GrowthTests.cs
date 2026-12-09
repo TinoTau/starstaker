@@ -10,7 +10,7 @@ namespace StarStaker.Sim.Tests
     /// 局内成长（V0.27.1，PVE-73 起）：肉鸽元素与三个维度的等级（GDD-04）、五种副武器（GDD-03）、素材清单（PVE-75）、线上格式。
     /// 用的是真实的规则集 pve-zone；玩家与土著都摆在堡垒里整平的那块地上，免得地形起伏挡住视线。
     /// </summary>
-    public class GrowthTests
+    public partial class GrowthTests
     {
         const int Rifle = MatchRuleSet.UnitRifle, Sword = MatchRuleSet.UnitSword;
         const int Grunt = MatchRuleSet.UnitNativeGrunt, Elite = MatchRuleSet.UnitNativeElite, Shooter = MatchRuleSet.UnitNativeShooter;
@@ -228,7 +228,7 @@ namespace StarStaker.Sim.Tests
             Assert.True(levelled[0] > 0f, "a range-6 sword did not reach");
             var g = new GrowthRules();
             // 吸能：造成伤害的（每级比例 × 6 级），加上这一 tick 的自然恢复
-            float regen = MatchRuleSet.DefaultUnits()[Sword].RegenPerSec / 30f;
+            float regen = MatchRuleSet.DefaultUnits()[Sword].MaxShield * new EquipRules().RegenBaseFraction / 30f;
             Assert.InRange(levelled[1], levelled[0] * g.LifestealPerLevel * 6 - 0.01f, levelled[0] * g.LifestealPerLevel * 6 + regen + 0.01f);
         }
 
@@ -241,7 +241,7 @@ namespace StarStaker.Sim.Tests
             int q = s.SlotOf[p];
             Assert.Equal(1, s.SecCharges[q]);
             float d = r.Growth.Mine.ThrowDist, blast = r.Weapons[MatchRuleSet.WeaponTriMine].BlastRadius;
-            int a = Native(s, p, Grunt, d), b = Native(s, p, Grunt, d + blast - 1f), c = Native(s, p, Grunt, d + blast + 3f);
+            int a = Native(s, p, Elite, d), b = Native(s, p, Grunt, d + blast - 1.5f), c = Native(s, p, Grunt, d + blast + 3f);
             Wait(s, p, 0.1);
             Press(s, p, InputCmd.Secondary);
             Assert.Equal(1, s.ObjectCount); Assert.Equal(SecondaryKind.Mine, s.Objects[0].Kind); Assert.Equal(0, s.SecCharges[q]);
@@ -251,8 +251,11 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(1, s.ObjectCount);
             Wait(s, p, r.Growth.Mine.FlightSec + r.Growth.Mine.FuseSec + 0.1);
             Assert.Equal(0, s.ObjectCount); Assert.Equal(1, log.Count(MatchEventType.Explode));
-            Assert.False(s.E[a].Alive); Assert.False(s.E[b].Alive); Assert.True(s.E[c].Alive); // 范围内的炸死，范围外的没事
-            Assert.Equal(2, s.E[p].Kills);                                            // 记在扔雷的人头上
+            // 固定造成目标最大护盾的 33%（GDD-01-R009.3）；对精英、首领是 10%（EQP-07）；范围外的没事
+            Assert.Equal(r.Units[Elite].MaxShield * 0.90f, s.E[a].Shield, 1); Assert.Equal(r.Units[Grunt].MaxShield * 0.67f, s.E[b].Shield, 1);
+            Assert.True(r.Units[Elite].Heavy && r.Units[MatchRuleSet.UnitNativeBoss].Heavy && !r.Units[Grunt].Heavy);
+            Assert.Equal(r.Units[Grunt].MaxShield, s.E[c].Shield);
+            Assert.Equal(0.33f, r.Weapons[MatchRuleSet.WeaponTriMine].MaxShieldFraction); Assert.Equal(0f, r.Weapons[MatchRuleSet.WeaponTriMine].StaggerSec);
             // 充能 30 秒（GDD-03-R001）：释放即开始恢复
             Wait(s, p, r.Growth.Mine.ChargeSec - r.Growth.Mine.FlightSec - r.Growth.Mine.FuseSec - 1.0);
             Assert.Equal(0, s.SecCharges[q]);
@@ -261,7 +264,7 @@ namespace StarStaker.Sim.Tests
         }
 
         [Fact]
-        public void SmokeHidesThePlayerFromNativesUntilTheyAreCloseOrItClears()
+        public void SmokeHidesThePlayerFromNativesEvenUpCloseUntilItClears()
         {
             Log log; int p;
             var r = Rules((int)SecondaryKind.Smoke);
@@ -279,10 +282,13 @@ namespace StarStaker.Sim.Tests
             s.E[n].M.StaggerLeft = 0; s.E[n].Target = -1;
             Wait(s, p, 0.3);
             Assert.NotEqual(p, s.E[n].Target);                                        // 隔着烟：看不见
-            // 贴到跟前看得见
-            Put(s, n, s.E[p].M.Pos.X + r.Growth.Smoke.SeeDist - 0.5f, s.E[p].M.Pos.Z);
+            // 贴到跟前也一样看不见：规则只有“遮挡普通视野”（GDD-03-R009.1）
+            Vec2 home = s.E[p].M.Pos;
+            Put(s, p, s.Objects[0].Pos.X, s.Objects[0].Pos.Z);                        // 玩家站进烟里
+            Put(s, n, s.Objects[0].Pos.X + 1.5f, s.Objects[0].Pos.Z);
             s.E[n].M.StaggerLeft = 1000000; s.E[n].Target = -1;
-            Assert.Equal(p, s.NearestHostile(s.E[n].M.Pos, 20f, s.Rules.WildFaction, -1));
+            Assert.NotEqual(p, s.NearestHostile(s.E[n].M.Pos, 20f, s.Rules.WildFaction, -1));
+            Put(s, p, home.X, home.Z);
             // 烟散了：又看得见
             Put(s, n, s.E[p].M.Pos.X + 14f, s.E[p].M.Pos.Z);
             Wait(s, p, r.Growth.Smoke.LifeSec);
@@ -416,6 +422,88 @@ namespace StarStaker.Sim.Tests
             // 增益到时间结束（两次叠加的是时长：15 + 15 秒）
             Wait(s, p, r.Growth.Station.BuffMinSec * 2 + 1);
             Assert.Equal(2, s.MainLevel(p, Rog.Speed));
+        }
+
+        [Fact]
+        public void NativesAttackTheStationAndTheBarrierUntilTheirShieldIsGone()
+        {
+            foreach (var kind in new[] { SecondaryKind.Station, SecondaryKind.Barrier })
+            {
+                Log log; int p;
+                var r = Rules((int)kind);
+                var s = Start(r, out log, out p);
+                Press(s, p, InputCmd.Secondary);
+                float full = s.Objects[0].Hp;
+                Vec2 at = s.Objects[0].Pos;
+                Put(s, p, at.X - 300f, at.Z);                                         // 玩家走远：附近只剩这个实体
+                s.Objects[0].DieTick = int.MaxValue;
+                int n = Native(s, p, Grunt, 0f, 0f, false);
+                Put(s, n, at.X + 6f, at.Z); s.E[n].M.StaggerLeft = 0;
+                Wait(s, p, 4);
+                Assert.True(s.ObjectCount == 1 && s.Objects[0].Hp < full, kind + " was not attacked");
+                Assert.True(Vec2.DistSq(s.E[n].M.Pos, at) < 3.5f * 3.5f, "the native did not walk up to the " + kind);
+                s.Objects[0].Hp = 1f;
+                Wait(s, p, 2);
+                Assert.Equal(0, s.ObjectCount);                                       // 打空了：消失
+            }
+        }
+
+        static MatchRuleSet Equipped(string set, int secondary = -1)
+        {
+            var r = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Plain, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, LagCompMaxMs = 350f,
+                Tuning = (set.Length > 0 ? set + " " : "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries) });
+            r.Pve.SpawnBasePerSec = 0f; r.Pve.SpawnRampPerMin = 0f; r.Pve.Animals.FirstSec = 1e6f; r.Pods.ProduceEverySec = 1e6f; r.Pve.HurricaneEverySec = 1e6f;
+            r.Pve.MatchSec = 1e5f; r.Pve.EliteEverySec = 5e4f; r.Pve.BossLastSec = 10f;
+            r.Growth.DefaultSecondary = secondary;
+            return r;
+        }
+
+        [Fact]
+        public void EquipmentAttributesFollowTheRuleBookFivePercentSpeedTenPercentShieldOnePercentRegenPerLevel()
+        {
+            // GDD-05-R006。没有属性时：恢复是每秒 1% 最大护盾
+            Log log; int p;
+            var s = Start(Equipped(""), out log, out p);
+            Assert.Equal(300f, s.MaxShieldOf(p));
+            s.E[p].Shield = 100f; Wait(s, p, 10);
+            Assert.Equal(130f, s.E[p].Shield, 1);
+            // 护盾上限 10 级 = 200%，恢复 10 级 = 每秒 11%；单次伤害上限也按放大后的护盾算
+            s = Start(Equipped("Equip.StartShield=10 Equip.StartRegen=10 Equip.StartSpeed=10"), out log, out p);
+            Assert.Equal(600f, s.MaxShieldOf(p)); Assert.Equal(600f, s.E[p].Shield);
+            s.E[p].Shield = 100f; Wait(s, p, 2);
+            Assert.Equal(100f + 2f * 66f, s.E[p].Shield, 1);
+            int n = Native(s, p, Grunt, 3f);
+            s.E[p].Shield = 600f;
+            s.Damage(n, s.E[n].Faction, 0, p, s.Rules.Weapons[MatchRuleSet.WeaponBossFist], 5000f, 0, 0, -1);
+            Assert.Equal(600f - 600f * s.Rules.MeleeCapFraction, s.E[p].Shield, 1);
+            // 移动速度 10 级 = 150%
+            Func<int, float> walked = level =>
+            {
+                Log l2; int q;
+                var sim = Start(Equipped("Equip.StartSpeed=" + level), out l2, out q);
+                float x0 = sim.E[q].M.Pos.X;
+                for (int k = 0; k < 30; k++) { sim.SubmitInput(q, InputCmd.From(new Vec2(1, 0), 0f, 0), seq++, 0, -1f); sim.Step(); }
+                return sim.E[q].M.Pos.X - x0;
+            };
+            float plain = walked(0), fast = walked(10);
+            Assert.Equal(6f, plain, 1); Assert.Equal(9f, fast, 1);
+        }
+
+        [Fact]
+        public void ChargeCountAndChargeSpeedFollowTheFormulaOfTheRuleBook()
+        {
+            var e = new EquipRules();
+            // 容量 floor(C0 × (1 + 0.1 × 次数等级))：三角雷 1 次，10 级 2 次；真眼 2 次，5 级 3 次、10 级 4 次
+            Assert.Equal(1, e.Capacity(1, 0)); Assert.Equal(1, e.Capacity(1, 9)); Assert.Equal(2, e.Capacity(1, 10));
+            Assert.Equal(3, e.Capacity(2, 5)); Assert.Equal(4, e.Capacity(2, 10));
+            // 冷却 T0 ÷ (1 + 0.05 × 速度等级 + 0.25 × 容量的小数部分)
+            Assert.Equal(30f, e.ChargeSec(30f, 1, 0, 0));
+            Assert.Equal(30f / 1.5f, e.ChargeSec(30f, 1, 10, 0), 3);
+            Assert.Equal(30f / (1f + 0.25f * 0.5f), e.ChargeSec(30f, 1, 0, 5), 3);
+            Log log; int p;
+            var s = Start(Equipped("Equip.StartChargeCount=10 Equip.StartChargeSpeed=10", (int)SecondaryKind.Mine), out log, out p);
+            int q = s.SlotOf[p];
+            Assert.Equal(2, s.SecCharges[q]); Assert.Equal(2, s.SecCapacity(q)); Assert.Equal(20f, s.SecChargeSec(q), 3);
         }
 
         [Fact]

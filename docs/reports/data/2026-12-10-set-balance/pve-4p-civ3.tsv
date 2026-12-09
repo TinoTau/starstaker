@@ -1,0 +1,37 @@
+rifle:none:0:0,sword:none:0:0,laser:none:0:0,hammer:none:0:0	0/4	676	2	97	63.5	1775	62
+DONE
+rifle:mine:0:0,sword:mine:0:0,laser:mine:0:0,hammer:mine:0:0	1/4	742	18	46	33.2	2161	60
+rifle:mine:4:0,sword:mine:4:0,laser:mine:4:0,hammer:mine:4:0	2/4	853	24	50	29.0	2542	46
+rifle:mine:0:4,sword:mine:0:4,laser:mine:0:4,hammer:mine:0:4	1/4	784	31	72	43.0	2305	72
+rifle:mine:2:4,sword:mine:2:4,laser:mine:2:4,hammer:mine:2:4	0/4	398	0	100	22.5	662	40
+rifle:mine:4:2,sword:mine:4:2,laser:mine:4:2,hammer:mine:4:2	2/4	770	28	28	26.5	2309	58
+rifle:smoke:0:0,sword:smoke:0:0,laser:smoke:0:0,hammer:smoke:0:0	0/4	696	16	72	32.2	2001	52
+rifle:smoke:4:0,sword:smoke:4:0,laser:smoke:4:0,hammer:smoke:4:0	0/4	669	1	92	35.2	1790	70
+rifle:smoke:0:4,sword:smoke:0:4,laser:smoke:0:4,hammer:smoke:0:4	0/4	898	17	67	26.0	2777	69
+rifle:smoke:2:4,sword:smoke:2:4,laser:smoke:2:4,hammer:smoke:2:4	0/4	898	17	67	26.0	2777	69
+rifle:smoke:4:2,sword:smoke:4:2,laser:smoke:4:2,hammer:smoke:4:2	0/4	671	14	77	28.2	1848	59
+rifle:eye:0:0,sword:eye:0:0,laser:eye:0:0,hammer:eye:0:0	1/4	655	21	55	45.8	1740	60
+rifle:eye:4:0,sword:eye:4:0,laser:eye:4:0,hammer:eye:4:0	1/4	672	18	68	48.8	1826	61
+rifle:eye:0:4,sword:eye:0:4,laser:eye:0:4,hammer:eye:0:4	0/4	900	12	81	64.8	2527	106
+rifle:eye:2:4,sword:eye:2:4,laser:eye:2:4,hammer:eye:2:4	0/4	782	4	99	62.2	2140	90
+rifle:eye:4:2,sword:eye:4:2,laser:eye:4:2,hammer:eye:4:2	0/4	583	12	90	38.0	1544	63
+rifle:barrier:0:0,sword:barrier:0:0,laser:barrier:0:0,hammer:barrier:0:0	0/4	396	0	100	29.5	800	38
+rifle:barrier:4:0,sword:barrier:4:0,laser:barrier:4:0,hammer:barrier:4:0	0/4	667	22	82	26.5	1834	55
+rifle:barrier:0:4,sword:barrier:0:4,laser:barrier:0:4,hammer:barrier:0:4	0/4	776	32	86	31.2	2272	82
+rifle:barrier:2:4,sword:barrier:2:4,laser:barrier:2:4,hammer:barrier:2:4	0/4	613	0	78	33.5	1505	61
+rifle:barrier:4:2,sword:barrier:4:2,laser:barrier:4:2,hammer:barrier:4:2	0/4	706	3	86	41.5	1905	74
+rifle:station:0:0,sword:station:0:0,laser:station:0:0,hammer:station:0:0	0/4	658	2	78	65.2	1702	70
+rifle:station:4:0,sword:station:4:0,laser:station:4:0,hammer:station:4:0	0/4	791	9	66	48.0	2326	72
+rifle:station:0:4,sword:station:0:4,laser:station:0:4,hammer:station:0:4	1/4	702	1	73	45.0	1867	76
+rifle:station:2:4,sword:station:2:4,laser:station:2:4,hammer:station:2:4	1/4	818	20	44	44.5	2377	70
+rifle:station:4:2,sword:station:4:2,laser:station:4:2,hammer:station:4:2	0/4	766	0	82	78.2	2043	95
+rifle:barrier:4:0,sword:barrier:4:0,laser:station:2:4,hammer:station:2:4	1/4	740	6	60	42.2	1986	81
+rifle:mine:4:2,sword:mine:4:2,laser:smoke:2:4,hammer:smoke:2:4	1/4	813	35	50	32.2	2436	64
+rifle:barrier:0:4,sword:station:2:4,laser:mine:4:2,hammer:smoke:2:4	0/4	790	21	94	30.5	2350	69
+rifle:barrier:0:4,sword:barrier:0:4,laser:mine:4:0,hammer:mine:4:0	1/4	892	30	52	36.0	2738	67
+rifle:barrier:2:4,sword:barrier:2:4,laser:station:2:4,hammer:station:2:4	0/4	682	9	84	44.5	1776	82
+rifle:smoke:0:4,sword:smoke:0:4,laser:mine:4:0,hammer:station:2:4	0/4	568	6	97	34.2	1388	72
+rifle:eye:2:4,sword:barrier:0:4,laser:mine:0:4,hammer:station:4:2	1/4	893	31	36	43.2	2704	74
+rifle:barrier:2:2,sword:barrier:2:2,laser:barrier:2:2,hammer:barrier:2:2	0/4	742	9	80	39.5	2044	70
+rifle:mine:2:2,sword:mine:2:2,laser:mine:2:2,hammer:mine:2:2	0/4	630	0	94	43.0	1565	68
+DONE

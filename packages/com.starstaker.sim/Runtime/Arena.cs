@@ -61,8 +61,8 @@ namespace StarStaker.Sim
         /// </summary>
         void ResetPlayerCombatState(int i)
         {
-            E[i].Shield = Rules.Units[E[i].Unit].MaxShield;
-            E[i].M = new MotorState { Pos = E[i].M.Pos, Facing = E[i].M.Facing, Flight = E[i].M.Flight, SafeLeft = Ticks(Rules.SafeInvulnSec), RogSpeed = (byte)MainLevel(i, Rog.Speed) };
+            E[i].Shield = MaxShieldOf(i);
+            E[i].M = new MotorState { Pos = E[i].M.Pos, Facing = E[i].M.Facing, Flight = E[i].M.Flight, SafeLeft = Ticks(Rules.SafeInvulnSec), RogSpeed = (byte)MainLevel(i, Rog.Speed), AttrSpeed = AttrOf(i, Attr.Speed) };
             E[i].PendLeft = 0;
             E[i].FocusTicks = 0; E[i].FocusTarget = -1; E[i].BeamUntilTick = 0;
             E[i].StaggerCount = 0; E[i].StaggerImmuneUntil = 0;

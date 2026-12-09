@@ -73,6 +73,8 @@ namespace StarStaker.Sim
         public float HighArcSpanRad = 0.7854f;    // 再抬高这么多（45 度，即到 75 度）加成到顶；线性，占位
         public float ArcDefaultPitchRad = 0.5236f;// 俯仰交给服务器而又没瞄中任何目标时的出手仰角（30 度）
         public float ArcLifeSec = 6f;             // 抛射弹最长飞行时间，到时在空中爆炸
+        public float MaxShieldFraction;   // 大于 0：伤害不是固定数，而是目标最大护盾的这个比例（三角雷固定 33%，GDD-01-R009.3）
+        public float HeavyShieldFraction; // 同上，但目标是精英、首领（UnitDef.Heavy）时用这个比例（EQP-07：三角雷对它们 10%，因为可以有好几名玩家同时扔）
         public bool Severs;               // 这把武器的伤害能否计入部位的“断裂”（PVE-18、19）：单手剑、步枪、激光器能；锤子、榴弹炮只能造成“破坏”
     }
 
@@ -80,7 +82,7 @@ namespace StarStaker.Sim
     {
         public string Name;
         public float MaxShield;    // 占位
-        public float RegenPerSec;  // 占位
+        public float RegenPerSec;  // 占位。只对机器人、怪物、建筑有效：玩家的护盾恢复按最大护盾的比例算（EquipRules，GDD-05-R006）
         public float Speed;        // 占位
         public float Radius;       // 占位
         public float SightRange;   // 占位
@@ -88,6 +90,7 @@ namespace StarStaker.Sim
         public int Weapon;
         public float FlyHeight;    // 大于 0：会飞的机器人、怪物，悬停在地面（或水面）以上这么高；不受坡度、水、流沙限制，也不受高度分带限制（WLD-80）
         public UnitBrain Brain;    // 机器人、怪物的个体行为：作战（默认），或能源动物（见到玩家就跑，被紧跟够久即被捕获，PVE-12）
+        public bool Heavy;         // 精英、首领：按比例扣护盾的攻击对它们用较小的比例（WeaponDef.HeavyShieldFraction）
         public bool HuntsPlayers;  // 索敌的先后（PVE-91，精英）：视野里有玩家就打玩家；没有就去拆墙，不理会机器人；墙都没了才打机器人
         public bool Immovable;     // 吹不动、挤不动（首领）：飓风不卷它；别的单位碰到它是自己被挡开，它不让路，谁也穿不过它（PVE-64）
         public float Height;       // 身体有多高（米），只用于判断“一个在天上一个在地上碰不碰得到”。0：用规则集的 BodyHeight
@@ -113,7 +116,7 @@ namespace StarStaker.Sim
     {
         None = 0,
         Stagger = 1,    // 当场硬直这么多秒（走统一的硬直函数）
-        WeakPoint = 2,  // 露出弱点：此后打在这个部位上的伤害乘这个倍率
+        // 2 曾是“露出弱点”（只有胸壳有）；PVE-93 之后打任何已破坏的部位都有加成，不再是某个部位的效果
         DamageMul = 3,  // 这个单位的出手伤害乘这个倍率
         SpeedMul = 4,   // 移速乘这个倍率
     }
@@ -386,6 +389,8 @@ namespace StarStaker.Sim
                          MatCore = 7;  // 稀有素材：小怪小概率掉、精英必掉（占位，PVE-75；GDD-06-R004.1）
         /// <summary>局内成长：肉鸽、副武器、素材（GrowthRules.cs）。Enabled 为假的规则集里它不起任何作用。</summary>
         public GrowthRules Growth = new GrowthRules();
+        /// <summary>装备属性（EquipRules.cs）：六种属性每级的效果，所有规则集共用（GDD-05-R001.3：PvE 与 PvP 装备通用）。</summary>
+        public EquipRules Equip = new EquipRules();
 
         public bool IsHostile(int a, int b)
         {
@@ -431,8 +436,8 @@ namespace StarStaker.Sim
             // 堡垒外墙上的武器（PVE-72，占位：GDD-07 尚未展开）：每个还在的象限一座，每隔 CooldownSec 打一下 Range 以内最近的敌人，直接命中，飞行的也打
             // 数值是 PVE-76（用户 2026-12-09 试玩后把候选值转正）：每下 5、射程 20 米
             w[WeaponFortTurret]  = new WeaponDef { Name = "fort-turret",  Class = DamageClass.Ranged, Damage = 5f, Range = 20f, CooldownSec = 0.5f };
-            // 三角雷（GDD-03-R004）：落地后过一小段引信爆炸。伤害与半径是占位；固定伤害，不受单次伤害上限限制（上限是针对玩家之间的，PvP 里用它时再定）
-            w[WeaponTriMine]     = new WeaponDef { Name = "tri-mine",     Class = DamageClass.Fixed, Damage = 150f, BlastRadius = 5f, StaggerSec = 0.4f };
+            // 三角雷（GDD-03-R004）：落地后过一小段引信爆炸。基础形态固定造成目标最大护盾 33% 的伤害（GDD-01-R009.3：是 33%，不是 1/3）；爆炸半径是占位
+            w[WeaponTriMine]     = new WeaponDef { Name = "tri-mine",     Class = DamageClass.Fixed, MaxShieldFraction = 0.33f, HeavyShieldFraction = 0.10f, BlastRadius = 5f };
             w[WeaponEnvironment] = new WeaponDef { Name = "environment",  Class = DamageClass.Fixed, Flags = DamageFlags.BypassSingleHitCap };
             return w;
         }
@@ -440,20 +445,20 @@ namespace StarStaker.Sim
         public static UnitDef[] DefaultUnits()
         {
             var u = new UnitDef[UnitCount];
-            u[UnitRifle]       = new UnitDef { Name = "player-rifle", MaxShield = 300f, RegenPerSec = 6f, Speed = 6f,   Radius = 0.45f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponRifle };
-            u[UnitSword]       = new UnitDef { Name = "player-sword", MaxShield = 300f, RegenPerSec = 6f, Speed = 6f, Radius = 0.45f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponSword };
+            u[UnitRifle]       = new UnitDef { Name = "player-rifle", MaxShield = 300f, Speed = 6f,   Radius = 0.45f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponRifle };
+            u[UnitSword]       = new UnitDef { Name = "player-sword", MaxShield = 300f, Speed = 6f, Radius = 0.45f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponSword };
             u[UnitMonster]     = new UnitDef { Name = "monster",      MaxShield = 160f, RegenPerSec = 2f, Speed = 4.5f, Radius = 0.6f,  SightRange = 25f, AggroRange = 20f, Weapon = WeaponClaw };
             u[UnitRobotMelee]  = new UnitDef { Name = "robot-melee",  MaxShield = 220f, RegenPerSec = 3f, Speed = 5f,   Radius = 0.55f, SightRange = 30f, AggroRange = 25f, Weapon = WeaponClaw };
             u[UnitRobotRanged] = new UnitDef { Name = "robot-ranged", MaxShield = 180f, RegenPerSec = 3f, Speed = 4.8f, Radius = 0.55f, SightRange = 30f, AggroRange = 28f, Weapon = WeaponBolter };
-            u[UnitLaser]       = new UnitDef { Name = "player-laser",   MaxShield = 300f, RegenPerSec = 6f, Speed = 6f, Radius = 0.45f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponLaser };
-            u[UnitGrenade]     = new UnitDef { Name = "player-grenade", MaxShield = 300f, RegenPerSec = 6f, Speed = 6f, Radius = 0.45f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponGrenade };
-            u[UnitHammer]      = new UnitDef { Name = "player-hammer",  MaxShield = 300f, RegenPerSec = 6f, Speed = 6f, Radius = 0.45f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponHammer };
+            u[UnitLaser]       = new UnitDef { Name = "player-laser",   MaxShield = 300f, Speed = 6f, Radius = 0.45f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponLaser };
+            u[UnitGrenade]     = new UnitDef { Name = "player-grenade", MaxShield = 300f, Speed = 6f, Radius = 0.45f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponGrenade };
+            u[UnitHammer]      = new UnitDef { Name = "player-hammer",  MaxShield = 300f, Speed = 6f, Radius = 0.45f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponHammer };
             // ---- 土著（PvE；血量与移速是原型 P1k 的占位：小怪 60、飞行 40、投射 45、精英 1500、首领 15000）。文明等级不改这张表（PVE-10）----
             u[UnitNativeGrunt]   = new UnitDef { Name = "native-grunt",   MaxShield = 60f,    Speed = 4.5f, Radius = 0.6f, SightRange = 25f, AggroRange = 20f, Weapon = WeaponNativeClaw };
             u[UnitNativeFlyer]   = new UnitDef { Name = "native-flyer",   MaxShield = 40f,    Speed = 6f,   Radius = 0.6f, SightRange = 25f, AggroRange = 20f, Weapon = WeaponNativeDart, FlyHeight = 10f };
             u[UnitNativeShooter] = new UnitDef { Name = "native-shooter", MaxShield = 45f,    Speed = 4.5f, Radius = 0.6f, SightRange = 25f, AggroRange = 20f, Weapon = WeaponNativeSling };
-            u[UnitNativeElite]   = new UnitDef { Name = "native-elite",   MaxShield = 1100f /* PVE-90：用户 2026-12-09 22:53“精英血量 1100写进默认值吧”；原为 1500 */,  Speed = 4f,   Radius = 1.3f, SightRange = 30f, AggroRange = 20f, Weapon = WeaponEliteMaul, HuntsPlayers = true };
-            u[UnitNativeBoss]    = new UnitDef { Name = "native-chief",   MaxShield = 15000f, Speed = 3f,   Radius = 3.2f, SightRange = 40f, AggroRange = 20f, Weapon = WeaponBossFist, Immovable = true, Height = 9f, Parts = ChiefParts() };
+            u[UnitNativeElite]   = new UnitDef { Name = "native-elite",   MaxShield = 1100f /* PVE-90：用户 2026-12-09 22:53“精英血量 1100写进默认值吧”；原为 1500 */,  Speed = 4f,   Radius = 1.3f, SightRange = 30f, AggroRange = 20f, Weapon = WeaponEliteMaul, HuntsPlayers = true, Heavy = true };
+            u[UnitNativeBoss]    = new UnitDef { Name = "native-chief",   MaxShield = 15000f, Speed = 3f,   Radius = 3.2f, SightRange = 40f, AggroRange = 20f, Weapon = WeaponBossFist, Immovable = true, Heavy = true, Height = 9f, Parts = ChiefParts() };
             // 能源动物（SPC-18 至 21）：低级每秒 5 米，走路追得上；高级每秒 9 米，要靠飞行、闪避或移速加成
             u[UnitAnimalLow]     = new UnitDef { Name = "energy-animal",      MaxShield = 100f, Speed = 5f, Radius = 0.6f, SightRange = 25f, Weapon = WeaponNone, Brain = UnitBrain.Animal };
             u[UnitAnimalHigh]    = new UnitDef { Name = "energy-animal-high", MaxShield = 100f, Speed = 9f, Radius = 0.7f, SightRange = 25f, Weapon = WeaponNone, Brain = UnitBrain.Animal };
@@ -470,14 +475,14 @@ namespace StarStaker.Sim
 
         /// <summary>
         /// 巨大化的土著首领（PVE-23），约 9 米高：头、胸壳、双手、双脚只可破坏（手脚是护甲损坏，PVE-26）；尾巴可破坏、可断裂（造型有尾巴，PVE-22）。
-        /// 破坏、断裂之后的变化（占位）：头被破坏当场硬直 3 秒；胸壳破了露出弱点，此后打胸伤害 1.5 倍；每只手破了出手伤害乘 0.8；每只脚破了移速乘 0.8；
+        /// 破坏、断裂之后的变化（占位）：头被破坏当场硬直 3 秒；胸壳没有单独的效果（原来的“露出弱点 1.5 倍”已经变成所有部位通用的加成，PVE-93）；每只手破了出手伤害乘 0.8；每只脚破了移速乘 0.8；
         /// 尾巴破坏掉鳞，可断裂；断裂只断一小截、只有视觉变化，不改动作与数值（PVE-44）。可断裂的只有尾巴和翅膀，这个造型没有翅膀。每次破坏、断裂掉一份材料。
         /// </summary>
         static PartDef[] ChiefParts()
         {
             var p = new PartDef[7];
             p[PartHead]  = new PartDef { Name = "head",       Forward = 0.5f,  Side = 0f,    Up = 8.2f, Radius = 1.3f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.Stagger,   BreakValue = 3f,   BreakMaterial = MatCrest };
-            p[PartChest] = new PartDef { Name = "chest-shell", Forward = 0f,   Side = 0f,    Up = 5f,   Radius = 2.5f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.WeakPoint, BreakValue = 1.5f, BreakMaterial = MatShell };
+            p[PartChest] = new PartDef { Name = "chest-shell", Forward = 0f,   Side = 0f,    Up = 5f,   Radius = 2.5f, BreakFraction = PartBreakFraction, BreakMaterial = MatShell };
             p[PartHandL] = new PartDef { Name = "hand-left",  Forward = 1.5f,  Side = 3f,    Up = 4.2f, Radius = 1.2f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.DamageMul, BreakValue = 0.8f, BreakMaterial = MatClaw };
             p[PartHandR] = new PartDef { Name = "hand-right", Forward = 1.5f,  Side = -3f,   Up = 4.2f, Radius = 1.2f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.DamageMul, BreakValue = 0.8f, BreakMaterial = MatClaw };
             p[PartFootL] = new PartDef { Name = "foot-left",  Forward = 1.6f,  Side = 1.5f,  Up = 0.9f, Radius = 1.5f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.SpeedMul,  BreakValue = 0.8f, BreakMaterial = MatGreave };

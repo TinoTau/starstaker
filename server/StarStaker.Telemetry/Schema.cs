@@ -57,6 +57,14 @@ namespace StarStaker.Telemetry
             { "animal", Server("grade", "result", "seconds") },                           // result：captured、left；seconds：从出现到有结果
             // ---- 每名玩家在一局（PvE）或一个回合（PvP）里的表现 ----
             { "match.player", Server("mode", "unit", "seconds", "kills", "deaths", "damage_dealt", "damage_taken", "hits", "staggers_taken", "won") },
+            // ---- 装备词条与套装效果的表现（EQP-26；只在开了成长线的对局里有）----
+            // 每名玩家一条：穿了什么（六种属性各几级、副武器、A 套 B 套各几件、整身装备的文本写法）与这一局的战果。按属性等级、按套装件数分组比较战果用它。
+            // loadout 为空表示没有穿具体的装备、属性取的是这一局的测试值。regenerated：自动恢复的护盾总量；secondary_uses：副武器用了几次。
+            { "match.loadout", Server("mode", "unit", "secondary", "set_a", "set_b", "loadout", "attr_speed", "attr_shield", "attr_regen", "attr_charge_speed", "attr_charge_count", "attr_flight",
+                                      "rog_range", "rog_speed", "rog_track", "seconds", "kills", "deaths", "damage_dealt", "damage_taken", "regenerated", "secondary_uses", "won") },
+            // 每名玩家身上生效的每个套装效果一条：effect 是套装表里的名字（如 mine-A4）。uses：带着它的实体放出了几个；damage_dealt、damage_blocked：这些实体造成、挡下的伤害；
+            // special 每个效果含义不同，measure 写明它数的是什么（空：这个效果没有专门的量）。
+            { "match.set_effect", Server("mode", "unit", "secondary", "set_a", "set_b", "effect", "uses", "damage_dealt", "damage_blocked", "special", "measure") },
             // ---- PvP ----
             { "pvp.round", Server("round", "seconds", "players", "kills") },
             // ---- 对局之外（客户端上报，TEL-10）----

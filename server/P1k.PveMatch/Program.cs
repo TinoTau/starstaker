@@ -28,6 +28,8 @@ static class Program
     {
         public ArenaHost Host; public bool Trace;
         public int PlayerDeaths, PlayerKills, RobotsLost, ElitesKilled, Displaced, Eaten, Captured, Drops;
+        // 精英从“第一次被玩家打中”到被打死用了多久（PVE-97 的击杀时间；从出场算的话大半是它走过来的路程）
+        public readonly Dictionary<int, int> EliteFirstHit = new Dictionary<int, int>(); public double EliteTtkSum; public int EliteTtkN;
         public void OnEvent(in MatchEvent e)
         {
             Host.OnEvent(in e);
@@ -38,8 +40,16 @@ static class Program
                     if (e.A >= 0 && sim.E[e.A].Kind == EntityKind.Player && sim.E[e.B].Kind != EntityKind.Player) PlayerKills++;
                     if (sim.E[e.B].Kind == EntityKind.Player) PlayerDeaths++;
                     else if (sim.E[e.B].Kind == EntityKind.Robot) RobotsLost++;
-                    else if (sim.E[e.B].Unit == sim.Rules.Pve.NativeElite) ElitesKilled++;
+                    else if (sim.E[e.B].Unit == sim.Rules.Pve.NativeElite)
+                    {
+                        ElitesKilled++;
+                        int since;
+                        if (EliteFirstHit.TryGetValue(e.B, out since)) { EliteTtkSum += (sim.Tick - since) / (double)sim.Rules.TickHz; EliteTtkN++; EliteFirstHit.Remove(e.B); }
+                    }
                     if (e.A < 0 && sim.E[e.B].Kind != EntityKind.Structure) Eaten++;
+                    break;
+                case MatchEventType.Hit:
+                    if (e.B >= 0 && e.V > 0f && sim.E[e.B].Unit == sim.Rules.Pve.NativeElite && !EliteFirstHit.ContainsKey(e.B)) EliteFirstHit[e.B] = sim.Tick;
                     break;
                 case MatchEventType.Displaced: Displaced++; break;
                 case MatchEventType.AnimalCaptured: Captured++; break;
@@ -54,6 +64,8 @@ static class Program
     sealed class Row
     {
         public string Landform; public int Civ, Seed;
+        public double EliteTtk, BossTtk; // 精英平均、首领的击杀用时（秒，从第一次被打中算起）；没有打死过为 -1
+        public double BossFightSec, BossDamage; // 首领从第一次掉血到对局结束过了多久、一共掉了多少护盾
         public PvePhase Outcome; public double Seconds; public int Kills, Elites, ElitesKilled, OctantsLost, Broken, Severed, PlayerDeaths, PlayerKills, RobotsLost, Captured, Displaced, Eaten, PeakUnits;
         public float FortLeft01, Boss01;
         public int Elements; public double LevelsPerPlayer; // 这一局掉了多少个肉鸽元素；局末每名玩家主武器三个维度的等级之和（平均）
@@ -115,6 +127,24 @@ static class Program
         }
     }
 
+    /// <summary>
+    /// 每名玩家带什么（--loadout，逗号分开，按玩家次序循环使用）：主武器:副武器:A套件数:B套件数，如 rifle:mine:2:0,sword:barrier:0:4。
+    /// 副武器写 none 为不带。不给 --loadout 时照旧：主武器按种子轮换，副武器与套装按数值覆盖（Growth.DefaultSecondary 等）全队相同。
+    /// </summary>
+    public static string[] Loadouts = new string[0];
+    /// <summary>每名玩家穿的整身装备（--wear，用 | 分开，按玩家次序循环）：写法见 Loadout.cs 开头。给了它就不看 --loadout；主武器取装备里 weapon 那一件，没有则步枪。</summary>
+    public static string[] Wears = new string[0];
+    static readonly string[] UnitNames = { "rifle", "sword", "laser", "grenade", "hammer" };
+    static readonly int[] UnitIds = { MatchRuleSet.UnitRifle, MatchRuleSet.UnitSword, MatchRuleSet.UnitLaser, MatchRuleSet.UnitGrenade, MatchRuleSet.UnitHammer };
+    static readonly string[] SecNames = { "none", "mine", "smoke", "eye", "barrier", "station" };
+    static void ParseLoadout(string text, out int unit, out int secondary, out int a, out int b)
+    {
+        var f = text.Split(':');
+        int u = f.Length == 4 ? Array.IndexOf(UnitNames, f[0]) : -1, sk = f.Length == 4 ? Array.IndexOf(SecNames, f[1]) : -1;
+        if (u < 0 || sk < 0 || !int.TryParse(f[2], out a) || !int.TryParse(f[3], out b)) throw new ArgumentException("--loadout entry '" + text + "' is not weapon:secondary:setA:setB (weapons: " + string.Join(", ", UnitNames) + "; secondaries: " + string.Join(", ", SecNames) + ")");
+        unit = UnitIds[u]; secondary = sk - 1;
+    }
+
     static Row Play(Landform lf, int civ, int seed, int terrainSeed, int players, bool trace, string[] tuning, string bots)
     {
         var rules = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = seed, Landform = lf, TerrainSeed = terrainSeed, CivLevel = civ, Party = players, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = tuning });
@@ -127,9 +157,15 @@ static class Program
         for (int k = 0; k < players; k++)
         {
             int id = host.Connect(sink);
-            host.Receive(id, buf, hello.WriteHello(buf, rules.Pve.Defenders, MatchRuleSet.PlayerUnits[(seed + k) % MatchRuleSet.PlayerUnits.Length], Proto.TierNone, "bot" + k, 0), 0);
+            int unit = MatchRuleSet.PlayerUnits[(seed + k) % MatchRuleSet.PlayerUnits.Length], sec = 0, setA = 0, setB = 0;
+            if (Loadouts.Length > 0) ParseLoadout(Loadouts[k % Loadouts.Length], out unit, out sec, out setA, out setB);
+            Loadout wear = Wears.Length > 0 ? Loadout.Parse(Wears[k % Wears.Length]) : null;
+            if (wear != null) unit = wear.Items[(int)Slot.Weapon] != null ? wear.Items[(int)Slot.Weapon].Unit : MatchRuleSet.UnitRifle;
+            host.Receive(id, buf, hello.WriteHello(buf, rules.Pve.Defenders, unit, Proto.TierNone, "bot" + k, 0), 0);
             var s = host.GetSession(id);
             if (s.Entity < 0) throw new InvalidOperationException("player " + k + " could not join");
+            if (wear != null) host.Sim.Wear(s.Entity, wear);
+            else if (Loadouts.Length > 0) host.Sim.Equip(s.Entity, sec, setA, setB);
             host.AddController(new BotIndividual(s.Entity, diff, seed * 31 + s.Entity), rules.Pve.Defenders);
             sessions.Add(s);
         }
@@ -138,12 +174,13 @@ static class Program
         double toMs = 1000.0 / Stopwatch.Frequency, dt = 1000.0 / rules.TickHz;
         var ms = new List<double>(30000);
         int peak = 0, window = rules.TickHz * 10; long windowStart = 0; double kbpsPeak = 0;
-        int limit = (int)(rules.Pve.MatchSec * rules.TickHz) + rules.TickHz * 5;
+        int limit = (int)(rules.Pve.MatchSec * rules.TickHz) + rules.TickHz * 5, bossFirstHit = -1;
         for (int t = 1; t <= limit && !sim.Ended; t++)
         {
             if (ProbeEverySec > 0 && t % (ProbeEverySec * rules.TickHz) == 0) Probe(sim, rules, t / rules.TickHz);
             long a = Stopwatch.GetTimestamp();
             host.Tick(t * dt);
+            if (bossFirstHit < 0 && sim.Phase == PvePhase.Boss && sim.E[sim.BossEntity].Shield < sim.MaxShieldOf(sim.BossEntity)) bossFirstHit = sim.Tick;
             ms.Add((Stopwatch.GetTimestamp() - a) * toMs);
             int alive = sim.AliveCount();
             if (alive > peak) peak = alive;
@@ -169,7 +206,10 @@ static class Program
             PlayerDeaths = log.PlayerDeaths, PlayerKills = log.PlayerKills, RobotsLost = log.RobotsLost, Captured = log.Captured, Displaced = log.Displaced, Eaten = log.Eaten, PeakUnits = peak,
             FortLeft01 = fort / (Terrain.Octants * rules.Units[MatchRuleSet.UnitOctant].MaxShield),
             Elements = sim.GrowthOn ? sim.ElementsDropped : 0, LevelsPerPlayer = levels / players,
-            Boss01 = sim.Phase == PvePhase.Won ? 0f : sim.E[sim.BossEntity].Shield / rules.Units[rules.Pve.NativeBoss].MaxShield,
+            Boss01 = sim.Phase == PvePhase.Won ? 0f : sim.E[sim.BossEntity].Shield / sim.MaxShieldOf(sim.BossEntity),
+            EliteTtk = log.EliteTtkN > 0 ? log.EliteTtkSum / log.EliteTtkN : -1, BossTtk = sim.Phase == PvePhase.Won && bossFirstHit >= 0 ? (sim.Tick - bossFirstHit) / (double)rules.TickHz : -1,
+            BossFightSec = bossFirstHit >= 0 ? (sim.Tick - bossFirstHit) / (double)rules.TickHz : 0,
+            BossDamage = bossFirstHit >= 0 ? sim.MaxShieldOf(sim.BossEntity) - (sim.Phase == PvePhase.Won ? 0f : sim.E[sim.BossEntity].Shield) : 0,
             MsMean = sum / ms.Count, MsP99 = ms[(int)(ms.Count * 0.99)], MsMax = ms[ms.Count - 1],
             KbpsMean = total * 8.0 / (ms.Count / (double)rules.TickHz) / 1000.0 / players, KbpsPeak = kbpsPeak,
         };
@@ -182,11 +222,11 @@ static class Program
             r.Landform, r.Civ, r.Seed, r.Outcome, r.Seconds, r.Kills, r.ElitesKilled, r.Elites, r.OctantsLost, 100f * r.FortLeft01, 100f * r.Boss01, r.Broken, r.Severed, r.PlayerDeaths, r.RobotsLost,
             r.Captured, r.Displaced, r.Eaten, r.PeakUnits, r.MsMean, r.MsP99, r.MsMax, r.KbpsMean, r.KbpsPeak);
     }
-    const string CsvHeader = "label,tuning,landform,civ,seed,outcome,seconds,kills,elites_killed,elites,octants_lost,fort_left_pct,boss_left_pct,parts_broken,parts_severed,player_deaths,robots_lost,animals,displaced,eaten,peak_units,ms_mean,ms_p99,ms_max,kbps_mean,kbps_peak";
+    const string CsvHeader = "label,tuning,landform,civ,seed,outcome,seconds,kills,elites_killed,elites,octants_lost,fort_left_pct,boss_left_pct,parts_broken,parts_severed,player_deaths,robots_lost,animals,displaced,eaten,peak_units,ms_mean,ms_p99,ms_max,kbps_mean,kbps_peak,elite_kill_sec,boss_kill_sec,boss_fight_sec,boss_damage";
     static string Csv(Row r, string label, string tuning)
     {
         return string.Join(",", label, "\"" + tuning + "\"", r.Landform, r.Civ, r.Seed, r.Outcome, r.Seconds.ToString("F0"), r.Kills, r.ElitesKilled, r.Elites, r.OctantsLost, (100f * r.FortLeft01).ToString("F0"), (100f * r.Boss01).ToString("F0"),
-            r.Broken, r.Severed, r.PlayerDeaths, r.RobotsLost, r.Captured, r.Displaced, r.Eaten, r.PeakUnits, r.MsMean.ToString("F3"), r.MsP99.ToString("F2"), r.MsMax.ToString("F2"), r.KbpsMean.ToString("F1"), r.KbpsPeak.ToString("F1"));
+            r.Broken, r.Severed, r.PlayerDeaths, r.RobotsLost, r.Captured, r.Displaced, r.Eaten, r.PeakUnits, r.MsMean.ToString("F3"), r.MsP99.ToString("F2"), r.MsMax.ToString("F2"), r.KbpsMean.ToString("F1"), r.KbpsPeak.ToString("F1"), r.EliteTtk.ToString("F0"), r.BossTtk.ToString("F0"), r.BossFightSec.ToString("F0"), r.BossDamage.ToString("F0"));
     }
 
     /// <summary>跑一批对局（jobs 局同时），按原定次序逐行打印。</summary>
@@ -439,6 +479,8 @@ static class Program
             else if (a == "--tuning-file") { sets.AddRange(MatchRuleSet.ParseTuning(File.ReadAllText(v))); i++; }
             else if (a == "--compare") compare = true;
             else if (a == "--bots") { bots = v; i++; }
+            else if (a == "--loadout") { Loadouts = v.Split(','); i++; }
+            else if (a == "--wear") { Wears = v.Split('|'); i++; }
             else if (a == "--skill-gap") skillGap = true;
             else if (a == "--evade-range") { SkilledEvadeRange = float.Parse(v, CultureInfo.InvariantCulture); i++; }
             else if (a == "--focus-elites") { FocusElites = float.Parse(v, CultureInfo.InvariantCulture); i++; }

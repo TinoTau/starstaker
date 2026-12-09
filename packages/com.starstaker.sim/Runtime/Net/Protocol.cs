@@ -13,7 +13,7 @@ namespace StarStaker.Sim.Net
 
     public static class Proto
     {
-        public const byte Version = 24;
+        public const byte Version = 27;
         // 客户端 -> 服务器
         public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9; // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
@@ -55,7 +55,7 @@ namespace StarStaker.Sim.Net
             w.U8(m.StaggerLeft); w.U8(m.PendStagger); w.U32(m.PendStaggerSeq); w.U8(m.ChargeTicks);
             w.U8((m.Momentum & 3) | (m.LastAct << 2)); w.U8(Math.Min(255, m.ChainLeft));
             w.U8(m.WindLeft); w.U8((m.WindHeavy ? 1 : 0) | (m.WindLungeTarget ? 2 : 0) | (m.Bursting ? 4 : 0)); w.U8(m.WindLunge); w.F32(m.WindLungePitch); w.U8(m.BurstLeft); w.U8(m.GlideLeft);
-            w.U8(m.RogSpeed);
+            w.U8(m.RogSpeed); w.U8(m.AttrSpeed);
         }
 
         public static MotorState ReadMotor(ref R r)
@@ -74,7 +74,7 @@ namespace StarStaker.Sim.Net
             m.WindLeft = r.U8();
             int wf = r.U8(); m.WindHeavy = (wf & 1) != 0; m.WindLungeTarget = (wf & 2) != 0; m.Bursting = (wf & 4) != 0;
             m.WindLunge = (byte)r.U8(); m.WindLungePitch = r.F32(); m.BurstLeft = r.U8(); m.GlideLeft = r.U8();
-            m.RogSpeed = (byte)r.U8();
+            m.RogSpeed = (byte)r.U8(); m.AttrSpeed = (byte)r.U8();
             return m;
         }
 
@@ -303,13 +303,14 @@ namespace StarStaker.Sim.Net
             int boss = sim.BossEntity;
             bool bossHere = sim.E[boss].Alive;
             var bossDef = rules.Units[sim.E[boss].Unit];
-            w.U16(bossHere ? boss : NoEntity); w.U16(bossHere ? (int)(65535f * sim.E[boss].Shield / bossDef.MaxShield) : 0);
+            float bossFull = sim.MaxShieldOf(boss); // 首领的护盾随人数变（PVE-97）
+            w.U16(bossHere ? boss : NoEntity); w.U16(bossHere ? (int)(65535f * sim.E[boss].Shield / bossFull) : 0);
             w.U8(bossDef.Parts.Length);
             for (int k = 0; k < bossDef.Parts.Length; k++)
             {
                 var st = sim.Parts[boss][k];
-                float done = st.Stage == PartState.Intact ? st.BreakDamage / (bossDef.Parts[k].BreakFraction * bossDef.MaxShield)
-                           : st.Stage == PartState.Broken && bossDef.Parts[k].SeverFraction > 0f ? st.SeverDamage / (bossDef.Parts[k].SeverFraction * bossDef.MaxShield) : 0f;
+                float done = st.Stage == PartState.Intact ? st.BreakDamage / (bossDef.Parts[k].BreakFraction * bossFull)
+                           : st.Stage == PartState.Broken && bossDef.Parts[k].SeverFraction > 0f ? st.SeverDamage / (bossDef.Parts[k].SeverFraction * bossFull) : 0f;
                 w.U8((st.Stage << 6) | (int)Math.Min(63f, 63f * done));
             }
             int countAt = w.N; w.U8(0);
@@ -328,7 +329,7 @@ namespace StarStaker.Sim.Net
         //   u8 带不带观看者自己的成长状态（观战时不带）。带的时候：u8 副武器（255 为没有）、u8 现有次数、u16 离下一次充好还有多少 tick（0 为没在充）、
         //     3 × u8 主武器三个维度的等级、3 × u8 副武器的、u8 带着的元素（按维度的位）、u16 能量站增益还剩多少 tick；
         //   u8 地上的元素数，每个 u16 X、u16 Z、u8 维度；
-        //   u8 场上的副武器实体数，每个 u8 种类、u8 阵营、u16 X、u16 Z、u8 朝向、u16 半径（厘米；烟是此刻散到的半径）、u8 护盾比例、u16 宽度（厘米）、u8 弯过的角度（255 为一整圈）、
+        //   u8 场上的副武器实体数，每个 u8 种类、u16 性质（ObjFlags）、u8 阵营、u16 X、u16 Z、u8 朝向、u16 半径（厘米；烟是此刻散到的半径）、u8 护盾比例、u16 宽度（厘米）、u8 弯过的角度（255 为一整圈）、
         //     u16 还剩多少 tick（三角雷：离爆炸；别的：离消失；65535 为不会自己消失）；
         //   u8 素材种数，每种 u16 这一局掉了多少份。
 
@@ -350,14 +351,18 @@ namespace StarStaker.Sim.Net
             }
             w.U8(sim.PickupCount);
             for (int k = 0; k < sim.PickupCount; k++) { w.U16(QPos(sim.Pickups[k].Pos.X, rules.ArenaSize)); w.U16(QPos(sim.Pickups[k].Pos.Z, rules.ArenaSize)); w.U8(sim.Pickups[k].Dim); }
-            w.U8(sim.ObjectCount);
+            // 敌方隐形、还没被自己一方的真眼发现过的实体不下发（GDD-03-R012.2）
+            int vf = viewer >= 0 ? sim.E[viewer].Faction : -1, shown = 0;
+            for (int k = 0; k < sim.ObjectCount; k++) if (sim.ObjectVisibleTo(vf, in sim.Objects[k])) shown++;
+            w.U8(shown);
             for (int k = 0; k < sim.ObjectCount; k++)
             {
                 var o = sim.Objects[k];
+                if (!sim.ObjectVisibleTo(vf, in o)) continue;
                 float fa = o.Facing % 6.28318548f; if (fa < 0) fa += 6.28318548f;
                 float radius = o.Kind == SecondaryKind.Smoke ? sim.SmokeRadius(in o) : o.Radius;
-                int end = o.Kind == SecondaryKind.Mine ? o.ArmTick : o.DieTick;
-                w.U8((int)o.Kind); w.U8(o.Faction); w.U16(QPos(o.Pos.X, rules.ArenaSize)); w.U16(QPos(o.Pos.Z, rules.ArenaSize));
+                int end = o.DieTick;
+                w.U8((int)o.Kind); w.U16((int)o.Flags); w.U8(o.Faction); w.U16(QPos(o.Pos.X, rules.ArenaSize)); w.U16(QPos(o.Pos.Z, rules.ArenaSize));
                 w.U8((int)(fa * (256f / 6.28318548f)) & 255); w.U16((int)Math.Min(65535f, radius * 100f));
                 w.U8(o.MaxHp > 0f ? (int)Math.Ceiling(255f * Math.Max(0f, o.Hp) / o.MaxHp) : 0);
                 w.U16((int)Math.Min(65535f, o.Width * 100f)); w.U8((int)Math.Round(255f * o.Arc / 6.28318548f));
@@ -392,7 +397,7 @@ namespace StarStaker.Sim.Net
                 var o = new ObjectView();
                 int kind = r.U8();
                 if (kind > (int)SecondaryKind.Station) throw new ProtocolException("growth state names secondary weapon " + kind + ", which this client does not know");
-                o.Kind = (SecondaryKind)kind; o.Faction = r.U8();
+                o.Kind = (SecondaryKind)kind; o.Flags = (ObjFlags)r.U16(); o.Faction = r.U8();
                 o.Pos = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
                 o.Facing = r.U8() * (6.28318548f / 256f); o.Radius = r.U16() * 0.01f; o.Hp01 = r.U8() / 255f;
                 o.Width = r.U16() * 0.01f; o.Arc = r.U8() * (6.28318548f / 255f); o.TicksLeft = r.U16();
@@ -467,7 +472,7 @@ namespace StarStaker.Sim.Net
             w.U16(QHeight(hidden ? 0f : sim.E[i].M.Y));
             float fa = sim.E[i].M.Facing % 6.28318548f; if (fa < 0) fa += 6.28318548f;
             w.U8(hidden ? 0 : (int)(fa * (256f / 6.28318548f)) & 255);
-            w.U8(hidden ? 0 : (int)(255f * sim.E[i].Shield / rules.Units[sim.E[i].Unit].MaxShield));
+            w.U8(hidden ? 0 : (int)Math.Min(255f, 255f * sim.E[i].Shield / sim.MaxShieldOf(i)));
             if (beam) w.U16(sim.E[i].BeamTarget == -2 ? BeamSweep : sim.E[i].BeamTarget < 0 ? NoEntity : sim.E[i].BeamTarget);
             if (sim.E[i].Kind == EntityKind.Player) { w.U16(Math.Min(65535, sim.E[i].Kills)); w.U16(Math.Min(65535, sim.E[i].Deaths)); w.U16(Math.Min(65535, sim.E[i].RoundKills)); }
         }
@@ -565,7 +570,7 @@ namespace StarStaker.Sim.Net
     /// <summary>场上的一个副武器实体在客户端眼里的样子（Proto.ReadGrowth 填）。</summary>
     public struct ObjectView
     {
-        public SecondaryKind Kind; public int Faction; public Vec2 Pos;
+        public SecondaryKind Kind; public ObjFlags Flags; public int Faction; public Vec2 Pos;
         public float Facing, Radius, Hp01, Width, Arc;
         public int TicksLeft;             // 三角雷：离爆炸；别的：离消失；65535 为不会自己消失
     }

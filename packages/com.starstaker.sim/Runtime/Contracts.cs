@@ -187,15 +187,13 @@ namespace StarStaker.Sim
         }
     }
 
-    /// <summary>露出的弱点（PVE-24 第 5 条）：打在已经被破坏（或断裂）、效果是 WeakPoint 的部位上，伤害按部位定义里的倍率放大。</summary>
-    public sealed class WeakPointStage : IDamageStage
+    /// <summary>打已经被破坏（或断裂）的部位有伤害加成（PVE-93，用户 2026-12-10）：任何单位、任何部位都一样，倍率在 Pve.BrokenPartDamageMul。</summary>
+    public sealed class BrokenPartStage : IDamageStage
     {
         public void Apply(Simulation s, ref DamageCtx c)
         {
             if (c.Part < 0) return;
-            var def = s.Rules.Units[s.E[c.Target].Unit].Parts[c.Part];
-            byte stage = s.Parts[c.Target][c.Part].Stage;
-            if (stage >= PartState.Broken && def.BreakEffect == PartEffect.WeakPoint) c.Amount *= def.BreakValue;
+            if (s.Parts[c.Target][c.Part].Stage >= PartState.Broken) c.Amount *= s.Rules.Pve.BrokenPartDamageMul;
         }
     }
 
@@ -205,7 +203,7 @@ namespace StarStaker.Sim
         public void Apply(Simulation s, ref DamageCtx c)
         {
             if ((c.Flags & DamageFlags.BypassSingleHitCap) != 0) return;
-            float max = s.Rules.Units[s.E[c.Target].Unit].MaxShield;
+            float max = s.MaxShieldOf(c.Target);
             float cap;
             if (c.Class == DamageClass.Melee) cap = s.Rules.MeleeCapFraction * max;
             else if (c.Class == DamageClass.Ranged) cap = s.Rules.RangedCapFraction * max;

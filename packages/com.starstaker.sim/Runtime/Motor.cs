@@ -36,6 +36,7 @@ namespace StarStaker.Sim
         public bool FlipInvert;        // 壳体里刚越过轴心：升降输入反向，直到松开，这样按住“升”会一路飞到对面
         public int HangLeft;           // 空中滞留：这段时间不受重力（ARN-19）
         public bool DashFloat;         // 当前这次冲刺不受重力（有飞行等级的闪避、突进；ARN-14、ARN-18）
+        public byte AttrSpeed;         // 装备的“移动速度”属性等级 0..10（GDD-05-R006）：走路的速度按它放大；闪避、突进不变
         public byte RogSpeed;          // 主武器“速度”维度此刻的等级（GDD-04）：出手间隔按它缩短。服务器每次处理输入前写入，客户端从快照拿到
 
         /// <summary>
@@ -60,7 +61,7 @@ namespace StarStaker.Sim
                 && a.WindLunge == b.WindLunge && a.WindLungePitch == b.WindLungePitch && a.WindLungeTarget == b.WindLungeTarget
                 && a.BurstLeft == b.BurstLeft && a.Bursting == b.Bursting
                 && a.Momentum == b.Momentum && a.LastAct == b.LastAct && a.ChainLeft == b.ChainLeft && a.ChargeTicks == b.ChargeTicks
-                && a.FlipInvert == b.FlipInvert && a.HangLeft == b.HangLeft && a.DashFloat == b.DashFloat && a.RogSpeed == b.RogSpeed;
+                && a.FlipInvert == b.FlipInvert && a.HangLeft == b.HangLeft && a.DashFloat == b.DashFloat && a.RogSpeed == b.RogSpeed && a.AttrSpeed == b.AttrSpeed;
         }
     }
 
@@ -280,7 +281,7 @@ namespace StarStaker.Sim
                 }
             }
 
-            s.Vel = s.DashLeft > 0 ? s.DashDir * s.DashSpeed : mv * (def.Speed * (s.StallLeft > 0 ? (s.Bursting && w.BurstMoveFactor >= 0f ? w.BurstMoveFactor : w.FireMoveFactor) : s.WindLeft > 0 ? w.WindupMoveFactor : charging ? w.ChargeMoveFactor : 1f));
+            s.Vel = s.DashLeft > 0 ? s.DashDir * s.DashSpeed : mv * (def.Speed * rules.Equip.SpeedMul(s.AttrSpeed) * (s.StallLeft > 0 ? (s.Bursting && w.BurstMoveFactor >= 0f ? w.BurstMoveFactor : w.FireMoveFactor) : s.WindLeft > 0 ? w.WindupMoveFactor : charging ? w.ChargeMoveFactor : 1f));
             if (s.GlideLeft > 0)
             {
                 s.GlideLeft--;
