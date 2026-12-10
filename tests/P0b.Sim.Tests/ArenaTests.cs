@@ -271,7 +271,7 @@ namespace StarStaker.Sim.Tests
         }
 
         [Fact]
-        public void RifleOverheatsAfterFiveLightShotsAndHeavyDealsDouble() // GDD-02-R005.1
+        public void RifleOverheatsAfterFiveLightShotsAndHeavyDealsOneAndAHalfTimes() // GDD-02-R005.1
         {
             var r = MatchRuleSet.PublicArena().WithoutWindup();
             r.Weapons[1].Range = 28f; // 这些测试写于步枪射程 28 米时，距离按那时的数值摆的
@@ -293,8 +293,8 @@ namespace StarStaker.Sim.Tests
             MatchEvent hit = default(MatchEvent); bool found = false;
             foreach (var e in log.Recent) if (e.Type == MatchEventType.Hit && e.A == a) { hit = e; found = true; }
             Assert.True(found);
-            // 45×2=90，未超过远程单次上限 300×37.5%=112.5
-            Assert.Equal(90f, hit.V, 1);
+            // 过热重击 1.5 倍（EQP-47：用户 2026-12-10 从 2 倍降到 1.5 倍）：45×1.5=67.5
+            Assert.Equal(67.5f, hit.V, 1);
         }
 
         // ---------- 弹性命中（NET-02，用户裁决 2026-12-07） ----------

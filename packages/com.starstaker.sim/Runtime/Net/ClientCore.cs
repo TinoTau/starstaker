@@ -34,6 +34,7 @@ namespace StarStaker.Sim.Net
         public int Faction, Unit, Kills, Deaths, RoundKills; // 击杀与死亡只有玩家有
         public Vec2 Pos; public float Y; public float Facing; public float Shield01;
         public bool Beam; public int BeamTarget;
+        public float Size;               // 体型倍数（1 为正常；被肉鸽范围 6 级缩小时小于 1）
         public bool Staggered; public bool Windup; // 正在发射激光；BeamTarget 为 -1 表示没照到人
     }
 
@@ -60,6 +61,11 @@ namespace StarStaker.Sim.Net
         /// <summary>服务器上的实体总数（握手时给出）。实体编号从 0 到 EntityCount - 1；遍历画面上的单位就按它。</summary>
         public int EntityCount;
         public int RemovedReason;        // 非 0：刚被移出（ARE-21）
+        // ---- 装备（SGear）----
+        public string[] Inventory = new string[0]; // 仓库里的装备，每件一段文本（Loadout.cs 的写法）
+        public string Worn = "";          // 此刻穿着的整身装备的文本；空：没有穿过具体的装备
+        public WearResult GearResult; public string GearReason = ""; // 最近一次换装的结果与原因
+        public int GearSeq;              // 每收到一次回执加一（界面据此刷新）
         public MatchRuleSet Rules;
         public Terrain Terrain;
         public int TerrainIndex, TerrainVersionSeen;
@@ -75,6 +81,8 @@ namespace StarStaker.Sim.Net
         /// <summary>PvE 对局的状态（时钟、阶段、象限、首领部位、地貌事件、能源动物）。只有开了 PvE 对局的规则集里有内容（Pve.Seen）。</summary>
         public PveView Pve;
         public GrowthView Growth;
+        /// <summary>自己的护盾上限：机体的、组队的倍率、护盾属性等级（随快照下发；还没收到时按这一局的起始值）。与 Simulation.MaxShieldOf 同一个算法。</summary>
+        public float OwnMaxShield { get { return Rules.Units[Unit].MaxShield * Rules.Pve.PartyShield(Unit) * Rules.Equip.ShieldMul(Growth.Seen && Growth.Own && Growth.Attrs != null ? Growth.Attrs[Attr.Shield] : Rules.Equip.StartShield); } }
         public readonly List<ClientEvent> Events = new List<ClientEvent>(); // 由使用者读取后清空
 
         // ---- 预测历史 ----
@@ -131,10 +139,44 @@ namespace StarStaker.Sim.Net
             return w.N;
         }
 
+        /// <summary>给机器人下指令（GDD-06-R012）。robots 为 null 或空是己方全部（最多 255 台）；pos 是移动的终点、巡逻的另一端、维修的地点；target 用于攻击与跟随。</summary>
+        public int WriteRobotOrder(byte[] dst, RobotOrderKind kind, System.Collections.Generic.IList<int> robots, Vec2 pos, int target)
+        {
+            int n = robots == null ? 0 : Math.Min(255, robots.Count);
+            var w = new W(dst); w.U8(Proto.CRobotOrder); w.U8((int)kind); w.U8(n);
+            for (int k = 0; k < n; k++) w.U16(robots[k]);
+            w.F32(pos.X); w.F32(pos.Z); w.U16(target + 1);
+            return w.N;
+        }
+
         /// <summary>用掉带着的一个肉鸽元素，给主武器（onSecondary 为假）或副武器的那个维度升一级。</summary>
         public int WriteUseElement(byte[] dst, int dim, bool onSecondary)
         {
             var w = new W(dst); w.U8(Proto.CUseElement); w.U8(dim); w.U8(onSecondary ? 1 : 0);
+            return w.N;
+        }
+
+        readonly MotorField field = new MotorField();
+        /// <summary>
+        /// 预测自己的移动时用的“场上会挡人、拉人的实体”：取自最近一次快照里的副武器实体，与服务器给玩家用的是同一种数据（Simulation.Field）。
+        /// 快照里的位置、尺寸是量化过的，又晚一点，所以贴着掩体边上走偶尔会被服务器校正一小下；看不见的敌方引力雷不在快照里，被它拉动只能靠校正。
+        /// </summary>
+        MotorField FieldNow()
+        {
+            field.Clear();
+            if (!Growth.Seen || Growth.Obj == null) return field;
+            for (int k = 0; k < Growth.Objects; k++)
+            {
+                var o = Growth.Obj[k];
+                field.Add(new Obstacle { Kind = o.Kind, Flags = o.Flags, Faction = o.Faction, Pos = o.Pos, Facing = o.Facing, Width = o.Width, Arc = o.Arc, Body = o.Body, Gravity = o.Gravity });
+            }
+            return field;
+        }
+
+        /// <summary>换装：想穿成的整身装备（Loadout.ToString 的文本）。结果由 SGear 回来。</summary>
+        public int WriteWear(byte[] dst, string loadout)
+        {
+            var w = new W(dst); w.U8(Proto.CWear); w.Text(loadout);
             return w.N;
         }
 
@@ -197,13 +239,14 @@ namespace StarStaker.Sim.Net
                 }
             }
             var cmd = InputCmd.From(move, aimRad, buttons, lunge).WithVertical(moveY, pitchRad, autoPitch).WithLungePitch(lungePitch);
+            if (Alive) cmd = PlayerMotor.GateFlask(cmd, Shield, OwnMaxShield);   // 满护盾不喝血瓶（EQP-51）：与服务器同一个函数
             uint seq = nextSeq++;
             if (Alive)
             {
                 var def = Rules.Units[Unit];
                 preFirePos = Predicted.Pos; preFireY = Predicted.Y;
                 PlayerMotor.ApplyPending(ref Predicted, seq);
-                LastResult = PlayerMotor.Step(ref Predicted, cmd, Terrain, Rules, def, Faction);
+                LastResult = PlayerMotor.Step(ref Predicted, cmd, Terrain, Rules, def, Faction, FieldNow());
                 if (LastResult.FiredLight || LastResult.FiredHeavy) PredictShot(seq, nowMs, def, cmd);
             }
             int h = (int)(seq % Hist);
@@ -242,6 +285,13 @@ namespace StarStaker.Sim.Net
                 case Proto.SLandform: ReadLandform(ref r); r.Done(); break;
                 case Proto.SSnapshot: if (Welcomed) ReadSnapshot(ref r, nowMs); break; // 不可靠通道上的快照可能比握手先到：握手之前的丢弃
                 case Proto.SRemoved: RemovedReason = r.U8(); r.Done(); Entity = -1; Faction = -1; break;
+                case Proto.SGear:
+                {
+                    GearResult = (WearResult)r.U8(); GearReason = r.Text(); Worn = r.Text();
+                    if (r.U8() != 0) { int n = r.U16(); var items = new string[n]; for (int k = 0; k < n; k++) items[k] = r.Str(); Inventory = items; }
+                    r.Done(); GearSeq++;
+                    break;
+                }
                 case Proto.SFull: r.Done(); Full = true; break;
                 case Proto.SEvents: if (Welcomed) { r.U32(); ReadEvents(ref r, nowMs); r.Done(); } break;
                 case Proto.SPong: r.U32(); r.U32(); r.Done(); break;
@@ -451,7 +501,7 @@ namespace StarStaker.Sim.Net
                 int i = (int)(q % Hist);
                 if (hSeq[i] != q) continue;
                 PlayerMotor.ApplyPending(ref s, q);
-                PlayerMotor.Step(ref s, hCmd[i], Terrain, Rules, def, Faction);
+                PlayerMotor.Step(ref s, hCmd[i], Terrain, Rules, def, Faction, FieldNow());
                 hState[i] = s; hLive[i] = true;
             }
             Predicted = s;
@@ -736,7 +786,7 @@ namespace StarStaker.Sim.Net
                 if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || !Rules.IsHostile(Faction, e.Faction)) continue;
                 float off;
                 int part; Vec2 aimPos; float aimY;
-                if (!HitGeometry.AimUnit(Rules, Shape, a, ay, dir, cp, sp, autoPitch, range, Rules.Units[e.Unit], null, e.Pos, e.Y, e.Facing, out off, out part, out aimPos, out aimY) || off >= bestOff) continue;
+                if (!HitGeometry.AimUnit(Rules, Shape, a, ay, dir, cp, sp, autoPitch, range, Rules.Units[e.Unit], e.Size, null, e.Pos, e.Y, e.Facing, out off, out part, out aimPos, out aimY) || off >= bestOff) continue;
                 if (!Terrain.Los(a, ay, aimPos, aimY)) continue;
                 bestOff = off; best = id;
             }
@@ -758,7 +808,7 @@ namespace StarStaker.Sim.Net
                 if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || !Rules.IsHostile(Faction, e.Faction)) continue;
                 float d2;
                 int part;
-                if (!HitGeometry.MeleeUnit(Rules, Shape, from, fromY, dir, range, Rules.Units[e.Unit], e.Pos, e.Y, e.Facing, out d2, out part)) continue;
+                if (!HitGeometry.MeleeUnit(Rules, Shape, from, fromY, dir, range, Rules.Units[e.Unit], e.Size, e.Pos, e.Y, e.Facing, out d2, out part)) continue;
                 if (!Terrain.Los(from, fromY + Rules.SightHeight, e.Pos, e.Y + Rules.SightHeight)) continue;
                 if (d2 < bestD) { bestD = d2; best = id; }
             }
@@ -802,7 +852,7 @@ namespace StarStaker.Sim.Net
                             RemoteEntity e; bool st; float t;
                             if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || !Rules.IsHostile(Faction, e.Faction)) continue;
                             int part;
-                            if (HitGeometry.SegmentUnit(Rules, Shape, a, b, gym, Rules.Units[e.Unit], e.Pos, e.Y, e.Facing, out t, out part)) { g.Hit = id; g.Done = true; }
+                            if (HitGeometry.SegmentUnit(Rules, Shape, a, b, gym, Rules.Units[e.Unit], e.Size, e.Pos, e.Y, e.Facing, out t, out part)) { g.Hit = id; g.Done = true; }
                         }
                         Shape.Carry(a, b, ref g.Vel, ref g.VelY);
                         g.Pos = b; g.Y = gyb;

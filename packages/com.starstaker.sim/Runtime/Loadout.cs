@@ -33,7 +33,7 @@ namespace StarStaker.Sim
         public int SetSecondary = -1;         // 防具、套装项链：属于哪种副武器的套装（SecondaryKind）；-1 不属于任何套装
         public int SetSide;                   // 0 = A 套，1 = B 套
         public bool SetNecklace;              // 项链：套装项链（零词条，算一件套装）还是特性项链
-        public int CrossTrait = -1;           // 特性项链附带的交叉特性编号（GDD-02-R009 至 R028）。只记录，效果还没有实现
+        public int CrossTrait = -1;           // 特性项链附带的交叉特性编号：规则库的编号减 9（0 是 R009，19 是 R028；见 CrossRules.Decode）
         public int Unit = -1;                 // 主武器：哪种（玩家的单位编号）
         public int RogRange, RogSpeed, RogTrack; // 主武器制造时自带的肉鸽等级（GDD-05-R005）
     }
@@ -130,6 +130,14 @@ namespace StarStaker.Sim
         }
         static string SetText(Item it) { return it.SetSecondary < 0 ? "-" : SecNames[it.SetSecondary] + (it.SetSide == 0 ? "-A" : "-B"); }
 
+        /// <summary>这身装备里的每一件各自的文本（不含副武器那一项）：与仓库清单逐件比对用。</summary>
+        public List<string> ItemTexts()
+        {
+            var parts = new List<string>();
+            foreach (string part in ToString().Split(';')) if (!part.StartsWith("sec:", StringComparison.Ordinal)) parts.Add(part);
+            return parts;
+        }
+
         public override string ToString()
         {
             var parts = new List<string>();
@@ -146,27 +154,76 @@ namespace StarStaker.Sim
         }
     }
 
+    /// <summary>在对局里换装的结果（Simulation.TryWear）。</summary>
+    public enum WearResult { Ok = 0, NotInFort = 1, Cooldown = 2, NotOwned = 3, Invalid = 4, NotInMatch = 5 }
+
     public sealed partial class Simulation
     {
         /// <summary>每个席位此刻穿着的一身装备；没有穿过（属性取规则集里的测试值）为 null。数据收集读它。</summary>
         public Loadout[] Worn;
+        /// <summary>每个席位下一次可以换装的 tick（60 秒共享冷却，GDD-05-R008.2）。</summary>
+        public int[] SwitchReadyTick;
+
+        /// <summary>这名玩家此刻站的地方能不能换装：自己的堡垒里（PvE），或自己一方的安全区里（PvP 的出生区，相当于飞船）。GDD-05-R008.1。</summary>
+        public bool CanSwitchHere(int player)
+        {
+            if (!E[player].Alive || !E[player].Deployed) return false;
+            Vec2 at = E[player].M.Pos;
+            if (Rules.Pve.Active)
+            {
+                Vec2 c = Terrain.FortCentre; float h = Rules.Pve.Fort.HalfSize;
+                return Math.Abs(at.X - c.X) <= h && Math.Abs(at.Z - c.Z) <= h;
+            }
+            return PlayerMotor.InsideOwnSafeZone(at, Rules.Zones, E[player].Faction, Terrain.Shape);
+        }
 
         /// <summary>
-        /// 给一名玩家穿上一身装备：不合规则的报错（GDD-05-R002 至 R005）；属性、滞空、套装件数、主武器自带的肉鸽等级随之生效；副武器的更换走 Equip；
-        /// 合法切换后护盾全恢复（R008.3）。“只能在堡垒或飞船里换”“60 秒切换冷却”（R008.1、R008.2）由调用它的一层管，这里不管；
-        /// 目前只有测试与自动对局在开局时调它，客户端还没有穿装备的操作。
+        /// 对局里的换装（玩家的操作走这里）：只能在堡垒或安全区里换（R008.1），主副武器与全部装备共享 60 秒冷却（R008.2），其余同 Wear。
+        /// 不成时什么都不变，why 说明原因。
+        /// </summary>
+        public WearResult TryWear(int player, Loadout lo, out string why)
+        {
+            why = "";
+            int q = player >= 0 && player < SlotOf.Length ? SlotOf[player] : -1;
+            if (RogMain == null || q < 0) { why = "not in a match with equipment"; return WearResult.NotInMatch; }
+            if (!CanSwitchHere(player)) { why = "equipment can only be changed inside your fortress"; return WearResult.NotInFort; }
+            if (Tick < SwitchReadyTick[q]) { why = "equipment was changed a moment ago; wait " + ((SwitchReadyTick[q] - Tick + Rules.TickHz - 1) / Rules.TickHz) + " s"; return WearResult.Cooldown; }
+            why = Rules.Equip.Check(lo, Rules.Growth);
+            if (why != null) return WearResult.Invalid;
+            why = "";
+            Wear(player, lo);
+            SwitchReadyTick[q] = Tick + Ticks(Rules.Equip.SwitchCooldownSec);
+            return WearResult.Ok;
+        }
+
+        /// <summary>
+        /// 给一名玩家穿上一身装备：不合规则的报错（GDD-05-R002 至 R005）；属性、滞空、套装件数、主武器（哪一种、自带的肉鸽等级）随之生效；副武器的更换走 Equip；
+        /// 合法切换后护盾全恢复（R008.3）。位置与冷却的限制在 TryWear；这个入口不管它们，供测试与自动对局在开局时用。
         /// </summary>
         public void Wear(int player, Loadout lo)
         {
             int q = SlotOf[player];
             if (RogMain == null || q < 0) throw new InvalidOperationException("Wear needs a player in a match with the growth line on");
-            string problem = Rules.Equip.Check(lo, E[player].Unit, Rules.Growth);
+            string problem = Rules.Equip.Check(lo, Rules.Growth);
             if (problem != null) throw new ArgumentException("this loadout is not allowed: " + problem);
             int[] total = Rules.Equip.Totals(lo);
             for (int a = 0; a < Attr.Count; a++) Attrs[q][a] = (byte)total[a];
             E[player].M.Flight = (byte)total[Attr.Flight];
             var weapon = lo.Items[(int)Slot.Weapon];
-            if (weapon != null) { RogMain[q][Rog.Range] = (byte)weapon.RogRange; RogMain[q][Rog.Speed] = (byte)weapon.RogSpeed; RogMain[q][Rog.Track] = (byte)weapon.RogTrack; }
+            if (weapon != null)
+            {
+                if (weapon.Unit != E[player].Unit)
+                {
+                    // 换了主武器：出手相关的运动状态清零（弹匣、热量、前摇、连发、势能、连招、蓄力），位置与移动不动
+                    E[player].Unit = (short)weapon.Unit;
+                    ref MotorState m = ref E[player].M;
+                    m.Heat = 0; m.Ammo = 0; m.AttackCd = 0; m.StallLeft = 0; m.WindLeft = 0; m.WindHeavy = false; m.WindLunge = 0; m.BurstLeft = 0; m.Bursting = false;
+                    m.Momentum = 0; m.LastAct = 0; m.ChainLeft = 0; m.ChargeTicks = 0;
+                }
+                RogMain[q][Rog.Range] = (byte)weapon.RogRange; RogMain[q][Rog.Speed] = (byte)weapon.RogSpeed; RogMain[q][Rog.Track] = (byte)weapon.RogTrack;
+            }
+            var necklace = lo.Items[(int)Slot.Necklace];
+            SetCross(player, necklace != null && !necklace.SetNecklace ? necklace.CrossTrait : -1); // 特性项链的交叉特性：手上的主武器正是它指定的那种才生效
             int setA, setB;
             Rules.Equip.SetPieces(lo, lo.Secondary, out setA, out setB);
             if (SecKind[q] != lo.Secondary) Equip(player, lo.Secondary, setA, setB);

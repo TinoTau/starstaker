@@ -127,11 +127,16 @@ namespace StarStaker.P0c.EditorTools
             try
             {
                 var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create("http://localhost:8080/shutdown");
-                req.Timeout = 800;
+                req.Proxy = null;      // 不走系统代理：2026-12-10 实测旧服务器没有退出（浏览器直接访问同一地址却能让它退出），新编译的文件被它锁住，客户端连上的还是旧协议
+                req.Timeout = 3000;
                 using (req.GetResponse()) { }
-                System.Threading.Thread.Sleep(700);
+                System.Threading.Thread.Sleep(1200);
             }
-            catch { }
+            catch (System.Net.WebException e)
+            {
+                // 连不上是正常情况（本来就没有服务器在跑）；别的失败要说出来，否则旧服务器还在、新的起不来却没有任何提示
+                if (e.Status != System.Net.WebExceptionStatus.ConnectFailure) Debug.LogWarning("[P0c] could not stop the old server (" + e.Status + "). If the client then reports an old protocol, close the old server window by hand.");
+            }
             string repo = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", ".."));
             string proj = Path.Combine(repo, "server", "StarStaker.Server");
             if (!Directory.Exists(proj)) { Debug.LogError("[P0c] server project not found: " + proj); return; }

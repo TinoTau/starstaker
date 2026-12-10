@@ -62,7 +62,8 @@ namespace StarStaker.Sim
         void ResetPlayerCombatState(int i)
         {
             E[i].Shield = MaxShieldOf(i);
-            E[i].M = new MotorState { Pos = E[i].M.Pos, Facing = E[i].M.Facing, Flight = E[i].M.Flight, SafeLeft = Ticks(Rules.SafeInvulnSec), RogSpeed = (byte)MainLevel(i, Rog.Speed), AttrSpeed = AttrOf(i, Attr.Speed) };
+            E[i].M = new MotorState { Pos = E[i].M.Pos, Facing = E[i].M.Facing, Flight = E[i].M.Flight, SafeLeft = Ticks(Rules.SafeInvulnSec), RogSpeed = (byte)MainLevel(i, Rog.Speed), AttrSpeed = AttrOf(i, Attr.Speed),
+                FlaskCharges = E[i].M.FlaskCharges };   // 血瓶剩几次不因死亡而变（EQP-33；2026-12-10 实测发现复活后变成 0）
             E[i].PendLeft = 0;
             E[i].FocusTicks = 0; E[i].FocusTarget = -1; E[i].BeamUntilTick = 0;
             E[i].StaggerCount = 0; E[i].StaggerImmuneUntil = 0;
@@ -102,6 +103,7 @@ namespace StarStaker.Sim
                 E[i].Golden = false; prevRoundGolden[i] = false;
                 ResetPlayerCombatState(i);
                 E[i].M = OnGround(E[i].M, SpawnPoint(i));
+                if (RogMain != null) E[i].M.FlaskCharges = (byte)Rules.Growth.Flask.Charges; // 血瓶：入场时满的（EQP-33）
                 inCount[q] = 0; LastInput[q] = default(InputCmd); LastSeq[q] = 0; LastClientTime[q] = 0;
                 Emit(MatchEventType.Joined, i, faction, E[i].M.Pos);
                 return i;

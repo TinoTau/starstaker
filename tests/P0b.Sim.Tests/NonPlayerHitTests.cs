@@ -31,7 +31,7 @@ namespace StarStaker.Sim.Tests
             for (int i = 0; i < s.Count; i++) if (s.E[i].Kind == targetKind) { t = i; break; }
             Assert.True(t >= 0);
             s.E[t].Deployed = true; s.E[t].Alive = true; s.E[t].Order = RobotOrderKind.Repair;
-            s.E[t].M.Pos = new Vec2(AttackerX + dist, LineZ); s.E[t].Shield = 100000f;
+            s.E[t].M.Pos = new Vec2(AttackerX + dist, LineZ); s.E[t].OrderPos = s.E[t].M.Pos; s.E[t].Shield = 100000f;
             s.Step(); s.Step();
             return s;
         }

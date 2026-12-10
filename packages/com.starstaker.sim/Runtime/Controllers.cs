@@ -22,6 +22,8 @@ namespace StarStaker.Sim
             copy = s.E[e]; return true;
         }
         public int NearestVisibleHostile(Vec2 p, float range) { return s.NearestHostile(p, range, Faction, Faction); }
+        /// <summary>己方单位 e 够得着的、看得见的最近敌人（地面近战单位不算天生会飞的目标，与它自己找目标同一个判断）；没有返回 -1。</summary>
+        public int NearestHostileFor(int e, float range) { return s.NearestHostile(s.E[e].M.Pos, range, Faction, Faction, s.GroundMelee(s.E[e].Unit)); }
         /// <summary>看得见、离 p 不超过 range 的敌方单位里，单位种类是 unit、护盾最少的那个（并列取编号小的）；没有返回 -1。几个人都问它就会打同一个：集火。</summary>
         public int WeakestVisibleOfUnit(Vec2 p, float range, int unit)
         {
@@ -35,7 +37,6 @@ namespace StarStaker.Sim
             return best;
         }
         public int NearestWindingHostile(Vec2 p, float range) { return s.NearestWindingHostile(p, range, Faction); }
-        public void ThreatsBySide(Vec2 centre, float range, int[] count, Vec2[] nearest) { s.ThreatsBySide(centre, range, Faction, count, nearest); }
         public int EntityCount { get { return s.Count; } }
         public int PodCharges { get { return Faction < s.Pods.Length ? s.Pods[Faction].Charges : 0; } }
         public int PodUnitsRemaining { get { return Faction < s.Pods.Length ? s.Pods[Faction].Remaining : 0; } }
@@ -45,6 +46,22 @@ namespace StarStaker.Sim
         /// <summary>看得见的单位 e 各部位的状态；它没有部位（或看不见）返回 null。</summary>
         public PartState[] PartsOf(int e) { return CanSee(e) ? s.Parts[e] : null; }
         public Vec2 Rally { get { return s.Rally[Faction]; } }
+        /// <summary>己方的信标（运兵舱的落点）；没有信标的对局里是集合点。</summary>
+        public Vec2 Beacon { get { return s.Beacon != null ? s.Beacon[Faction] : s.Rally[Faction]; } }
+        /// <summary>己方守的堡垒外墙最近 sec 秒内有没有哪一段挨过打；at：其中离 near 最近的那一段挨打处的墙外侧。不守堡垒的一方永远是没有。</summary>
+        public bool WallAlarm(float sec, Vec2 near, out Vec2 at)
+        {
+            at = near;
+            if (!s.Rules.Pve.Active || Faction != s.Rules.Pve.Defenders) return false;
+            int since = s.Tick - PlayerMotor.Ticks(sec, TickHz); float best = float.MaxValue;
+            for (int k = 0; k < s.WallHitTick.Length; k++)
+            {
+                if (s.WallHitTick[k] < since) continue;
+                float d = Vec2.DistSq(near, s.WallHitAt[k]);
+                if (d < best) { best = d; at = s.WallHitAt[k]; }
+            }
+            return best < float.MaxValue;
+        }
         // ---- 局内成长（自己一方的玩家才问得到）----
         public bool GrowthOn { get { return s.GrowthOn; } }
         bool Mine(int e) { return s.GrowthOn && (uint)e < (uint)s.Count && s.SlotOf[e] >= 0 && s.E[e].Faction == Faction; }
@@ -52,6 +69,20 @@ namespace StarStaker.Sim
         public bool MainFull(int e, int dim) { return !Mine(e) || s.RogMain[s.SlotOf[e]][dim] >= s.Rules.Growth.MainMax; }
         public bool SecFull(int e, int dim) { return !Mine(e) || s.RogSec[s.SlotOf[e]][dim] >= s.Rules.Growth.SecMax; }
         /// <summary>副武器此刻能用的话是哪一种（SecondaryKind 的数值）；没带或没有次数返回 -1。</summary>
+        /// <summary>离 e 最近、range 以内、他这一方看得见的敌方可击中实体（真眼、能量站）的球心在哪、多高；没有返回 false。</summary>
+        public bool NearestHostileObject(int e, float range, out Vec2 pos, out float y)
+        {
+            pos = new Vec2(0, 0); y = 0f;
+            if (!GrowthOn) return false;
+            float best = range * range; bool found = false;
+            for (int k = 0; k < s.ObjectCount; k++)
+            {
+                if ((s.Objects[k].Flags & ObjFlags.Hittable) == 0 || !s.Rules.IsHostile(Faction, s.Objects[k].Faction) || !s.ObjectVisibleTo(Faction, in s.Objects[k])) continue;
+                float d = Vec2.DistSq(s.E[e].M.Pos, s.Objects[k].Pos);
+                if (d < best) { best = d; pos = s.Objects[k].Pos; y = s.Objects[k].Y + s.Objects[k].Lift; found = true; }
+            }
+            return found;
+        }
         public int SecondaryReady(int e) { return Mine(e) && s.SecCharges[s.SlotOf[e]] > 0 ? s.SecKind[s.SlotOf[e]] : -1; }
         /// <summary>e 的副武器此刻带着哪些套装效果。</summary>
         public Trait SecondaryTraits(int e) { return Mine(e) ? s.SecTraits[s.SlotOf[e]] : Trait.None; }
@@ -77,7 +108,8 @@ namespace StarStaker.Sim
             for (int k = 0; k < s.PickupCount; k++)
             {
                 int dim = s.Pickups[k].Dim;
-                if (Carries(e, dim) || (MainFull(e, dim) && SecFull(e, dim))) continue;
+                if (dim == Pickup.FlaskCharge) { if (s.E[e].M.FlaskCharges >= s.Rules.Growth.Flask.Charges) continue; } // 血瓶的充能：没满就值得去捡
+                else if (Carries(e, dim) || (MainFull(e, dim) && SecFull(e, dim))) continue;
                 float d = Vec2.DistSq(s.E[e].M.Pos, s.Pickups[k].Pos);
                 if (d < best) { best = d; pos = s.Pickups[k].Pos; found = true; }
             }
@@ -107,6 +139,8 @@ namespace StarStaker.Sim
         public bool UseGrowth;                // 用局内成长：捡到的元素马上用在主武器上（满了用在副武器上），副武器充好了、时机合适就用。八角笼的陪练为假（那里也没有成长）
         public float PickupSeekRange = 30f;   // 这么近以内地上有自己用得上的元素就走过去捡（照样出手）
         public float SmokeBelowShield = 0.5f; // 护盾低于这个比例才扔烟
+        public float FlaskBelowShield = 0.35f; // 护盾低于这个比例、血瓶还有，就喝一口（EQP-33）
+        public float HuntEyesRange = 0f;      // 大于 0：这么近以内有看得见的敌方真眼、能量站就先去打它——近战够不着就跳起来打，远程抬枪瞄准（EQP-32）。0：不管
         public float BarrierWithin = 8f;      // 目标进到这么近才立屏障
         public float StationWithin = 20f;     // 目标进到这么近才放能量站
         public float EvadeWindupRange = 0f;   // 大于 0：这么近的范围里有敌方机器人或怪物在近战前摇，就先朝反方向走开（照样出手）。0：不躲。八角笼的陪练为 0
@@ -257,6 +291,42 @@ namespace StarStaker.Sim
                 if (remote != 0) use = remote == 2; // 有等着遥控的雷：只在炸得到人的时候按（按了是引爆）
                 if (use) buttons |= InputCmd.Secondary;
             }
+            if (diff.UseGrowth && v.GrowthOn)
+            {
+                // 血瓶：护盾低了就喝（喝的时候运动状态自己会挡掉出手）
+                if (me.Shield < def.MaxShield * diff.FlaskBelowShield && me.M.FlaskCharges > 0 && me.M.FlaskLeft == 0) buttons |= InputCmd.Flask;
+                // 打真眼（EQP-32）：近战走到它底下，够不着就起跳、升到够得着的高度再挥；远程站住，自己抬枪瞄它
+                Vec2 eyePos; float eyeY;
+                if (diff.HuntEyesRange > 0f && v.NearestHostileObject(entity, diff.HuntEyesRange, out eyePos, out eyeY))
+                {
+                    var n = v.Rules.Growth.SetNumbers;
+                    Vec2 to = v.Terrain.Shape.Delta(me.M.Pos, eyePos);
+                    float dist = to.Len, dy = eyeY - (me.M.Y + v.Rules.SightHeight);
+                    if (dist > 0.3f) aim = (float)Math.Atan2(to.Z, to.X);
+                    buttons &= unchecked((byte)~(InputCmd.Light | InputCmd.Heavy | InputCmd.Dodge | InputCmd.Jump));
+                    lunge = 0f;
+                    bool melee = w.ProjectileSpeed <= 0f && !w.Hitscan && w.ArcGravity <= 0f;
+                    if (melee)
+                    {
+                        float reach = w.Range + v.Rules.Growth.ObjectBodyRadius - 0.3f;
+                        move = dist > reach ? Toward(v, me.M.Pos, eyePos, to) : new Vec2(0f, 0f);
+                        if (dist <= reach + 0.5f)
+                        {
+                            // 离地的高度要超过“眼离出手高度的差”，这一下才是冲着眼去的（否则打的是底下的人）
+                            float air = me.M.Y - v.Terrain.FieldHeight(me.M.Pos.X, me.M.Pos.Z);
+                            if (Math.Abs(dy) <= n.MeleeVerticalReach && Math.Abs(dy) < air) buttons |= InputCmd.Light;
+                            else if (air < 0.05f) buttons |= InputCmd.Jump;
+                        }
+                        ownPitch = false;
+                    }
+                    else
+                    {
+                        move = dist > w.Range * 0.8f ? Toward(v, me.M.Pos, eyePos, to) : new Vec2(0f, 0f);
+                        ownPitch = true; pitch = (float)Math.Atan2(dy, Math.Max(0.5f, dist));
+                        if (dist <= w.Range) buttons |= InputCmd.Light;
+                    }
+                }
+            }
             var cmd = InputCmd.From(move, aim, buttons, lunge);
             if (ownPitch) cmd = cmd.WithVertical(0f, pitch, false);
             sink.SubmitInput(entity, cmd, seq++, 0, -1f);
@@ -266,13 +336,12 @@ namespace StarStaker.Sim
         Vec2 Toward(WorldView v, Vec2 from, Vec2 to, Vec2 delta) { return diff.Pathfind ? v.WalkDir(from, to) : delta.Normalized; }
     }
 
-    /// <summary>指挥层：投放运兵舱并给全体机器人下达集合点。</summary>
+    /// <summary>指挥层（机器人玩家一方）：投放运兵舱，集合点定在 objective。落地后的机器人由 RobotCommander 调度（PVE-122）。</summary>
     public sealed class BotCommander : IController
     {
         readonly int anchorEntity; // 以哪个己方角色为投放参照
         readonly Vec2 objective;
         public float ThinkSec = 1f;     // 每隔这么久决策一次（占位）
-        public float ReorderSec = 15f;  // 每隔这么久给全体机器人重新下一次集合指令（占位）
         public BotCommander(int anchorEntity, Vec2 objective) { this.anchorEntity = anchorEntity; this.objective = objective; }
 
         public void Think(WorldView v, ICommandSink sink)
@@ -281,64 +350,72 @@ namespace StarStaker.Sim
             Entity a;
             if (v.PodCharges > 0 && v.PodUnitsRemaining > 0 && v.TryGet(anchorEntity, out a) && a.Alive)
                 sink.SubmitDeployPod(v.Faction, a.M.Pos, objective);
-            if (v.Tick % PlayerMotor.Ticks(ReorderSec, v.TickHz) == 0)
-                sink.SubmitRobotOrder(v.Faction, -1, RobotOrderKind.Move, objective, objective, -1);
         }
     }
 
     /// <summary>
-    /// 守堡垒一方的指挥（PvE 的机器人玩家用）：每隔一阵看离堡垒最近的敌人在哪里，把全体机器人调过去（移动指令：途中遇敌即交战，到达后自动寻敌，GDD-06-R012）。
-    /// 没有敌人逼近时把机器人收回信标所在的默认位置。
+    /// 机器人的自动指挥（PVE-122，用户 2026-12-10：“不管是PVE还是PVP对局，都应该有一个AI指挥，确保机器人在没有收到指令时均匀铺开进行索敌，
+    /// 发现对方单位后附近的机器人向其聚拢进行攻击，目标被消灭或者脱离战斗以后机器人继续均匀铺开”）。每一方一个，PvE、PvP 同一份。
+    /// 只管玩家没指挥过的机器人（PVE-121）。三件事，按先后：
+    /// 1. 外墙正在挨打：全部调到挨打的那格墙外侧，几段同时挨打时各去离自己最近的一段（PVE-124，用户 2026-12-10：“优先保护外墙，如果外墙收到攻击，没有命令的机器人就应该都向外墙移动”）；
+    /// 2. 看得见的敌人离某台机器人不到 GatherRange：这台朝它去（移动指令：到了自动交战），同一个敌人最多 GatherMax 台（PVE-125）；正在打的不打扰；
+    /// 3. 其余的围绕信标均匀铺开（“围绕信标位置铺开就行”）：各占圆周上均匀的一格，圆的大小随台数变，保持相邻两台相隔约 SpreadSpacing。
     /// </summary>
-    public sealed class FortCommander : IController
+    public sealed class RobotCommander : IController
     {
-        public float ThinkSec = 2f;        // 每隔这么久决策一次（占位）
-        public float GuardRange = 80f;     // 敌人离堡垒中心这么近才调兵（占位）
-        public float StandOff = 6f;        // 调到离那个敌人这么远的地方，朝堡垒一侧（占位）
-        public float MaxSortie = 30f;      // 调兵的地点离围墙最多这么远（占位）：敌人再远也只迎到这里，不把堡垒丢下
+        public float ThinkSec = 1f;          // 每隔这么久决策一次（占位）
+        public float GatherRange = 60f;      // 看得见的敌人离机器人不到这么远，这台机器人就向它聚拢（占位；用户 2026-12-10：“援助范围变大”，原为 25）
+        public float SpreadSpacing = 8f;     // 铺开时相邻两台相隔约这么远（占位）
+        public float SpreadMinRadius = 8f;   // 圆的半径不小于这么多（占位）
+        public float WallAlarmSec = 5f;      // 外墙最近这么久以内挨过打就算正在挨打（占位）
+        public float SlotSlack = 2f;         // 现在的指令地点离该去的那一格不到这么远就不重新下令（占位）
+        public float GatherSlack = 4f;       // 聚拢时：现在的指令地点离那个敌人不到这么远就不重新下令（占位；敌人在动，免得每次都重下）
+        public int GatherMax = 6;            // 同时向同一个敌人聚拢（含已经在打它的）的机器人最多这么多台（占位；PVE-125，用户 2026-12-10：“限制同时向一个敌人聚拢的机器人数量”）
 
-        readonly int[] count = new int[4], want = new int[4], have = new int[4];
-        readonly Vec2[] nearest = new Vec2[4];
         readonly List<int> robots = new List<int>();
+        readonly List<float> angles = new List<float>();
+        int[] onFoe = new int[0];            // 这一轮里每个敌人身上已经有几台（按实体编号）
 
-        /// <summary>
-        /// 每隔 ThinkSec：看堡垒四面各有多少敌人逼近（GuardRange 以内），按比例把机器人分到各面去迎（每面至少留给有敌人的那一面一台）；
-        /// 机器人优先留在自己现在所在的那一面，只有多出来的才调去缺人的一面，免得来回换防。没有敌人逼近时不下令（机器人留在原地或信标处）。
-        /// </summary>
         public void Think(WorldView v, ICommandSink sink)
         {
-            if (!v.HasFort || v.Tick % PlayerMotor.Ticks(ThinkSec, v.TickHz) != 0) return;
-            v.ThreatsBySide(v.FortCentre, GuardRange, count, nearest);
-            int threats = count[0] + count[1] + count[2] + count[3];
-            if (threats == 0) return;
-            robots.Clear();
+            if (v.Tick % PlayerMotor.Ticks(ThinkSec, v.TickHz) != 0) return;
+            Vec2 centre = v.Beacon;
+            // 归自动指挥管的机器人，按绕信标的角度排好（角度相同按编号），依次占圆周上均匀的各格：这样相邻的机器人去相邻的格，不互相穿插
+            robots.Clear(); angles.Clear();
             for (int e = 0; e < v.EntityCount; e++)
             {
                 Entity r;
-                if (v.TryGet(e, out r) && r.Alive && r.Kind == EntityKind.Robot && r.Faction == v.Faction) robots.Add(e);
+                if (!v.TryGet(e, out r) || !r.Alive || r.Kind != EntityKind.Robot || r.Faction != v.Faction || r.PlayerOrdered) continue;
+                float a = (float)Math.Atan2(r.M.Pos.Z - centre.Z, r.M.Pos.X - centre.X);
+                int at = robots.Count;
+                while (at > 0 && angles[at - 1] > a) at--;
+                robots.Insert(at, e); angles.Insert(at, a);
             }
-            if (robots.Count == 0) return;
-            // 每一面想要多少台：按敌人数的比例，零头给敌人最多的一面
-            int given = 0, most = 0;
-            for (int k = 0; k < 4; k++) { want[k] = robots.Count * count[k] / threats; given += want[k]; have[k] = 0; if (count[k] > count[most]) most = k; }
-            want[most] += robots.Count - given;
-            float limit = v.Rules.Pve.Fort.HalfSize + MaxSortie;
-            // 第一遍：留在自己这一面、名额还没满的，原地迎敌；第二遍：剩下的调去还缺人的一面
-            for (int pass = 0; pass < 2; pass++)
-                for (int q = 0; q < robots.Count; q++)
+            int n = robots.Count;
+            // 先数一遍：已经在打某个敌人的机器人占着那个敌人的名额
+            if (onFoe.Length < v.EntityCount) onFoe = new int[v.EntityCount];
+            Array.Clear(onFoe, 0, onFoe.Length);
+            for (int k = 0; k < n; k++) { Entity r; v.TryGet(robots[k], out r); if (r.Target >= 0) onFoe[r.Target]++; }
+            float radius = Math.Max(SpreadMinRadius, n * SpreadSpacing / (2f * (float)Math.PI));
+            for (int k = 0; k < n; k++)
+            {
+                Entity r; v.TryGet(robots[k], out r);
+                Vec2 want, wall; float slack;
+                if (v.WallAlarm(WallAlarmSec, r.M.Pos, out wall)) { want = wall; slack = SlotSlack; }   // 几段同时挨打：去离自己最近的一段
+                else
                 {
-                    if (robots[q] < 0) continue;
-                    Entity r; v.TryGet(robots[q], out r);
-                    int side = Simulation.SideOf(r.M.Pos - v.FortCentre);
-                    if (pass == 1) { side = 0; for (int k = 1; k < 4; k++) if (want[k] - have[k] > want[side] - have[side]) side = k; }
-                    else if (have[side] >= want[side]) continue;
-                    have[side]++;
-                    Vec2 at = nearest[side] + (v.FortCentre - nearest[side]).Normalized * StandOff;
-                    Vec2 outward = at - v.FortCentre;
-                    if (outward.Len > limit) at = v.FortCentre + outward.Normalized * limit;
-                    sink.SubmitRobotOrder(v.Faction, robots[q], RobotOrderKind.Move, at, at, -1);
-                    robots[q] = -1;
+                    if (r.Target >= 0) continue;   // 正在打：不打扰
+                    int foe = v.NearestHostileFor(robots[k], GatherRange);
+                    if (foe >= 0 && onFoe[foe] < GatherMax) { onFoe[foe]++; Entity f; v.TryGet(foe, out f); want = f.M.Pos; slack = GatherSlack; }   // 名额满了的不去，留在自己的格子上
+                    else
+                    {
+                        double a = angles[0] + 2.0 * Math.PI * k / n;   // 第一格在排第一的那台机器人自己的方向上：它只需要径向走，整个圆不会无故转动
+                        want = centre + new Vec2((float)Math.Cos(a), (float)Math.Sin(a)) * radius; slack = SlotSlack;
+                    }
                 }
+                if (r.Order != RobotOrderKind.Move || Vec2.DistSq(r.OrderPos, want) > slack * slack)
+                    sink.SubmitRobotOrder(v.Faction, robots[k], RobotOrderKind.Move, want, want, -1);
+            }
         }
     }
 

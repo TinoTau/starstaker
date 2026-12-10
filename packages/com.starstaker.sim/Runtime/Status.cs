@@ -11,7 +11,7 @@ using System;
 
 namespace StarStaker.Sim
 {
-    public enum StatusKind { Poison = 0, Cloak = 1, EyeTag = 2, Count = 3 }
+    public enum StatusKind { Poison = 0, Cloak = 1, EyeTag = 2, Shrunk = 3, Duel = 4, Mark = 5, Count = 6 }
 
     /// <summary>状态的作用。通用规则只看这些。</summary>
     [Flags]
@@ -22,6 +22,9 @@ namespace StarStaker.Sim
         Hidden = 2,    // 对敌方不可见（光学迷彩，R011.1），除非在敌方真眼的侦测范围里，或刚攻击、受击而短暂显形（R011.3）
         Revealed = 4,  // 对释放者一方始终可见（附着的真眼）
         Sight = 8,     // 给释放者一方提供它周围的视野（附着的真眼）
+        Small = 16,    // 体型缩小（范围 6 级）；缩到多小在 StatusState.Value 里（体积比例）
+        Slow = 32,     // 移动变慢（死斗）
+        Marked = 64,   // 被标靶：标记它的人每开一枪都有一发派生弹道追过来
     }
 
     public enum SpreadBy { None = 0, Touch = 1, Range = 2 }
@@ -50,6 +53,8 @@ namespace StarStaker.Sim
         public int Root;         // 这条传播链最初那一次的事件编号（R017）
         public int InsideTick;   // 迷彩：最近一次还在云里的 tick
         public int RevealUntil;  // 迷彩：到这个 tick 为止显形
+        public float Value;      // 缩小：现在的体积是原来的多少（1/3 至 1）
+        public float Hp;         // 附着的真眼：还剩多少护盾（GDD-03-R014.3：显形时可被摧毁）
     }
 
     public sealed partial class Simulation
@@ -57,6 +62,7 @@ namespace StarStaker.Sim
         /// <summary>Status[种类][实体]。只在开了成长线的对局里有。</summary>
         public StatusState[][] Status;
         readonly int[] statusActive = new int[(int)StatusKind.Count];
+        int statusActiveTotal; // 开局以来一共得上过多少次状态（只增不减）：用来看“这一下有没有新得上”
         int nextStatusRoot;
 
         void InitStatus()
@@ -81,15 +87,35 @@ namespace StarStaker.Sim
         /// 让实体 e 得上一种状态。已经有的不刷新（GDD-04-R013.2），返回假；sec 小于 0 时按表里对这类目标的时长。
         /// root 为 0 表示这是一条新的传播链。
         /// </summary>
-        bool Afflict(int e, StatusKind kind, int faction, int owner, bool contagious, float radius, int root, float sec)
+        public bool Afflict(int e, StatusKind kind, int faction, int owner, bool contagious, float radius, int root, float sec)
         {
             ref StatusState st = ref Status[(int)kind][e];
             if (Tick < st.UntilTick) return false;
             var def = Rules.Growth.Statuses[(int)kind];
             if (sec < 0f) sec = E[e].Kind == EntityKind.Player ? def.PlayerSec : def.OtherSec;
             st = new StatusState { UntilTick = Tick + Math.Max(1, Ticks(sec)), SinceTick = Tick, Owner = owner, Faction = (byte)faction, Contagious = contagious, Radius = radius, Root = root != 0 ? root : ++nextStatusRoot, InsideTick = Tick };
-            statusActive[(int)kind]++;
+            if (kind == StatusKind.EyeTag) st.Hp = (owner >= 0 ? MaxShieldOf(owner) : 0f) * Rules.Growth.Eye.AttachedShieldFraction;
+            statusActive[(int)kind]++; statusActiveTotal++;
             return true;
+        }
+
+        /// <summary>
+        /// 附着的真眼可被摧毁（GDD-03-R014.3）：携带者站在自己一方真眼的侦测范围里时，子眼显形；这时他的友方朝他打的一击（平时会穿过队友）打在子眼上，
+        /// 扣它的护盾，打空即摧毁。返回这一击有没有被子眼吃掉。
+        /// </summary>
+        bool HitAttachedEye(int attackerFaction, Vec2 a, Vec2 b, float damage)
+        {
+            if (Status == null || statusActive[(int)StatusKind.EyeTag] == 0) return false;
+            var tags = Status[(int)StatusKind.EyeTag];
+            for (int e = 0; e < Count; e++)
+            {
+                if (tags[e].UntilTick <= Tick || !Body(e) || Rules.IsHostile(attackerFaction, E[e].Faction) || !Rules.IsHostile(attackerFaction, tags[e].Faction)) continue;
+                if (!SegCircle(a, b, E[e].M.Pos, Rules.Units[E[e].Unit].Radius) || !EyeSees(attackerFaction, E[e].M.Pos)) continue;
+                tags[e].Hp -= damage;
+                if (tags[e].Hp <= 0f) ClearStatus(e, StatusKind.EyeTag);
+                return true;
+            }
+            return false;
         }
 
         /// <summary>还在来源里面的状态（迷彩云）：每个 tick 续上，离开后再留 lingerSec（没有残留效果时为 0）。</summary>
@@ -134,7 +160,7 @@ namespace StarStaker.Sim
         bool InAnySmoke(Vec2 p)
         {
             for (int k = 0; k < ObjectCount; k++)
-                if (Objects[k].Kind == SecondaryKind.Smoke && Vec2.DistSq(p, Objects[k].Pos) <= SmokeRadius(in Objects[k]) * SmokeRadius(in Objects[k])) return true;
+                if (Objects[k].Kind == SecondaryKind.Smoke && InSmoke(in Objects[k], p)) return true;
             return false;
         }
 
@@ -213,6 +239,15 @@ namespace StarStaker.Sim
                 for (int f = 0; f < Vis.Length; f++)
                     if ((Objects[k].SeenBy & (1u << f)) == 0 && Rules.IsHostile(f, Objects[k].Faction) && EyeSees(f, Objects[k].Pos)) Objects[k].SeenBy |= 1u << f;
             }
+        }
+
+        /// <summary>这个实体要不要发给 viewer 的客户端：他看得见的都发；看不见的，只有此刻正拉着他（他在它的引力范围附近）的才发。</summary>
+        public bool ObjectSentTo(int viewer, int f, in FieldObject o)
+        {
+            if (ObjectVisibleTo(f, in o)) return true;
+            if (o.Gravity <= 0f || viewer < 0 || !E[viewer].Alive) return false;
+            float reach = o.Gravity + 2f;
+            return Vec2.DistSq(E[viewer].M.Pos, o.Pos) <= reach * reach;
         }
 
         /// <summary>f 一方看不看得见这个副武器实体：自己一方的都看得见；敌方隐形的要被真眼发现过。</summary>

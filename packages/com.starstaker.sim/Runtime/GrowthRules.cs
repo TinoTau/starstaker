@@ -7,7 +7,7 @@ using System;
 namespace StarStaker.Sim
 {
     /// <summary>五种副武器（GDD-03）。数值就是线上传输的编号。</summary>
-    public enum SecondaryKind : byte { Mine = 0, Smoke = 1, Eye = 2, Barrier = 3, Station = 4 }
+    public enum SecondaryKind : byte { Mine = 0, Smoke = 1, Eye = 2, Barrier = 3, Station = 4, /* 以下不是副武器，只是场上实体的种类 */ Afterimage = 5 }
 
     /// <summary>肉鸽的三个维度（GDD-04-R001.1）。近战的“追踪”是吸能，远程的是自动瞄准（R002.1）。</summary>
     public static class Rog
@@ -53,6 +53,8 @@ namespace StarStaker.Sim
         public float RadiusPerRange = 0.12f;
         public float ShieldFraction = 0.2f;   // GDD-03-R012.1：护盾为主人最大护盾的 20%
         public float MarkMinSec = 10f, MarkMaxSec = 30f; // GDD-03-R012.3：追踪 1 级 10 秒，满级 30 秒，中间线性
+        public float RefundMinSec = 10f, RefundMaxSec = 30f; // GDD-03-R012.3：速度使被摧毁时减少冷却 10 到 30 秒（1 级 10 秒，满级 30 秒，中间线性；0 级不减）
+        public float AttachedShieldFraction = 0.2f; // 附着在敌人身上的子眼的护盾：主人最大护盾的这么多（占位：规则库只给了普通真眼的 20%，子眼照此）
     }
 
     /// <summary>屏障：挡住敌方的攻击，友方的攻击与角色可以通过（GDD-03-R016.2）。范围增大尺寸；速度增加曲率直至全包围；追踪使持续 10 到 30 秒（R016.4）。</summary>
@@ -82,8 +84,24 @@ namespace StarStaker.Sim
         public float BuffMinSec = 15f, BuffMaxSec = 30f; // 同上：追踪使增益持续 15 到 30 秒
     }
 
+    /// <summary>
+    /// 血瓶（EQP-33，用户 2026-12-10：魂系游戏的设定）：一个血瓶，默认 3 次充能，没有冷却；喝的时候有前后摇，手感接近魂系，不要怪物猎人那种很长的喝药动作；
+    /// 小怪有概率掉落充能次数的道具。除了“3 次、无冷却”，其余数值都是占位。
+    /// </summary>
+    public sealed class FlaskRules
+    {
+        public int Charges = 3;              // 开局带几次；也是能攒到的上限
+        public float WindupSec = 0.6f;       // 从按下到回上血（前摇）
+        public float RecoverSec = 0.35f;     // 回上血之后还要多久才能做别的（后摇）
+        public float HealFraction = 0.4f;    // 一口回最大护盾的多少
+        public float MoveMul = 0.4f;         // 喝的时候走路的速度是平时的多少（魂系：可以慢慢走，不能跑、不能翻滚、不能出手）
+        public float DropChance = 0.02f;     // 小怪死亡时掉一个“充能次数”的概率
+        public int EliteDrops = 0;           // 每只精英必掉几个
+    }
+
     public sealed class GrowthRules
     {
+        public FlaskRules Flask = new FlaskRules();
         /// <summary>这份规则集有没有局内成长（pve-zone 有）。没有的规则集里下面全部不起作用，八角笼的手感基线不变（PVE-32）。</summary>
         public bool Enabled;
         public int MainMax = 6, SecMax = 5;      // GDD-04-R001.2
@@ -119,6 +137,7 @@ namespace StarStaker.Sim
         public float ObjectBodyRadius = 0.8f;    // 占位：机器人、怪物打副武器实体时，把它当成这么大的东西来量够不够得着
         public int MaxObjects = 32;              // 场上同时存在的副武器实体上限；满了最旧的消失
 
+        public SixRules Six = new SixRules();
         public MineRules Mine = new MineRules();
         public SmokeRules Smoke = new SmokeRules();
         public EyeRules Eye = new EyeRules();
@@ -140,6 +159,10 @@ namespace StarStaker.Sim
             new StatusDef { Name = "poison",  Effects = StatusEffect.NoRegen, PlayerSec = 60f, OtherSec = 15f, Spread = SpreadBy.Touch, TouchGap = 0.3f, SpreadTrait = Trait.SmokeContagion },
             new StatusDef { Name = "cloak",   Effects = StatusEffect.Hidden, RevealSec = 1f },
             new StatusDef { Name = "eye-tag", Effects = StatusEffect.Sight | StatusEffect.Revealed, PlayerSec = 15f, OtherSec = 3.75f, Spread = SpreadBy.Range, ClearedBySmoke = true, SpreadTrait = Trait.EyeSpread },
+            // ---- 肉鸽 6 级效果落在别人身上的状态（Six.cs）；时长由 SixRules 给 ----
+            new StatusDef { Name = "shrunk",  Effects = StatusEffect.Small },                                       // 范围 6 级（GDD-04-R003）
+            new StatusDef { Name = "duel",    Effects = StatusEffect.Slow },                                        // 近战追踪 6 级“死斗”（R007）
+            new StatusDef { Name = "mark",    Effects = StatusEffect.Marked, PlayerSec = 1e6f, OtherSec = 1e6f, ClearedBySmoke = true }, // 远程追踪 6 级“永久标靶”：死亡或进入烟雾才清（R008.4）
         };
         /// <summary>套装表：哪种副武器、哪一套、几件起效 → 哪个效果。玩家身上生效的效果是件数够了的各行的并集（TraitsFor）。</summary>
         public SetEffect[] Sets =

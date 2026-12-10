@@ -176,7 +176,7 @@ namespace StarStaker.Sim.Tests
                 // 远处的单位每 SnapshotFarEvery 次才更新：位置最多落后这么多个 tick 的路程
                 // 另加一个身位：这段时间里它还可能被别的单位挤开（挤开不算在自己的移速里）
                 float lag = s.Rules.Units[e.Unit].Speed * (s.Rules.SnapshotFarEvery + 1) / s.Rules.TickHz + 0.1f + s.Rules.Units[e.Unit].Radius;
-                Assert.True(Vec2.DistSq(s.E[i].M.Pos, e.Pos) <= lag * lag, "entity " + i + " shown " + Math.Sqrt(Vec2.DistSq(s.E[i].M.Pos, e.Pos)) + " m away from where it is");
+                Assert.True(Vec2.DistSq(s.E[i].M.Pos, e.Pos) <= lag * lag, "entity " + i + " (" + e.Kind + ", " + s.Rules.Units[e.Unit].Name + ") shown " + Math.Sqrt(Vec2.DistSq(s.E[i].M.Pos, e.Pos)) + " m away from where it is; allowed " + lag);
                 if (e.Kind == EntityKind.Robot) robots++; else monsters++;
                 if (i > 255) above255++;
                 checkedNow++;

@@ -55,6 +55,18 @@ namespace StarStaker.Sim
         public float SweepRange;              // 激光重击（横扫，GDD-02-R006.3）的距离
         public float SweepCos = 0.766f;       // 横扫的半角余弦：左右各 40 度（占位）
         public float SweepVertical = 2f;      // 横扫在垂直方向够得着的范围（米）
+        public float SweepBeamHalf = 0.4f;    // 横扫的光束有多粗（半径，米；随范围等级放大）：打副武器实体按光束实际扫过的高度算，头顶的真眼要抬枪瞄才扫得到（EQP-45；占位）
+        // ---- 蓄力重击的两种样子（双手锤，EQP-46）：蓄不到 SpinFromSec 是一记横挥，蓄够了是大风车 ----
+        // ---- 近战动作的形状（EQP-50：动作决定挥砍的样子，范围等级决定够多远）：正面扇形的半角，度；0 为默认（MeleeArcCos，左右各 60 度）----
+        public float LightArcDeg, HeavyArcDeg;
+        public float ArcCos(bool heavy, float fallback) { float deg = heavy ? HeavyArcDeg : LightArcDeg; return deg > 0f ? (float)Math.Cos(deg * Math.PI / 180.0) : fallback; }
+        public float SpinFromSec;             // 大于 0：蓄力达到这么久，松开是大风车（转着打一圈圈，可以走、可以跳）
+        public float SpinMinSec, SpinMaxSec;  // 大风车转多久：刚够蓄力时到蓄满时，线性（占位）
+        public float SpinHitEverySec = 0.3f;  // 大风车每隔这么久打一次周围一圈（占位）
+        public float SpinHitFraction = 0.45f;  // 大风车每一下的伤害是这次重击伤害的这么大比例（占位）
+        // ---- 闪避后一段时间伤害提高（电磁步枪，GDD-02-R005.2；移植给别的武器见 Cross.cs）----
+        public float DodgeBuffSec, DodgeBuffMul = 1f;
+        public bool Tracer;                   // 这种弹道双方（开枪的一方、被它追的一方，连同各自的友军）不论多远都看得到（永久标靶的派生弹道，ROG-06）
         public float SweepPointBlank = 0.3f;  // 贴身到这个距离以内不再看角度（米）
         public float SweepShowSec = 0.25f;    // 横扫显示多久：自己和别人的画面用同一个数（PVE-48）
         public float LungeStopRangeFraction = 0.6f; // 朝目标突进时停在离目标“射程 × 这个比例”的地方，不冲过头
@@ -237,6 +249,7 @@ namespace StarStaker.Sim
         // ---- 机器人与怪物的个体行为（数值均为占位）----
         public float UnitRetargetSec = 0.2f;       // 每隔这么久重新找一次目标
         public float RobotArriveDist = 1.5f;       // 移动指令：离目的地这么近就算到了（米）
+        public float RobotRepairPerSec = 0.04f; // 主动维修每秒恢复最大护盾的 4%（GDD-06“主动维修每秒恢复4%，期间不可移动或攻击，仍可被攻击”）
         public float RobotFollowDist = 3f;         // 跟随指令：离跟随对象超过这么远才动（米）
         public float PatrolTurnDist = 2f;          // 巡逻指令：离端点这么近就折返（米）
         public float MeleeCapFraction = 0.45f;     // GDD-01-R009.1
@@ -305,6 +318,7 @@ namespace StarStaker.Sim
         public float ProjectileHitPad = 0.15f;     // 弹道擦过身体多近算打中：身体半径之外、脚底以下与头顶以上各再放宽这么多（米）
         public float RewindTeleportDist = 5f;      // 延迟补偿：相邻两个 tick 之间位置差超过这么多视为瞬移（复活、换地形），不在两者之间插值
         public float InterpTeleportDist = 10f;     // 客户端显示别人时同理：相邻两个快照之间差这么多就不插值
+        public float MeleePointBlank = 0.6f;       // 贴到这么近，再窄的劈砍也算在正面（占位）
         public float MeleeArcCos = 0.5f;           // 近战正面扇形的半角余弦：左右各 60 度
         public float BlastLosLift = 0.2f;          // 爆炸判断“有没有被掩体挡住”时，把爆心抬高这么多（米），贴地爆炸不至于被地面上的小起伏挡掉
         public float ArcCeilingMargin = 3f;        // 榴弹可以高出玩家天花板这么多（米）：75 度高抛的最高点约 8.4 米（CMB-24 之后）；占位
@@ -338,6 +352,13 @@ namespace StarStaker.Sim
         public float NpcWindupReachSlack = 0.3f; // 机器人、怪物的近战前摇走完时，目标在“射程 + 这么多米”以内才算打中（占位）
         public float MeleeVertical = 1.5f;   // 近战在垂直方向够得着的范围
         public float SightHeight = 0.8f;     // 枪口、视线、被瞄准的那一点离脚底的高度：低于 1 米的掩体，所以掩体挡得住地面上的人
+        public float HeadshotMul = 1.5f;     // 爆头倍率（EQP-48：用户 2026-12-10“增加爆头的设定，爆头倍率1.5倍”）
+        public float HeadFromFrac = 0.78f;   // 身高的这个比例以上算头（占位）
+        public float HeadAbove = 0.15f;      // 头顶以上这么多以内仍算打在头上（占位）
+        // ---- 机器人、怪物的远程会打偏（PVE-119：用户 2026-12-10“给所有怪物和机器人增加miss率，飞行状态下miss率更高”）----
+        public float NpcMissChance = 0.2f;        // 站在地上出手，这一发打偏的概率（占位）
+        public float NpcMissChanceFlying = 0.4f;  // 飞行中出手（占位）
+        public float NpcMissBy = 1.2f;            // 打偏的那一发从目标身边这么远处擦过（米，另加目标的半径；占位）
         public float BodyHeight = 1.8f;      // 身高，唯一的定义：地形（头顶能不能过）与弹道的纵向命中范围（脚底到脚底加身高）都用它
         public float LungeHangSec = 0.5f;    // 空中突进命中后的滞留时间（ARN-19）
         /// <summary>飞行等级越高越不受重力影响（ARN-16）：0 级正常，10 级完全失重。</summary>
@@ -345,7 +366,7 @@ namespace StarStaker.Sim
 
         // ---- 单位与武器的编号：唯一的定义处。数值表（DefaultUnits、DefaultWeapons）按这些名字填，别处一律用名字，不写数字 ----
         public const int WeaponSword = 0, WeaponRifle = 1, WeaponClaw = 2, WeaponBolter = 3, WeaponLaser = 4, WeaponGrenade = 5, WeaponHammer = 6,
-                         WeaponNativeClaw = 7, WeaponNativeDart = 8, WeaponNativeSling = 9, WeaponEliteMaul = 10, WeaponBossFist = 11, WeaponNone = 12, WeaponEnvironment = 13, WeaponFortTurret = 14, WeaponTriMine = 15, WeaponCount = 16;
+                         WeaponNativeClaw = 7, WeaponNativeDart = 8, WeaponNativeSling = 9, WeaponEliteMaul = 10, WeaponBossFist = 11, WeaponNone = 12, WeaponEnvironment = 13, WeaponFortTurret = 14, WeaponTriMine = 15, WeaponMarkShot = 16, WeaponCount = 17;
         public const int UnitRifle = 0, UnitSword = 1, UnitMonster = 2, UnitRobotMelee = 3, UnitRobotRanged = 4, UnitLaser = 5, UnitGrenade = 6, UnitHammer = 7,
                          UnitNativeGrunt = 8, UnitNativeFlyer = 9, UnitNativeShooter = 10, UnitNativeElite = 11, UnitNativeBoss = 12, UnitAnimalLow = 13, UnitAnimalHigh = 14, UnitOctant = 15, UnitCount = 16;
         /// <summary>玩家入场时可选的单位：步枪、剑、激光枪、榴弹炮、双手锤（CMB-08：目前只在入场时选）。陪练机器人也按这个次序轮换。</summary>
@@ -389,6 +410,7 @@ namespace StarStaker.Sim
                          MatCore = 7;  // 稀有素材：小怪小概率掉、精英必掉（占位，PVE-75；GDD-06-R004.1）
         /// <summary>局内成长：肉鸽、副武器、素材（GrowthRules.cs）。Enabled 为假的规则集里它不起任何作用。</summary>
         public GrowthRules Growth = new GrowthRules();
+        public CrossRules Cross = new CrossRules();
         /// <summary>装备属性（EquipRules.cs）：六种属性每级的效果，所有规则集共用（GDD-05-R001.3：PvE 与 PvP 装备通用）。</summary>
         public EquipRules Equip = new EquipRules();
 
@@ -403,13 +425,13 @@ namespace StarStaker.Sim
         public static WeaponDef[] DefaultWeapons()
         {
             var w = new WeaponDef[WeaponCount];
-            w[WeaponSword] = new WeaponDef { Name = "sword",  Class = DamageClass.Melee,  Damage = 40f, HeavyDamage = 90f, HeavyCooldownSec = 1.1f, Range = 2.4f, CooldownSec = 0.45f, ProjectileSpeed = 0f,
+            w[WeaponSword] = new WeaponDef { Name = "sword",  Class = DamageClass.Melee,  LightArcDeg = 60f /* 轻击是横扫 */, HeavyArcDeg = 20f /* 重击是劈砍：窄（占位） */, Damage = 40f, HeavyDamage = 90f, HeavyCooldownSec = 1.1f, Range = 2.4f, CooldownSec = 0.45f, ProjectileSpeed = 0f,
                                 // 连续挥砍时每 0.45 秒前冲 2.5 米、期间不能另外走动：约 5.6 米/秒，快过开火中的枪手，慢过转身就跑的枪手
                                 FireStallSec = 0.30f, HeavyStallSec = 0.25f, FireMoveFactor = 0f, LungeMax = 2.5f, LungeCooldownSec = 0f, DodgeDistanceMul = 1.6f, Momentum = true, FinisherDodgeCdSec = 0.5f,
                                 WindupSec = 0.12f, HeavyWindupSec = 0.25f, Severs = true };
-            w[WeaponRifle] = new WeaponDef { Name = "rifle",  Class = DamageClass.Ranged, Damage = 14f, HeavyDamage = 45f, HeavyCooldownSec = 0.9f, HeatMax = 5, OverheatMultiplier = 2f, Range = 16f /* 攻击范围，占位（CMB-07）：约为场地的三分之一 */, CooldownSec = 0.25f, ProjectileSpeed = 60f,
+            w[WeaponRifle] = new WeaponDef { Name = "rifle",  Class = DamageClass.Ranged, Damage = 14f, HeavyDamage = 45f, HeavyCooldownSec = 0.9f, HeatMax = 5, OverheatMultiplier = 1.5f /* EQP-47：用户 2026-12-10“降低重击倍率为1.5”；原为 2 */, DodgeBuffSec = 5f, DodgeBuffMul = 1.5f /* GDD-02-R005.2 的 5 秒；倍率 EQP-47“闪避倍率1.5”，原为 2 */, Range = 16f /* 攻击范围，占位（CMB-07）：约为场地的三分之一 */, CooldownSec = 0.25f, ProjectileSpeed = 60f,
                                 // 可以持续扫射；开火期间移速减半；15 发打空或重击之后换弹
-                                FireStallSec = 0.35f, HeavyStallSec = 0.35f, FireMoveFactor = 0.5f, MagSize = 15, ReloadSec = 1.5f,
+                                FireStallSec = 0.35f, HeavyStallSec = 0.35f, FireMoveFactor = 0.5f, MagSize = 15, ReloadSec = 0.9f /* EQP-47：“缩短换弹时间，现在太卡手了”；原为 1.5，新值占位 */,
                                 WindupSec = 0.15f, HeavyWindupSec = 0.3f, BurstSkipsWindup = true, BurstMoveFactor = 0.3f, Severs = true };
             w[WeaponClaw] = new WeaponDef { Name = "claw",   Class = DamageClass.Melee,  Damage = 25f, Range = 2.0f, CooldownSec = 0.9f, ProjectileSpeed = 0f };
             w[WeaponBolter] = new WeaponDef { Name = "bolter", Class = DamageClass.Ranged, Damage = 12f, Range = 22f,  CooldownSec = 0.5f, ProjectileSpeed = 45f };
@@ -423,7 +445,7 @@ namespace StarStaker.Sim
                                 FireStallSec = 0.4f, FireMoveFactor = 0f, WindupSec = 0.25f, WindupMoveFactor = 0.3f, StaggerSec = 0.4f /* 爆炸带冲击：炸到的人硬直（CMB-16） */ };
             // 双手锤：轻击带突进（CMB-20，用户 2026-12-08）；重击长按蓄力，蓄力期间移速 75%，蓄满命中造成硬直（GDD-02-R004）
             w[WeaponHammer] = new WeaponDef { Name = "hammer", Class = DamageClass.Melee, Damage = 70f, HeavyDamage = 135f /* 近战单次伤害上限是护盾的 45%（GDD-01-R009.1），再高也无效 */, HeavyCooldownSec = 0.7f, Range = 3.2f, CooldownSec = 0.55f, ProjectileSpeed = 0f,
-                                FireStallSec = 0.35f, HeavyStallSec = 0.4f, FireMoveFactor = 0f, ChargeMaxSec = 1.2f, StaggerSec = 0.8f, DodgeDistanceMul = 1.3f, Momentum = true, WindupSec = 0.18f,
+                                FireStallSec = 0.35f, HeavyStallSec = 0.4f, FireMoveFactor = 0f, ChargeMaxSec = 1.2f, SpinFromSec = 0.3f, SpinMinSec = 0.6f, SpinMaxSec = 1.5f, StaggerSec = 0.8f, DodgeDistanceMul = 1.3f, Momentum = true, WindupSec = 0.18f,
                                 LungeMax = 2.5f, LungeCooldownSec = 0f /* 轻击带突进（CMB-20）；距离与剑相同，占位 */ };
             // ---- 土著的武器（PvE；数值是原型 P1k 给负责人看过的占位：小怪每秒 5、飞行每秒 4、投射每 2 秒 10、精英每秒 25、首领每秒 60）----
             w[WeaponNativeClaw]  = new WeaponDef { Name = "native-claw",  Class = DamageClass.Melee,  Damage = 20f /* PVE-70 */, Range = 1.8f, CooldownSec = 1f, WindupSec = 0.5f /* 前摇（占位，PVE-67）：走开就落空，硬直能打断 */ };
@@ -437,6 +459,7 @@ namespace StarStaker.Sim
             // 数值是 PVE-76（用户 2026-12-09 试玩后把候选值转正）：每下 5、射程 20 米
             w[WeaponFortTurret]  = new WeaponDef { Name = "fort-turret",  Class = DamageClass.Ranged, Damage = 5f, Range = 20f, CooldownSec = 0.5f };
             // 三角雷（GDD-03-R004）：落地后过一小段引信爆炸。基础形态固定造成目标最大护盾 33% 的伤害（GDD-01-R009.3：是 33%，不是 1/3）；爆炸半径是占位
+            w[WeaponMarkShot]    = new WeaponDef { Name = "mark-shot", Class = DamageClass.Ranged, Range = 30f, ProjectileSpeed = 40f, Tracer = true }; // 永久标靶的派生弹道（肉鸽远程追踪 6 级）：伤害是目标最大护盾的 1%（SixRules.MarkDamage）；射程、弹速占位
             w[WeaponTriMine]     = new WeaponDef { Name = "tri-mine",     Class = DamageClass.Fixed, MaxShieldFraction = 0.33f, HeavyShieldFraction = 0.10f, BlastRadius = 5f };
             w[WeaponEnvironment] = new WeaponDef { Name = "environment",  Class = DamageClass.Fixed, Flags = DamageFlags.BypassSingleHitCap };
             return w;

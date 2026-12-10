@@ -6,6 +6,7 @@ using System;
 
 namespace StarStaker.Sim
 {
+    // size：这个单位此刻的体型倍数（被肉鸽范围 6 级缩小时小于 1；Simulation.SizeOf）。只作用在没有部位的单位的身体半径上；有部位的（首领）按部位自己的尺寸，不缩。
     public static class HitGeometry
     {
         /// <summary>
@@ -135,16 +136,16 @@ namespace StarStaker.Sim
         /// 同时瞄中几个部位时：先取还有进度的，再取瞄得最准的。
         /// </summary>
         public static bool AimUnit(MatchRuleSet rules, ArenaShape shape, Vec2 a, float ay, Vec2 dir, float cosPitch, float sinPitch, bool autoPitch, float range,
-                                   UnitDef def, PartState[] state, Vec2 pos, float feetY, float facing, out float off, out int part, out Vec2 aimPos, out float aimY)
+                                   UnitDef def, float size, PartState[] state, Vec2 pos, float feetY, float facing, out float off, out int part, out Vec2 aimPos, out float aimY)
         {
-            return AimUnit(rules, shape, a, ay, dir, cosPitch, sinPitch, autoPitch, range, def, state, pos, feetY, facing, 1f, out off, out part, out aimPos, out aimY);
+            return AimUnit(rules, shape, a, ay, dir, cosPitch, sinPitch, autoPitch, range, def, size, state, pos, feetY, facing, 1f, out off, out part, out aimPos, out aimY);
         }
 
         public static bool AimUnit(MatchRuleSet rules, ArenaShape shape, Vec2 a, float ay, Vec2 dir, float cosPitch, float sinPitch, bool autoPitch, float range,
-                                   UnitDef def, PartState[] state, Vec2 pos, float feetY, float facing, float tolMul, out float off, out int part, out Vec2 aimPos, out float aimY)
+                                   UnitDef def, float size, PartState[] state, Vec2 pos, float feetY, float facing, float tolMul, out float off, out int part, out Vec2 aimPos, out float aimY)
         {
             part = -1; aimPos = pos; aimY = feetY + rules.SightHeight;
-            if (def.Parts.Length == 0) return Aim(rules, shape, a, ay, dir, cosPitch, sinPitch, autoPitch, range, pos, aimY, def.Radius, tolMul, out off);
+            if (def.Parts.Length == 0) return Aim(rules, shape, a, ay, dir, cosPitch, sinPitch, autoPitch, range, pos, aimY, def.Radius * size, tolMul, out off);
             off = float.MaxValue;
             bool bestFinished = true;
             for (int k = 0; k < def.Parts.Length; k++)
@@ -161,10 +162,10 @@ namespace StarStaker.Sim
 
         /// <summary>近战对一个单位。部位在纵向上按它那个球的范围算够不够得着。d2 是到打中的那一处（身体或部位球心）的水平距离平方。</summary>
         public static bool MeleeUnit(MatchRuleSet rules, ArenaShape shape, Vec2 from, float fromY, Vec2 dir, float range,
-                                     UnitDef def, Vec2 pos, float feetY, float facing, out float d2, out int part)
+                                     UnitDef def, float size, Vec2 pos, float feetY, float facing, out float d2, out int part)
         {
             part = -1;
-            if (def.Parts.Length == 0) return Melee(rules, shape, from, fromY, dir, range, pos, feetY, def.Radius, out d2);
+            if (def.Parts.Length == 0) return Melee(rules, shape, from, fromY, dir, range, pos, feetY, def.Radius * size, out d2);
             d2 = float.MaxValue;
             for (int k = 0; k < def.Parts.Length; k++)
             {
@@ -178,10 +179,10 @@ namespace StarStaker.Sim
         }
 
         /// <summary>一小段弹道对一个单位。t 是最先擦到的位置。</summary>
-        public static bool SegmentUnit(MatchRuleSet rules, ArenaShape shape, Vec2 a, Vec2 b, float y, UnitDef def, Vec2 pos, float feetY, float facing, out float t, out int part)
+        public static bool SegmentUnit(MatchRuleSet rules, ArenaShape shape, Vec2 a, Vec2 b, float y, UnitDef def, float size, Vec2 pos, float feetY, float facing, out float t, out int part)
         {
             part = -1;
-            if (def.Parts.Length == 0) return Segment(rules, shape, a, b, y, pos, feetY, def.Radius, out t);
+            if (def.Parts.Length == 0) return Segment(rules, shape, a, b, y, pos, feetY, def.Radius * size, out t);
             t = float.MaxValue;
             for (int k = 0; k < def.Parts.Length; k++)
             {

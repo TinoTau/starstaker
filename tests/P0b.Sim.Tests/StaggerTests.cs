@@ -41,13 +41,22 @@ namespace StarStaker.Sim.Tests
             if (s.E[a].M.LastAct != PlayerMotor.ActLight) { Run(s, a, b, 1, InputCmd.Light); Run(s, a, b, 25, 0); }
             s.E[b].Shield = 300f;
             Run(s, a, b, 40, InputCmd.Heavy);
-            Run(s, a, b, 30, 0);
+            Spin(s, a, b);                                         // 蓄满是大风车（EQP-46）：等它转完（转的时候连招不计时）再接下一下
+            Assert.Equal(0, s.E[a].M.SpinLeft);
             s.E[b].Shield = 300f;
             Assert.True(s.E[a].M.Momentum >= 1);
             float before = Hp(s, b);
             Run(s, a, b, 1, InputCmd.Light);
             Run(s, a, b, 1, 0);
             return before - Hp(s, b);
+        }
+
+        /// <summary>等一场大风车转完、重击的间隔过去；途中把挨打的人的护盾补满（整场转下来打得死一个满盾的人），返回这段时间一共打掉多少。</summary>
+        static float Spin(Simulation s, int a, int b)
+        {
+            float total = 0f;
+            for (int k = 0; k < 75; k++) { float before = Hp(s, b); Run(s, a, b, 1, 0); total += Math.Max(0f, before - Hp(s, b)); s.E[b].Shield = 300f; }
+            return total;
         }
 
         static float Finisher2(Simulation s, int a, int b) { float before = Hp(s, b); Run(s, a, b, 1, InputCmd.Light); Run(s, a, b, 1, 0); return before - Hp(s, b); }
@@ -89,14 +98,14 @@ namespace StarStaker.Sim.Tests
             float weak = hp - Hp(s, b);
             Run(s, a, b, 40, 0);
             s.E[b].Shield = 300f; hp = Hp(s, b);
-            Run(s, a, b, 40, InputCmd.Heavy); Run(s, a, b, 2, 0);
-            float strong = hp - Hp(s, b);
+            Run(s, a, b, 40, InputCmd.Heavy);
+            float strong = hp - Hp(s, b) + Spin(s, a, b);              // 蓄满是大风车：把它转完的几下都算上
             Assert.True(weak > 0f && strong > weak * 1.5f, weak + " " + strong);
             Assert.Equal(0, s.E[b].M.StaggerLeft + s.E[b].M.PendStagger); // 蓄满也不硬直
             Run(s, a, b, 220, 0); s.E[b].Shield = 300f;               // 等连招过期
             Assert.Equal(0, s.E[a].M.LastAct);
             Run(s, a, b, 1, InputCmd.Light); Run(s, a, b, 25, 0);
-            Run(s, a, b, 40, InputCmd.Heavy); Run(s, a, b, 30, 0);
+            Run(s, a, b, 40, InputCmd.Heavy); Spin(s, a, b);           // 大风车转完、重击的间隔过去
             s.E[b].Shield = 300f;
             float fin = Finisher2(s, a, b);
             Assert.InRange(fin, 70f * 1.5f - 2f, 70f * 1.5f + 2f);    // 一层势能：轻击伤害 ×1.5
@@ -166,6 +175,7 @@ namespace StarStaker.Sim.Tests
         {
             var log = new EventLog();
             int a, b; var s = Open(MatchRuleSet.UnitHammer, 20f, 22f, out a, out b, log);
+            s.Rules.StaggerImmuneSec = 20f; s.Rules.StaggerResetSec = 20f; // 蓄满是大风车之后（EQP-46）两次终结技隔得更久，超过了默认的清零与免疫时长；这条测的是衰减本身
 
             var secs = new List<float>();
             for (int n = 0; n < 5; n++)
@@ -186,7 +196,7 @@ namespace StarStaker.Sim.Tests
         {
             int a, b; var s = Open(MatchRuleSet.UnitHammer, 20f, 22f, out a, out b);
             Run(s, a, b, 1, InputCmd.Light); Run(s, a, b, 25, 0);
-            Run(s, a, b, 40, InputCmd.Heavy); Run(s, a, b, 30, 0);
+            Run(s, a, b, 40, InputCmd.Heavy); Spin(s, a, b);           // 大风车转完、重击的间隔过去
             s.E[b].M.Pos = new Vec2(22f, 24.5f);
             float hp = Hp(s, b);
             In(s, a, 0); In(s, b, InputCmd.Dodge, 0f); s.Step(); // 对方先一步闪避

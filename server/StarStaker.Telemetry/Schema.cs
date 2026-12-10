@@ -60,8 +60,11 @@ namespace StarStaker.Telemetry
             // ---- 装备词条与套装效果的表现（EQP-26；只在开了成长线的对局里有）----
             // 每名玩家一条：穿了什么（六种属性各几级、副武器、A 套 B 套各几件、整身装备的文本写法）与这一局的战果。按属性等级、按套装件数分组比较战果用它。
             // loadout 为空表示没有穿具体的装备、属性取的是这一局的测试值。regenerated：自动恢复的护盾总量；secondary_uses：副武器用了几次。
+            // six_shrink、six_images、six_duel、six_mark：肉鸽 6 级的四个效果各触发了几次（缩小、残影、死斗、标靶的派生弹道）；headshots：爆头次数。
+            // cross_trait：特性项链上的交叉特性编号（规则库编号减 9；-1 没有或没生效）；cross_uses：触发了几次；cross_dealt：因它多造成的伤害。
+            // flask_uses、flask_healed、flask_left：血瓶喝了几口、一共回了多少护盾、结束时还剩几次（EQP-33）。
             { "match.loadout", Server("mode", "unit", "secondary", "set_a", "set_b", "loadout", "attr_speed", "attr_shield", "attr_regen", "attr_charge_speed", "attr_charge_count", "attr_flight",
-                                      "rog_range", "rog_speed", "rog_track", "seconds", "kills", "deaths", "damage_dealt", "damage_taken", "regenerated", "secondary_uses", "won") },
+                                      "rog_range", "rog_speed", "rog_track", "seconds", "kills", "deaths", "damage_dealt", "damage_taken", "regenerated", "secondary_uses", "cross_trait", "cross_uses", "cross_dealt", "six_shrink", "six_images", "six_duel", "six_mark", "headshots", "flask_uses", "flask_healed", "flask_left", "won") },
             // 每名玩家身上生效的每个套装效果一条：effect 是套装表里的名字（如 mine-A4）。uses：带着它的实体放出了几个；damage_dealt、damage_blocked：这些实体造成、挡下的伤害；
             // special 每个效果含义不同，measure 写明它数的是什么（空：这个效果没有专门的量）。
             { "match.set_effect", Server("mode", "unit", "secondary", "set_a", "set_b", "effect", "uses", "damage_dealt", "damage_blocked", "special", "measure") },

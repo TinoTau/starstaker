@@ -86,7 +86,7 @@ namespace StarStaker.Sim.Tests
             var sent = AllSet();
             var got = RoundTrip(sent, out n);
             foreach (var g in Fields) Assert.True(FieldEquals(g, sent, got), g.Name + " came back different");
-            Assert.Equal(83, n); // 玩家运动状态在线上的长度：改了就要升 Proto.Version
+            Assert.Equal(87, n); // 玩家运动状态在线上的长度：改了就要升 Proto.Version
         }
 
         [Fact]
@@ -120,7 +120,8 @@ namespace StarStaker.Sim.Tests
 
         // ---------------------------------------------------------------- 复位
 
-        static readonly HashSet<string> KeptByReset = new HashSet<string> { "Pos", "Facing", "Flight", "SafeLeft" };
+        // FlaskCharges：血瓶剩几次是带在身上的消耗品，不是进行到一半的动作，死亡、换地形都不改它（EQP-33；2026-12-10 实测发现复位把它清成了 0）
+        static readonly HashSet<string> KeptByReset = new HashSet<string> { "Pos", "Facing", "Flight", "SafeLeft", "FlaskCharges" };
 
         static Simulation Arena(out int a)
         {

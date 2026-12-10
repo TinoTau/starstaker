@@ -21,7 +21,7 @@ namespace StarStaker.Telemetry
         readonly float[] dealt, taken; readonly int[] hits, kills, deaths, staggers, appearTick, grade;
         int startTick, nextBossSample;
         // 词条与套装效果的表现是模拟里一直累加的量：一局（一个回合）开始时记下当时的数，结束时写差值
-        EffectTally[][] effectBase; float[] regenBase; int[] usesBase;
+        EffectTally[][] effectBase; float[] regenBase, flaskHealBase; int[] usesBase, flaskUseBase;
         float bossSpawn, bossFirstHit, bossDead;
         int elitesKilled, robotsLost, pods, beacons, animalsAppeared, animalsCaptured, displacedPlayers, displacedOthers, playerDeaths, roundKills;
         bool running;
@@ -65,11 +65,11 @@ namespace StarStaker.Telemetry
             var sim = host.Sim;
             if (!sim.GrowthOn) return;
             int slots = sim.Effects.Length;
-            if (effectBase == null) { effectBase = new EffectTally[slots][]; for (int q = 0; q < slots; q++) { effectBase[q] = new EffectTally[32]; for (int b = 0; b < 32; b++) effectBase[q][b] = new EffectTally(); } regenBase = new float[slots]; usesBase = new int[slots]; }
+            if (effectBase == null) { effectBase = new EffectTally[slots][]; for (int q = 0; q < slots; q++) { effectBase[q] = new EffectTally[32]; for (int b = 0; b < 32; b++) effectBase[q][b] = new EffectTally(); } regenBase = new float[slots]; usesBase = new int[slots]; flaskHealBase = new float[slots]; flaskUseBase = new int[slots]; }
             for (int q = 0; q < slots; q++)
             {
                 for (int b = 0; b < 32; b++) { var from = sim.Effects[q][b]; var to = effectBase[q][b]; to.Uses = from.Uses; to.Dealt = from.Dealt; to.Blocked = from.Blocked; to.Special = from.Special; }
-                regenBase[q] = sim.Regenerated[q]; usesBase[q] = sim.SecondaryUses[q];
+                regenBase[q] = sim.Regenerated[q]; usesBase[q] = sim.SecondaryUses[q]; flaskHealBase[q] = sim.FlaskHealed[q]; flaskUseBase[q] = sim.FlaskUses[q];
             }
         }
 
@@ -91,7 +91,10 @@ namespace StarStaker.Telemetry
              .Set("attr_charge_speed", (int)sim.Attrs[q][Attr.ChargeSpeed]).Set("attr_charge_count", (int)sim.Attrs[q][Attr.ChargeCount]).Set("attr_flight", (int)sim.E[i].M.Flight)
              .Set("rog_range", (int)sim.RogMain[q][Rog.Range]).Set("rog_speed", (int)sim.RogMain[q][Rog.Speed]).Set("rog_track", (int)sim.RogMain[q][Rog.Track])
              .Set("seconds", Sec(tick)).Set("kills", kills[i]).Set("deaths", deaths[i]).Set("damage_dealt", dealt[i]).Set("damage_taken", taken[i])
-             .Set("regenerated", sim.Regenerated[q] - regenBase[q]).Set("secondary_uses", sim.SecondaryUses[q] - usesBase[q]).Set("won", won);
+             .Set("regenerated", sim.Regenerated[q] - regenBase[q]).Set("secondary_uses", sim.SecondaryUses[q] - usesBase[q])
+             .Set("cross_trait", sim.CrossDonor[q] == MainWeapon.None ? -1 : sim.CrossTrait[q]).Set("cross_uses", sim.CrossUses[q]).Set("cross_dealt", sim.CrossDealt[q])
+             .Set("six_shrink", sim.SixUses[q][0]).Set("six_images", sim.SixUses[q][1]).Set("six_duel", sim.SixUses[q][2]).Set("six_mark", sim.SixUses[q][3]).Set("headshots", sim.E[i].Headshots)
+             .Set("flask_uses", sim.FlaskUses[q] - flaskUseBase[q]).Set("flask_healed", sim.FlaskHealed[q] - flaskHealBase[q]).Set("flask_left", (int)sim.E[i].M.FlaskCharges).Set("won", won);
             Write(r);
             foreach (var row in rules.Growth.Sets)
             {

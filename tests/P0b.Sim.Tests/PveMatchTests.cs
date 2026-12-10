@@ -46,6 +46,45 @@ namespace StarStaker.Sim.Tests
             return r;
         }
 
+        [Theory]
+        [InlineData(3, false)]
+        [InlineData(4, true)]
+        public void ElitesAndTheChiefCarrySecondariesFromCivilisationFourAndGruntsNever(int civ, bool carries)
+        {
+            // PVE-107：“土著小怪不带副武器，精英怪和boss在4级文明以后开始带副武器”；套装随机并搭配这种副武器（EQP-09）
+            var r = Pve(Landform.Plain, civ);
+            r.Pve.Animals.FirstSec = 1e6f; r.Pods.ProduceEverySec = 1e6f; r.Pve.HurricaneEverySec = 1e6f;
+            r.Pve.EliteEverySec = 5f; r.Pve.MatchSec = 200f; r.Pve.BossLastSec = 150f;
+            r.Weapons[MatchRuleSet.WeaponFortTurret].Damage = 0f;
+            Log log; var s = Start(r, out log);
+            s.Step();
+            // 玩家站到堡垒外面的空地上（在墙里面精英看不见他，只会去拆墙），并且打不死
+            var fc = s.Terrain.FortCentre; Put(s, 0, fc.X + s.Terrain.FortHalf + 12f, fc.Z);
+            int elites = 0, armed = 0, kinds = 0;
+            for (int k = 0; k < 30 * 120; k++)
+            {
+                s.E[0].Shield = s.MaxShieldOf(0);
+                // 每秒站到一只精英跟前（它们多半在堡垒另一侧拆墙，看不见人就不会用副武器）
+                if (k % 30 == 0) for (int i = 0; i < s.Count; i++) if (s.E[i].Alive && s.E[i].Kind == EntityKind.Monster && s.E[i].Unit == r.Pve.NativeElite) { Put(s, 0, s.E[i].M.Pos.X + 6f, s.E[i].M.Pos.Z); break; }
+                s.Step();
+                for (int i = 0; i < s.Count; i++)
+                {
+                    if (!s.E[i].Alive || s.E[i].Kind != EntityKind.Monster) continue;
+                    bool big = s.E[i].Unit == r.Pve.NativeElite || s.E[i].Unit == r.Pve.NativeBoss;
+                    if (!big) { Assert.True(s.NpcSecKind[i] < 0, "a grunt carries a secondary"); continue; }
+                    elites++;
+                    if (s.NpcSecKind[i] >= 0) { armed++; kinds |= 1 << s.NpcSecKind[i]; }
+                }
+            }
+            Assert.True(elites > 0);
+            int used = 0;
+            foreach (var e in log.Of(MatchEventType.SecondaryUsed)) if (s.E[e.A].Kind == EntityKind.Monster) used++;
+            if (!carries) { Assert.Equal(0, armed); Assert.Equal(0, used); return; }
+            Assert.Equal(elites, armed);
+            Assert.True((kinds & (kinds - 1)) != 0, "every elite drew the same secondary");
+            Assert.True(used > 0, "no elite or chief ever used its secondary");
+        }
+
         static Simulation Start(MatchRuleSet r, out Log log, params int[] playerUnits)
         {
             var s = new Simulation(r);
@@ -462,33 +501,85 @@ namespace StarStaker.Sim.Tests
             Assert.Contains(MatchRuleSet.UnitNativeShooter, two); Assert.Contains(MatchRuleSet.UnitNativeGrunt, two);
         }
 
-        /// <summary>开局 20 秒里刷出来的怪物各自出现在哪里（每只记它第一次在场时的位置）。</summary>
-        static List<Vec2> EntryPoints(int civ)
+        /// <summary>开局 20 秒里刷出来的怪物各自出现在哪里、哪一个 tick 出现（每只记它第一次在场时）。</summary>
+        static List<KeyValuePair<int, Vec2>> EntryPoints(int civ, out MatchRuleSet r)
         {
-            var r = Pve(Landform.Desert, civ);
+            r = Pve(Landform.Desert, civ);
             r.Pods.ProduceEverySec = 1e6f; r.Pve.Animals.FirstSec = 1e6f; r.Pve.SpawnMul1 = 1f; // 按 4 人份的刷怪量取样（PVE-84）
-            Log log;
+            Log log; var rr = r;
             var s = Start(r, out log);
-            var at = new List<Vec2>(); var known = new HashSet<int>();
-            Run(s, 20, () => { for (int i = 0; i < s.BossEntity; i++) if (s.E[i].Alive && s.E[i].Faction == r.WildFaction && known.Add(i)) at.Add(s.E[i].M.Pos); });
+            var at = new List<KeyValuePair<int, Vec2>>(); var known = new HashSet<int>();
+            Run(s, 20, () => { for (int i = 0; i < s.BossEntity; i++) if (s.E[i].Alive && s.E[i].Faction == rr.WildFaction && known.Add(i)) at.Add(new KeyValuePair<int, Vec2>(s.Tick, s.E[i].M.Pos)); });
             return at;
         }
 
         static int Side(Vec2 p, float size) { float c = size * 0.5f, dx = p.X - c, dz = p.Z - c; return Math.Abs(dx) > Math.Abs(dz) ? (dx > 0 ? 3 : 2) : (dz > 0 ? 1 : 0); }
 
         [Fact]
-        public void LevelThreeAttacksInSquadsFromOneStretchOfTheBorder()
+        public void FromLevelThreeGruntsArriveOneSquadAtATimeEachAtADifferentStretchOfTheBorder()
         {
-            var loose = EntryPoints(2); var squad = EntryPoints(3);
+            // PVE-111：“最多让小怪按小队聚集，而不是大部队一起行动，让玩家有分头击破的机会”；1、2 级一只一只来，四面都有
+            MatchRuleSet r2, r3;
+            var loose = EntryPoints(2, out r2); var squad = EntryPoints(3, out r3);
             Assert.True(loose.Count > 25 && squad.Count > 25);
-            var sides = new HashSet<int>(); foreach (var p in loose) sides.Add(Side(p, 768f));
+            var sides = new HashSet<int>(); foreach (var p in loose) sides.Add(Side(p.Value, 768f));
             Assert.True(sides.Count >= 3, "level 2 came from only " + sides.Count + " sides");
-            // 3 级：20 秒（不到一个 25 秒的窗口）里全部来自同一条边的同一段
-            var sq = new HashSet<int>(); foreach (var p in squad) sq.Add(Side(p, 768f));
-            Assert.Single(sq);
-            float lo = float.MaxValue, hi = float.MinValue;
-            foreach (var p in squad) { float along = sq.Contains(0) || sq.Contains(1) ? p.X : p.Z; lo = Math.Min(lo, along); hi = Math.Max(hi, along); }
-            Assert.True(hi - lo <= 2f * 0.125f * 384f + 1f, "the squad was spread over " + (hi - lo) + " m");
+            var byTick = new SortedDictionary<int, List<Vec2>>();
+            foreach (var p in squad) { if (!byTick.ContainsKey(p.Key)) byTick[p.Key] = new List<Vec2>(); byTick[p.Key].Add(p.Value); }
+            Assert.True(byTick.Count >= 4, "only " + byTick.Count + " squads in 20 s");
+            int last = -1; var seen = new HashSet<int>();
+            foreach (var kv in byTick)
+            {
+                Assert.InRange(kv.Value.Count, 1, r3.Pve.SquadSize);                       // 一次进场不超过一队（个别出生点走不到堡垒的会少）
+                int side = Side(kv.Value[0], 768f);
+                foreach (var p in kv.Value)
+                {
+                    Assert.Equal(side, Side(p, 768f));
+                    Assert.True((p - kv.Value[0]).Len <= 2f * r3.Pve.SquadSpreadM + 2f, "a squad was spread over " + (p - kv.Value[0]).Len + " m");
+                }
+                Assert.NotEqual(last, side);                                               // 下一队换一条边
+                last = side; seen.Add(side);
+            }
+            Assert.True(seen.Count >= 3);
+        }
+
+        [Fact]
+        public void SquadsNoticeAPlayerOnlyUpCloseAndGiveUpChasingAfterAShortDistance()
+        {
+            // PVE-114：“小队的追击范围不需要太大”——成队的小怪从盯上玩家的地方追出 SquadChaseDist 就放弃，一段时间内不再理他；
+            // 同一名玩家能被几个小队盯上没有限制（“小队名额”已删除）
+            var r = Quiet(Pve(Landform.Desert, 3));
+            Log log; var s = Start(r, out log);
+            s.Step();
+            var t = s.Terrain;
+            int p = s.SlotEntity[0];
+            Put(s, p, t.FortCentre.X + t.FortHalf + 60f, t.FortCentre.Z);
+            var squads = new List<int>();
+            for (int squad = 1; squad <= 5; squad++)
+                for (int k = 0; k < 3; k++)
+                {
+                    int i = Native(s, r.Pve.NativeGrunt, s.E[p].M.Pos.X - 7f - k, s.E[p].M.Pos.Z + squad * 1.5f - 4f);
+                    s.E[i].Squad = squad; squads.Add(i);
+                }
+            // 不成队的小怪按它自己的 AggroRange 盯人，不受这两个范围限制
+            int looseOne = Native(s, r.Pve.NativeGrunt, s.E[p].M.Pos.X, s.E[p].M.Pos.Z + r.Pve.SquadNoticeDist + 3f);
+            // 成队的要玩家近到 SquadNoticeDist 才盯上他：远一点的那只（仍在它自己的 AggroRange 内）不理他，照旧去拆堡垒
+            int distant = Native(s, r.Pve.NativeGrunt, s.E[p].M.Pos.X, s.E[p].M.Pos.Z - r.Pve.SquadNoticeDist - 3f); s.E[distant].Squad = 9;
+            for (int k = 0; k < r.TickHz; k++) { s.E[p].Shield = s.MaxShieldOf(p); s.Step(); }
+            foreach (int i in squads) Assert.Equal(p, s.E[i].Target);                       // 五个小队都盯上了他
+            Assert.Equal(-1, s.E[distant].Target); Assert.Equal(p, s.E[looseOne].Target);
+            // 玩家一直往外跑（比小怪快）：小队追出一段就放弃，不成队的继续追
+            var start = new Dictionary<int, Vec2>(); foreach (int i in squads) start[i] = s.E[i].M.Pos;
+            float far = 0f;
+            for (int k = 0; k < 12 * r.TickHz; k++)
+            {
+                s.E[p].Shield = s.MaxShieldOf(p);
+                Put(s, p, s.E[p].M.Pos.X + 4.4f / r.TickHz, s.E[p].M.Pos.Z);            // 略慢于小怪：不设范围的话它们会一直追到
+                s.Step();
+                foreach (int i in squads) far = Math.Max(far, (s.E[i].M.Pos - start[i]).Len);
+            }
+            foreach (int i in squads) Assert.NotEqual(p, s.E[i].Target);
+            Assert.InRange(far, r.Pve.SquadChaseDist * 0.8f, r.Pve.SquadChaseDist + 6f);
         }
 
         /// <summary>八只同种怪物围着堡垒摆一圈，东北角的下层象限预先打掉一半；跑 25 秒后各自在拆哪一角（位 0 东、位 1 北）。</summary>
@@ -708,7 +799,7 @@ namespace StarStaker.Sim.Tests
             int first = s.Pods[0].First;
             Assert.True(s.E[first].Alive && Vec2.DistSq(s.E[first].M.Pos, near) < 6f * 6f); // 下一舱落在信标处
             // 机器人旁边也可以放：把一台机器人挪到远处，信标跟过去
-            Put(s, first, far.X, far.Z); s.E[first].Order = RobotOrderKind.Repair;
+            Put(s, first, far.X, far.Z); s.E[first].Order = RobotOrderKind.Repair; s.E[first].OrderPos = far;
             s.SubmitDeployPod(0, new Vec2(far.X + 5f, far.Z), new Vec2(far.X + 5f, far.Z)); s.Step();
             Assert.Equal(far.X + 5f, s.Beacon[0].X);
             // 那台机器人没了：信标不再合法，下一舱回到堡垒旁（R054）
@@ -1728,7 +1819,7 @@ namespace StarStaker.Sim.Tests
                 int e = s.JoinPlayer(0, MatchRuleSet.PlayerUnits[k % MatchRuleSet.PlayerUnits.Length]);
                 brains.Add(new BotIndividual(e, diff, seed * 31 + e)); views.Add(new WorldView(s, 0));
             }
-            brains.Add(new FortCommander()); views.Add(new WorldView(s, 0));
+            brains.Add(new RobotCommander()); views.Add(new WorldView(s, 0));
             ulong h = 1469598103934665603UL;
             int limit = (int)(seconds * r.TickHz), t = 0;
             for (; t < limit && !s.Ended; t++)
@@ -1747,7 +1838,9 @@ namespace StarStaker.Sim.Tests
             var b = PlayWithBots(Landform.Desert, 2, 7, 905);
             Assert.Equal(a.Hash, b.Hash); Assert.Equal(a.Outcome, b.Outcome); Assert.Equal(a.Kills, b.Kills); Assert.Equal(a.Ticks, b.Ticks);
             Assert.True(a.Outcome == PvePhase.Won || a.Outcome == PvePhase.TimeUp || a.Outcome == PvePhase.Lost, "the match never ended: " + a.Outcome);
-            Assert.True(a.Kills > 300, "bot players and robots killed only " + a.Kills);
+            // 代打玩家与机器人确实在打：每分钟至少 20 个击杀（原来写的是“整局超过 300 个”，等于假定这一局撑满 15 分钟；
+            // 机器人、怪物的远程会打偏之后（PVE-119）这个种子的一局 4 分半就丢了，所以改成按时间算，要求不变）
+            Assert.True(a.Kills > 20.0 * a.Ticks / (60.0 * 30), "bot players and robots killed only " + a.Kills + " (" + a.Outcome + " after " + a.Ticks + " ticks)");
             // 换一个对局种子：另一场对局
             var c = PlayWithBots(Landform.Desert, 2, 8, 60);
             var d = PlayWithBots(Landform.Desert, 2, 7, 60);

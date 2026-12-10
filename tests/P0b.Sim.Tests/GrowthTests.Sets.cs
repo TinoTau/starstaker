@@ -93,7 +93,7 @@ namespace StarStaker.Sim.Tests
             var s = Start(r, out log, out p);
             float d = r.Growth.Mine.ThrowDist, blast = r.Weapons[MatchRuleSet.WeaponTriMine].BlastRadius;
             int inside = Native(s, p, Grunt, d + blast + 0.5f), outside = Native(s, p, Grunt, d + blast * 1.2f + 3f); // 一只在爆炸范围外、引力范围内，一只更远
-            int robot = s.Pods[0].First; Put(s, robot, s.E[p].M.Pos.X + d + blast + 0.5f, s.E[p].M.Pos.Z + 1f); s.E[robot].Order = RobotOrderKind.Repair;
+            int robot = s.Pods[0].First; Put(s, robot, s.E[p].M.Pos.X + d + blast + 0.5f, s.E[p].M.Pos.Z + 1f); s.E[robot].Order = RobotOrderKind.Repair; s.E[robot].OrderPos = s.E[robot].M.Pos;
             Press(s, p, InputCmd.Secondary);
             var o = s.Objects[0];
             Assert.Equal(ObjFlags.Hidden, o.Flags); Assert.Equal(o.Radius * r.Growth.SetNumbers.GravityRadiusMul, o.Gravity);
@@ -259,6 +259,193 @@ namespace StarStaker.Sim.Tests
             }
         }
 
+        [Fact]
+        public void EyesCanBeShotDownOnceFoundAndTheSpeedLevelRefundsCooldownAndBarriersStopSmoke()
+        {
+            // 两名玩家分属两方打不了，这里用 PvE：真眼的敌人是土著一方，直接以土著阵营的名义出手
+            Log log; int p;
+            var r = WithSet(SecondaryKind.Eye, 0, 0, 1, "Growth.StartSecLevel=3");
+            var s = Start(r, out log, out p);
+            int q = s.SlotOf[p], wild = r.WildFaction;
+            Press(s, p, InputCmd.Secondary); Wait(s, p, 0.2);
+            var eye = s.Objects[0];
+            Vec2 a = eye.Pos + new Vec2(3f, 0f), b = eye.Pos - new Vec2(3f, 0f);
+            Assert.False(s.ObjectStops(wild, a, b, 30f));                                             // 隐形、没被发现：打不中（R012.2）
+            s.Objects[0].SeenBy |= 1u << wild;                                                         // 被敌方真眼发现过：永久显形
+            Assert.True(s.ObjectStops(wild, a, b, 30f)); Assert.Equal(eye.MaxHp - 30f, s.Objects[0].Hp);
+            Assert.False(s.ObjectStops(0, a, b, 30f));                                                 // 自己一方的攻击不打它
+            int ready = s.SecReadyTick[q];
+            Assert.True(ready > 0);
+            Assert.True(s.ObjectStops(wild, a, b, 500f));
+            Assert.Equal(0, s.ObjectCount);                                                            // 打坏了
+            Assert.Equal(ready - s.Ticks(20f), s.SecReadyTick[q]);                                     // 速度 3 级：冷却减 20 秒（1 级 10、满级 5 级 30，R012.3）
+
+            // 附着的真眼：携带者在己方真眼范围里时显形，友方朝他打的一击打在子眼上
+            r = WithSet(SecondaryKind.Eye, 0, 2);
+            s = Start(r, out log, out p);
+            int carrier = Native(s, p, Grunt, r.Growth.Eye.ThrowDist + 2f);
+            Press(s, p, InputCmd.Secondary); Wait(s, p, 0.2);
+            Assert.True(s.HasStatus(carrier, StatusKind.EyeTag));
+            Vec2 c = s.E[carrier].M.Pos;
+            Assert.False(s.ObjectStops(wild, c + new Vec2(3f, 0f), c - new Vec2(3f, 0f), 500f));       // 土著没有自己的真眼：子眼不显形，打不到
+            s.Objects[s.ObjectCount++] = new FieldObject { Kind = SecondaryKind.Eye, Faction = (byte)wild, Owner = carrier, Pos = c, Radius = 10f, DieTick = int.MaxValue, AspectSet = s.Objects[0].AspectSet, Id = 999 };
+            float hp = s.Status[(int)StatusKind.EyeTag][carrier].Hp;
+            Assert.Equal(s.MaxShieldOf(p) * r.Growth.Eye.AttachedShieldFraction, hp);
+            Assert.True(s.ObjectStops(wild, c + new Vec2(3f, 0f), c - new Vec2(3f, 0f), hp - 1f)); Assert.True(s.HasStatus(carrier, StatusKind.EyeTag));
+            Assert.True(s.ObjectStops(wild, c + new Vec2(3f, 0f), c - new Vec2(3f, 0f), 2f)); Assert.False(s.HasStatus(carrier, StatusKind.EyeTag));
+
+            // 屏障阻挡烟雾扩散（R016.3）：烟在屏障这一边，屏障另一边不在烟里
+            var r2 = WithSet(SecondaryKind.Smoke, 0, 0, 2);
+            var s2 = new Simulation(r2);
+            int smoker = s2.JoinPlayer(0, Rifle), waller = s2.JoinPlayer(0, Rifle);
+            s2.Step();
+            var fc = s2.Terrain.FortCentre;
+            Put(s2, smoker, fc.X - 40f, fc.Z); Put(s2, waller, fc.X - 40f + r2.Growth.Smoke.ThrowDist + 1f, fc.Z); s2.E[smoker].M.SafeLeft = 0; s2.E[waller].M.SafeLeft = 0;
+            s2.Equip(waller, (int)SecondaryKind.Barrier, 0, 0);
+            Press(s2, waller, InputCmd.Secondary);                                                     // 屏障立在烟心的东侧 1 + Ahead 米处，朝东
+            Press(s2, smoker, InputCmd.Secondary); Wait(s2, smoker, r2.Growth.Smoke.SpreadSec + 0.2);
+            int smokeAt = s2.Objects[0].Kind == SecondaryKind.Smoke ? 0 : 1;
+            var cloud = s2.Objects[smokeAt]; var wall = s2.Objects[1 - smokeAt];
+            Assert.True(s2.InSmoke(in cloud, cloud.Pos + new Vec2(-3f, 0f)));                          // 屏障这一边
+            Assert.True(Vec2.DistSq(wall.Pos + new Vec2(1.5f, 0f), cloud.Pos) < cloud.Radius * cloud.Radius);
+            Assert.False(s2.InSmoke(in cloud, wall.Pos + new Vec2(1.5f, 0f)));                         // 屏障后面：在半径以内，但烟过不来
+            Assert.True(s2.InSmoke(in cloud, cloud.Pos + new Vec2(0f, cloud.Radius - 0.5f)));          // 绕不到屏障的侧面还是有烟
+        }
+
+        [Fact]
+        public void TheOverheadEyeIsABodyInTheAirAndCoversAndGravityActOnPlayers()
+        {
+            // 两方玩家对打：八角笼里打开成长线。a 是红方，b 是蓝方
+            Func<Simulation> arena = () => new Simulation(MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
+            var s = arena();
+            var r = s.Rules;
+            int a = s.JoinPlayer(0, Rifle), b = s.JoinPlayer(1, Rifle);
+            s.Step();
+            uint n = 1;
+            Action<InputCmd, InputCmd, int> both = (ca, cb, ticks) => { for (int k = 0; k < ticks; k++) { s.SubmitInput(a, ca, n, 0, -1f); s.SubmitInput(b, cb, n, 0, -1f); n++; s.Step(); } };
+            var idle = InputCmd.From(new Vec2(0, 0), 0f, 0);
+            const float west = 3.14159265f;
+            float d = r.Growth.Mine.ThrowDist;
+            // 八角笼中间有掩体：找一排从 x = 10 到 34 都没有东西挡着的
+            float row = -1f;
+            for (float z = 12f; z <= 36f && row < 0f; z += 1f)
+            {
+                bool free = true;
+                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(x, z, 0.8f);
+                if (free) row = z;
+            }
+            Assert.True(row > 0f, "no clear lane in the arena");
+            Put(s, a, 16f, row); Put(s, b, 16f + d, row); s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
+            s.Equip(a, (int)SecondaryKind.Eye, 2, 0);                                                   // 头顶一只可见的真眼
+            s.Equip(b, (int)SecondaryKind.Mine, 0, 0);
+            both(idle, idle, 2);
+            Assert.Equal(1, s.ObjectCount);
+            float full = s.Objects[0].MaxHp;
+            Assert.Equal(r.Growth.SetNumbers.OverheadHeight, s.Objects[0].Lift); Assert.Equal(s.MaxShieldOf(a) * r.Growth.Eye.ShieldFraction, full);
+            // 范围伤害直接炸得到：b 朝 a 扔一颗三角雷，真眼掉 33% 护盾
+            both(idle, InputCmd.From(new Vec2(0, 0), west, 0), 3);                                      // 先转过身
+            both(idle, InputCmd.From(new Vec2(0, 0), west, InputCmd.Secondary), 1);
+            both(idle, idle, s.Ticks(r.Growth.Mine.FlightSec + r.Growth.Mine.FuseSec) + 6);
+            int eye = 0; for (int k = 0; k < s.ObjectCount; k++) if (s.Objects[k].Kind == SecondaryKind.Eye) eye = k;
+            Assert.Equal(full * (1f - r.Weapons[MatchRuleSet.WeaponTriMine].MaxShieldFraction), s.Objects[eye].Hp, 2);
+            float hp = s.Objects[eye].Hp, shield = s.E[a].Shield;
+            // 平着朝人开枪：打的是人，头顶的眼不替他挡，自己也不掉血
+            both(idle, InputCmd.From(new Vec2(0, 0), west, InputCmd.Light), 30);
+            Assert.True(s.E[a].Shield < shield - 10f, "level shots should hit the player"); Assert.Equal(hp, s.Objects[eye].Hp);
+            // 专门抬枪瞄准头顶：打在眼上，打空即摧毁；之后 60 秒才重新生成
+            var up = InputCmd.From(new Vec2(0, 0), west, InputCmd.Light);
+            up.Pitch = (sbyte)Math.Round(Math.Atan2(r.Growth.SetNumbers.OverheadHeight - r.SightHeight, d) * 127.0 / 1.5707963);
+            both(idle, idle, 30);                                                                       // 等还在路上的那几发落完
+            shield = s.E[a].Shield;
+            for (int k = 0; k < 120 && s.ObjectCount > 0; k++) both(idle, up, 1);
+            Assert.Equal(0, s.ObjectCount);
+            Assert.True(s.E[a].Shield >= shield, "shots aimed at the eye should pass over the player");   // 眼还在的时候，这样瞄的每一枪都打在眼上，不被吸到人身上
+            both(idle, idle, s.Ticks(r.Growth.SetNumbers.OverheadRespawnSec) - 120);
+            Assert.Equal(0, s.ObjectCount);
+            both(idle, idle, 130);
+            Assert.Equal(1, s.ObjectCount);
+
+            // 物理掩体挡玩家走路（敌我都挡）；玩家的移动与客户端预测走同一段代码
+            s = arena(); r = s.Rules; n = 1;
+            a = s.JoinPlayer(0, Rifle); b = s.JoinPlayer(1, Rifle);
+            s.Step();
+            Put(s, a, 14f, row); s.E[a].M.SafeLeft = 0;
+            s.Equip(a, (int)SecondaryKind.Mine, 2, 0);                                                  // 巨大化：打不坏的掩体
+            both(InputCmd.From(new Vec2(0, 0), 0f, InputCmd.Secondary), idle, 1);
+            Vec2 cover = s.Objects[0].Pos; float body = s.Objects[0].Body;
+            Put(s, b, cover.X + 6f, row); s.E[b].M.SafeLeft = 0;
+            var eastward = InputCmd.From(new Vec2(1, 0), 0f, 0); var westward = InputCmd.From(new Vec2(-1, 0), west, 0);
+            for (int k = 0; k < 90; k++)
+            {
+                var before = s.E[b].M;
+                both(eastward, westward, 1);
+                PlayerMotor.Step(ref before, westward, s.Terrain, r, r.Units[Rifle], s.E[b].Faction, s.Field);
+                Assert.Equal(s.E[b].M.Pos.X, before.Pos.X, 4);                                           // 同样的输入加同样的场上实体，客户端算出来的位置与服务器一致
+            }
+            Assert.InRange(s.E[b].M.Pos.X, cover.X + body - 0.01f, cover.X + body + 0.3f);              // 敌人被挡在掩体外
+            Assert.InRange(s.E[a].M.Pos.X, cover.X - body - 0.3f, cover.X - body + 0.01f);              // 自己人也过不去（没有友方放行）
+
+            // 引力：敌方的隐形雷把玩家往它那边拉，自己一方不受影响
+            s = arena(); r = s.Rules; n = 1;
+            a = s.JoinPlayer(0, Rifle); b = s.JoinPlayer(1, Rifle);
+            s.Step();
+            Put(s, a, 14f, row); s.E[a].M.SafeLeft = 0;
+            s.Equip(a, (int)SecondaryKind.Mine, 0, 4);                                                  // 隐形、引力、等遥控（不会自己马上炸）
+            both(InputCmd.From(new Vec2(0, 0), 0f, InputCmd.Secondary), idle, 1);
+            Vec2 mine = s.Objects[0].Pos; float pull = s.Objects[0].Gravity;
+            Assert.True(pull > 0f);
+            // 蓝方看不见这颗雷；只有它正拉着的人才会收到它（标着“看不见”，只用于预测自己被拉动，客户端不画）
+            Put(s, b, mine.X + pull + 10f, row);
+            Assert.False(s.ObjectVisibleTo(1, in s.Objects[0])); Assert.False(s.ObjectSentTo(b, 1, in s.Objects[0]));
+            Put(s, b, mine.X + pull - 1f, row); s.E[b].M.SafeLeft = 0;
+            Put(s, a, mine.X - pull + 1f, row);
+            Assert.True(s.ObjectSentTo(b, 1, in s.Objects[0]));
+            float bx = s.E[b].M.Pos.X, ax = s.E[a].M.Pos.X;
+            both(idle, idle, 60);
+            Assert.InRange(bx - s.E[b].M.Pos.X, 2f * r.Growth.SetNumbers.GravityPull - 0.1f, 2f * r.Growth.SetNumbers.GravityPull + 0.1f); // 两秒被拉近了两秒的量
+            Assert.Equal(ax, s.E[a].M.Pos.X, 3);
+        }
+
+        [Theory]
+        [InlineData(MatchRuleSet.UnitSword)]
+        [InlineData(MatchRuleSet.UnitHammer)]
+        [InlineData(MatchRuleSet.UnitRifle)]
+        [InlineData(MatchRuleSet.UnitLaser)]
+        public void ABotBringsDownAnOverheadEyeByJumpingToStrikeItOrAimingUpAtIt(int unit)
+        {
+            // 代打的机器人会打高处的东西（EQP-32）：近战走到眼底下起跳、升到够得着再挥；远程自己抬枪。红方站着不动，头顶一只真眼
+            var s = new Simulation(MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
+            var r = s.Rules;
+            int a = s.JoinPlayer(0, Rifle), b = s.JoinPlayer(1, unit);
+            s.Step();
+            float row = -1f;
+            for (float z = 12f; z <= 36f && row < 0f; z += 1f)
+            {
+                bool free = true;
+                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(x, z, 0.8f);
+                if (free) row = z;
+            }
+            Put(s, a, 16f, row); Put(s, b, 28f, row); s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
+            s.Equip(a, (int)SecondaryKind.Eye, 2, 0);
+            var bot = new BotIndividual(b, new BotDifficulty { UseGrowth = true, HuntEyesRange = 40f, AimErrorRad = 0f }, 7);
+            var view = new WorldView(s, s.E[b].Faction);
+            uint n = 1; bool jumped = false, down = false; float shield = 0f;
+            for (int k = 0; k < 30 * 30 && !down; k++)
+            {
+                s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), 0f, 0), n++, 0, -1f);
+                bot.Think(view, s);
+                s.Step();
+                if (k == 2) { Assert.Equal(1, s.ObjectCount); shield = s.E[a].Shield; }
+                if (s.E[b].M.Y > s.Terrain.FieldHeight(s.E[b].M.Pos.X, s.E[b].M.Pos.Z) + 0.5f) jumped = true;
+                down = k > 2 && s.ObjectCount == 0;
+            }
+            Assert.True(down, "the bot did not bring the eye down in 30 seconds");
+            bool melee = unit == MatchRuleSet.UnitSword || unit == MatchRuleSet.UnitHammer;
+            Assert.Equal(melee, jumped);                                                                 // 近战是跳起来打到的；远程不用跳
+            // 远程抬枪打眼不伤到下面的人；近战是范围攻击（EQP-50），跳起来挥的那一下够得着谁就打谁，眼的主人站在正下方也会挨到
+            if (!melee) Assert.True(s.E[a].Shield >= shield - 1f, "the eye's owner was hit while the bot aimed up at the eye");
+        }
+
         // ------------------------------------------------------------------ 烟雾弹与真眼的套装：角色身上的状态
         const int Monster = MatchRuleSet.UnitMonster;
 
@@ -270,7 +457,7 @@ namespace StarStaker.Sim.Tests
             var s = Start(r, out log, out p);
             float d = r.Growth.Smoke.ThrowDist;
             int inside = Native(s, p, Monster, d), outside = Native(s, p, Monster, d + r.Growth.Smoke.Radius + 6f);        // 用会自己恢复的怪物：土著没有护盾恢复
-            int robot = s.Pods[0].First; Put(s, robot, s.E[p].M.Pos.X + d, s.E[p].M.Pos.Z + 1f); s.E[robot].Order = RobotOrderKind.Repair;
+            int robot = s.Pods[0].First; Put(s, robot, s.E[p].M.Pos.X + d, s.E[p].M.Pos.Z + 1f); s.E[robot].Order = RobotOrderKind.Repair; s.E[robot].OrderPos = s.E[robot].M.Pos;
             s.E[inside].Shield = 20f; s.E[outside].Shield = 20f;
             Press(s, p, InputCmd.Secondary); Wait(s, p, r.Growth.Smoke.SpreadSec + 0.2);
             Assert.True(s.HasStatus(inside, StatusKind.Poison)); Assert.False(s.HasStatus(outside, StatusKind.Poison));
@@ -299,7 +486,7 @@ namespace StarStaker.Sim.Tests
             var s = Start(r, out log, out p);
             float d = r.Growth.Smoke.ThrowDist, far = d + r.Growth.Smoke.Radius + 10f;
             int first = Native(s, p, Grunt, d), second = Native(s, p, Grunt, far), third = Native(s, p, Grunt, far + 1.2f), apart = Native(s, p, Grunt, far + 8f);
-            int robot = s.Pods[0].First; Put(s, robot, s.E[p].M.Pos.X + far, s.E[p].M.Pos.Z + 1.2f); s.E[robot].Order = RobotOrderKind.Repair;
+            int robot = s.Pods[0].First; Put(s, robot, s.E[p].M.Pos.X + far, s.E[p].M.Pos.Z + 1.2f); s.E[robot].Order = RobotOrderKind.Repair; s.E[robot].OrderPos = s.E[robot].M.Pos;
             Press(s, p, InputCmd.Secondary); Wait(s, p, 1);
             Assert.True(s.HasStatus(first, StatusKind.Poison)); Assert.False(s.HasStatus(second, StatusKind.Poison));
             int root = s.Status[(int)StatusKind.Poison][first].Root;
@@ -333,7 +520,7 @@ namespace StarStaker.Sim.Tests
             Press(s, p, InputCmd.Secondary); Wait(s, p, r.Growth.Smoke.SpreadSec + 0.2);
             Assert.True(s.Vis[wild][p]);
             Put(s, p, home.X + d, home.Z); Put(s, watcher, home.X + d + 1.5f, home.Z);                               // 都进云：只有释放者一方隐形（EQP-18）
-            int robot = s.Pods[0].First; Put(s, robot, home.X + d, home.Z + 1.5f); s.E[robot].Order = RobotOrderKind.Repair;
+            int robot = s.Pods[0].First; Put(s, robot, home.X + d, home.Z + 1.5f); s.E[robot].Order = RobotOrderKind.Repair; s.E[robot].OrderPos = s.E[robot].M.Pos;
             Wait(s, p, 0.3);
             Assert.True(s.HasStatus(p, StatusKind.Cloak)); Assert.False(s.Vis[wild][p]);
             Assert.True(s.HasStatus(robot, StatusKind.Cloak)); Assert.False(s.Vis[wild][robot]);                     // 己方机器人也隐形
@@ -376,7 +563,7 @@ namespace StarStaker.Sim.Tests
             int q = s.SlotOf[p];
             Wait(s, p, 0.1);
             Assert.Equal(1, s.ObjectCount);
-            Assert.Equal(ObjFlags.Uncounted | ObjFlags.WithCarrier, s.Objects[0].Flags);                             // 可见（没有 Hidden）
+            Assert.Equal(ObjFlags.Uncounted | ObjFlags.WithCarrier | ObjFlags.Hittable, s.Objects[0].Flags);         // 可见（没有 Hidden）；有实体，打得中
             Assert.Equal(r.Growth.Eye.Capacity, s.SecCharges[q]);                                                    // 不花充能
             Put(s, p, s.E[p].M.Pos.X + 9f, s.E[p].M.Pos.Z - 4f); Wait(s, p, 0.1);
             Assert.Equal(s.E[p].M.Pos.X, s.Objects[0].Pos.X, 1); Assert.Equal(s.E[p].M.Pos.Z, s.Objects[0].Pos.Z, 1); // 随主人移动
@@ -390,7 +577,7 @@ namespace StarStaker.Sim.Tests
             Wait(s, p, 0.1);
             Assert.Equal(2, s.ObjectCount);
             int roam = (s.Objects[0].Flags & ObjFlags.Hidden) != 0 ? 0 : 1;
-            Assert.Equal(ObjFlags.Hidden | ObjFlags.Uncounted | ObjFlags.WithCarrier, s.Objects[roam].Flags);
+            Assert.Equal(ObjFlags.Hidden | ObjFlags.Uncounted | ObjFlags.WithCarrier | ObjFlags.Hittable, s.Objects[roam].Flags);
             Assert.Equal(r.Growth.Eye.Radius, s.Objects[roam].Radius);                                               // 无肉鸽加成
             Put(s, p, s.E[p].M.Pos.X - 7f, s.E[p].M.Pos.Z + 5f); Wait(s, p, 0.1);
             Assert.Equal(s.E[p].M.Pos.X, s.Objects[roam].Pos.X, 1); Assert.Equal(s.E[p].M.Pos.Z, s.Objects[roam].Pos.Z, 1); // 直接浮在主人头顶（EQP-19）
@@ -432,7 +619,7 @@ namespace StarStaker.Sim.Tests
             r = WithSet(SecondaryKind.Eye, 0, 4);
             s = Start(r, out log, out p);
             near = Native(s, p, Grunt, d + range - 2f); beyond = Native(s, p, Grunt, d + range + child - 3f);
-            int robot = s.Pods[0].First; Put(s, robot, s.E[near].M.Pos.X, s.E[near].M.Pos.Z + 2f); s.E[robot].Order = RobotOrderKind.Repair;
+            int robot = s.Pods[0].First; Put(s, robot, s.E[near].M.Pos.X, s.E[near].M.Pos.Z + 2f); s.E[robot].Order = RobotOrderKind.Repair; s.E[robot].OrderPos = s.E[robot].M.Pos;
             Press(s, p, InputCmd.Secondary); Wait(s, p, 0.3);
             Assert.True(s.HasStatus(near, StatusKind.EyeTag)); Assert.True(s.HasStatus(beyond, StatusKind.EyeTag));  // 进入子眼的范围即被附着（GDD-04-R012.2）
             Assert.Equal(s.Status[(int)StatusKind.EyeTag][near].Root, s.Status[(int)StatusKind.EyeTag][beyond].Root);

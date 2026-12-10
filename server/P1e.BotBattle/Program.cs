@@ -17,11 +17,17 @@ static class Program
         public int Slots, Kills, Deaths, Hits, Dodged, Staggers, StaggerRefused, Staggered;
         public double Damage, StaggerSec;
         public int[] Finishers = new int[4];
+        // “谁削的血”（--softened）：这种武器打出的伤害里，落在“最后被自己打死的人”身上的、落在“最后被别人打死的人”身上的；
+        // 自己的击杀里，死者这条命挨的伤害有多大比例是击杀者本人打的（累加，除以击杀数是平均）；击杀者本人打的不到一半的击杀有多少
+        public double OwnKillDamage, OthersKillDamage, KillerShareSum; public int Pickups;
+        public double[] SoftenedFor = new double[5]; // 削了血、最后被第 k 种武器的人打死的那部分伤害
     }
 
     sealed class Sink : IEventSink
     {
         public Simulation Sim; public Stat[] S;
+        // 每个人这条命挨的伤害：按出手的实体记（死了清零）
+        readonly Dictionary<int, Dictionary<int, double>> life = new Dictionary<int, Dictionary<int, double>>();
         static int Idx(int unit) { return Array.IndexOf(Units, unit); }
         public void OnEvent(in MatchEvent e)
         {
@@ -29,10 +35,31 @@ static class Program
             int b = e.B >= 0 && e.B < Sim.E.Length ? Idx(Sim.E[e.B].Unit) : -1;
             switch (e.Type)
             {
-                case MatchEventType.Kill: if (a >= 0) S[a].Kills++; if (b >= 0) S[b].Deaths++; break;
+                case MatchEventType.Kill:
+                    if (a >= 0) S[a].Kills++; if (b >= 0) S[b].Deaths++;
+                    Dictionary<int, double> took;
+                    if (life.TryGetValue(e.B, out took))
+                    {
+                        double all = 0, own = 0;
+                        foreach (var kv in took) { all += kv.Value; if (kv.Key == e.A) own += kv.Value; }
+                        foreach (var kv in took)
+                        {
+                            int w = Idx(Sim.E[kv.Key].Unit);
+                            if (w < 0) continue;
+                            if (kv.Key == e.A) S[w].OwnKillDamage += kv.Value;
+                            else { S[w].OthersKillDamage += kv.Value; if (a >= 0) S[w].SoftenedFor[a] += kv.Value; }
+                        }
+                        if (a >= 0 && all > 0) { S[a].KillerShareSum += own / all; if (own < 0.5 * all) S[a].Pickups++; }
+                        took.Clear();
+                    }
+                    break;
                 case MatchEventType.Hit:
                     if (a < 0) break;
-                    if (e.D == (int)HitVerdict.Hit) { S[a].Hits++; S[a].Damage += e.V; }
+                    if (e.D == (int)HitVerdict.Hit)
+                    {
+                        S[a].Hits++; S[a].Damage += e.V;
+                        if (e.B >= 0) { Dictionary<int, double> t; if (!life.TryGetValue(e.B, out t)) life[e.B] = t = new Dictionary<int, double>(); double v; t.TryGetValue(e.A, out v); t[e.A] = v + e.V; }
+                    }
                     else if (e.D == (int)HitVerdict.Dodged) S[a].Dodged++;
                     break;
                 case MatchEventType.Stagger:
@@ -47,9 +74,11 @@ static class Program
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
-        int matches = 20; double seconds = 300; string arena = "octagon"; string outDir = "results";
-        for (int i = 0; i + 1 < args.Length; i += 2)
+        int matches = 20; double seconds = 300; string arena = "octagon"; string outDir = "results"; bool softened = false;
+        for (int i = 0; i < args.Length; i += 2)
         {
+            if (args[i] == "--softened") { softened = true; i--; continue; } // 另外打印“谁削的血”两张表（默认不打印：基线比对用的输出不变）
+            if (i + 1 >= args.Length) break;
             if (args[i] == "--matches") matches = int.Parse(args[i + 1]);
             else if (args[i] == "--seconds") seconds = double.Parse(args[i + 1], CultureInfo.InvariantCulture);
             else if (args[i] == "--arena") arena = args[i + 1];
@@ -102,6 +131,24 @@ static class Program
                 Names[i], s.Slots, s.Kills, s.Deaths, kd, s.Damage / min, s.Hits, dg, s.Finishers[1], s.Finishers[2], s.Finishers[3], s.Staggers, avg, s.StaggerRefused, s.Staggered));
             sb.AppendLine(string.Join(",", Names[i], s.Slots, s.Kills, s.Deaths, kd.ToString("F2"), (s.Damage / min).ToString("F0"), s.Hits, dg.ToString("F1"),
                 s.Finishers[1], s.Finishers[2], s.Finishers[3], s.Staggers, avg.ToString("F2"), s.StaggerRefused, s.Staggered));
+        }
+        if (softened)
+        {
+            Console.WriteLine();
+            Console.WriteLine("who softened | damage a weapon dealt to victims this life, split by who finally killed them");
+            Console.WriteLine("weapon     kills  killer's own share  kills where killer dealt <50%  | dmg on own kills  dmg on others' kills  wasted on others %");
+            for (int i = 0; i < Units.Length; i++)
+            {
+                var s = stats[i];
+                double led = s.OwnKillDamage + s.OthersKillDamage;
+                Console.WriteLine(string.Format("{0,-8} {1,7} {2,18:F0}% {3,22} ({4,3:F0}%) | {5,16:F0} {6,21:F0} {7,18:F0}%",
+                    Names[i], s.Kills, s.Kills > 0 ? 100.0 * s.KillerShareSum / s.Kills : 0, s.Pickups, s.Kills > 0 ? 100.0 * s.Pickups / s.Kills : 0, s.OwnKillDamage, s.OthersKillDamage, led > 0 ? 100.0 * s.OthersKillDamage / led : 0));
+            }
+            Console.WriteLine();
+            Console.WriteLine("damage on victims that someone else finished: row = who softened, column = whose kill it became");
+            Console.WriteLine("softener   " + string.Join("", Array.ConvertAll(Names, n => n.PadLeft(9))));
+            for (int i = 0; i < Units.Length; i++)
+                Console.WriteLine(Names[i].PadRight(11) + string.Join("", Array.ConvertAll(stats[i].SoftenedFor, v => v.ToString("F0").PadLeft(9))));
         }
         Directory.CreateDirectory(outDir);
         string path = Path.Combine(outDir, "p1e_bot_battle_" + arena + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv");

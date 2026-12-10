@@ -12,13 +12,17 @@ namespace StarStaker.Sim
         public int ElitesSpawned, MonstersAlive, NativeKills, AnimalsCaptured, OctantsLost;
         public int BossEntity = -1;           // 首领用的实体编号（没开 PvE 为 -1）
         public Vec2[] Beacon;                 // 每个阵营的信标：运兵舱的落点（GDD-06-R037、R052）
+        // 外墙的八段各自最近一次挨打：哪个 tick、那格墙外侧的位置（机器人去守的地方）。按段分开记：几段同时挨打时机器人各去离自己最近的一段，
+        // 不会被“最近挨打的那一处”来回牵着跑（2026-12-10 实测：只记一处时，一群机器人在堡垒里穿来穿去）
+        public readonly int[] WallHitTick = { int.MinValue / 2, int.MinValue / 2, int.MinValue / 2, int.MinValue / 2, int.MinValue / 2, int.MinValue / 2, int.MinValue / 2, int.MinValue / 2 };
+        public readonly Vec2[] WallHitAt = new Vec2[8];
         // 地貌事件此刻的状态（画面与测试读）
         public bool HurricaneOn; public Vec2 HurricanePos;
         public ZoneStage WormStage = ZoneStage.End; public float WormHeadX, WormCentreX;
         public bool Flooded, RoofBroken, LandBridges;
 
         int monFirst, monCount, eliteFirst, eliteCount, animalFirst, animalCount, octFirst;
-        int monScan, nextEliteTick, nextAnimalTick, nextHurricaneTick, squadUntilTick, squadSide, wormCycle = -1;
+        int monScan, nextEliteTick, nextAnimalTick, nextHurricaneTick, squadSide, wormCycle = -1;
         float spawnAcc, squadAt, baseWater;
         Vec2 hurricaneEnd;
         int weakOctant = -1, weakTick = -1;
@@ -114,9 +118,13 @@ namespace StarStaker.Sim
 
             // 小怪：越往后越密；同时在场有上限
             spawnAcc += (p.SpawnBasePerSec + p.SpawnRampPerMin * t / 60f) * p.SpawnMul(p.Party) * Dt;
-            while (spawnAcc >= 1f)
+            // 3 级文明起按小队来（PVE-111）：攒够一队才一起进场，每一队换一处边界；1、2 级一只一只来，四面都有
+            int batch = p.Behaviour.Squads ? Math.Max(1, p.SquadSize) : 1;
+            while (spawnAcc >= batch)
             {
-                spawnAcc -= 1f;
+                spawnAcc -= batch;
+                if (p.Behaviour.Squads) { squadSerial++; squadSide = (squadSide + 1 + rng.Range(0, 3)) % 4; squadAt = rng.Range(-p.SquadCentreFrac, p.SquadCentreFrac); }
+                for (int b = 0; b < batch; b++)
                 if (MonstersAlive < p.MaxMonsters) SpawnSwarm(t);
             }
             int bossAt = Ticks(p.MatchSec) - Ticks(p.BossLastSec);
@@ -169,9 +177,31 @@ namespace StarStaker.Sim
         }
 
         /// <summary>把一个不在场的实体编号换成 unit、放到 at 处上场。</summary>
+        int squadSerial;
+
+        /// <summary>
+        /// 成队的小怪追玩家的范围有限（PVE-114）：从盯上玩家的那一刻所在的位置算，追出 SquadChaseDist 就放弃，
+        /// 之后 SquadGiveUpSec 内不再理玩家（回去拆堡垒）。玩家靠走位就能甩开一个小队。在每次重新找目标之后调用。
+        /// </summary>
+        void SquadChase(int i)
+        {
+            var p = Rules.Pve;
+            bool onPlayer = E[i].Target >= 0 && E[E[i].Target].Kind == EntityKind.Player;
+            if (!onPlayer) { E[i].Chasing = false; return; }
+            if (Tick < E[i].NoChaseUntil) { E[i].Target = -1; E[i].Chasing = false; return; }
+            if (!E[i].Chasing)
+            {
+                if (Vec2.DistSq(E[i].M.Pos, E[E[i].Target].M.Pos) > p.SquadNoticeDist * p.SquadNoticeDist) { E[i].Target = -1; return; }
+                E[i].Chasing = true; E[i].ChaseFrom = E[i].M.Pos; return;
+            }
+            if (Vec2.DistSq(E[i].M.Pos, E[i].ChaseFrom) <= p.SquadChaseDist * p.SquadChaseDist) return;
+            E[i].Target = -1; E[i].Chasing = false; E[i].NoChaseUntil = Tick + Ticks(p.SquadGiveUpSec);
+        }
+
         void Place(int i, int unit, Vec2 at)
         {
             Spawn(i, EntityKind.Monster, E[i].Faction, (short)unit, at, true);
+            if (RogMain != null) GiveNpcSecondary(i);
         }
 
         /// <summary>
@@ -199,6 +229,7 @@ namespace StarStaker.Sim
             if (free < 0) return;
             monScan = free - monFirst + 1;
             Place(free, unit, at);
+            if (p.Behaviour.Squads) E[free].Squad = squadSerial;
             MonstersAlive++;
         }
 
@@ -207,17 +238,9 @@ namespace StarStaker.Sim
         {
             var p = Rules.Pve;
             int side; float u;
-            if (p.Behaviour.Squads)
-            {
-                if (MatchTick >= squadUntilTick)
-                {
-                    squadUntilTick = MatchTick + Ticks(p.SquadWindowSec);
-                    squadSide = rng.Range(0, 4); squadAt = rng.Range(-p.SquadCentreFrac, p.SquadCentreFrac);
-                }
-                side = squadSide; u = squadAt + rng.Range(-p.SquadSpreadFrac, p.SquadSpreadFrac);
-            }
-            else { side = rng.Range(0, 4); u = rng.Range(-1f, 1f); }
             float c = Rules.ArenaSize * 0.5f, half = c - p.SpawnEdgeInset - radius; // 身体整个在边界以内
+            if (p.Behaviour.Squads) { side = squadSide; u = squadAt + rng.Range(-p.SquadSpreadM, p.SquadSpreadM) / half; }
+            else { side = rng.Range(0, 4); u = rng.Range(-1f, 1f); }
             return side == 0 ? new Vec2(c + u * half, c - half) : side == 1 ? new Vec2(c + u * half, c + half) : side == 2 ? new Vec2(c - half, c + u * half) : new Vec2(c + half, c + u * half);
         }
 
@@ -343,6 +366,10 @@ namespace StarStaker.Sim
             if (Tick < E[i].NextAttackTick) return new Vec2(0, 0);
             E[i].NextAttackTick = Tick + Ticks(w.CooldownSec);
             StatusOnAttack(i);
+            // 外墙挨打了：记下时间和地点（那一格墙朝外 WallStandOff 处），自动指挥据此把没有指令的机器人都调过去（PVE-124）
+            Vec2 outward = E[i].SiegePos - Terrain.FortCentre;
+            WallHitTick[E[i].SiegeOctant] = Tick;
+            WallHitAt[E[i].SiegeOctant] = E[i].SiegePos + (outward.Len > 1e-3f ? outward.Normalized : new Vec2(1, 0)) * p.WallStandOff;
             float amount = w.Damage * PartMul(i, PartEffect.DamageMul);
             if (melee) Damage(i, E[i].Faction, BandOf(i), octFirst + E[i].SiegeOctant, w, amount, 0, 0, -1);
             else Shoot(i, E[i].SiegePos, Terrain.OctantAimHeight(E[i].SiegeOctant) - (E[i].M.Y + Rules.SightHeight), w, def.Weapon, amount);

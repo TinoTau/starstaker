@@ -25,6 +25,7 @@ namespace StarStaker.Sim
         public int CarrierPlus1;   // 跟着哪个实体走（编号加 1；0 为不跟）：每个 tick 挪到它身前 Ahead 米处
         public float Ahead;
         public Trait Credit;       // 它造成的伤害额外记在这些效果名下（分裂出来的子雷记在“分裂”上）
+        public float Lift;         // 它的身体中心离 Y（地面，或跟着的那个实体的脚底）多高：打得中的实体按空间里的一个球判定
         public float Linger;       // 迷彩云：离开之后迷彩再留这么多秒（烟雾弹 B4）
         public uint SeenBy;        // 隐形的实体：已经被哪些阵营的真眼发现过（按阵营的位；发现后永久显形，GDD-03-R012.2）
         public int AspectSet;      // 它的行为由哪一组“效果”决定（Simulation.aspectSets 的序号）
@@ -37,6 +38,7 @@ namespace StarStaker.Sim
     /// <summary>地上的一个肉鸽元素。</summary>
     public struct Pickup
     {
+        public const byte FlaskCharge = 3; // Dim 的第四种取值：不是肉鸽元素，是血瓶的一次充能
         public Vec2 Pos; public byte Dim; public int DieTick;
         public byte HolderPlus1; // 玩家扔下的：扔它的那个席位（编号加 1）在走开之前不会把它又捡回去；0 为怪物掉的
     }
@@ -126,7 +128,11 @@ namespace StarStaker.Sim
             if (g.DefaultSecondary < -1 || g.DefaultSecondary > (int)SecondaryKind.Station) throw new ArgumentException("Growth.DefaultSecondary " + g.DefaultSecondary + " is not -1 (none) or one of 0 to " + (int)SecondaryKind.Station);
             if (g.StartMainLevel < 0 || g.StartMainLevel > g.MainMax || g.StartSecLevel < 0 || g.StartSecLevel > g.SecMax) throw new ArgumentException("Growth start levels " + g.StartMainLevel + "/" + g.StartSecLevel + " are outside 0 to " + g.MainMax + "/" + g.SecMax);
             RogMain = new byte[slots][]; RogSec = new byte[slots][]; Carry = new bool[slots][];
-            SecTraits = new Trait[slots]; BuffTraits = new Trait[slots]; BuffSaved = new int[slots]; BuffOwner = new int[slots];
+            InitCross(slots);
+            SixUses = new int[slots][]; for (int q = 0; q < slots; q++) SixUses[q] = new int[SixEffects.Length];
+            SecTraits = new Trait[slots]; BuffTraits = new Trait[slots]; BuffSaved = new int[slots]; BuffOwner = new int[slots]; OverheadReadyTick = new int[E.Length][]; for (int e = 0; e < E.Length; e++) OverheadReadyTick[e] = new int[2];
+            NpcSecKind = new sbyte[E.Length]; NpcSecTraits = new Trait[E.Length]; NpcSecReadyTick = new int[E.Length];
+            for (int e = 0; e < E.Length; e++) NpcSecKind[e] = -1;
             SecKind = new int[slots]; SecCharges = new int[slots]; SecReadyTick = new int[slots]; BuffUntilTick = new int[slots]; secLockTick = new int[slots];
             for (int q = 0; q < slots; q++)
             {
@@ -147,7 +153,7 @@ namespace StarStaker.Sim
             MaterialTally = new int[Rules.Materials.Length];
             markUntil = new int[Count];
             InitStatus();
-            Worn = new Loadout[slots];
+            Worn = new Loadout[slots]; SwitchReadyTick = new int[slots];
             InitPerf(slots);
             growthRng = new Rng(Rules.Seed ^ 0x47524F57);
         }
@@ -194,6 +200,22 @@ namespace StarStaker.Sim
             Emit(MatchEventType.ElementDropped, dim, entity, E[entity].M.Pos);
         }
 
+        /// <summary>地上掉一个血瓶的充能（小怪有概率掉，EQP-33）。不占肉鸽元素的掉落上限。</summary>
+        void DropFlaskCharge(Vec2 at)
+        {
+            if (PickupCount == Pickups.Length) return;
+            Pickups[PickupCount++] = new Pickup { Pos = at, Dim = Pickup.FlaskCharge, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec) };
+        }
+
+        /// <summary>血瓶回上血的那一刻：回最大护盾的一部分。中毒不影响（毒素只禁止自动恢复）。</summary>
+        void FlaskHeal(int player)
+        {
+            float max = MaxShieldOf(player), before = E[player].Shield;
+            E[player].Shield = Math.Min(max, before + max * Rules.Growth.Flask.HealFraction);
+            int q = SlotOf[player];
+            if (q >= 0) { FlaskUses[q]++; FlaskHealed[q] += E[player].Shield - before; }
+        }
+
         void DropElement(Vec2 at, bool paced)
         {
             var g = Rules.Growth;
@@ -228,6 +250,7 @@ namespace StarStaker.Sim
         void GrowthDeath(int source, int sourceFaction, int target)
         {
             StatusDeath(target);
+            if (NpcSecKind[target] >= 0) { NpcSecKind[target] = -1; NpcSecTraits[target] = Trait.None; npcSecCount--; }
             if (E[target].Kind == EntityKind.Player)
             {
                 uint bit = 1u << SlotOf[target];
@@ -242,17 +265,22 @@ namespace StarStaker.Sim
             {
                 for (int k = 0; k < g.EliteElements; k++) DropElement(k == 0 ? at : new Vec2(at.X + growthRng.Range(-g.DropSpread, g.DropSpread), at.Z + growthRng.Range(-g.DropSpread, g.DropSpread)), false);
                 for (int k = 0; k < g.EliteRareDrops; k++) DropMaterial(source, target, MatchRuleSet.MatCore);
+                for (int k = 0; k < g.Flask.EliteDrops; k++) DropFlaskCharge(new Vec2(at.X + growthRng.Range(-g.DropSpread, g.DropSpread), at.Z + growthRng.Range(-g.DropSpread, g.DropSpread)));
                 return;
             }
             if (growthRng.Next01() < g.ElementDropChance) DropElement(at, true);
+            if (g.Flask.DropChance > 0f && growthRng.Next01() < g.Flask.DropChance) DropFlaskCharge(at);
             if (growthRng.Next01() < g.CommonDropChance) DropMaterial(source, target, MatchRuleSet.MatHide);
             if (growthRng.Next01() < g.RareDropChance) DropMaterial(source, target, MatchRuleSet.MatCore);
         }
 
         /// <summary>吸能（近战的追踪维度，GDD-04-R002.1）：造成的伤害按比例回到自己的护盾。</summary>
+        /// <summary>土著此刻的肉鸽等级（三个维度相同；不是土著、或 1、2 级文明为 0）。玩家的见 MainLevel。</summary>
+        int NativeRog(int i) { return RogMain != null && E[i].Kind == EntityKind.Monster && E[i].Faction == Rules.WildFaction ? Rules.Pve.NativeRog : 0; }
+
         void Lifesteal(int source, float dealt)
         {
-            int lv = MainLevel(source, Rog.Track);
+            int lv = E[source].Kind == EntityKind.Player ? MainLevel(source, Rog.Track) : NativeRog(source);
             if (lv <= 0 || !E[source].Alive) return;
             float max = MaxShieldOf(source);
             E[source].Shield = Math.Min(max, E[source].Shield + dealt * Rules.Growth.LifestealPerLevel * lv);
@@ -275,6 +303,7 @@ namespace StarStaker.Sim
 
         public void RemoveObject(int k)
         {
+            if (k < 0 || k >= ObjectCount) throw new InvalidOperationException("RemoveObject(" + k + ") with " + ObjectCount + " objects on the field");
             for (int j = k; j < ObjectCount - 1; j++) Objects[j] = Objects[j + 1];
             ObjectCount--;
             CountObjects();
@@ -287,7 +316,7 @@ namespace StarStaker.Sim
             {
                 bool solid = (Objects[k].Flags & ObjFlags.Solid) != 0;
                 if (solid) solidCount++;
-                if (solid || Objects[k].Kind == SecondaryKind.Barrier) blockerCount++;
+                if (solid || Objects[k].Kind == SecondaryKind.Barrier || (Objects[k].Flags & ObjFlags.Hittable) != 0) blockerCount++;
                 if (Objects[k].Kind == SecondaryKind.Smoke) smokeCount++;
                 else if (Objects[k].Kind == SecondaryKind.Barrier) barrierCount++;
                 else if (Objects[k].Kind == SecondaryKind.Eye) eyeCount++;
@@ -322,7 +351,10 @@ namespace StarStaker.Sim
         {
             if ((Objects[k].Flags & ObjFlags.Indestructible) != 0) return;
             Objects[k].Hp -= damage;
-            if (Objects[k].Hp <= 0f) RemoveObject(k);
+            if (Objects[k].Hp > 0f) return;
+            var o = Objects[k];
+            RemoveObject(k);
+            foreach (var a in aspectSets[o.AspectSet]) a.Destroyed(this, in o);
         }
 
         /// <summary>一团烟此刻散到多大。</summary>
@@ -344,13 +376,39 @@ namespace StarStaker.Sim
         /// 烟挡不挡得住 faction 一方从 from 看 to（GDD-03-R009.1：遮挡普通视野，不分敌我）：视线穿过一团烟就看不见；
         /// 贴到 SeeDist 以内看得见；to 在 faction 一方的真眼侦测范围里也看得见（R009.3）。机器人、怪物、外墙武器索敌时用它。
         /// </summary>
+        /// <summary>有没有需要让攻击停下来看一看的东西：挡攻击的实体、打得中的实体，或者附着在谁身上的真眼。没有的时候弹道不必逐个去查。</summary>
+        bool AnyStoppers { get { return blockerCount > 0 || statusActive[(int)StatusKind.EyeTag] > 0; } }
+
+        /// <summary>
+        /// 位置 p 在不在这团烟里：在它此刻散到的范围内，而且从烟的中心到 p 没有被屏障隔开（屏障阻挡烟雾扩散，GDD-03-R016.3；谁的屏障都挡）。
+        /// 凡是问“在不在烟里”的地方都用它。
+        /// </summary>
+        public bool InSmoke(in FieldObject smoke, Vec2 p)
+        {
+            float r = SmokeRadius(in smoke);
+            if (Vec2.DistSq(p, smoke.Pos) > r * r) return false;
+            if (barrierCount == 0) return true;
+            for (int k = 0; k < ObjectCount; k++)
+                if (Objects[k].Kind == SecondaryKind.Barrier && BarrierShape.Crossed(Objects[k].Pos, Objects[k].Facing, Objects[k].Width, Objects[k].Arc, Rules.Growth.Barrier, smoke.Pos, p)) return false;
+            return true;
+        }
+
+        /// <summary>视线 from→to 有没有穿过这团烟：线段上离烟的中心最近的那一点在烟里（被屏障隔开、烟没有散到的那一边不算）。</summary>
+        bool SmokeCuts(in FieldObject smoke, Vec2 from, Vec2 to)
+        {
+            Vec2 d = to - from;
+            float len2 = d.LenSq, t = len2 > 1e-6f ? ((smoke.Pos.X - from.X) * d.X + (smoke.Pos.Z - from.Z) * d.Z) / len2 : 0f;
+            t = t < 0f ? 0f : t > 1f ? 1f : t;
+            return InSmoke(in smoke, from + d * t);
+        }
+
         bool SmokeHides(int faction, Vec2 from, Vec2 to)
         {
             var sm = Rules.Growth.Smoke;
             if (Vec2.DistSq(from, to) <= sm.SeeDist * sm.SeeDist) return false;
             bool hidden = false;
             for (int k = 0; k < ObjectCount && !hidden; k++)
-                if (Objects[k].Kind == SecondaryKind.Smoke && SegCircle(from, to, Objects[k].Pos, SmokeRadius(in Objects[k]))) hidden = true;
+                if (Objects[k].Kind == SecondaryKind.Smoke && SmokeCuts(in Objects[k], from, to)) hidden = true;
             if (!hidden) return false;
             for (int k = 0; k < ObjectCount; k++)
                 if (Objects[k].Kind == SecondaryKind.Eye && faction >= 0 && !Rules.IsHostile(faction, Objects[k].Faction) && Vec2.DistSq(Objects[k].Pos, to) <= Objects[k].Radius * Objects[k].Radius) return false;
@@ -390,6 +448,7 @@ namespace StarStaker.Sim
         void StepGrowth()
         {
             var g = Rules.Growth;
+            if (lateBlasts.Count > 0) StepCross();
             // 充能
             for (int q = 0; q < SlotEntity.Length; q++)
             {
@@ -413,7 +472,16 @@ namespace StarStaker.Sim
                 {
                     int p = SlotEntity[q];
                     if (q == Pickups[k].HolderPlus1 - 1) continue;
-                    if (!E[p].Alive || !E[p].Deployed || Carry[q][Pickups[k].Dim] || Vec2.DistSq(E[p].M.Pos, Pickups[k].Pos) > pr2) continue;
+                    if (!E[p].Alive || !E[p].Deployed || Vec2.DistSq(E[p].M.Pos, Pickups[k].Pos) > pr2) continue;
+                    if (Pickups[k].Dim == Pickup.FlaskCharge)
+                    {
+                        // 血瓶的充能：走过去就加一次；满了的人捡不起来，留给别人
+                        if (E[p].M.FlaskCharges >= g.Flask.Charges) continue;
+                        E[p].M.FlaskCharges++; gone = true;
+                        Emit(MatchEventType.ElementTaken, p, Pickups[k].Dim, Pickups[k].Pos);
+                        continue;
+                    }
+                    if (Carry[q][Pickups[k].Dim]) continue;
                     Carry[q][Pickups[k].Dim] = true; gone = true;
                     Emit(MatchEventType.ElementTaken, p, Pickups[k].Dim, Pickups[k].Pos);
                 }

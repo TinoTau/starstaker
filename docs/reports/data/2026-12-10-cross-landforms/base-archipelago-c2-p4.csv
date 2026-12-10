@@ -1,0 +1,4 @@
+label,tuning,landform,civ,seed,outcome,seconds,kills,elites_killed,elites,octants_lost,fort_left_pct,boss_left_pct,parts_broken,parts_severed,player_deaths,robots_lost,animals,displaced,eaten,peak_units,ms_mean,ms_p99,ms_max,kbps_mean,kbps_peak,elite_kill_sec,boss_kill_sec,boss_fight_sec,boss_damage,burst_max_pct,fast_deaths
+,"Pods.TotalUnits=25;Pods.ProduceEverySec=7",archipelago,2,1,Won,758,2364,12,18,0,81,0,1,0,23,23,0,0,0,366,0.259,0.63,25.56,142.1,251.6,17,38,38,15000,41,0
+,"Pods.TotalUnits=25;Pods.ProduceEverySec=7",archipelago,2,2,Won,784,2572,12,18,0,82,0,2,0,8,26,0,2,0,365,0.250,0.61,25.55,110.4,164.9,7,63,63,15000,26,0
+,"Pods.TotalUnits=25;Pods.ProduceEverySec=7",archipelago,2,3,Won,764,2425,13,18,0,80,0,2,0,18,15,0,4,0,366,0.221,0.53,4.93,130.6,199.4,25,44,44,15000,26,0

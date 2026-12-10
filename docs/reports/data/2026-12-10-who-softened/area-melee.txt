@@ -1,0 +1,15 @@
+who softened | damage a weapon dealt to victims this life, split by who finally killed them
+weapon     kills  killer's own share  kills where killer dealt <50%  | dmg on own kills  dmg on others' kills  wasted on others %
+rifle        424                 46%                    249 ( 59%) |            68408                 77916                 53%
+sword        366                 49%                    193 ( 53%) |            65770                 66115                 50%
+laser        163                 24%                    154 ( 94%) |            13020                 48215                 79%
+grenade      378                 43%                    261 ( 69%) |            58485                 75034                 56%
+hammer       326                 48%                    187 ( 57%) |            56787                 62127                 52%
+
+damage on victims that someone else finished: row = who softened, column = whose kill it became (other players with the same weapon included)
+softener       rifle    sword    laser  grenade   hammer
+rifle              0    21811    11172    26143    18789
+sword          22115        0     9285    17925    16790
+laser          14580    10231        0    15136     8268
+grenade        25609    20620    11538        0    17267
+hammer         18986    16677     9201    17263        0

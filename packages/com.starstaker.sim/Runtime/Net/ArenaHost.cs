@@ -33,6 +33,8 @@ namespace StarStaker.Sim.Net
         public uint LastInSeq;       // 已收下的最新输入序号（不可靠通道上每个包带多条输入，靠它去重）
         public long BytesDown, BytesUp;
         public int Snapshots;
+        /// <summary>这名玩家仓库里的装备（每件一段文本，写法见 Loadout.cs）。装备库做出来之前是规则里的测试清单（EQP-27）。</summary>
+        public string[] Inventory = EquipRules.TestCatalogue();
         public int Epoch;            // 每次入场加一。客户端在输入里带回，用来丢弃上一次入场时还在路上的输入
         public Session(int id)
         {
@@ -102,8 +104,9 @@ namespace StarStaker.Sim.Net
             tickEvents.Clear();
             controllers.Clear();
             endedAtMs = -1;
-            // 守堡垒的对局里机器人默认自动按面布防（PVE-71）：不管有没有机器人队友，都有这个指挥
-            if (Rules.Pve.Active) AddController(new FortCommander(), Rules.Pve.Defenders);
+            // 每一个会有机器人的一方都有一个自动指挥（PVE-122）：PvE 守堡垒的一方，以及有运兵舱的各方。不管有没有机器人玩家都有
+            for (int f = 0; f < Rules.Factions.Length; f++)
+                if (Rules.Factions[f].HasPods || (Rules.Pve.Active && f == Rules.Pve.Defenders)) AddController(new RobotCommander(), f);
         }
 
         double endedAtMs = -1;       // 这一局 PvE 结束时的时刻；-1：还没结束
@@ -192,6 +195,8 @@ namespace StarStaker.Sim.Net
         /// 处理一条客户端消息。客户端发来的东西不可信：不合协议的消息记一笔（BadMessages、LastBadMessage）后丢弃，
         /// 握手与入场请求另外回一条 SReject 说明原因，这样对方不会一直空等。别的异常是服务器自己的错，照常往上抛。
         /// </summary>
+        readonly int[] orderIds = new int[256];
+
         void Handle(Session s, byte[] data, int len, double nowMs)
         {
             try { Dispatch(s, data, len, nowMs); }
@@ -305,6 +310,40 @@ namespace StarStaker.Sim.Net
                     Sim.SubmitDeployPod(s.Faction, at, at); // PvE 里这条指令是放信标；位置合不合法由模拟判，不合法时发 PodRefused 事件
                     break;
                 }
+                case Proto.CRobotOrder:
+                {
+                    // 机器人的五种指令（GDD-06-R012.1）。己方参战玩家都能下（R012.2），以服务器最后收到的为准；机器人是不是己方的由模拟判
+                    int kind = r.U8(), count = r.U8();
+                    for (int k = 0; k < count; k++) orderIds[k] = r.U16();
+                    float x = r.F32(), z = r.F32(); int target = r.U16() - 1;
+                    r.Done();
+                    if (kind > (int)RobotOrderKind.Repair) throw new ProtocolException("robot order kind " + kind + " does not exist");
+                    if (float.IsNaN(x) || float.IsNaN(z)) throw new ProtocolException("robot order carries a NaN position");
+                    if (s.Entity < 0) return;
+                    var at = new Vec2(x, z);
+                    if (count == 0) Sim.SubmitPlayerRobotOrder(s.Faction, -1, (RobotOrderKind)kind, at, target);
+                    else for (int k = 0; k < count; k++) Sim.SubmitPlayerRobotOrder(s.Faction, orderIds[k], (RobotOrderKind)kind, at, target);
+                    break;
+                }
+                case Proto.CWear:
+                {
+                    // 换装（GDD-05-R008）：客户端发来想穿成的整身装备。每一件都得在这名玩家的仓库里；位置、冷却、合不合规由模拟判。结果用 SGear 回给他
+                    string text = r.Text();
+                    r.Done();
+                    if (s.Entity < 0) return;
+                    if (!Sim.GrowthOn) { SendGear(s, WearResult.NotInMatch, "this match has no equipment", false, nowMs); return; }
+                    Loadout lo;
+                    try { lo = Loadout.Parse(text); }
+                    catch (ArgumentException ex) { SendGear(s, WearResult.Invalid, ex.Message, false, nowMs); return; }
+                    string missing = null;
+                    foreach (string item in lo.ItemTexts()) if (Array.IndexOf(s.Inventory, item) < 0) { missing = item; break; }
+                    if (missing != null) { SendGear(s, WearResult.NotOwned, "you do not own " + missing, false, nowMs); return; }
+                    string why;
+                    var result = Sim.TryWear(s.Entity, lo, out why);
+                    if (result == WearResult.Ok) s.Unit = Sim.E[s.Entity].Unit;
+                    SendGear(s, result, why, false, nowMs);
+                    break;
+                }
                 case Proto.CDropElement:
                 {
                     int dim = r.U8();
@@ -347,6 +386,21 @@ namespace StarStaker.Sim.Net
         /// 握手的回复：u8 协议版本、u8 入场序号、u16 自己的实体（NoEntity 为观战）、u8 阵营（255 为无）、u32 服务器 tick、
         /// u16 实体总数（客户端按它分配）、规则集的身份（Proto.WriteRuleSet）。随后发地形。
         /// </summary>
+        /// <summary>
+        /// 装备的回执，走可靠通道：换装的结果与原因、此刻穿着的整身装备（没穿过为空）；withInventory 时带上仓库清单（入场时发一次）。
+        /// </summary>
+        void SendGear(Session s, WearResult result, string why, bool withInventory, double nowMs)
+        {
+            if (s.Entity < 0 || !Sim.GrowthOn) return;
+            var w = new W(buf);
+            w.U8(Proto.SGear); w.U8((int)result); w.Text(why ?? "");
+            var worn = Sim.Worn[Sim.SlotOf[s.Entity]];
+            w.Text(worn != null ? worn.ToString() : "");
+            w.U8(withInventory ? 1 : 0);
+            if (withInventory) { w.U16(s.Inventory.Length); foreach (string item in s.Inventory) w.Str(item); }
+            SendTo(s, w.N, nowMs);
+        }
+
         void SendWelcome(Session s, double nowMs)
         {
             var w = new W(buf);
@@ -358,6 +412,7 @@ namespace StarStaker.Sim.Net
             Proto.WriteRuleSet(ref w, Rules);
             SendTo(s, w.N, nowMs);
             SendTerrain(s, nowMs);
+            SendGear(s, WearResult.Ok, "", true, nowMs); // 入场的玩家：仓库清单与此刻穿着的装备
         }
 
         /// <summary>

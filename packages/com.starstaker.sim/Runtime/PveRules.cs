@@ -98,9 +98,13 @@ namespace StarStaker.Sim
         public float RematchAfterSec = 20f;    // 对局结束后过这么久，服务器自动再开一局（换一个随机种子，在场的人原样入场）。0：不自动再开
         public float HeavyEntryDist = 0f;      // 大于 0：精英与首领不从边界来，直接在离堡垒这么远的地方登场（测试用：不必等它走完半张图）。0：照常
         public float LandingDist = 120f;       // 精英与首领：从边界没有陆路可走（群岛涨潮时）就在离堡垒这么远、走得到的地方登场
-        public float SquadWindowSec = 25f;     // 3 级文明起：每隔这么久换一段边界
+        public float WallStandOff = 3f;     // 外墙挨打时机器人去守的位置：那一格墙朝外这么远（占位，PVE-124）
+        public int SquadSize = 6;              // 3 级文明起：小怪攒够这么多只才一起进场，算一个小队（PVE-111；占位）
+        public float SquadSpreadM = 6f;        // 一个小队进场时散开的半宽（米；占位）
+        public float SquadChaseDist = 18f;     // 成队的小怪追玩家，离开始追的地方超过这么远就放弃（PVE-114：“小队的追击范围不需要太大”；占位）
+        public float SquadNoticeDist = 12f;    // 成队的小怪要玩家近到这么远才盯上他（不成队的按单位自己的 AggroRange）；占位
+        public float SquadGiveUpSec = 6f;      // 放弃之后这么久不再追玩家，回去干原来的事（占位）
         public float SquadCentreFrac = 0.7f;   // 这一段的中心在那条边上的位置范围（-1 到 1 里的 ±这么多）
-        public float SquadSpreadFrac = 0.125f; // 这一段的半宽（同上的单位）
         public float RetreatDamageMinFrac = 0.1f, RetreatDamageMaxFrac = 0.5f; // 时间到、首领撤退时：还在的每个象限损失这么大比例的满耐久（随机）
         // 精英小队随地主小队的人数变（PVE-82；按人数 0 到 4 取，0 不用）：2 人时队数不变、每队多 1 只；3 人时队数翻倍、每队只数不变；4 人时队数翻倍、每队多 1 只
         public int[] PartySquadMul = { 1, 1, 1, 2, 2 };
@@ -115,6 +119,15 @@ namespace StarStaker.Sim
         /// 首领的护盾随小队人数变（PVE-97：四人打得最快，人少则削弱血量）：一人、两人、三人时是四人的多少倍；单位表里写的是四人的血量。默认都是 1（不变），候选值在 tuning/pve-candidate.txt。
         /// 精英不用这个：精英按人数加数量（PVE-82），血量不变，本来就该被堡垒武器很快打死（PVE-100）。
         /// </summary>
+        /// <summary>精英与首领从这一级文明起带副武器（PVE-107：用户 2026-12-10“土著小怪不带副武器，精英怪和boss在4级文明以后开始带副武器”）；套装随机并搭配这种副武器（EQP-09）。</summary>
+        public int NpcSecondaryFromCiv = 4;
+        /// <summary>3 级文明起土著带肉鸽等级（PVE-110：用户 2026-12-10；4 级以上 3 级来自旧档摘要，3 级文明的 1 级是占位）。作用在出手间隔、射程与近战距离、追踪（远程锁定、近战吸能）上，与玩家同一套算法。</summary>
+        public int NativeRogLevel3 = 1, NativeRogLevel4 = 3, NativeRogLevel5 = 3;
+        /// <summary>这一局土著的肉鸽等级（三个维度同一个数）：1、2 级文明没有（PVE-110）。</summary>
+        public int NativeRog { get { return CivLevel == 3 ? NativeRogLevel3 : CivLevel == 4 ? NativeRogLevel4 : CivLevel >= 5 ? NativeRogLevel5 : 0; } }
+        /// <summary>土著远程的“追踪”：每一级让一发弹道有这么大的概率锁定目标（锁定的弹道会追人，掩体挡得住、闪避躲得开）。占位。</summary>
+        public float NativeLockPerLevel = 0.17f;
+        public float NpcBarrierWithin = 8f;   // 占位：目标进到这么近，带屏障的精英才立屏障
         public float BossShieldMul1 = 1f, BossShieldMul2 = 1f, BossShieldMul3 = 1f;
         /// <summary>这一局里单位 unit 的护盾倍率。</summary>
         public float PartyShield(int unit)

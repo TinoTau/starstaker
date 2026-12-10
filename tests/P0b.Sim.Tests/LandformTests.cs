@@ -191,7 +191,8 @@ namespace StarStaker.Sim.Tests
         sealed class Pipe : IOutbox
         {
             public ClientCore Core = new ClientCore(); public double Now; public int Bytes, Largest;
-            public void Send(byte[] data, int len) { Bytes += len; if (len > Largest) Largest = len; Core.OnMessage(data, len, Now); }
+            // 入场时另有一条装备清单（SGear，V0.27.2）：它与地形无关，不计入“握手加地形”的字节数
+            public void Send(byte[] data, int len) { if (data[0] != Proto.SGear) { Bytes += len; if (len > Largest) Largest = len; } Core.OnMessage(data, len, Now); }
         }
 
         static void AssertSameTerrain(Terrain a, Terrain b, string what)
@@ -237,6 +238,7 @@ namespace StarStaker.Sim.Tests
                     Assert.Equal(lf, pipe.Core.Rules.Landform); Assert.Equal(seed, pipe.Core.Rules.TerrainSeed); Assert.Equal(768f, pipe.Core.Rules.ArenaSize);
                     Assert.NotNull(pipe.Core.Terrain);
                     AssertSameTerrain(host.Sim.Terrain, pipe.Core.Terrain, what);
+                    Assert.Equal(EquipRules.TestCatalogue().Length, pipe.Core.Inventory.Length);   // 仓库清单随入场到了客户端
                     // 握手加地形一共只有几十个字节：高度场（15 万字节）没有上线
                     Assert.True(pipe.Bytes < 100 && pipe.Largest < 60, what + ": welcome and terrain took " + pipe.Bytes + " bytes");
                 }
@@ -896,6 +898,7 @@ namespace StarStaker.Sim.Tests
         {
             // 地貌“平地”是有高度场的地形，只是高度全为 0、没有水：玩家在上面走、跳、落地，与没有高度场的空场地逐位相同
             var zr = Zone(Landform.Flat);
+            zr.Growth.Enabled = false; // 这条比的是地形：成长线（血瓶的充能次数在运动状态里）关掉，两边才是同一种对局
             var flat = new MatchRuleSet { Name = "t", ArenaSize = 768f, TerrainTemplates = new[] { "open" }, DynamicJoin = true, Ceiling = zr.Ceiling,
                                           Weapons = MatchRuleSet.DefaultWeapons(), Units = MatchRuleSet.DefaultUnits(), Factions = new[] { new FactionSetup { Players = 4, Spawn = zr.Factions[0].Spawn } } };
             var a = new Simulation(zr); var b = new Simulation(flat);

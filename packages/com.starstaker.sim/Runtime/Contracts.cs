@@ -19,7 +19,7 @@ namespace StarStaker.Sim
         public sbyte MoveY;        // 纵向：正为升空，负为下降或俯冲。MOBA 视角来自升降键，第一、第三人称来自朝视线方向移动的纵向分量（ARN-20）
         public sbyte Pitch;        // 瞄准的俯仰角，±127 对应 ±90 度；PitchAuto 表示由服务器朝瞄中的目标自动取（MOBA 视角）
         public sbyte LungePitch;   // 空中突进的俯仰角，±127 对应 ±90 度：空中突进直接允许纵向移动（ARN-28）；在地面上无效
-        public const byte Light = 1, Heavy = 2, Dodge = 4, Jump = 8, LungeTarget = 16, Secondary = 32; // LungeTarget：客户端出手时画面上有突进目标；Secondary：使用副武器（朝瞄准方向）
+        public const byte Light = 1, Heavy = 2, Dodge = 4, Jump = 8, LungeTarget = 16, Secondary = 32, Flask = 64; // LungeTarget：客户端出手时画面上有突进目标；Secondary：使用副武器（朝瞄准方向）；Flask：喝一口血瓶
         public const sbyte PitchAuto = -128;
         public bool AutoPitch { get { return Pitch == PitchAuto; } }
         public float PitchRad { get { return Pitch == PitchAuto ? 0f : Pitch * (1.57079637f / 127f); } }

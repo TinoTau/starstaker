@@ -39,6 +39,8 @@ namespace StarStaker.Sim
         WithCarrier = 64,   // 跟着的那个实体不在了（死亡、离场），它也消失
         Uncounted = 128,    // 不占同时部署的额度（真眼 A2、A4 的眼，GDD-03-R013.2、R024）
         Contagious = 256,   // 它让人得上的状态会传染（烟雾弹 A4、真眼 B4）
+        Unseen = 1024,      // 只在下发给客户端的那一份上：这名玩家看不见它（隐形、没被他一方的真眼发现），发给他只是为了预测自己被它的引力拉动，客户端不画
+        Hittable = 512,     // 敌方看得见它的时候，攻击打得中它（真眼、能量站）：挡下那一击并扣它的护盾
     }
 
     /// <summary>套装表的一行。</summary>
@@ -67,7 +69,10 @@ namespace StarStaker.Sim
         public float WineDurationMul = 2f;     // GDD-03-R021.2、R021.3：增益持续时间翻倍
         public float CloakLingerSec = 10f;     // GDD-03-R011.2：离开云后迷彩附着 10 秒
         public float AttachRadiusMul = 0.5f;   // 占位：附着在敌人身上的子眼，侦测范围是母眼的这么多倍
-        public float OverheadHeight = 2.5f;    // 占位：头顶的真眼离地多高（只影响画面）
+        public float OverheadHeight = 2.6f;    // 占位：头顶的真眼的中心离主人脚底多高。站在地上挥剑够不着（差 1.8 米，够得着的是 1.2 米），跳起 0.6 米以上才够得着（用户 2026-12-10）
+        public float GroundEyeHeight = 0.5f;   // 占位：扔在地上的真眼、能量站的中心离地多高
+        public float MeleeVerticalReach = 1.2f; // 占位：近战够得着“出手高度”上下这么多米以内的实体
+        public float OverheadRespawnSec = 60f; // 占位：头顶的真眼被打掉之后过这么久重新生成（规则库没写；取一次真眼充能的时间）
     }
 
     public sealed partial class Simulation
@@ -77,6 +82,14 @@ namespace StarStaker.Sim
         public int[] BuffSaved;
         /// <summary>每个席位此刻的增益是谁的能量站给的（实体）：增益上的套装效果起作用时，表现记在他名下。</summary>
         public int[] BuffOwner;
+        /// <summary>每个实体（玩家，或带副武器的精英、首领）头顶的两只真眼（A2 可见的、A4 隐形的）被打掉之后，什么时候重新生成。</summary>
+        public int[][] OverheadReadyTick;
+        /// <summary>精英与首领带的副武器（PVE-107）：每个实体带哪一种（-1 不带）、生效的套装效果、下一次什么时候能用。玩家的在席位上（SecKind 等）。</summary>
+        public sbyte[] NpcSecKind; public Trait[] NpcSecTraits; public int[] NpcSecReadyTick;
+        int npcSecCount;
+
+        /// <summary>实体 e 的副武器此刻带着哪些套装效果：玩家看席位，精英与首领看它自己。</summary>
+        Trait TraitsOf(int e) { int q = SlotOf[e]; return q >= 0 ? SecTraits[q] : NpcSecTraits[e]; }
 
         // ------------------------------------------------------------------ 效果（Aspect）
         abstract class Aspect
@@ -87,6 +100,8 @@ namespace StarStaker.Sim
             public virtual bool Tick(Simulation s, int k) { return false; }
             /// <summary>实体到时间结束时（已经从场上取下）。</summary>
             public virtual void End(Simulation s, in FieldObject o) { }
+            /// <summary>实体被打坏时（已经从场上取下）。到时间自己结束的不算。</summary>
+            public virtual void Destroyed(Simulation s, in FieldObject o) { }
             /// <summary>每个 tick，对穿着这个效果、在场的玩家：不靠扔出去的实体起作用的效果用它（头顶的真眼、游走的真眼）。</summary>
             public virtual void Wearer(Simulation s, int player) { }
             /// <summary>这个效果随玩家扔出去的实体走吗。只通过 Wearer 起作用的为假：它自己生成的实体由它自己标上。</summary>
@@ -184,10 +199,12 @@ namespace StarStaker.Sim
         delegate void InCloud(Simulation s, int k, int e);
         static void ForEachInside(Simulation s, int k, bool onlyHostile, bool onlyFriends, InCloud act)
         {
-            float r = s.Objects[k].Kind == SecondaryKind.Smoke ? s.SmokeRadius(in s.Objects[k]) : s.Objects[k].Radius, r2 = r * r;
+            bool smoke = s.Objects[k].Kind == SecondaryKind.Smoke;
+            float r2 = s.Objects[k].Radius * s.Objects[k].Radius;
             for (int e = 0; e < s.Count; e++)
             {
-                if (!s.Body(e) || Vec2.DistSq(s.E[e].M.Pos, s.Objects[k].Pos) > r2) continue;
+                if (!s.Body(e)) continue;
+                if (smoke ? !s.InSmoke(in s.Objects[k], s.E[e].M.Pos) : Vec2.DistSq(s.E[e].M.Pos, s.Objects[k].Pos) > r2) continue;
                 bool hostile = s.Rules.IsHostile(s.Objects[k].Faction, s.E[e].Faction);
                 if ((onlyHostile && !hostile) || (onlyFriends && hostile)) continue;
                 act(s, k, e);
@@ -232,23 +249,26 @@ namespace StarStaker.Sim
         static void SpawnEye(Simulation s, int owner, Trait mark, ObjFlags flags)
         {
             var eye = s.Rules.Growth.Eye;
-            var o = new FieldObject { Kind = SecondaryKind.Eye, Owner = owner, Faction = s.E[owner].Faction, Pos = s.E[owner].M.Pos, BornTick = s.Tick, DieTick = int.MaxValue, Radius = eye.Radius, Flags = flags | ObjFlags.Uncounted | ObjFlags.WithCarrier, CarrierPlus1 = owner + 1 };
+            var o = new FieldObject { Kind = SecondaryKind.Eye, Owner = owner, Faction = s.E[owner].Faction, Pos = s.E[owner].M.Pos, BornTick = s.Tick, DieTick = int.MaxValue, Radius = eye.Radius, Flags = flags | ObjFlags.Uncounted | ObjFlags.WithCarrier | ObjFlags.Hittable, Lift = s.Rules.Growth.SetNumbers.OverheadHeight, // 浮在头顶、有实体和护盾：要跳起来近战、专门抬枪瞄准，或者用范围伤害才打得到
+                CarrierPlus1 = owner + 1 };
             o.Hp = o.MaxHp = s.MaxShieldOf(owner) * eye.ShieldFraction;
-            s.AddObject(o, mark | s.Thrown(s.SecTraits[s.SlotOf[owner]]), false);
+            s.AddObject(o, mark | s.Thrown(s.TraitsOf(owner)), false);
         }
 
         /// <summary>A2：在主人头顶生成永久可见的真眼，随主人移动（R013.1）。</summary>
         sealed class EyeOverhead : Aspect
         {
             public override bool OnThrown { get { return false; } }
-            public override void Wearer(Simulation s, int player) { if (!HasChild(s, player, Trait.EyeOverhead)) SpawnEye(s, player, Trait.EyeOverhead, ObjFlags.None); }
+            public override void Wearer(Simulation s, int player) { if (!HasChild(s, player, Trait.EyeOverhead) && s.Tick >= s.OverheadReadyTick[player][0]) SpawnEye(s, player, Trait.EyeOverhead, ObjFlags.None); }
+            public override void Destroyed(Simulation s, in FieldObject o) { s.OverheadReadyTick[o.Owner][0] = s.Tick + s.Ticks(s.Rules.Growth.SetNumbers.OverheadRespawnSec); }
         }
 
         /// <summary>A4：一只隐形的真眼，不占普通部署额度，无肉鸽加成（R013.2），直接浮在主人头顶、随主人移动（EQP-19，用户 2026-12-10）。</summary>
         sealed class EyeRoaming : Aspect
         {
             public override bool OnThrown { get { return false; } }
-            public override void Wearer(Simulation s, int player) { if (!HasChild(s, player, Trait.EyeRoaming)) SpawnEye(s, player, Trait.EyeRoaming, ObjFlags.Hidden); }
+            public override void Wearer(Simulation s, int player) { if (!HasChild(s, player, Trait.EyeRoaming) && s.Tick >= s.OverheadReadyTick[player][1]) SpawnEye(s, player, Trait.EyeRoaming, ObjFlags.Hidden); }
+            public override void Destroyed(Simulation s, in FieldObject o) { s.OverheadReadyTick[o.Owner][1] = s.Tick + s.Ticks(s.Rules.Growth.SetNumbers.OverheadRespawnSec); }
         }
 
         /// <summary>B2：进入侦测范围的敌人身上附着一只子眼，玩家 15 秒、别的 3.75 秒（R014.1、GDD-04-R014）；子眼不占部署额度（R024）。会不会繁殖看实体上的标志（B4）。</summary>
@@ -266,6 +286,14 @@ namespace StarStaker.Sim
 
         sealed class EyeBase : Aspect
         {
+            /// <summary>被摧毁：按“速度”等级减少主人正在走的那次充能 10 到 30 秒（R012.3）。</summary>
+            public override void Destroyed(Simulation s, in FieldObject o)
+            {
+                var m = s.Rules.Growth.Eye; int q = s.SlotOf[o.Owner];
+                if (o.LvSpeed == 0 || q < 0 || s.SecReadyTick[q] == 0) return;
+                float sec = GrowthRules.Stepped(o.LvSpeed, s.Rules.Growth.SecMax, 0f, m.RefundMinSec, m.RefundMaxSec);
+                s.SecReadyTick[q] = Math.Max(s.Tick + 1, s.SecReadyTick[q] - s.Ticks(sec));
+            }
             static bool Counted(in FieldObject x, int owner) { return x.Kind == SecondaryKind.Eye && x.Owner == owner && (x.Flags & ObjFlags.Uncounted) == 0; }
             public override void Deploy(Simulation s, ref FieldObject o)
             {
@@ -273,7 +301,8 @@ namespace StarStaker.Sim
                 o.Pos = s.ThrowPoint(s.E[o.Owner].M.Pos, Dir(o.Facing), m.ThrowDist);
                 o.Radius = m.Radius * (1f + m.RadiusPerRange * o.LvRange);
                 o.Hp = o.MaxHp = s.MaxShieldOf(o.Owner) * m.ShieldFraction;
-                o.Flags |= ObjFlags.Hidden; // 真眼隐形（R012.2）
+                o.Flags |= ObjFlags.Hidden | ObjFlags.Hittable; // 真眼隐形（R012.2）；被敌方真眼发现之后打得中
+                o.Lift = s.Rules.Growth.SetNumbers.GroundEyeHeight;
                 // 同时部署有上限（GDD-03-R015）：超出时最早放的那只消失
                 int mine = 0;
                 for (int k = 0; k < s.ObjectCount; k++) if (Counted(in s.Objects[k], o.Owner)) mine++;
@@ -347,6 +376,7 @@ namespace StarStaker.Sim
                 o.Pos = s.ThrowPoint(s.E[o.Owner].M.Pos, Dir(o.Facing), m.Ahead);
                 o.Radius = m.TouchRadius * (1f + m.TouchPerRange * o.LvRange);
                 o.Hp = o.MaxHp = s.MaxShieldOf(o.Owner) * m.ShieldFraction;
+                o.Flags |= ObjFlags.Hittable; o.Lift = s.Rules.Growth.SetNumbers.GroundEyeHeight;
                 o.Uses = m.Uses;
                 o.DieTick = s.Tick + s.Ticks(GrowthRules.Linear(o.LvSpeed, g.SecMax, m.LifeMinSec, m.LifeMaxSec));
             }
@@ -391,7 +421,7 @@ namespace StarStaker.Sim
             { Trait.EyeOverhead, new EyeOverhead() }, { Trait.EyeRoaming, new EyeRoaming() }, { Trait.EyeAttach, new EyeAttach() }, { Trait.EyeSpread, new EyeSpread() },
             { Trait.BarrierFollow, new BarrierFollow() }, { Trait.BarrierShare, new BarrierShare() }, { Trait.BarrierSolid, new BarrierSolid() }, { Trait.BarrierFriendPass, new BarrierFriendPass() },
         };
-        static readonly Aspect[] BaseAspect = { new MineBase(), new SmokeBase(), new EyeBase(), new BarrierBase(), new StationBase() }; // 按 SecondaryKind 的次序
+        static readonly Aspect[] BaseAspect = { new MineBase(), new SmokeBase(), new EyeBase(), new BarrierBase(), new StationBase(), new AfterimageBase() }; // 按 SecondaryKind 的次序
         const Trait OnBuff = Trait.StationRevive | Trait.StationRefill | Trait.StationPoisonWine | Trait.StationImmortal;
         /// <summary>已经实现的套装效果。</summary>
         public static bool Implemented(Trait t) { return AspectFor.ContainsKey(t) || (t & OnBuff) != 0; }
@@ -476,6 +506,56 @@ namespace StarStaker.Sim
             SecCharges[q] = secondary >= 0 ? SecCapacity(q) : 0; SecReadyTick[q] = 0;
         }
 
+        // ------------------------------------------------------------------ 精英与首领的副武器（PVE-107、EQP-09）
+        static readonly int[][] NpcSetChoices = { new[] { 0, 0 }, new[] { 2, 0 }, new[] { 4, 0 }, new[] { 0, 2 }, new[] { 0, 4 }, new[] { 2, 2 }, new[] { 2, 4 }, new[] { 4, 2 } };
+        static readonly SecondaryKind[] NpcSecChoices = { SecondaryKind.Mine, SecondaryKind.Smoke, SecondaryKind.Barrier }; // 真眼先不带（PVE-112：用户 2026-12-10“PVE精英和boss先移除真眼这个副武器”）；能量站的增益是给玩家席位的，土著还用不了
+
+        /// <summary>
+        /// 精英或首领登场时：到了带副武器的文明等级，就随机带一种副武器和一组随机的套装件数（搭配这种副武器）。小怪不带。
+        /// </summary>
+        void GiveNpcSecondary(int e)
+        {
+            NpcSecKind[e] = -1; NpcSecTraits[e] = Trait.None; NpcSecReadyTick[e] = 0;
+            OverheadReadyTick[e][0] = OverheadReadyTick[e][1] = 0;
+            var p = Rules.Pve;
+            if (RogMain == null || p.CivLevel < p.NpcSecondaryFromCiv) return;
+            if (E[e].Unit != p.NativeElite && E[e].Unit != p.NativeBoss) return;
+            var kind = NpcSecChoices[growthRng.Range(0, NpcSecChoices.Length)];
+            var set = NpcSetChoices[growthRng.Range(0, NpcSetChoices.Length)];
+            NpcSecKind[e] = (sbyte)kind; NpcSecTraits[e] = Rules.Growth.TraitsFor(kind, set[0], set[1]);
+            npcSecCount++;
+        }
+
+        /// <summary>带副武器的精英、首领：手上有目标、副武器充好了、时机合适就用（时机与代打玩家相同）；有等着遥控的雷、炸得到人就引爆。</summary>
+        void NpcSecondary(int i, int target)
+        {
+            var g = Rules.Growth; var p = Rules.Pve;
+            var kind = (SecondaryKind)NpcSecKind[i];
+            for (int k = 0; k < ObjectCount; k++)
+            {
+                if (Objects[k].Owner != i || (Objects[k].Flags & ObjFlags.Remote) == 0) continue;
+                if ((Objects[k].Flags & ObjFlags.NoBlast) == 0 && NearestHostile(Objects[k].Pos, Objects[k].Radius, E[i].Faction, -1) >= 0) Objects[k].DieTick = Tick;
+                return; // 遥控的还在场：不扔新的
+            }
+            if (Tick < NpcSecReadyTick[i] || E[i].M.StaggerLeft > 0) return;
+            Vec2 to = E[target].M.Pos - E[i].M.Pos;
+            float dist = to.Len;
+            bool use;
+            switch (kind)
+            {
+                case SecondaryKind.Mine: use = dist <= g.Mine.ThrowDist + Rules.Weapons[MatchRuleSet.WeaponTriMine].BlastRadius; break;
+                case SecondaryKind.Smoke: use = dist <= g.Smoke.ThrowDist + g.Smoke.Radius; break;
+                case SecondaryKind.Barrier: use = dist <= p.NpcBarrierWithin; break;
+                default: use = true; break;
+            }
+            if (!use) return;
+            int lv = Math.Min(g.SecMax, p.NativeRog);
+            var o = new FieldObject { Kind = kind, Owner = i, Faction = E[i].Faction, Facing = dist > 0.01f ? (float)Math.Atan2(to.Z, to.X) : E[i].M.Facing, BornTick = Tick, DieTick = int.MaxValue, LvRange = (byte)lv, LvSpeed = (byte)lv, LvTrack = (byte)lv };
+            AddObject(o, Thrown(NpcSecTraits[i]), true);
+            NpcSecReadyTick[i] = Tick + Ticks(g.ChargeSec(kind)); // 一次充能，用了就重新充
+            Emit(MatchEventType.SecondaryUsed, i, (int)kind, Objects[ObjectCount - 1].Pos);
+        }
+
         // ------------------------------------------------------------------ 使用副武器
         void UseSecondary(int i)
         {
@@ -516,12 +596,21 @@ namespace StarStaker.Sim
                 var aspects = aspectSets[AspectSetOf((SecondaryKind)SecKind[q], SecTraits[q])];
                 for (int a = 1; a < aspects.Length; a++) aspects[a].Wearer(this, p);
             }
+            if (npcSecCount == 0) return;
+            for (int e = 0; e < Count; e++)
+            {
+                if (NpcSecKind[e] < 0 || NpcSecTraits[e] == Trait.None || !E[e].Alive || !E[e].Deployed) continue;
+                var aspects = aspectSets[AspectSetOf((SecondaryKind)NpcSecKind[e], NpcSecTraits[e])];
+                for (int a = 1; a < aspects.Length; a++) aspects[a].Wearer(this, e);
+            }
         }
 
         void StepObjects()
         {
             for (int k = ObjectCount - 1; k >= 0; k--)
             {
+                // 上一个实体结束时（三角雷爆炸）可能连带打掉了别的实体，场上的个数变少了：越过去，不去碰已经不在的位置
+                if (k >= ObjectCount) continue;
                 var aspects = aspectSets[Objects[k].AspectSet];
                 bool removed = false;
                 if (Objects[k].CarrierPlus1 > 0)
@@ -532,7 +621,7 @@ namespace StarStaker.Sim
                     {
                         Objects[k].Facing = E[c].M.Facing;
                         Objects[k].Pos = E[c].M.Pos + Dir(Objects[k].Facing) * Objects[k].Ahead;
-                        Objects[k].Y = Terrain.FieldHeight(Objects[k].Pos.X, Objects[k].Pos.Z);
+                        Objects[k].Y = Objects[k].Lift > 0f && Objects[k].Ahead == 0f ? E[c].M.Y : Terrain.FieldHeight(Objects[k].Pos.X, Objects[k].Pos.Z); // 浮在头顶的跟着主人的高度（跳、飞）
                     }
                     else if ((Objects[k].Flags & ObjFlags.WithCarrier) != 0) { RemoveObject(k); continue; }
                 }
@@ -544,7 +633,7 @@ namespace StarStaker.Sim
             }
         }
 
-        /// <summary>引力（三角雷 B2）：范围内的敌对机器人、怪物每个 tick 被拉近一点；挤不动的（首领）不受影响。玩家被吸引（R006.2“包括玩家”）要改玩家的运动状态，这一版没有做。</summary>
+        /// <summary>引力（三角雷 B2）：范围内的敌对机器人、怪物每个 tick 被拉近一点；挤不动的（首领）不受影响。玩家被吸引走 MotorField.Apply（客户端预测用同一段）。</summary>
         void PullHostiles(in FieldObject o)
         {
             float pull = Rules.Growth.SetNumbers.GravityPull * Dt, r2 = o.Gravity * o.Gravity;
@@ -561,17 +650,12 @@ namespace StarStaker.Sim
 
         // ------------------------------------------------------------------ 通用规则：挡攻击、挡移动
         /// <summary>实体 o 挡不挡 faction 一方：敌方一律挡（屏障的本职，GDD-03-R016.2）；物理掩体连友方也挡，除非它对友方放行（R018.1、R018.2）。</summary>
-        bool Stops(in FieldObject o, int faction)
-        {
-            if (Rules.IsHostile(faction, o.Faction)) return true;
-            return (o.Flags & ObjFlags.Solid) != 0 && (o.Flags & ObjFlags.FriendPass) == 0;
-        }
+        bool Stops(in FieldObject o, int faction) { return ObjectShape.Stops(Rules, faction, o.Faction, o.Flags); }
 
         /// <summary>线段 a→b 有没有穿过实体 o 的形状：屏障是它的折线；有实体半径的（巨大化的三角雷）是一个圆。别的没有形状。</summary>
         bool Crosses(in FieldObject o, Vec2 a, Vec2 b)
         {
-            if (o.Kind == SecondaryKind.Barrier) return BarrierShape.Crossed(o.Pos, o.Facing, o.Width, o.Arc, Rules.Growth.Barrier, a, b);
-            return o.Body > 0f && SegCircle(a, b, o.Pos, o.Body);
+            return ObjectShape.Crosses(Rules, o.Kind, o.Pos, o.Facing, o.Width, o.Arc, o.Body, a, b);
         }
 
         /// <summary>
@@ -579,19 +663,118 @@ namespace StarStaker.Sim
         /// </summary>
         public bool ObjectStops(int attackerFaction, Vec2 a, Vec2 b, float damage)
         {
-            if (blockerCount == 0 || attackerFaction < 0) return false;
+            // 不知道高度的调用：按“从一个身体中心到另一个身体中心”的高度算（离地 SightHeight），头顶的真眼不会被这样的一击碰到
+            float ya = Terrain.FieldHeight(a.X, a.Z) + Rules.SightHeight, yb = Terrain.FieldHeight(b.X, b.Z) + Rules.SightHeight;
+            return ObjectStops(attackerFaction, a, ya, b, yb, damage);
+        }
+
+        /// <summary>同上，带这一击两端的高度：打得中的实体（真眼、能量站）是空间里的一个球，要高度也对上才打得中。</summary>
+        public bool ObjectStops(int attackerFaction, Vec2 a, float ya, Vec2 b, float yb, float damage)
+        {
+            if (attackerFaction < 0 || !AnyStoppers) return false;
             for (int k = 0; k < ObjectCount; k++)
             {
+                // 打得中的实体（真眼、能量站）：敌方的、这一方看得见的，这一击穿过它的身体就打在它上面
+                if ((Objects[k].Flags & ObjFlags.Hittable) != 0 && Objects[k].Kind != SecondaryKind.Barrier && Rules.IsHostile(attackerFaction, Objects[k].Faction)
+                    && ObjectVisibleTo(attackerFaction, in Objects[k]) && SegSphere(a, ya, b, yb, Objects[k].Pos, Objects[k].Y + Objects[k].Lift, Rules.Growth.ObjectBodyRadius))
+                {
+                    HitObject(k, damage);
+                    return true;
+                }
                 if (!Crosses(in Objects[k], a, b)) continue;
                 if (!Stops(in Objects[k], attackerFaction)) { if ((Objects[k].Flags & ObjFlags.FriendPass) != 0) CreditSpecial(Objects[k].Owner, Trait.BarrierFriendPass, 1f); continue; }
                 CreditEach(Objects[k].Owner, Objects[k].Traits, 2, damage);
                 HitObject(k, damage);
                 return true;
             }
+            return HitAttachedEye(attackerFaction, a, b, damage);
+        }
+
+        static bool SegSphere(Vec2 a, float ya, Vec2 b, float yb, Vec2 c, float yc, float r)
+        {
+            float dx = b.X - a.X, dy = yb - ya, dz = b.Z - a.Z;
+            float len2 = dx * dx + dy * dy + dz * dz;
+            float t = len2 > 1e-9f ? ((c.X - a.X) * dx + (yc - ya) * dy + (c.Z - a.Z) * dz) / len2 : 0f;
+            t = t < 0f ? 0f : t > 1f ? 1f : t;
+            float px = a.X + dx * t - c.X, py = ya + dy * t - yc, pz = a.Z + dz * t - c.Z;
+            return px * px + py * py + pz * pz <= r * r;
+        }
+
+        /// <summary>近战的范围攻击打敌方实体（真眼、能量站）：只要高度够得着（用户 2026-12-10：“近战横扫只要高度够就可以”），与单体近战同一个纵向范围。</summary>
+        void AreaObjects(int attacker, Vec2 from, float fromY, Vec2 dir, float reach, float arcCos, float amount)
+        {
+            int f = E[attacker].Faction;
+            for (int k = ObjectCount - 1; k >= 0; k--)
+            {
+                if (k >= ObjectCount) continue;
+                if ((Objects[k].Flags & ObjFlags.Hittable) == 0 || !Rules.IsHostile(f, Objects[k].Faction) || !ObjectVisibleTo(f, in Objects[k])) continue;
+                Vec2 d = Objects[k].Pos - from;
+                float len = d.Len;
+                if (len > reach + Rules.Growth.ObjectBodyRadius) continue;
+                if (arcCos > -1f && len > 0.3f && (d.X * dir.X + d.Z * dir.Z) / len < arcCos) continue;
+                if (Math.Abs(Objects[k].Y + Objects[k].Lift - (fromY + Rules.SightHeight)) > Rules.Growth.SetNumbers.MeleeVerticalReach) continue;
+                HitObject(k, amount);
+            }
+        }
+
+        /// <summary>激光重击的横扫打敌方实体：按光束实际扫过的高度算（EQP-45：默认的光束没那么粗，头顶的真眼要抬枪瞄准才扫得到）。</summary>
+        void SweepObjects(int attacker, Vec2 from, float fromY, Vec2 dir, WeaponDef w, float amount, float rmul, float pitch)
+        {
+            int f = E[attacker].Faction;
+            for (int k = ObjectCount - 1; k >= 0; k--)
+            {
+                if (k >= ObjectCount) continue;
+                if ((Objects[k].Flags & ObjFlags.Hittable) == 0 || !Rules.IsHostile(f, Objects[k].Faction) || !ObjectVisibleTo(f, in Objects[k])) continue;
+                Vec2 d = Objects[k].Pos - from;
+                float len = d.Len;
+                // 光束在那个距离上扫过的高度（抬枪就高）与实体差多少：光束的粗细随范围等级放大
+                if (len > w.SweepRange * rmul + Rules.Growth.ObjectBodyRadius || Math.Abs(Objects[k].Y + Objects[k].Lift - (fromY + (float)Math.Tan(pitch) * len)) > w.SweepBeamHalf * rmul + Rules.Growth.ObjectBodyRadius * 0.5f) continue;
+                if (len > w.SweepPointBlank && (d.X * dir.X + d.Z * dir.Z) / len < w.SweepCos) continue;
+                HitObject(k, amount);
+            }
+        }
+
+        /// <summary>
+        /// 玩家自己抬枪瞄准（不是自动俯仰）时，枪口这条线上有没有打得中的敌方实体（真眼、能量站）。有的话这一枪就是冲它去的：
+        /// 不再吸附到旁边的身体目标上，让弹道（或光束）照直打过去。
+        /// </summary>
+        bool AimsAtObject(int attacker, Vec2 dir, float pitch, float range)
+        {
+            if (blockerCount == 0) return false;
+            int f = E[attacker].Faction;
+            float cp = (float)Math.Cos(pitch), y0 = E[attacker].M.Y + Rules.SightHeight;
+            Vec2 a = E[attacker].M.Pos, b = a + dir * (range * cp);
+            float yb = y0 + (float)Math.Sin(pitch) * range;
+            for (int k = 0; k < ObjectCount; k++)
+                if ((Objects[k].Flags & ObjFlags.Hittable) != 0 && Rules.IsHostile(f, Objects[k].Faction) && ObjectVisibleTo(f, in Objects[k])
+                    && SegSphere(a, y0, b, yb, Objects[k].Pos, Objects[k].Y + Objects[k].Lift, Rules.Growth.ObjectBodyRadius)) return true;
             return false;
         }
 
-        /// <summary>机器人、怪物这一步（from → 现在的位置）有没有撞上物理掩体：撞上就退回原处。玩家的移动由客户端预测，这一版物理掩体还不挡玩家（要把实体放进预测里）。</summary>
+        /// <summary>范围伤害炸到的实体（真眼、能量站；爆炸不问看不看得见）：球心在爆炸半径加它的身体半径以内。比例伤害按它的护盾上限算。</summary>
+        void BlastObjects(int faction, WeaponDef w, float amount, float radius, Vec2 at, float y)
+        {
+            float reach = radius + Rules.Growth.ObjectBodyRadius;
+            for (int k = ObjectCount - 1; k >= 0; k--)
+            {
+                if ((Objects[k].Flags & ObjFlags.Hittable) == 0 || !Rules.IsHostile(faction, Objects[k].Faction)) continue;
+                float dy = Objects[k].Y + Objects[k].Lift - y;
+                if (Vec2.DistSq(at, Objects[k].Pos) + dy * dy > reach * reach) continue;
+                HitObject(k, w.MaxShieldFraction > 0f ? Objects[k].MaxHp * w.MaxShieldFraction : amount);
+            }
+        }
+
+        /// <summary>这一刻会影响玩家移动的实体（物理掩体、引力雷），给玩家的运动用；没有时为空。</summary>
+        public readonly MotorField Field = new MotorField();
+        void BuildField()
+        {
+            Field.Clear();
+            if (RogMain == null) return;
+            for (int k = 0; k < ObjectCount; k++)
+                Field.Add(new Obstacle { Kind = Objects[k].Kind, Flags = Objects[k].Flags, Faction = Objects[k].Faction, Pos = Objects[k].Pos, Facing = Objects[k].Facing, Width = Objects[k].Width, Arc = Objects[k].Arc, Body = Objects[k].Body, Gravity = Objects[k].Gravity });
+        }
+
+        /// <summary>机器人、怪物这一步（from → 现在的位置）有没有撞上物理掩体：撞上就退回原处。玩家的移动走 MotorField.Apply（客户端预测用同一段）。</summary>
         void SolidBlocksMove(int i, Vec2 from)
         {
             for (int k = 0; k < ObjectCount; k++)

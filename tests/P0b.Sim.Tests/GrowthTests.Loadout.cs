@@ -16,19 +16,18 @@ namespace StarStaker.Sim.Tests
             var e = new EquipRules(); var g = new GrowthRules();
             var lo = Loadout.Parse(Full);
             Assert.Equal(Full, lo.ToString());
-            Assert.Null(e.Check(lo, Rifle, g));
+            Assert.Null(e.Check(lo, g));
             Assert.Equal(new[] { 5, 7, 5, 0, 4, 0 }, e.Totals(lo));                                   // 移速、护盾、恢复、充能速度、充能次数、滞空
             int a, b;
             e.SetPieces(lo, (int)SecondaryKind.Mine, out a, out b); Assert.Equal(4, a); Assert.Equal(2, b);   // 套装项链算一件（R004.3）
             e.SetPieces(lo, (int)SecondaryKind.Smoke, out a, out b); Assert.Equal(0, a + b);                  // 只对当前副武器的套装计件（R010.1）
-            Func<string, string> why = text => e.Check(Loadout.Parse(text), Rifle, g);
+            Func<string, string> why = text => e.Check(Loadout.Parse(text), g);
             Assert.Contains("exactly 5", why("helmet:A:speed2+shield2:-"));                          // A 档必须正好 5 点（R002.1）
             Assert.Contains("1 to 4", why("helmet:A:speed5:-"));                                     // 单个词条最高 4 级（R002.2）
             Assert.Contains("at most 10", why("helmet:A:shield4+speed1:-;armor:A:shield4+speed1:-;gloves:C:shield3:-")); // 单项合计最高 10 级（R002.3）
             Assert.Contains("two different attributes", why("necklace:trait:speed2+regen2:3"));      // 特性项链：1 级加 2 级（R003.1）
             Assert.Null(why("necklace:trait:speed1+regen2:3"));
             Assert.Contains("1 to 3", why("weapon:rifle:2-2-0"));                                    // 主武器自带 1 到 3 级（R005）
-            Assert.Contains("not the weapon", why("weapon:sword:1-0-0"));
             Assert.Contains("two shield", why("helmet:A:shield2+shield3:-"));
             Assert.Throws<ArgumentException>(() => Loadout.Parse("hat:A:speed5:-"));
             Assert.Throws<ArgumentException>(() => Loadout.Parse("helmet:A:luck5:-"));
@@ -66,6 +65,233 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(charges, s.SecCharges[q]); Assert.Equal(1, s.ObjectCount);
             Assert.Equal(2, s.Attrs[q][Attr.Speed]); Assert.Equal(3, s.E[p].M.Flight);
             Assert.Equal(Trait.MineGiant | Trait.MineSplit, s.SecTraits[q]);                                         // B 套只剩项链一件：B2 没了
+        }
+
+        [Fact]
+        public void GearIsSwitchedOnlyInsideTheFortressOnASixtySecondCooldownAndTheWeaponItemPicksTheWeapon()
+        {
+            Log log; int p;
+            var r = WithSet(SecondaryKind.Mine, 0, 0);
+            var s = Start(r, out log, out p);
+            int q = s.SlotOf[p];
+            string why;
+            var sword = Loadout.Parse("helmet:A:speed2+shield3:-;weapon:sword:0-1-0;sec:barrier");
+            Vec2 inside = s.Terrain.FortCentre + new Vec2(-10f, 0f);
+            Put(s, p, inside.X - 40f, inside.Z);                                                       // 堡垒外面
+            Assert.False(s.CanSwitchHere(p));
+            Assert.Equal(WearResult.NotInFort, s.TryWear(p, sword, out why)); Assert.Contains("inside your fortress", why);   // R008.1
+            Assert.Equal(Rifle, s.E[p].Unit); Assert.Null(s.Worn[q]);
+            Put(s, p, inside.X, inside.Z);
+            Assert.True(s.CanSwitchHere(p));
+            Assert.Equal(WearResult.Invalid, s.TryWear(p, Loadout.Parse("helmet:A:speed5:-"), out why)); Assert.Contains("1 to 4", why);
+            s.E[p].Shield = 20f; s.E[p].M.Ammo = 3;
+            Assert.Equal(WearResult.Ok, s.TryWear(p, sword, out why));
+            Assert.Equal(MatchRuleSet.UnitSword, s.E[p].Unit); Assert.Equal(0, s.E[p].M.Ammo);        // 主武器换成剑：弹匣等出手状态清零
+            Assert.Equal((int)SecondaryKind.Barrier, s.SecKind[q]); Assert.Equal(1, s.RogMain[q][Rog.Speed]);
+            Assert.Equal(s.MaxShieldOf(p), s.E[p].Shield);
+            Assert.Equal(WearResult.Cooldown, s.TryWear(p, Loadout.Parse("weapon:rifle:1-0-0;sec:mine"), out why)); Assert.Contains("wait 60 s", why);   // R008.2：共享冷却
+            Assert.Equal(MatchRuleSet.UnitSword, s.E[p].Unit);
+            Wait(s, p, r.Equip.SwitchCooldownSec + 0.1);
+            Assert.Equal(WearResult.Ok, s.TryWear(p, Loadout.Parse("weapon:rifle:1-0-0;sec:mine"), out why));
+            Assert.Equal(Rifle, s.E[p].Unit);
+            Assert.Equal(110, EquipRules.TestCatalogue().Length);                                       // 15 把主武器、十套各 5 件防具加 1 条项链、15 件散件、3 条特性项链
+            foreach (string item in EquipRules.TestCatalogue()) Assert.Null(r.Equip.Check(Loadout.Parse(item), r.Growth));                             // 清单里每一件单独都合规
+        }
+
+        sealed class GearPipe : StarStaker.Sim.Net.IOutbox
+        {
+            public StarStaker.Sim.Net.ClientCore Core = new StarStaker.Sim.Net.ClientCore();
+            public void Send(byte[] data, int len) { Core.OnMessage(data, len, 0); }
+        }
+
+        [Theory]
+        [InlineData(2, 0)]
+        [InlineData(3, 1)]
+        [InlineData(4, 3)]
+        public void NativesCarryRoguelikeLevelsFromCivilisationThreeOnRangeSpeedAndTracking(int civ, int level)
+        {
+            // PVE-110：1、2 级文明的小怪不带肉鸽等级；3 级起带，范围、速度、追踪都落在它们的武器上（与玩家同一套算法）
+            Log log; int p;
+            var r = WithSet(SecondaryKind.Mine, 0, 0);
+            r.Pve.CivLevel = civ; r.Pve.NativeLockPerLevel = 1f;                           // 每一发都锁定，免得测试看运气
+            Assert.Equal(level, r.Pve.NativeRog);
+            var s = Start(r, out log, out p);
+            Put(s, p, s.Terrain.FortCentre.X - 200f, s.Terrain.FortCentre.Z);          // 远离堡垒：投射角色够得着墙时会去射墙
+            var sling = r.Weapons[MatchRuleSet.WeaponNativeSling];
+            float reach = sling.Range * r.Growth.RangeMul(level);
+            int shooter = Native(s, p, Shooter, sling.Range + 4.5f, 0f, false);
+            float firstAt = -1f; int shots = 0, firstTick = 0, secondTick = 0, seenId = 0;
+            for (int k = 0; k < 30 * 12 && secondTick == 0; k++)
+            {
+                s.E[p].Shield = s.MaxShieldOf(p);
+                s.SubmitInput(p, InputCmd.From(new Vec2(0, 0), 0f, 0), seq++, 0, -1f); s.Step();
+                for (int j = 0; j < s.ProjCount; j++)
+                {
+                    if (s.Proj[j].Owner != shooter || s.Proj[j].Id == seenId) continue;
+                    seenId = s.Proj[j].Id; shots++;
+                    Assert.Equal(level > 0 ? p : -1, s.Proj[j].Lock);                      // 追踪：弹道锁定目标
+                    if (shots == 1) { firstAt = (s.E[shooter].M.Pos - s.E[p].M.Pos).Len; firstTick = s.Tick; } else if (secondTick == 0) secondTick = s.Tick;
+                }
+            }
+            Assert.True(secondTick > 0, "the shooter never fired twice");
+            Assert.InRange(firstAt, reach - 1.5f, reach + 0.01f);                          // 范围：射程按等级放大，走到够得着就开火
+            Assert.InRange(secondTick - firstTick, PlayerMotor.Ticks(r.Growth.Cooldown(sling.CooldownSec, level), 30), PlayerMotor.Ticks(r.Growth.Cooldown(sling.CooldownSec, level), 30) + 2); // 速度
+            // 近战的追踪是吸能：打中人，自己的护盾回来一点
+            s.E[shooter].Alive = false;
+            int grunt = Native(s, p, Grunt, 1.5f, 0f, false);
+            s.E[grunt].Shield = 30f;
+            for (int k = 0; k < 150; k++) { s.E[p].Shield = s.MaxShieldOf(p); s.SubmitInput(p, InputCmd.From(new Vec2(0, 0), 0f, 0), seq++, 0, -1f); s.Step(); }
+            float claw = r.Weapons[MatchRuleSet.WeaponNativeClaw].Damage;
+            if (level == 0) Assert.Equal(30f, s.E[grunt].Shield);
+            else Assert.True(s.E[grunt].Shield >= 30f + claw * r.Growth.LifestealPerLevel * level - 0.01f, "no lifesteal: " + s.E[grunt].Shield);
+        }
+
+        [Fact]
+        public void AClientGivesTheFiveRobotOrdersThroughTheServer()
+        {
+            // GDD-06-R012：移动、攻击、跟随、巡逻、维修；己方参战玩家都能下，以服务器最后收到的为准；别人的机器人指挥不动
+            var rules = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Plain, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, LagCompMaxMs = 350f });
+            var host = new StarStaker.Sim.Net.ArenaHost(rules, 0);
+            var pipe = new GearPipe();
+            int id = host.Connect(pipe);
+            var buf = new byte[1024];
+            host.Receive(id, buf, pipe.Core.WriteHello(buf, rules.Pve.Defenders, Rifle, StarStaker.Sim.Net.Proto.TierNone, "p"), 0);
+            int me = host.GetSession(id).Entity;
+            var s = host.Sim;
+            int robot = s.Pods[0].First;
+            Put(s, robot, s.E[me].M.Pos.X + 3f, s.E[me].M.Pos.Z);
+            double now = 0;
+            Action<RobotOrderKind, int[], Vec2, int> order = (k, who, a, t) =>
+            {
+                host.Receive(id, buf, pipe.Core.WriteRobotOrder(buf, k, who, a, t), now);
+                now += 1000.0 / rules.TickHz; host.Tick(now);
+            };
+            int other = robot + 1;
+            Put(s, other, s.E[me].M.Pos.X + 5f, s.E[me].M.Pos.Z);
+            Vec2 p1 = new Vec2(s.E[me].M.Pos.X + 30f, s.E[me].M.Pos.Z), p2 = new Vec2(s.E[me].M.Pos.X, s.E[me].M.Pos.Z + 30f);
+            // 选中的几台（这里只选一台）听令，没选中的不动
+            order(RobotOrderKind.Move, new[] { robot }, p1, -1);
+            Assert.Equal(RobotOrderKind.Move, s.E[robot].Order); Assert.Equal(p1.X, s.E[robot].OrderPos.X); Assert.Equal(p1.Z, s.E[robot].OrderPos.Z);
+            Assert.NotEqual(p1.X, s.E[other].OrderPos.X);
+            // 不带名单：己方全部
+            order(RobotOrderKind.Follow, null, p1, me);
+            Assert.Equal(RobotOrderKind.Follow, s.E[robot].Order); Assert.Equal(me, s.E[robot].OrderTarget); Assert.Equal(RobotOrderKind.Follow, s.E[other].Order);
+            // 巡逻：在机器人此刻所在的位置与指定的那一点之间来回（PVE-113）
+            Vec2 was = s.E[robot].M.Pos;
+            order(RobotOrderKind.Patrol, new[] { robot, other }, p2, -1);
+            Assert.Equal(RobotOrderKind.Patrol, s.E[robot].Order); Assert.Equal(p2.X, s.E[robot].OrderPos2.X); Assert.Equal(p2.Z, s.E[robot].OrderPos2.Z);
+            Assert.InRange(Vec2.DistSq(was, s.E[robot].OrderPos), 0f, 0.01f); Assert.True(Vec2.DistSq(s.E[robot].OrderPos, s.E[other].OrderPos) > 1f);
+            order(RobotOrderKind.Attack, new[] { robot }, p1, s.BossEntity);
+            Assert.Equal(RobotOrderKind.Attack, s.E[robot].Order); Assert.Equal(s.BossEntity, s.E[robot].OrderTarget);
+            // 维修：走到指定位置（途中不作战），到了原地每秒恢复 4%（GDD-06 主动维修）
+            Vec2 near = new Vec2(s.E[robot].M.Pos.X + 4f, s.E[robot].M.Pos.Z);
+            s.E[robot].Shield = s.MaxShieldOf(robot) * 0.5f;
+            order(RobotOrderKind.Repair, new[] { robot }, near, -1);
+            Assert.Equal(RobotOrderKind.Repair, s.E[robot].Order);
+            for (int k = 0; k < 30 * 4; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); }
+            Assert.True(Vec2.DistSq(s.E[robot].M.Pos, near) <= rules.RobotArriveDist * rules.RobotArriveDist + 0.5f, "the robot did not walk to the repair spot");
+            float mid = s.E[robot].Shield; Vec2 stood = s.E[robot].M.Pos;
+            for (int k = 0; k < 30 * 2; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); }
+            Assert.True(s.E[robot].Shield - mid >= s.MaxShieldOf(robot) * rules.RobotRepairPerSec * 2f * 0.9f, "repair restored only " + (s.E[robot].Shield - mid)); // 另有平时的自动恢复，所以只看下限
+            Assert.InRange(Vec2.DistSq(stood, s.E[robot].M.Pos), 0f, 0.01f);
+            // PVE-121（2026-12-10 在 Unity 里实测发现）：玩家指挥过的机器人，指挥 AI 再下令也不改它的指令；没被玩家指挥过的照常听 AI 的
+            int third = other;
+            Assert.True(s.E[third].PlayerOrdered);   // 前面“不带名单”的那次跟随指令把它也指挥过了
+            s.E[third].PlayerOrdered = false;        // 当作一台玩家没指挥过的
+            s.SubmitRobotOrder(rules.Pve.Defenders, -1, RobotOrderKind.Move, p1, p1, -1);
+            now += 1000.0 / rules.TickHz; host.Tick(now);
+            Assert.Equal(RobotOrderKind.Repair, s.E[robot].Order);
+            Assert.Equal(RobotOrderKind.Move, s.E[third].Order); Assert.Equal(p1.X, s.E[third].OrderPos.X);
+            // 玩家自己再下令，照常生效
+            order(RobotOrderKind.Repair, new[] { robot }, near, -1);
+            Assert.Equal(RobotOrderKind.Repair, s.E[robot].Order);
+            // 不是己方机器人的实体（这里拿自己）：指令不生效，也不出错
+            order(RobotOrderKind.Move, new[] { me }, p2, -1);
+            Assert.Equal(RobotOrderKind.Repair, s.E[robot].Order);
+            // 不存在的指令：协议错误
+            int n = pipe.Core.WriteRobotOrder(buf, RobotOrderKind.Move, null, p1, -1); buf[1] = 9;
+            int bad = host.BadMessages; host.Receive(id, buf, n, now);
+            Assert.Equal(bad + 1, host.BadMessages); Assert.Contains("robot order kind 9", host.LastBadMessage);
+        }
+
+        [Fact]
+        public void AClientSwitchesGearThroughTheServerWhichChecksOwnershipPlaceAndCooldown()
+        {
+            var rules = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Plain, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, LagCompMaxMs = 350f });
+            var host = new StarStaker.Sim.Net.ArenaHost(rules, 0);
+            var pipe = new GearPipe();
+            int id = host.Connect(pipe);
+            var buf = new byte[1024];
+            host.Receive(id, buf, pipe.Core.WriteHello(buf, rules.Pve.Defenders, Rifle, StarStaker.Sim.Net.Proto.TierNone, "p"), 0);
+            int me = host.GetSession(id).Entity;
+            Assert.Equal(110, pipe.Core.Inventory.Length); Assert.Equal("", pipe.Core.Worn); Assert.Equal(1, pipe.Core.GearSeq);
+            Func<string, WearResult> wear = text => { host.Receive(id, buf, pipe.Core.WriteWear(buf, text), 0); return pipe.Core.GearResult; };
+            // 出生在堡垒里：可以换。仓库里没有的装备不行
+            Assert.Equal(WearResult.NotOwned, wear("helmet:A:speed4+shield1:-;sec:mine")); Assert.Contains("do not own", pipe.Core.GearReason);
+            Assert.Equal(WearResult.Invalid, wear("hat:A:speed5:-"));
+            const string set = "helmet:A:speed2+shield3:mine-A;necklace:set:mine-B;armor:A:shield4+regen1:mine-A;weapon:sword:0-1-0;sec:mine";
+            Assert.Equal(WearResult.Ok, wear(set));
+            Assert.Equal(set, pipe.Core.Worn); Assert.Equal(MatchRuleSet.UnitSword, host.Sim.E[me].Unit); Assert.Equal(MatchRuleSet.UnitSword, host.GetSession(id).Unit);
+            Assert.Equal(WearResult.Cooldown, wear("weapon:rifle:1-0-0;sec:smoke")); Assert.Equal(set, pipe.Core.Worn);
+            // 快照里带着自己的属性、能不能换、冷却
+            for (int k = 1; k <= 10; k++) host.Tick(k * 1000.0 / rules.TickHz);
+            Assert.True(pipe.Core.Growth.Own);
+            Assert.Equal(2, pipe.Core.Growth.Attrs[Attr.Speed]); Assert.Equal(7, pipe.Core.Growth.Attrs[Attr.Shield]);
+            Assert.True(pipe.Core.Growth.CanSwitch); Assert.InRange(pipe.Core.Growth.SwitchTicks, 60 * rules.TickHz - 12, 60 * rules.TickHz);
+            Assert.Equal(0, pipe.Core.Growth.StatusTicks[(int)StatusKind.Poison]);
+        }
+
+        [Fact]
+        public void TheFlaskHealsAfterAShortWindupWithNoCooldownAndGruntsDropCharges()
+        {
+            // EQP-33：魂系的血瓶。3 次、没有冷却；前摇走完回血，后摇走完才能做别的；喝的时候不能出手，只能慢走；挨打不打断（EQP-38）
+            Log log; int p;
+            var r = WithSet(SecondaryKind.Mine, 0, 0);
+            var s = Start(r, out log, out p);
+            int q = s.SlotOf[p];
+            var f = r.Growth.Flask;
+            Put(s, p, s.E[p].M.Pos.X - 20f, s.E[p].M.Pos.Z);
+            Assert.Equal(3, s.E[p].M.FlaskCharges);
+            float max = s.MaxShieldOf(p);
+            // EQP-51：满护盾时按血瓶不算数，不耗次数、不进动作
+            s.E[p].Shield = max;
+            Press(s, p, InputCmd.Flask);
+            Assert.Equal(3, s.E[p].M.FlaskCharges); Assert.Equal(0, s.E[p].M.FlaskLeft);
+            s.E[p].Shield = 30f;
+            Press(s, p, InputCmd.Flask);
+            Assert.Equal(2, s.E[p].M.FlaskCharges); Assert.True(s.E[p].M.FlaskLeft > 0);
+            Wait(s, p, f.WindupSec - 0.1);
+            Assert.True(s.E[p].Shield < 40f, "healed before the windup was over");
+            int ammo = s.E[p].M.Ammo; float x = s.E[p].M.Pos.X;
+            for (int k = 0; k < 6; k++) { s.SubmitInput(p, InputCmd.From(new Vec2(1, 0), 0f, (byte)(InputCmd.Light | InputCmd.Dodge | InputCmd.Secondary)), seq++, 0, -1f); s.Step(); }
+            Assert.InRange(s.E[p].Shield, 30f + max * f.HealFraction, 30f + max * f.HealFraction + 5f);   // 前摇走完：回 40%（另加这一秒的自动恢复）
+            Assert.Equal(ammo, s.E[p].M.Ammo); Assert.Equal(0, s.ObjectCount); Assert.Equal(0, s.E[p].M.DodgeCd);   // 喝的时候按出手、闪避、副武器都没用
+            Assert.InRange(s.E[p].M.Pos.X - x, 0.1f, 6 / 30f * r.Units[Rifle].Speed * f.MoveMul + 0.05f);  // 只能慢慢走
+            Wait(s, p, f.RecoverSec + 0.1);
+            Assert.Equal(0, s.E[p].M.FlaskLeft);
+            // 没有冷却：后摇一完马上可以再喝
+            Press(s, p, InputCmd.Flask);
+            Assert.Equal(1, s.E[p].M.FlaskCharges);
+            // EQP-38：挨打出硬直不打断这一口，照常回血（“和魂系游戏一样”）；硬直里不能开始喝
+            s.E[p].Shield = 30f; s.E[p].M.StaggerLeft = 5; float before = s.E[p].Shield;
+            Wait(s, p, f.WindupSec + f.RecoverSec + 0.3);
+            Assert.InRange(s.E[p].Shield, before + max * f.HealFraction, before + max * f.HealFraction + 8f);
+            Assert.Equal(2, s.FlaskUses[q]); Assert.Equal(0, s.E[p].M.FlaskLeft);
+            s.E[p].M.StaggerLeft = 5; Press(s, p, InputCmd.Flask);
+            Assert.Equal(1, s.E[p].M.FlaskCharges); Assert.Equal(0, s.E[p].M.FlaskLeft);
+            Wait(s, p, 0.3);
+            // 小怪掉的充能：走过去加一次，到上限为止
+            for (int k = 0; k < 4; k++)
+            {
+                s.Pickups[s.PickupCount++] = new Pickup { Pos = s.E[p].M.Pos, Dim = Pickup.FlaskCharge, DieTick = s.Tick + 300 };
+                Wait(s, p, 0.1);
+            }
+            Assert.Equal(3, s.E[p].M.FlaskCharges); Assert.Equal(2, s.PickupCount);                        // 满了的捡不起来，留在地上
+            // 概率掉落：把概率调到 1，打死一只小怪就掉
+            r.Growth.Flask.DropChance = 1f; s.PickupCount = 0; s.E[p].M.FlaskCharges = 0;
+            int grunt = Native(s, p, Grunt, 10f);
+            Kill(s, p, grunt);
+            Assert.Equal(1, s.PickupCount); Assert.Equal(Pickup.FlaskCharge, s.Pickups[0].Dim);
         }
 
         [Fact]

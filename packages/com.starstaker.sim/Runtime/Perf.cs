@@ -21,6 +21,8 @@ namespace StarStaker.Sim
         public EffectTally[][] Effects;
         /// <summary>属性词条直接对应的量：自动恢复了多少护盾（护盾恢复）、副武器用了几次（充能速度、充能次数）。</summary>
         public float[] Regenerated; public int[] SecondaryUses;
+        /// <summary>血瓶：喝了几口、一共回了多少护盾（喝的时候已经接近满盾则回得少）。</summary>
+        public int[] FlaskUses; public float[] FlaskHealed;
         // 此刻在结算伤害的是谁的、带哪些效果的实体（爆炸期间有效）
         int creditOwner = -1; Trait creditTraits;
 
@@ -28,7 +30,7 @@ namespace StarStaker.Sim
         {
             Effects = new EffectTally[slots][];
             for (int q = 0; q < slots; q++) { Effects[q] = new EffectTally[32]; for (int b = 0; b < 32; b++) Effects[q][b] = new EffectTally(); }
-            Regenerated = new float[slots]; SecondaryUses = new int[slots];
+            Regenerated = new float[slots]; SecondaryUses = new int[slots]; FlaskUses = new int[slots]; FlaskHealed = new float[slots];
         }
 
         static int Bit(Trait one) { int b = 0; uint v = (uint)one; while (v > 1) { v >>= 1; b++; } return b; }

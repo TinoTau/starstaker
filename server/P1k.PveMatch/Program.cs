@@ -30,6 +30,36 @@ static class Program
         public int PlayerDeaths, PlayerKills, RobotsLost, ElitesKilled, Displaced, Eaten, Captured, Drops;
         // 精英从“第一次被玩家打中”到被打死用了多久（PVE-97 的击杀时间；从出场算的话大半是它走过来的路程）
         public readonly Dictionary<int, int> EliteFirstHit = new Dictionary<int, int>(); public double EliteTtkSum; public int EliteTtkN;
+        // “秒人”的量（PVE-111）：一名玩家在任意 1 秒里掉的护盾占他上限的最大比例；从接近满盾（九成以上）到死不超过 2 秒的次数
+        public double BurstMax01; public int FastDeaths;
+        /// <summary>快死之前 2 秒里这名玩家挨的伤害，按出手的单位分（单位名 → 伤害）：回答“死在谁手里”。</summary>
+        public readonly SortedDictionary<string, double> FastBy = new SortedDictionary<string, double>();
+        readonly List<KeyValuePair<long, float>> lately = new List<KeyValuePair<long, float>>(); // (tick << 20 | 玩家 << 8 | 单位, 伤害)
+        readonly Dictionary<int, Queue<KeyValuePair<int, float>>> recent = new Dictionary<int, Queue<KeyValuePair<int, float>>>();
+        readonly Dictionary<int, int> healthyAt = new Dictionary<int, int>();
+        void PlayerHit(Simulation sim, int who, float amount)
+        {
+            float max = sim.MaxShieldOf(who);
+            if (sim.E[who].Shield + amount >= 0.9f * max) healthyAt[who] = sim.Tick;
+            Queue<KeyValuePair<int, float>> q;
+            if (!recent.TryGetValue(who, out q)) recent[who] = q = new Queue<KeyValuePair<int, float>>();
+            q.Enqueue(new KeyValuePair<int, float>(sim.Tick, amount));
+            while (q.Peek().Key <= sim.Tick - sim.Rules.TickHz) q.Dequeue();
+            float sum = 0f; foreach (var h in q) sum += h.Value;
+            if (sum / max > BurstMax01) BurstMax01 = sum / max;
+        }
+
+        void FastSources(Simulation sim, int who)
+        {
+            foreach (var h in lately)
+            {
+                if ((int)((h.Key >> 8) & 0xFFF) != who || (h.Key >> 20) < sim.Tick - 2 * sim.Rules.TickHz) continue;
+                int unit = (int)(h.Key & 0xFF);
+                string name = unit < sim.Rules.Units.Length ? sim.Rules.Units[unit].Name : "other";
+                double v; FastBy.TryGetValue(name, out v); FastBy[name] = v + h.Value;
+            }
+        }
+
         public void OnEvent(in MatchEvent e)
         {
             Host.OnEvent(in e);
@@ -38,7 +68,7 @@ static class Program
             {
                 case MatchEventType.Kill:
                     if (e.A >= 0 && sim.E[e.A].Kind == EntityKind.Player && sim.E[e.B].Kind != EntityKind.Player) PlayerKills++;
-                    if (sim.E[e.B].Kind == EntityKind.Player) PlayerDeaths++;
+                    if (sim.E[e.B].Kind == EntityKind.Player) { PlayerDeaths++; int ok; if (healthyAt.TryGetValue(e.B, out ok) && sim.Tick - ok <= 2 * sim.Rules.TickHz) { FastDeaths++; FastSources(sim, e.B); } }
                     else if (sim.E[e.B].Kind == EntityKind.Robot) RobotsLost++;
                     else if (sim.E[e.B].Unit == sim.Rules.Pve.NativeElite)
                     {
@@ -49,6 +79,12 @@ static class Program
                     if (e.A < 0 && sim.E[e.B].Kind != EntityKind.Structure) Eaten++;
                     break;
                 case MatchEventType.Hit:
+                    if (e.B >= 0 && e.V > 0f && sim.E[e.B].Kind == EntityKind.Player)
+                    {
+                        PlayerHit(sim, e.B, e.V);
+                        lately.Add(new KeyValuePair<long, float>(((long)sim.Tick << 20) | ((long)e.B << 8) | (uint)(e.A >= 0 ? sim.E[e.A].Unit : 255), e.V));
+                        if (lately.Count > 4096) lately.RemoveRange(0, 2048);
+                    }
                     if (e.B >= 0 && e.V > 0f && sim.E[e.B].Unit == sim.Rules.Pve.NativeElite && !EliteFirstHit.ContainsKey(e.B)) EliteFirstHit[e.B] = sim.Tick;
                     break;
                 case MatchEventType.Displaced: Displaced++; break;
@@ -66,6 +102,7 @@ static class Program
         public string Landform; public int Civ, Seed;
         public double EliteTtk, BossTtk; // 精英平均、首领的击杀用时（秒，从第一次被打中算起）；没有打死过为 -1
         public double BossFightSec, BossDamage; // 首领从第一次掉血到对局结束过了多久、一共掉了多少护盾
+        public double BurstMax01; public int FastDeaths; public string FastBy = "";
         public PvePhase Outcome; public double Seconds; public int Kills, Elites, ElitesKilled, OctantsLost, Broken, Severed, PlayerDeaths, PlayerKills, RobotsLost, Captured, Displaced, Eaten, PeakUnits;
         public float FortLeft01, Boss01;
         public int Elements; public double LevelsPerPlayer; // 这一局掉了多少个肉鸽元素；局末每名玩家主武器三个维度的等级之和（平均）
@@ -208,11 +245,21 @@ static class Program
             Elements = sim.GrowthOn ? sim.ElementsDropped : 0, LevelsPerPlayer = levels / players,
             Boss01 = sim.Phase == PvePhase.Won ? 0f : sim.E[sim.BossEntity].Shield / sim.MaxShieldOf(sim.BossEntity),
             EliteTtk = log.EliteTtkN > 0 ? log.EliteTtkSum / log.EliteTtkN : -1, BossTtk = sim.Phase == PvePhase.Won && bossFirstHit >= 0 ? (sim.Tick - bossFirstHit) / (double)rules.TickHz : -1,
+            BurstMax01 = log.BurstMax01, FastDeaths = log.FastDeaths, FastBy = FastText(log.FastBy),
             BossFightSec = bossFirstHit >= 0 ? (sim.Tick - bossFirstHit) / (double)rules.TickHz : 0,
             BossDamage = bossFirstHit >= 0 ? sim.MaxShieldOf(sim.BossEntity) - (sim.Phase == PvePhase.Won ? 0f : sim.E[sim.BossEntity].Shield) : 0,
             MsMean = sum / ms.Count, MsP99 = ms[(int)(ms.Count * 0.99)], MsMax = ms[ms.Count - 1],
             KbpsMean = total * 8.0 / (ms.Count / (double)rules.TickHz) / 1000.0 / players, KbpsPeak = kbpsPeak,
         };
+    }
+
+    /// <summary>“单位名:占比%”用分号连起来，占比从大到小。</summary>
+    static string FastText(SortedDictionary<string, double> by)
+    {
+        double all = 0; foreach (var kv in by) all += kv.Value;
+        var list = new List<KeyValuePair<string, double>>(by); list.Sort((a, b) => b.Value.CompareTo(a.Value));
+        var parts = new List<string>(); foreach (var kv in list) parts.Add(kv.Key + ":" + (100.0 * kv.Value / Math.Max(1e-9, all)).ToString("F0"));
+        return string.Join(";", parts);
     }
 
     const string Header = "landform     civ seed outcome  time   kills elites octants fort% boss% broke sever pdeath robots- animal moved eaten | units  ms mean   p99    max | kbps mean peak";
@@ -222,11 +269,11 @@ static class Program
             r.Landform, r.Civ, r.Seed, r.Outcome, r.Seconds, r.Kills, r.ElitesKilled, r.Elites, r.OctantsLost, 100f * r.FortLeft01, 100f * r.Boss01, r.Broken, r.Severed, r.PlayerDeaths, r.RobotsLost,
             r.Captured, r.Displaced, r.Eaten, r.PeakUnits, r.MsMean, r.MsP99, r.MsMax, r.KbpsMean, r.KbpsPeak);
     }
-    const string CsvHeader = "label,tuning,landform,civ,seed,outcome,seconds,kills,elites_killed,elites,octants_lost,fort_left_pct,boss_left_pct,parts_broken,parts_severed,player_deaths,robots_lost,animals,displaced,eaten,peak_units,ms_mean,ms_p99,ms_max,kbps_mean,kbps_peak,elite_kill_sec,boss_kill_sec,boss_fight_sec,boss_damage";
+    const string CsvHeader = "label,tuning,landform,civ,seed,outcome,seconds,kills,elites_killed,elites,octants_lost,fort_left_pct,boss_left_pct,parts_broken,parts_severed,player_deaths,robots_lost,animals,displaced,eaten,peak_units,ms_mean,ms_p99,ms_max,kbps_mean,kbps_peak,elite_kill_sec,boss_kill_sec,boss_fight_sec,boss_damage,burst_max_pct,fast_deaths,fast_death_sources";
     static string Csv(Row r, string label, string tuning)
     {
         return string.Join(",", label, "\"" + tuning + "\"", r.Landform, r.Civ, r.Seed, r.Outcome, r.Seconds.ToString("F0"), r.Kills, r.ElitesKilled, r.Elites, r.OctantsLost, (100f * r.FortLeft01).ToString("F0"), (100f * r.Boss01).ToString("F0"),
-            r.Broken, r.Severed, r.PlayerDeaths, r.RobotsLost, r.Captured, r.Displaced, r.Eaten, r.PeakUnits, r.MsMean.ToString("F3"), r.MsP99.ToString("F2"), r.MsMax.ToString("F2"), r.KbpsMean.ToString("F1"), r.KbpsPeak.ToString("F1"), r.EliteTtk.ToString("F0"), r.BossTtk.ToString("F0"), r.BossFightSec.ToString("F0"), r.BossDamage.ToString("F0"));
+            r.Broken, r.Severed, r.PlayerDeaths, r.RobotsLost, r.Captured, r.Displaced, r.Eaten, r.PeakUnits, r.MsMean.ToString("F3"), r.MsP99.ToString("F2"), r.MsMax.ToString("F2"), r.KbpsMean.ToString("F1"), r.KbpsPeak.ToString("F1"), r.EliteTtk.ToString("F0"), r.BossTtk.ToString("F0"), r.BossFightSec.ToString("F0"), r.BossDamage.ToString("F0"), (100.0 * r.BurstMax01).ToString("F0"), r.FastDeaths, r.FastBy);
     }
 
     /// <summary>跑一批对局（jobs 局同时），按原定次序逐行打印。</summary>

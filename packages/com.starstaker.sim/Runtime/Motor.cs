@@ -37,6 +37,10 @@ namespace StarStaker.Sim
         public int HangLeft;           // 空中滞留：这段时间不受重力（ARN-19）
         public bool DashFloat;         // 当前这次冲刺不受重力（有飞行等级的闪避、突进；ARN-14、ARN-18）
         public byte AttrSpeed;         // 装备的“移动速度”属性等级 0..10（GDD-05-R006）：走路的速度按它放大；闪避、突进不变
+        public byte Slow;              // 被减速的百分比（死斗，肉鸽近战追踪 6 级）：服务器每次处理输入前写入，客户端从快照拿到
+        public byte SpinLeft;          // 大风车还要转多少 tick（双手锤蓄力重击，EQP-46）；0 为没在转
+        public byte FlaskLeft;         // 正在喝血瓶：这个动作还剩多少 tick（前摇加后摇）；0 为没在喝
+        public byte FlaskCharges;      // 血瓶还剩几次
         public byte RogSpeed;          // 主武器“速度”维度此刻的等级（GDD-04）：出手间隔按它缩短。服务器每次处理输入前写入，客户端从快照拿到
 
         /// <summary>
@@ -61,7 +65,7 @@ namespace StarStaker.Sim
                 && a.WindLunge == b.WindLunge && a.WindLungePitch == b.WindLungePitch && a.WindLungeTarget == b.WindLungeTarget
                 && a.BurstLeft == b.BurstLeft && a.Bursting == b.Bursting
                 && a.Momentum == b.Momentum && a.LastAct == b.LastAct && a.ChainLeft == b.ChainLeft && a.ChargeTicks == b.ChargeTicks
-                && a.FlipInvert == b.FlipInvert && a.HangLeft == b.HangLeft && a.DashFloat == b.DashFloat && a.RogSpeed == b.RogSpeed && a.AttrSpeed == b.AttrSpeed;
+                && a.FlipInvert == b.FlipInvert && a.HangLeft == b.HangLeft && a.DashFloat == b.DashFloat && a.RogSpeed == b.RogSpeed && a.AttrSpeed == b.AttrSpeed && a.SpinLeft == b.SpinLeft && a.Slow == b.Slow && a.FlaskLeft == b.FlaskLeft && a.FlaskCharges == b.FlaskCharges;
         }
     }
 
@@ -78,6 +82,9 @@ namespace StarStaker.Sim
         public float Charge01; // 这次重击的蓄力程度 0..1
         public bool Flipped; // 本 tick 越过了壳体的轴心
         public float Fell;   // 本 tick 落地时的坠落高度（米）；0 为没有落地
+        public bool FlaskHeal; // 这一 tick 血瓶回上血了（前摇走完）
+        public bool Spin;      // 这次重击是大风车（蓄够了）；否则蓄力武器的重击是一记横挥
+        public bool SpinHit;   // 大风车这一 tick 又打了一圈
     }
 
     public static class PlayerMotor
@@ -136,8 +143,22 @@ namespace StarStaker.Sim
             return false;
         }
 
-        public static MotorResult Step(ref MotorState s, InputCmd c, Terrain terrain, MatchRuleSet rules, UnitDef def, int faction)
+        /// <summary>满护盾时按血瓶不算数（EQP-51，用户 2026-12-10：“满护甲时阻止消耗血瓶”）。运动状态里没有护盾，所以由调用方在走这一步之前过一遍：服务器（Simulation.StepPlayer）与客户端预测（ClientCore）用的是同一个函数。</summary>
+        public static InputCmd GateFlask(InputCmd c, float shield, float maxShield)
         {
+            if (shield >= maxShield) c.Buttons &= unchecked((byte)~InputCmd.Flask);
+            return c;
+        }
+
+        public static MotorResult Step(ref MotorState s, InputCmd c, Terrain terrain, MatchRuleSet rules, UnitDef def, int faction) { return Step(ref s, c, terrain, rules, def, faction, null); }
+
+        /// <summary>
+        /// around：场上会挡住或拉动玩家的副武器实体（物理掩体、引力雷）。服务器从模拟里取，客户端从快照里取，两边走同一段代码，所以预测一致；
+        /// 为 null 或空时与没有这个参数逐位相同。
+        /// </summary>
+        public static MotorResult Step(ref MotorState s, InputCmd c, Terrain terrain, MatchRuleSet rules, UnitDef def, int faction, MotorField around)
+        {
+            Vec2 startPos = s.Pos;
             var res = new MotorResult();
             int hz = rules.TickHz;
             float dt = 1f / hz;
@@ -153,10 +174,24 @@ namespace StarStaker.Sim
             bool onField = grounded && s.Y <= terrain.FieldHeight(s.Pos.X, s.Pos.Z) + GroundEps; // 站在地面（高度场）上，而不是掩体或顶棚上
             bool staggered = s.StaggerLeft > 0;
             if (staggered) { s.StaggerLeft--; s.ChargeTicks = 0; }
-            if (s.ChainLeft > 0 && --s.ChainLeft == 0) { s.Momentum = 0; s.LastAct = 0; }
+            if (s.SpinLeft == 0 && s.ChainLeft > 0 && --s.ChainLeft == 0) { s.Momentum = 0; s.LastAct = 0; } // 大风车转着的时候连招不计时：转完才接得上下一下
             bool combo = rules.Weapons[def.Weapon].Momentum;
 
+            // 血瓶（EQP-33）：没有冷却，按下就喝；喝的全程不能出手、闪避、起跳、用副武器，只能慢慢走；前摇走完的那一刻回血，再过后摇才能做别的。
+            // 挨打不打断这个动作，照常扣血（用户 2026-12-10：“和魂系游戏一样”）；硬直期间动作照样走完。
+            if (rules.Growth.Enabled)
+            {
+                var fl = rules.Growth.Flask;
+                int heal = Math.Max(1, (int)Math.Round(fl.RecoverSec * hz)), whole = Math.Max(1, (int)Math.Round(fl.WindupSec * hz)) + heal;
+                if (s.FlaskLeft > 0) { s.FlaskLeft--; if (s.FlaskLeft == heal) res.FlaskHeal = true; }
+                else if (!staggered && (c.Buttons & InputCmd.Flask) != 0 && s.FlaskCharges > 0 && s.DashLeft == 0 && s.WindLeft == 0 && s.StallLeft == 0 && s.ChargeTicks == 0)
+                { s.FlaskCharges--; s.FlaskLeft = (byte)Math.Min(255, whole); }
+                if (s.FlaskLeft > 0) c.Buttons &= unchecked((byte)~(InputCmd.Light | InputCmd.Heavy | InputCmd.Dodge | InputCmd.Jump | InputCmd.Secondary));
+            }
+
             Vec2 mv = staggered ? new Vec2(0f, 0f) : c.Move;
+            if (s.FlaskLeft > 0) mv = mv * rules.Growth.Flask.MoveMul;
+            if (s.Slow > 0) mv = mv * (1f - s.Slow / 100f);
             float aim = c.AimRad;
             s.Facing = aim;
 
@@ -175,7 +210,7 @@ namespace StarStaker.Sim
                 s.StallLeft = 0;
                 s.DashDir = mv.LenSq > 0.01f ? mv.Normalized : new Vec2((float)Math.Cos(aim), (float)Math.Sin(aim));
                 res.Dodged = true;
-                s.WindLeft = 0; s.ChargeTicks = 0; // 闪避取消前摇与蓄力
+                s.WindLeft = 0; s.ChargeTicks = 0; s.SpinLeft = 0; // 闪避取消前摇、蓄力与大风车
                 // 主动闪避收尾不骤停：速度平滑降回走路速度；连段闪避（重击后接的那一下）保留原来的收招停顿（CMB-28）
                 s.GlideLeft = chainDodge ? 0 : inv + Ticks(rules.DodgeGlideSec, hz);
                 if (combo) Chain(ref s, ActDodge, rules, hz);
@@ -183,6 +218,17 @@ namespace StarStaker.Sim
 
             // 出手。安全区无敌期间不能攻击（ARE-25）。出手放在移动之前：突进与减速从这一 tick 就生效
             var w = rules.Weapons[def.Weapon];
+            // 大风车（EQP-46）：转的时候可以走、可以跳、可以闪避（闪避就停）；不能另外出手、用副武器。硬直打断
+            if (s.SpinLeft > 0)
+            {
+                if (staggered) s.SpinLeft = 0;
+                else
+                {
+                    s.SpinLeft--;
+                    if (s.SpinLeft % Math.Max(1, Ticks(w.SpinHitEverySec, hz)) == 0) res.SpinHit = true;
+                    c.Buttons &= unchecked((byte)~(InputCmd.Light | InputCmd.Heavy | InputCmd.Secondary));
+                }
+            }
             bool charging = false;
             bool heavy = false, light = false;
             int lungeRaw = c.Lunge; float lungePitch = c.LungePitchRad; bool lungeTarget = (c.Buttons & InputCmd.LungeTarget) != 0;
@@ -208,7 +254,18 @@ namespace StarStaker.Sim
                     int maxT = Ticks(w.ChargeMaxSec, hz);
                     heavy = false;
                     if (heavyHeld) { if (s.ChargeTicks < maxT) s.ChargeTicks++; charging = true; }
-                    else if (s.ChargeTicks > 0) { heavy = true; released = true; res.Charge01 = s.ChargeTicks / (float)maxT; s.ChargeTicks = 0; }
+                    else if (s.ChargeTicks > 0)
+                    {
+                        heavy = true; released = true; res.Charge01 = s.ChargeTicks / (float)maxT;
+                        int from = Ticks(w.SpinFromSec, hz);
+                        if (w.SpinFromSec > 0f && s.ChargeTicks >= from)
+                        {
+                            float k = maxT > from ? (s.ChargeTicks - from) / (float)(maxT - from) : 1f;
+                            s.SpinLeft = (byte)Math.Min(255, Ticks(w.SpinMinSec + (w.SpinMaxSec - w.SpinMinSec) * k, hz));
+                            res.Spin = true;
+                        }
+                        s.ChargeTicks = 0;
+                    }
                 }
                 light = !heavy && !charging && (c.Buttons & InputCmd.Light) != 0;
                 // 前摇（CMB-21）：按下后过一小段时间才出手。蓄力松手不再另加；远程按住连发时第二发起没有前摇
@@ -228,7 +285,7 @@ namespace StarStaker.Sim
             {
                 if (heavy)
                 {
-                    s.AttackCd = Ticks(rules.Growth.Cooldown(w.HeavyCooldownSec, s.RogSpeed), hz);
+                    s.AttackCd = Ticks(rules.Growth.Cooldown(w.HeavyCooldownSec, s.RogSpeed), hz) + s.SpinLeft; // 大风车转完之后才开始算重击的间隔
                     res.FiredHeavy = true;
                     // 电磁步枪 5 次轻击积热后，过热重击伤害 2 倍（GDD-02-R005.1）
                     if (w.HeatMax > 0 && s.Heat >= w.HeatMax) res.Overheated = true;
@@ -256,7 +313,7 @@ namespace StarStaker.Sim
                         if (s.Ammo == 0) { s.Ammo = (byte)w.MagSize; s.AttackCd = Ticks(rules.Growth.Cooldown((heavy ? w.HeavyCooldownSec : 0f) + w.ReloadSec, s.RogSpeed), hz); res.Reloading = true; }
                     }
                     // 出手后移动受限：远程是减速，近战挥砍期间不能另外走动
-                    s.StallLeft = Ticks(rules.Growth.Cooldown(heavy ? w.HeavyStallSec : w.FireStallSec, s.RogSpeed), hz); // 速度维度同样缩短出手后的停顿与换弹，否则出手间隔缩短了也被它们卡住（PVE-81）
+                    s.StallLeft = res.Spin ? 0 : Ticks(rules.Growth.Cooldown(heavy ? w.HeavyStallSec : w.FireStallSec, s.RogSpeed), hz); // 速度维度同样缩短出手后的停顿与换弹，否则出手间隔缩短了也被它们卡住（PVE-81）
                     // 连发（CMB-22）：上一发之后不久又出手，算连发，移速更慢
                     if (light && w.BurstMoveFactor >= 0f) { if (s.BurstLeft > 0) s.Bursting = true; s.BurstLeft = Ticks(rules.Growth.Cooldown(w.CooldownSec, s.RogSpeed), hz) + Ticks(w.BurstGraceSec, hz); }
                     // 近战轻击带突进：朝瞄准方向冲出客户端请求的距离，不超过武器上限
@@ -281,7 +338,7 @@ namespace StarStaker.Sim
                 }
             }
 
-            s.Vel = s.DashLeft > 0 ? s.DashDir * s.DashSpeed : mv * (def.Speed * rules.Equip.SpeedMul(s.AttrSpeed) * (s.StallLeft > 0 ? (s.Bursting && w.BurstMoveFactor >= 0f ? w.BurstMoveFactor : w.FireMoveFactor) : s.WindLeft > 0 ? w.WindupMoveFactor : charging ? w.ChargeMoveFactor : 1f));
+            s.Vel = s.DashLeft > 0 ? s.DashDir * s.DashSpeed : mv * (def.Speed * rules.Equip.SpeedMul(s.AttrSpeed) * (s.SpinLeft > 0 ? w.ChargeMoveFactor : s.StallLeft > 0 ? (s.Bursting && w.BurstMoveFactor >= 0f ? w.BurstMoveFactor : w.FireMoveFactor) : s.WindLeft > 0 ? w.WindupMoveFactor : charging ? w.ChargeMoveFactor : 1f));
             if (s.GlideLeft > 0)
             {
                 s.GlideLeft--;
@@ -371,10 +428,94 @@ namespace StarStaker.Sim
             else if (ny > s.PeakY) s.PeakY = ny;
             s.Y = ny;
 
+            if (around != null && around.Count > 0) around.Apply(ref s, startPos, terrain, rules, def, faction);
+
             // 离开安全区即失去无敌，回来也不再获得（ARE-19）
             if (s.SafeLeft > 0 && !InsideOwnSafeZone(s.Pos, rules.Zones, faction, terrain.Shape)) s.SafeLeft = 0;
 
             return res;
+        }
+    }
+
+    /// <summary>一个会影响玩家移动的副武器实体，只带移动要用到的那几项（服务器取自 FieldObject，客户端取自快照里的 ObjectView）。</summary>
+    public struct Obstacle
+    {
+        public SecondaryKind Kind; public ObjFlags Flags; public int Faction;
+        public Vec2 Pos; public float Facing, Width, Arc;
+        public float Body;      // 实体半径（巨大化的三角雷）；0 为没有
+        public float Gravity;   // 引力范围（三角雷 B2）；0 为没有
+    }
+
+    /// <summary>
+    /// 挡不挡、穿没穿过：模拟里对机器人与怪物（Simulation.SolidBlocksMove）、对攻击（ObjectStops），和这里对玩家，用的是同一组判断。
+    /// </summary>
+    public static class ObjectShape
+    {
+        /// <summary>flags、objFaction 的实体挡不挡 faction 一方：敌方一律挡；物理掩体连友方也挡，除非它对友方放行（GDD-03-R018.1、R018.2）。</summary>
+        public static bool Stops(MatchRuleSet rules, int faction, int objFaction, ObjFlags flags)
+        {
+            if (rules.IsHostile(faction, objFaction)) return true;
+            return (flags & ObjFlags.Solid) != 0 && (flags & ObjFlags.FriendPass) == 0;
+        }
+
+        /// <summary>线段 a→b 有没有穿过实体的形状：屏障是它的折线；有实体半径的是一个圆；别的没有形状。</summary>
+        public static bool Crosses(MatchRuleSet rules, SecondaryKind kind, Vec2 pos, float facing, float width, float arc, float body, Vec2 a, Vec2 b)
+        {
+            if (kind == SecondaryKind.Barrier) return BarrierShape.Crossed(pos, facing, width, arc, rules.Growth.Barrier, a, b);
+            return body > 0f && SegCircle(a, b, pos, body);
+        }
+
+        public static bool SegCircle(Vec2 a, Vec2 b, Vec2 c, float r)
+        {
+            Vec2 d = b - a;
+            float len2 = d.LenSq, t = len2 > 1e-9f ? ((c.X - a.X) * d.X + (c.Z - a.Z) * d.Z) / len2 : 0f;
+            t = t < 0f ? 0f : t > 1f ? 1f : t;
+            return Vec2.DistSq(a + d * t, c) <= r * r;
+        }
+    }
+
+    /// <summary>这一刻场上会影响玩家移动的实体。</summary>
+    public sealed class MotorField
+    {
+        public Obstacle[] Items = new Obstacle[32];
+        public int Count;
+
+        public void Clear() { Count = 0; }
+        public void Add(in Obstacle o)
+        {
+            if ((o.Flags & ObjFlags.Solid) == 0 && o.Gravity <= 0f) return; // 既不挡路也不拉人的不用记
+            if (Count == Items.Length) Array.Resize(ref Items, Items.Length * 2);
+            Items[Count++] = o;
+        }
+
+        /// <summary>
+        /// 这一步走完之后：先受引力（敌方的引力雷把人往它那边拉一点，GDD-03-R006.2“包括玩家”），再看有没有撞上物理掩体——
+        /// 穿过了它的形状或走进了它的身体，就退回这一步开始的位置（与机器人、怪物同一条规则；掩体不推人，GDD-03-R018.3）。
+        /// </summary>
+        public void Apply(ref MotorState s, Vec2 from, Terrain terrain, MatchRuleSet rules, UnitDef def, int faction)
+        {
+            float dt = 1f / rules.TickHz;
+            for (int k = 0; k < Count; k++)
+            {
+                if (Items[k].Gravity <= 0f || !rules.IsHostile(faction, Items[k].Faction) || s.InvulnLeft > 0) continue;
+                Vec2 d = Items[k].Pos - s.Pos;
+                float d2 = d.LenSq;
+                if (d2 > Items[k].Gravity * Items[k].Gravity || d2 < 0.25f) continue;
+                Vec2 to = s.Pos + d * (rules.Growth.SetNumbers.GravityPull * dt / (float)Math.Sqrt(d2));
+                if (!terrain.MoveBlocked(s.Pos.X, s.Pos.Z, to.X, to.Z, def.Radius, s.Y)) s.Pos = to;
+            }
+            for (int k = 0; k < Count; k++)
+            {
+                if ((Items[k].Flags & ObjFlags.Solid) == 0 || !ObjectShape.Stops(rules, faction, Items[k].Faction, Items[k].Flags)) continue;
+                bool inside = Items[k].Body > 0f && Vec2.DistSq(s.Pos, Items[k].Pos) < Items[k].Body * Items[k].Body;
+                bool wasInside = Items[k].Body > 0f && Vec2.DistSq(from, Items[k].Pos) < Items[k].Body * Items[k].Body;
+                if (wasInside) continue; // 掩体放出来的时候人已经在里面（或它跟着主人挪了过来）：让他走出去，不把他钉在原地
+                if (inside || ObjectShape.Crosses(rules, Items[k].Kind, Items[k].Pos, Items[k].Facing, Items[k].Width, Items[k].Arc, Items[k].Body, from, s.Pos))
+                {
+                    s.Pos = from; s.Vel = new Vec2(0f, 0f);
+                    return;
+                }
+            }
         }
     }
 }
