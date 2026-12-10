@@ -82,6 +82,8 @@ namespace StarStaker.Sim.Tests
             if (!carries) { Assert.Equal(0, armed); Assert.Equal(0, used); return; }
             Assert.Equal(elites, armed);
             Assert.True((kinds & (kinds - 1)) != 0, "every elite drew the same secondary");
+            Assert.True((kinds & (1 << (int)SecondaryKind.Eye)) != 0, "no elite ever drew the true eye");   // 用户 2026-12-11：“精英真眼加回去”
+            Assert.Equal(0, kinds & (1 << (int)SecondaryKind.Station));                                      // 能量站土著还用不了
             Assert.True(used > 0, "no elite or chief ever used its secondary");
         }
 
@@ -218,6 +220,27 @@ namespace StarStaker.Sim.Tests
         // ------------------------------------------------------------------ 节奏与结局（PVE-01）
 
         [Fact]
+        public void TheSwarmOnTheFieldIsCappedInProportionToThePartySize()
+        {
+            // PVE-126：同时在场的小怪上限随小队人数变，比例与刷新量相同（单人 40%）。没人打怪、堡垒打不穿：在场数顶到上限为止
+            foreach (float mul in new[] { 0.4f, 1f })
+            {
+                var r = Pve(Landform.Plain, 1);
+                r.Pve.SpawnMul1 = mul;
+                r.Pve.SpawnBasePerSec = 20f;                                                 // 刷得快：两分钟内一定顶到上限
+                r.Pve.EliteEverySec = 1e6f; r.Pve.Animals.FirstSec = 1e6f; r.Pve.HurricaneEverySec = 1e6f; r.Pods.ProduceEverySec = 1e6f;
+                r.Units[MatchRuleSet.UnitOctant].MaxShield = 1e9f;
+                int cap = (int)Math.Round(r.Pve.MaxMonsters * mul);
+                Assert.Equal(cap, r.Pve.MonsterCap);
+                Log log;
+                var s = Start(r, out log);
+                int peak = 0;
+                for (int t = 0; t < r.TickHz * 120; t++) { s.Step(); peak = Math.Max(peak, s.MonstersAlive); }
+                Assert.Equal(cap, peak);
+            }
+        }
+
+        [Fact]
         public void SpawningRampsUpElitesComeOnTheClockAndTheBossComesForTheLastStretch()
         {
             var r = Pve(Landform.Plain, 1);
@@ -259,6 +282,39 @@ namespace StarStaker.Sim.Tests
             for (int k = 1; k <= 3; k++) { Assert.Equal(k * 60 * hz, phases[k].Tick); Assert.Equal((int)PvePhase.Swarm, phases[k].A); Assert.Equal(squad, phases[k].B); }
             Assert.Equal(240 * hz, phases[4].Tick); Assert.Equal((int)PvePhase.Boss, phases[4].A); Assert.Equal(s.BossEntity, phases[4].C);
             Assert.False(s.Ended);
+        }
+
+        [Theory]
+        [InlineData(4, 1)]   // 文明 4 级：仍是一只首领
+        [InlineData(5, 2)]   // 文明 5 级：首领小队，现在定的是 2 只（PveRules.BossSquad，2 到 4 之间按测试结果定）
+        [InlineData(5, 4)]
+        public void AtCivilisationFiveTheChiefComesAsASquadAndAllOfThemMustFall(int civ, int squad) // PVE-105
+        {
+            var r = Quiet(Pve(Landform.Plain, civ));
+            r.Pve.MatchSec = 60f; r.Pve.BossLastSec = 30f; r.Pve.BossEntryDist = 0f;
+            if (civ >= r.Pve.BossSquadFromCiv) r.Pve.BossSquad = squad;
+            Log log;
+            var s = Start(r, out log);
+            int p = s.SlotEntity[0];
+            Run(s, 31);
+            Assert.Equal(PvePhase.Boss, s.Phase);
+            Assert.Equal(squad, s.BossCount); Assert.Equal(squad, s.BossesAlive);
+            int bosses = 0;
+            for (int i = 0; i < s.Count; i++) if (s.E[i].Alive && s.E[i].Kind == EntityKind.Monster && s.E[i].Unit == r.Pve.NativeBoss) { bosses++; Assert.True(s.IsBoss(i)); }
+            Assert.Equal(squad, bosses);
+            Assert.Equal(1f, s.BossLeft01, 3);
+            // 一只一只打：最后一只倒下才算赢
+            for (int k = 0; k < squad; k++)
+            {
+                Assert.False(s.Ended);
+                int b = s.BossEntity;
+                Assert.True(s.E[b].Alive);
+                s.Damage(p, 0, 0, b, W(s, MatchRuleSet.WeaponEnvironment), 200000f, 0, 0, -1);
+                Assert.False(s.E[b].Alive);
+                Assert.Equal(squad - k - 1, s.BossesAlive);
+                Assert.Equal((squad - k - 1) / (float)squad, s.BossLeft01, 3);
+            }
+            Assert.True(s.Ended); Assert.Equal(PvePhase.Won, s.Phase);
         }
 
         [Fact]
@@ -920,7 +976,9 @@ namespace StarStaker.Sim.Tests
             float fort = FortTotal(s);
             s.Step();
             float edge = 768f - r.Pve.HurricaneEdgeInset - r.Pve.HurricaneEdgeSpread - 0.1f;
-            // 怪物、机器人：被卷向东边界，路上要 DisplaceSec（PVE-61），这一刻还在半路；没有伤害
+            // 怪物、机器人：被卷向东边界，路上要“在风里转 2 秒 + 被抛出去 1 秒”（PVE-127；原先是 DisplaceSec，PVE-61），这一刻还在半路；没有伤害
+            float carry = r.Pve.CarrySec(ZoneEvent.Hurricane);
+            Assert.Equal(2f, r.Pve.HurricaneSpinSec); Assert.Equal(r.Pve.HurricaneSpinSec + r.Pve.HurricaneThrowSec, carry);
             Assert.True(s.E[m].CarryTo.X > edge && s.E[m].M.Pos.X < edge && s.E[m].Alive && s.E[m].Shield == EliteFull);
             Assert.True(s.E[rb].CarryTo.X > edge && s.E[rb].M.Pos.X < edge && s.E[rb].Alive);
             Assert.Equal(s.E[rb].CarryTo.X, s.E[rb].OrderPos.X);
@@ -934,9 +992,9 @@ namespace StarStaker.Sim.Tests
             Assert.All(moved, e => Assert.Equal((int)ZoneEvent.Hurricane, e.B));
             s.HurricanePos = new Vec2(-500f, -500f);               // 风走远
             float mx0 = s.E[m].M.Pos.X;
-            Run(s, r.Pve.DisplaceSec * 0.5);
+            Run(s, carry * 0.5);
             Assert.InRange(s.E[m].M.Pos.X, mx0 + 1f, edge);        // 半路上：沿直线被带着走，不是瞬移
-            Run(s, r.Pve.DisplaceSec * 0.5 + 0.1);
+            Run(s, carry * 0.5 + 0.1);
             Assert.True(s.E[p].Alive && s.E[p].M.Pos.X > edge);
             Assert.True(s.E[m].M.Pos.X > edge && s.E[rb].M.Pos.X > edge && s.E[m].Shield == EliteFull); // 怪物、机器人也到了
             Assert.InRange(s.E[p].Shield, 123f, 126f);            // 护盾原样（只多了重新出现后几个 tick 的自然恢复）

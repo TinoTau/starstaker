@@ -96,7 +96,7 @@ namespace StarStaker.Sim
         public void Apply(Simulation s, ref DamageCtx c)
         {
             if (c.Class != DamageClass.Melee || c.Source < 0 || s.E[c.Target].Kind == EntityKind.Structure) return;
-            if (s.ObjectStops(c.SourceFaction, s.E[c.Source].M.Pos, s.E[c.Target].M.Pos, c.Amount)) { c.Cancelled = true; c.Verdict = HitVerdict.Blocked; }
+            if (s.ObjectStops(c.SourceFaction, c.Source, s.E[c.Source].M.Pos, s.E[c.Target].M.Pos, c.Amount)) { c.Cancelled = true; c.Verdict = HitVerdict.Blocked; }
         }
     }
 
@@ -207,11 +207,14 @@ namespace StarStaker.Sim
             Pickups[PickupCount++] = new Pickup { Pos = at, Dim = Pickup.FlaskCharge, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec) };
         }
 
-        /// <summary>血瓶回上血的那一刻：回最大护盾的一部分。中毒不影响（毒素只禁止自动恢复）。</summary>
+        /// <summary>
+        /// 血瓶回上血的那一刻：回最大护盾的一部分。身上有“禁止恢复”的状态（烟雾弹套装的毒素）时这一口没有效果，次数照样已经用掉
+        /// （EQP-53，用户 2026-12-10：“烟雾弹的毒烟套装应该把血瓶的恢复效果也禁止，也就是使用了没效果，且消耗充能次数”）。
+        /// </summary>
         void FlaskHeal(int player)
         {
             float max = MaxShieldOf(player), before = E[player].Shield;
-            E[player].Shield = Math.Min(max, before + max * Rules.Growth.Flask.HealFraction);
+            if (!HasEffect(player, StatusEffect.NoRegen)) E[player].Shield = Math.Min(max, before + max * Rules.Growth.Flask.HealFraction);
             int q = SlotOf[player];
             if (q >= 0) { FlaskUses[q]++; FlaskHealed[q] += E[player].Shield - before; }
         }
@@ -258,7 +261,7 @@ namespace StarStaker.Sim
                 BuffDeath(target);
                 return;
             }
-            if (E[target].Faction != Rules.WildFaction || target == BossEntity || sourceFaction < 0 || Rules.IsHostile(sourceFaction, Rules.Pve.Defenders)) return;
+            if (E[target].Faction != Rules.WildFaction || IsBoss(target) || sourceFaction < 0 || Rules.IsHostile(sourceFaction, Rules.Pve.Defenders)) return;
             var g = Rules.Growth;
             Vec2 at = E[target].M.Pos;
             if (E[target].Unit == Rules.Pve.NativeElite)
@@ -401,6 +404,9 @@ namespace StarStaker.Sim
             t = t < 0f ? 0f : t > 1f ? 1f : t;
             return InSmoke(in smoke, from + d * t);
         }
+
+        /// <summary>from 看 to 是不是被烟挡着（faction 一方的眼光）。烟只挡视线，不挡子弹和刀：看不见的地方照样打得到。</summary>
+        public bool SmokeBlocksSight(int faction, Vec2 from, Vec2 to) { return smokeCount > 0 && SmokeHides(faction, from, to); }
 
         bool SmokeHides(int faction, Vec2 from, Vec2 to)
         {

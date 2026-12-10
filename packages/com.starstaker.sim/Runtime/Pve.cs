@@ -10,7 +10,34 @@ namespace StarStaker.Sim
         public PvePhase Phase;
         public int MatchTick;                 // 对局开始以来的 tick（第一名玩家入场时开始计）
         public int ElitesSpawned, MonstersAlive, NativeKills, AnimalsCaptured, OctantsLost;
-        public int BossEntity = -1;           // 首领用的实体编号（没开 PvE 为 -1）
+        int bossFirst = -1;
+        /// <summary>这一局的首领有几只（PVE-105：文明 5 级是首领小队，其余是一只）。登场时定下。</summary>
+        public int BossCount = 1;
+        /// <summary>首领的实体编号（没开 PvE 为 -1）。首领小队时是其中还活着的第一只（界面的首领血条、部位显示跟着它）；都死了是第一只。</summary>
+        public int BossEntity
+        {
+            get
+            {
+                if (bossFirst < 0) return -1;
+                for (int k = 0; k < BossCount; k++) if (E[bossFirst + k].Alive) return bossFirst + k;
+                return bossFirst;
+            }
+        }
+        public bool IsBoss(int e) { return bossFirst >= 0 && e >= bossFirst && e < bossFirst + BossCount; }
+        public int BossesAlive { get { int n = 0; if (bossFirst >= 0) for (int k = 0; k < BossCount; k++) if (E[bossFirst + k].Alive) n++; return n; } }
+        bool bossesOut;   // 首领登场了没有
+        /// <summary>首领（小队）剩下的护盾占总量的多少：0 到 1。死了的算 0；还没登场是 1。</summary>
+        public float BossLeft01
+        {
+            get
+            {
+                if (bossFirst < 0) return 0f;
+                if (!bossesOut) return 1f;
+                float left = 0f, max = 0f;
+                for (int k = 0; k < BossCount; k++) { max += MaxShieldOf(bossFirst + k); if (E[bossFirst + k].Alive) left += E[bossFirst + k].Shield; }
+                return max > 0f ? left / max : 0f;
+            }
+        }
         public Vec2[] Beacon;                 // 每个阵营的信标：运兵舱的落点（GDD-06-R037、R052）
         // 外墙的八段各自最近一次挨打：哪个 tick、那格墙外侧的位置（机器人去守的地方）。按段分开记：几段同时挨打时机器人各去离自己最近的一段，
         // 不会被“最近挨打的那一处”来回牵着跑（2026-12-10 实测：只记一处时，一群机器人在堡垒里穿来穿去）
@@ -67,7 +94,7 @@ namespace StarStaker.Sim
         static int PveEntityCount(MatchRuleSet rules)
         {
             var p = rules.Pve;
-            return p.MaxMonsters + EliteWaves(p) * MaxEliteGroup(p) + 1 + p.Animals.MaxAlive + Terrain.Octants;
+            return p.MaxMonsters + EliteWaves(p) * MaxEliteGroup(p) + p.BossSquadMax + p.Animals.MaxAlive + Terrain.Octants;
         }
 
         void InitPve(int idx)
@@ -78,8 +105,8 @@ namespace StarStaker.Sim
             for (int k = 0; k < monCount; k++) Spawn(idx++, EntityKind.Monster, wild, (short)p.NativeGrunt, new Vec2(0, 0), false);
             eliteFirst = idx; eliteCount = EliteWaves(p) * MaxEliteGroup(p);
             for (int k = 0; k < eliteCount; k++) Spawn(idx++, EntityKind.Monster, wild, (short)p.NativeElite, new Vec2(0, 0), false);
-            BossEntity = idx;
-            Spawn(idx++, EntityKind.Monster, wild, (short)p.NativeBoss, new Vec2(0, 0), false);
+            bossFirst = idx;
+            for (int k = 0; k < p.BossSquadMax; k++) Spawn(idx++, EntityKind.Monster, wild, (short)p.NativeBoss, new Vec2(0, 0), false);
             animalFirst = idx; animalCount = p.Animals.MaxAlive;
             for (int k = 0; k < animalCount; k++) Spawn(idx++, EntityKind.Monster, Rules.NeutralFaction, MatchRuleSet.UnitAnimalLow, new Vec2(0, 0), false);
             octFirst = idx;
@@ -125,15 +152,21 @@ namespace StarStaker.Sim
                 spawnAcc -= batch;
                 if (p.Behaviour.Squads) { squadSerial++; squadSide = (squadSide + 1 + rng.Range(0, 3)) % 4; squadAt = rng.Range(-p.SquadCentreFrac, p.SquadCentreFrac); }
                 for (int b = 0; b < batch; b++)
-                if (MonstersAlive < p.MaxMonsters) SpawnSwarm(t);
+                if (MonstersAlive < p.MonsterCap) SpawnSwarm(t);
             }
             int bossAt = Ticks(p.MatchSec) - Ticks(p.BossLastSec);
             if (Phase == PvePhase.Swarm && MatchTick >= bossAt)
             {
                 // 最后一段：首领登场，不再来精英
                 Phase = PvePhase.Boss;
-                Place(BossEntity, p.NativeBoss, BigEntry(Rules.Units[p.NativeBoss].Radius, p.BossEntryDist));
-                EmitPhase(1, BossEntity);
+                // 文明 5 级是首领小队（PVE-105），在同一处登场，彼此错开一个身位
+                BossCount = p.CivLevel >= p.BossSquadFromCiv ? Math.Max(1, Math.Min(p.BossSquad, p.BossSquadMax)) : 1;
+                float br = Rules.Units[p.NativeBoss].Radius;
+                Vec2 entry = BigEntry(br, p.BossEntryDist);
+                for (int k = 0; k < BossCount; k++)
+                    Place(bossFirst + k, p.NativeBoss, k == 0 ? entry : FindFree(entry + new Vec2((float)Math.Cos(k * 2.0943951f), (float)Math.Sin(k * 2.0943951f)) * (br * 2.5f), br * 2f));
+                bossesOut = true;
+                EmitPhase(1, bossFirst);
             }
             else if (Phase == PvePhase.Swarm && MatchTick >= nextEliteTick)
             {
@@ -325,7 +358,7 @@ namespace StarStaker.Sim
             if (E[target].Faction != Rules.WildFaction) return;
             NativeKills++;
             if (target >= monFirst && target < monFirst + monCount) MonstersAlive--;
-            if (target == BossEntity && MatchRunning) EndMatch(PvePhase.Won);
+            if (IsBoss(target) && BossesAlive == 0 && MatchRunning) EndMatch(PvePhase.Won); // 首领（小队）全部打死才算赢
         }
 
         // ------------------------------------------------------------------ 土著拆堡垒（PVE-08、PVE-10）
@@ -494,11 +527,11 @@ namespace StarStaker.Sim
                 int q = SlotOf[i];
                 displaced[q] = true; displaceTo[q] = to;
                 E[i].Alive = false; E[i].M.Vel = new Vec2(0, 0);
-                E[i].RespawnTick = Tick + Ticks(Rules.Pve.DisplaceSec);
+                E[i].RespawnTick = Tick + Ticks(Rules.Pve.CarrySec(cause));
             }
             else
             {
-                E[i].CarryFrom = E[i].M.Pos; E[i].CarryTo = to; E[i].CarryStartTick = Tick; E[i].CarryEndTick = Tick + Ticks(Rules.Pve.DisplaceSec);
+                E[i].CarryFrom = E[i].M.Pos; E[i].CarryTo = to; E[i].CarryStartTick = Tick; E[i].CarryEndTick = Tick + Ticks(Rules.Pve.CarrySec(cause));
                 E[i].M.Vel = new Vec2(0, 0); E[i].M.VelY = 0f;
                 E[i].Target = -1; E[i].SiegeOctant = -1;
                 if (E[i].Kind == EntityKind.Robot) { E[i].Order = RobotOrderKind.Move; E[i].OrderPos = to; } // 留在被吹到、冲到的地方，等新的指令
@@ -573,7 +606,7 @@ namespace StarStaker.Sim
                 Vec2 at = E[i].M.Pos;
                 if (at.X > WormHeadX + p.WormHead || at.X < WormHeadX - p.WormBody || !Terrain.Quicksand(at.X, at.Z)) continue;
                 if (E[i].M.Y > Terrain.FieldHeight(at.X, at.Z) + p.WormAirClear) continue;
-                if (i != BossEntity) { Damage(-1, -1, 0, i, env, p.WormDamage, 0, 0, -1); continue; }
+                if (!IsBoss(i)) { Damage(-1, -1, 0, i, env, p.WormDamage, 0, 0, -1); continue; }
                 if (wormBitBossCycle == wormCycle) continue;
                 wormBitBossCycle = wormCycle;
                 Damage(-1, -1, 0, i, env, p.WormBossFraction * MaxShieldOf(i), 0, 0, -1);

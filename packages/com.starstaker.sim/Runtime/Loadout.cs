@@ -178,7 +178,8 @@ namespace StarStaker.Sim
         }
 
         /// <summary>
-        /// 对局里的换装（玩家的操作走这里）：只能在堡垒或安全区里换（R008.1），主副武器与全部装备共享 60 秒冷却（R008.2），其余同 Wear。
+        /// 对局里的换装（玩家的操作走这里）：只能在堡垒或安全区里换（R008.1；后期改成在指挥室里换），PvP 里主副武器与全部装备共享 60 秒冷却（R008.2），
+        /// PvE 里没有冷却（EQP-58：“在PVE中是随时切换，PVP中是60秒冷却”），其余同 Wear。
         /// 不成时什么都不变，why 说明原因。
         /// </summary>
         public WearResult TryWear(int player, Loadout lo, out string why)
@@ -192,7 +193,8 @@ namespace StarStaker.Sim
             if (why != null) return WearResult.Invalid;
             why = "";
             Wear(player, lo);
-            SwitchReadyTick[q] = Tick + Ticks(Rules.Equip.SwitchCooldownSec);
+            // PvE 里在堡垒中随时切换，PvP 里共享 60 秒冷却（EQP-58）
+            SwitchReadyTick[q] = Tick + Ticks(Rules.Pve.Active ? Rules.Equip.SwitchCooldownPveSec : Rules.Equip.SwitchCooldownSec);
             return WearResult.Ok;
         }
 
@@ -229,9 +231,10 @@ namespace StarStaker.Sim
             if (SecKind[q] != lo.Secondary) Equip(player, lo.Secondary, setA, setB);
             else if (lo.Secondary >= 0)
             {
-                // 副武器没换：场上的实体与充能都留着（R009.4），只是套装件数可能变了
+                // 副武器没换：充能留着（R009.4），套装件数可能变了。场上的实体与套装带来的增益照样随这次切换消失（EQP-58）
                 Trait traits = Rules.Growth.TraitsFor((SecondaryKind)lo.Secondary, setA, setB);
                 RequireImplemented(traits);
+                DropSecondaryEffects(player);
                 SecTraits[q] = traits;
                 SecCharges[q] = Math.Min(SecCharges[q], SecCapacity(q));
             }

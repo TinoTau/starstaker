@@ -125,11 +125,20 @@ namespace StarStaker.Telemetry
                 case MatchEventType.RoundStart:
                     if (!pve) { EndRound(e.Tick, e.A - 1); Begin(e.Tick); }
                     break;
+                case MatchEventType.Left:
+                    // PvP 里中途离开的人（自己退出，或回合结束时连续金边被请出场）：当场写下他的记录。
+                    // 不写的话，回合结束时他已经不在场，这一回合的数据就丢了——丢的恰好是连续两回合第一名的人
+                    if (!pve && running && Valid(e.A) && e.Tick > startTick)
+                    {
+                        Player(e.A, e.Tick, "pvp", -1, true);
+                        kills[e.A] = deaths[e.A] = hits[e.A] = staggers[e.A] = 0; dealt[e.A] = taken[e.A] = 0f; // 这个座位接下来可能换人
+                    }
+                    break;
                 case MatchEventType.Hit:
                     if (!running || e.V <= 0f) break;
                     if (Valid(e.A)) { dealt[e.A] += e.V; hits[e.A]++; }
                     if (Valid(e.B)) taken[e.B] += e.V;
-                    if (pve && e.B == sim.BossEntity && bossFirstHit < 0f) bossFirstHit = Sec(e.Tick);
+                    if (pve && sim.IsBoss(e.B) && bossFirstHit < 0f) bossFirstHit = Sec(e.Tick);
                     break;
                 case MatchEventType.Stagger:
                     if (running && e.V > 0f && Valid(e.B)) staggers[e.B]++;
@@ -141,7 +150,7 @@ namespace StarStaker.Telemetry
                     if (sim.E[e.B].Kind == EntityKind.Player) playerDeaths++;
                     if (sim.E[e.B].Kind == EntityKind.Robot) robotsLost++;
                     if (pve && sim.E[e.B].Unit == rules.Pve.NativeElite) elitesKilled++;
-                    if (pve && e.B == sim.BossEntity) bossDead = Sec(e.Tick);
+                    if (pve && sim.IsBoss(e.B) && sim.BossesAlive == 0) bossDead = Sec(e.Tick); // 首领小队：最后一只倒下才算
                     break;
                 case MatchEventType.OctantDestroyed:
                     Write(new Record("pve.octant").Set("octant", e.B).Set("second", Sec(e.Tick)));
@@ -192,24 +201,28 @@ namespace StarStaker.Telemetry
         public void AfterTick()
         {
             var sim = host.Sim;
-            if (!running || !host.Rules.Pve.Active || sim.BossEntity < 0 || !sim.E[sim.BossEntity].Alive) return;
+            if (!running || !host.Rules.Pve.Active || sim.BossEntity < 0 || sim.BossesAlive == 0) return;
             if (sim.Tick < nextBossSample) return;
             nextBossSample = sim.Tick + (int)(BossSampleSec * host.Rules.TickHz);
-            Write(new Record("pve.boss_health").Set("second", Sec(sim.Tick)).Set("left_01", sim.E[sim.BossEntity].Shield / sim.MaxShieldOf(sim.BossEntity)));
+            Write(new Record("pve.boss_health").Set("second", Sec(sim.Tick)).Set("left_01", sim.BossLeft01));
         }
 
         void Players(int tick, string mode, int winner)
         {
             var sim = host.Sim;
             for (int i = 0; i < sim.E.Length; i++)
-            {
-                if (sim.E[i].Kind != EntityKind.Player || !sim.E[i].Deployed) continue;
-                var r = new Record("match.player") { Account = accountOf(i) };
-                r.Set("mode", mode).Set("unit", host.Rules.Units[sim.E[i].Unit].Name).Set("seconds", Sec(tick)).Set("kills", kills[i]).Set("deaths", deaths[i])
-                 .Set("damage_dealt", dealt[i]).Set("damage_taken", taken[i]).Set("hits", hits[i]).Set("staggers_taken", staggers[i]).Set("won", winner >= 0 && sim.E[i].Faction == winner);
-                Write(r);
-                Loadouts(i, mode, tick, winner >= 0 && sim.E[i].Faction == winner);
-            }
+                if (sim.E[i].Kind == EntityKind.Player && sim.E[i].Deployed) Player(i, tick, mode, winner, false);
+        }
+
+        /// <summary>一名玩家这一局（PvP 是这一回合）的记录。left：他是中途离开的（自己退出，或连续金边被请出场），记录写在离开的那一刻。</summary>
+        void Player(int i, int tick, string mode, int winner, bool left)
+        {
+            var sim = host.Sim;
+            var r = new Record("match.player") { Account = accountOf(i) };
+            r.Set("mode", mode).Set("unit", host.Rules.Units[sim.E[i].Unit].Name).Set("seconds", Sec(tick)).Set("kills", kills[i]).Set("deaths", deaths[i])
+             .Set("damage_dealt", dealt[i]).Set("damage_taken", taken[i]).Set("hits", hits[i]).Set("staggers_taken", staggers[i]).Set("won", winner >= 0 && sim.E[i].Faction == winner).Set("left", left);
+            Write(r);
+            Loadouts(i, mode, tick, winner >= 0 && sim.E[i].Faction == winner);
         }
 
         void EndPve(int tick, PvePhase outcome)
@@ -217,12 +230,11 @@ namespace StarStaker.Telemetry
             var sim = host.Sim; var rules = host.Rules;
             float fort = 0f, full = rules.Units[MatchRuleSet.UnitOctant].MaxShield * Terrain.Octants;
             for (int k = 0; k < Terrain.Octants; k++) { var o = sim.E[sim.OctantEntity(k)]; if (o.Alive) fort += o.Shield; }
-            var boss = sim.E[sim.BossEntity];
             var r = new Record("pve.match");
             r.Set("landform", rules.Landform.ToString()).Set("civ", rules.Pve.CivLevel).Set("party", rules.Pve.Party).Set("outcome", outcome.ToString()).Set("seconds", Sec(tick))
              .Set("octants_lost", sim.OctantsLost).Set("fort_left_01", fort / full).Set("monsters_killed", sim.NativeKills).Set("elites_spawned", sim.ElitesSpawned).Set("elites_killed", elitesKilled)
              .Set("boss_spawn_s", bossSpawn).Set("boss_first_hit_s", bossFirstHit).Set("boss_dead_s", bossDead)
-             .Set("boss_left_01", bossSpawn < 0f ? 1f : bossDead >= 0f ? 0f : boss.Shield / sim.MaxShieldOf(sim.BossEntity))
+             .Set("boss_left_01", bossSpawn < 0f ? 1f : bossDead >= 0f ? 0f : sim.BossLeft01).Set("bosses", sim.BossCount)
              .Set("parts_broken", sim.PartsBroken).Set("parts_severed", sim.PartsSevered).Set("pods_landed", pods).Set("robots_lost", robotsLost).Set("beacons", beacons)
              .Set("animals_appeared", animalsAppeared).Set("animals_captured", animalsCaptured).Set("displaced_players", displacedPlayers).Set("displaced_others", displacedOthers).Set("player_deaths", playerDeaths);
             Write(r);

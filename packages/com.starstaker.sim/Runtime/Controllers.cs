@@ -22,8 +22,24 @@ namespace StarStaker.Sim
             copy = s.E[e]; return true;
         }
         public int NearestVisibleHostile(Vec2 p, float range) { return s.NearestHostile(p, range, Faction, Faction); }
+        /// <summary>从 from 看 to 是不是被烟挡着。</summary>
+        public bool SmokeBlocksSight(Vec2 from, Vec2 to) { return s.SmokeBlocksSight(Faction, from, to); }
         /// <summary>己方单位 e 够得着的、看得见的最近敌人（地面近战单位不算天生会飞的目标，与它自己找目标同一个判断）；没有返回 -1。</summary>
         public int NearestHostileFor(int e, float range) { return s.NearestHostile(s.E[e].M.Pos, range, Faction, Faction, s.GroundMelee(s.E[e].Unit)); }
+        /// <summary>看得见（烟也算）、离 p 不超过 range 的敌方近战单位里最近的一个；没有返回 -1。</summary>
+        public int NearestVisibleMeleeHostile(Vec2 p, float range)
+        {
+            int best = -1; float bestD = range * range;
+            for (int j = 0; j < s.Count; j++)
+            {
+                if (!s.E[j].Alive || !s.E[j].Deployed || !s.Vis[Faction][j] || !s.Rules.IsHostile(Faction, s.E[j].Faction)) continue;
+                if (s.Rules.Weapons[s.Rules.Units[s.E[j].Unit].Weapon].Class != DamageClass.Melee) continue;
+                float d = Vec2.DistSq(p, s.E[j].M.Pos);
+                if (d >= bestD || s.SmokeBlocksSight(Faction, p, s.E[j].M.Pos)) continue;
+                bestD = d; best = j;
+            }
+            return best;
+        }
         /// <summary>看得见、离 p 不超过 range 的敌方单位里，单位种类是 unit、护盾最少的那个（并列取编号小的）；没有返回 -1。几个人都问它就会打同一个：集火。</summary>
         public int WeakestVisibleOfUnit(Vec2 p, float range, int unit)
         {
@@ -143,6 +159,19 @@ namespace StarStaker.Sim
         public float HuntEyesRange = 0f;      // 大于 0：这么近以内有看得见的敌方真眼、能量站就先去打它——近战够不着就跳起来打，远程抬枪瞄准（EQP-32）。0：不管
         public float BarrierWithin = 8f;      // 目标进到这么近才立屏障
         public float StationWithin = 20f;     // 目标进到这么近才放能量站
+        // 烟雾弹只挡视线、不是掩体（用户 2026-12-10 21:11）：目标被烟挡住以后，这么久以内照样朝最后看见它的地方打（近战朝那里走）。
+        // 没有它，代打看不见就不开枪，烟在对局数据里成了挡子弹的掩体。占位
+        public float BlindFireSec = 5f;
+        // ---- 满级飞行的近战打法（2026-12-10：量“飞行对近战的作用”要有会飞的代打；全部是占位）----
+        // 近战在纵向只够得着 MeleeVertical 以内，对双方都一样：飞在这之上，地面的近战打不到自己，自己也打不到它。
+        // 打法：靠近的路上飞在够不着的高度，到了跟前降到够得着的高度出手；护盾低、对手又是飞不上来的近战时，升上去等护盾回来
+        // 满级飞行的远程：悬停、专打近战，不追击（用户 2026-12-10 21:27）。看得见近战就先打近战；目标在射程外不追过去，停在原地等它进来
+        public bool FlyHover = true;
+        public float FlyClear = 0.5f;         // 飞在“目标脚底 + MeleeVertical + 这么多米”的高度。0：不用飞行
+        public float FlyStrikeBelow = 0.4f;   // 出手时降到“目标脚底 + MeleeVertical − 这么多米”
+        public float FlyDiveLead = 3f;        // 目标进到“够得着的距离 + 这么多米”就开始降
+        public float FlyHoldBand = 0.2f;      // 离想要的高度这么近以内就停住，不再升降
+        public float FlySinkInput = 0.3f;     // 往下调高度时的下降输入（1 是全速俯冲）
         public float EvadeWindupRange = 0f;   // 大于 0：这么近的范围里有敌方机器人或怪物在近战前摇，就先朝反方向走开（照样出手）。0：不躲。八角笼的陪练为 0
         // ---- 走位 ----
         public float ApproachRangeFraction = 0.8f;      // 离目标超过“射程 × 这个比例”就靠近
@@ -150,6 +179,9 @@ namespace StarStaker.Sim
         public float ComboApproachRangeFraction = 0.7f; // 剑与锤：离目标超过“射程 × 这个比例”就贴上去
         public float FireRangeSlack = 0.5f;             // 不带突进的武器：目标在射程之外这么多米以内也出手
         // ---- 出手 ----
+        // 横扫接照射的武器：目标在横扫距离里、还没聚焦满，就先横扫再照射（EQP-62）。默认关：横扫之后 1.5 秒不能出手，
+        // 对玩家这样的目标，换来的满倍率抵不上这段空档（实测对步枪 0.79 到 0.68，对近战 0.39 到 0.25）；对血厚的目标才划算
+        public bool SweepOpener = false;
         public float SweepChance = 0.1f;      // 激光：目标在横扫距离内时，每 tick 用横扫的概率
         public float HeavyChance = 0.25f;     // 没有积热机制的武器：每次出手用重击的概率
         // ---- 没有目标时的游走 ----
@@ -176,6 +208,7 @@ namespace StarStaker.Sim
         readonly BotDifficulty diff;
         readonly Rng rng;
         int target = -1;
+        Vec2 lastSeen; int lastSeenTick = int.MinValue; bool blind; // 目标最后一次看得见时在哪、是哪一刻；blind：现在是隔着烟朝那里打
         uint seq = 1;
         Vec2 roam;
 
@@ -187,9 +220,15 @@ namespace StarStaker.Sim
             if (!v.TryGet(entity, out me) || !me.Alive) return;
             var def = v.Rules.Units[me.Unit];
             var w = v.Rules.Weapons[def.Weapon];
+            bool hover = diff.FlyHover && v.Rules.CanFly(me.M.Flight) && w.Class == DamageClass.Ranged;
             if ((v.Tick + entity) % PlayerMotor.Ticks(diff.ReactionSec, v.TickHz) == 0)
             {
-                target = v.NearestVisibleHostile(me.M.Pos, def.SightRange);
+                int seen = v.NearestVisibleHostile(me.M.Pos, def.SightRange);
+                Entity lost;
+                // 没有看得见的敌人，而刚才的目标是被烟挡住的：留着它，朝最后看见的地方打
+                blind = seen < 0 && target >= 0 && v.Tick - lastSeenTick <= PlayerMotor.Ticks(diff.BlindFireSec, v.TickHz) && v.TryGet(target, out lost) && lost.Alive && v.SmokeBlocksSight(me.M.Pos, lost.M.Pos);
+                if (!blind) target = seen;
+                if (hover && seen >= 0) { int melee = v.NearestVisibleMeleeHostile(me.M.Pos, def.SightRange); if (melee >= 0) target = melee; }
                 if (diff.FocusEliteRange > 0f && v.Rules.Pve.Active) { int elite = v.WeakestVisibleOfUnit(me.M.Pos, diff.FocusEliteRange, v.Rules.Pve.NativeElite); if (elite >= 0) target = elite; }
             }
             Entity leashed;
@@ -204,6 +243,7 @@ namespace StarStaker.Sim
             Entity t;
             if (target >= 0 && v.TryGet(target, out t) && t.Alive)
             {
+                if (blind) t.M.Pos = lastSeen; else { lastSeen = t.M.Pos; lastSeenTick = v.Tick; }
                 Vec2 to = v.Terrain.Shape.Delta(me.M.Pos, t.M.Pos);
                 float d = to.Len;
                 targetDist = d;
@@ -231,6 +271,10 @@ namespace StarStaker.Sim
                 }
                 if (d > w.Range * diff.ApproachRangeFraction || !los) move = Toward(v, me.M.Pos, t.M.Pos, to);
                 else if (w.ProjectileSpeed > 0f && d < w.Range * diff.RetreatRangeFraction) move = to.Normalized * -1f;
+                if (hover && d > w.Range * diff.ApproachRangeFraction) move = new Vec2(0f, 0f); // 悬停：不追
+                // 横扫接照射的武器（激光）：目标已经在横扫的距离里、还没被自己扫过、聚焦也没满，就先扫一下。不为了扫而特意贴上去
+                // （试过“贴到 8 米里起手”：对步枪从 0.79 掉到 0.48，走进去挨的打比换来的满倍率多）
+                bool sweepOpen = diff.SweepOpener && w.SweepPrimeSec > 0f && me.FocusTicks < w.FocusSec * v.TickHz && !(t.SweptBy == entity && v.Tick <= t.SweptUntil);
                 bool canLunge = w.LungeMax > 0f && me.M.LungeCd == 0;
                 if (w.Momentum)
                 {
@@ -239,6 +283,7 @@ namespace StarStaker.Sim
                     buttons |= ComboAi.Pick(diff, w, me.M.LastAct, me.M.Momentum, me.M.DodgeCd, me.M.ChargeTicks, d, reach, los, v.TickHz, rng.Next01());
                     if ((buttons & InputCmd.Light) != 0 && canLunge) { lunge = Math.Min(w.LungeMax, d - w.Range * w.LungeStopRangeFraction); if (lunge < InputCmd.LungeUnit) lunge = 0f; }
                 }
+                else if (sweepOpen && d <= w.SweepRange && los) buttons |= InputCmd.Heavy; // 横扫起手（EQP-62）：还没聚焦满，先扫一下，接上的照射直接是满倍率
                 else if (w.SweepRange > 0f && d <= w.SweepRange && los && rng.Next01() < diff.SweepChance) buttons |= InputCmd.Heavy; // 激光横扫：贴近时偶尔用
                 else if (d <= w.Range + (canLunge ? w.LungeMax : diff.FireRangeSlack) && los)
                 {
@@ -327,8 +372,26 @@ namespace StarStaker.Sim
                     }
                 }
             }
+            float vert = 0f;
+            Entity ft;
+            if (diff.FlyClear > 0f && v.Rules.CanFly(me.M.Flight) && !ownPitch && target >= 0 && v.TryGet(target, out ft) && ft.Alive)
+            {
+                bool melee = w.Class == DamageClass.Melee; // 远程不用降下来：一直飞在够不着的高度，枪口自己朝下
+                var tw = v.Rules.Weapons[v.Rules.Units[ft.Unit].Weapon];
+                bool cannotFollow = tw.Class == DamageClass.Melee && !v.Rules.CanFly(ft.M.Flight);
+                bool rest = cannotFollow && me.Shield < def.MaxShield * diff.DodgeBelowShield;
+                float reach = w.Range + (w.LungeMax > 0f && me.M.LungeCd == 0 ? w.LungeMax : 0f);
+                bool strike = melee && !rest && targetDist <= reach + diff.FlyDiveLead;
+                float want = ft.M.Y + v.Rules.MeleeVertical + (strike ? -diff.FlyStrikeBelow : diff.FlyClear);
+                float off = want - me.M.Y;
+                if (off > diff.FlyHoldBand) buttons |= InputCmd.Jump;
+                else if (off < -diff.FlyHoldBand) vert = -diff.FlySinkInput;
+                // 够不着的高度上不出手（白挥一下、白用一次突进）
+                if (melee && Math.Abs(ft.M.Y - me.M.Y) > v.Rules.MeleeVertical) { buttons &= unchecked((byte)~(InputCmd.Light | InputCmd.Heavy)); lunge = 0f; }
+            }
             var cmd = InputCmd.From(move, aim, buttons, lunge);
             if (ownPitch) cmd = cmd.WithVertical(0f, pitch, false);
+            else if (vert != 0f) cmd = cmd.WithVertical(vert, 0f, true);
             sink.SubmitInput(entity, cmd, seq++, 0, -1f);
         }
 

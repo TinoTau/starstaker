@@ -488,8 +488,9 @@ namespace StarStaker.Sim
 
         // ------------------------------------------------------------------ 换装
         /// <summary>
-        /// 给一名玩家换上副武器 secondary（-1 为不带）与它的 A 套 setA 件、B 套 setB 件。换下的副武器留在场上的真眼（含附着在别人身上的）与能量站销毁，
-        /// 已经得到的增益与已经散出去的毒素保留（GDD-04-R015.3、GDD-05-R009.2、R009.3）；新的副武器充能是满的（假设：规则库没写换上之后的充能）。
+        /// 给一名玩家换上副武器 secondary（-1 为不带）与它的 A 套 setA 件、B 套 setB 件。切换之前的套装增益随切换消失，副武器的实体也直接消失
+        /// （EQP-58，用户 2026-12-10：“切换之前的套装增益随着切换消失，副武器实体也直接消失”；取代 GDD-05-R009.2、R009.3 的“增益与毒素保留”）；
+        /// 新的副武器充能是满的（假设：规则库没写换上之后的充能）。
         /// “只能在堡垒里换”（GDD-05-R008）由调用它的一层管，这里不管；目前只有测试与自动对局在开局时调它，客户端还没有换装的操作。
         /// </summary>
         public void Equip(int player, int secondary, int setA, int setB)
@@ -499,16 +500,30 @@ namespace StarStaker.Sim
             if (secondary < -1 || secondary > (int)SecondaryKind.Station) throw new ArgumentException("secondary " + secondary + " is not -1 (none) or one of 0 to " + (int)SecondaryKind.Station);
             Trait traits = secondary >= 0 ? Rules.Growth.TraitsFor((SecondaryKind)secondary, setA, setB) : Trait.None;
             RequireImplemented(traits);
-            for (int k = ObjectCount - 1; k >= 0; k--)
-                if (Objects[k].Owner == player && (Objects[k].Kind == SecondaryKind.Eye || Objects[k].Kind == SecondaryKind.Station)) RemoveObject(k);
-            for (int e = 0; e < Count; e++) if (Status[(int)StatusKind.EyeTag][e].UntilTick != 0 && Status[(int)StatusKind.EyeTag][e].Owner == player) ClearStatus(e, StatusKind.EyeTag);
+            DropSecondaryEffects(player);
             SecKind[q] = secondary; SecTraits[q] = traits;
             SecCharges[q] = secondary >= 0 ? SecCapacity(q) : 0; SecReadyTick[q] = 0;
         }
 
+        /// <summary>
+        /// 这名玩家的副武器与套装留在场上的东西全部消失（EQP-58）：他放的实体（雷、烟、眼、屏障、能量站），和由他而起、还挂在任何单位身上的状态
+        /// （毒素、附着的子眼、迷彩：`StatusDef.FromSecondary`，且记着“释放者是他”的）。主武器肉鸽效果留下的状态（缩小、死斗、标靶）不动。
+        /// </summary>
+        void DropSecondaryEffects(int player)
+        {
+            for (int k = ObjectCount - 1; k >= 0; k--)
+                if (k < ObjectCount && Objects[k].Owner == player) RemoveObject(k);
+            if (Status == null) return;
+            for (int kind = 0; kind < Status.Length; kind++)
+            {
+                if (statusActive[kind] == 0 || !Rules.Growth.Statuses[kind].FromSecondary) continue;
+                for (int e = 0; e < Count; e++) if (Status[kind][e].UntilTick != 0 && Status[kind][e].Owner == player) ClearStatus(e, (StatusKind)kind);
+            }
+        }
+
         // ------------------------------------------------------------------ 精英与首领的副武器（PVE-107、EQP-09）
         static readonly int[][] NpcSetChoices = { new[] { 0, 0 }, new[] { 2, 0 }, new[] { 4, 0 }, new[] { 0, 2 }, new[] { 0, 4 }, new[] { 2, 2 }, new[] { 2, 4 }, new[] { 4, 2 } };
-        static readonly SecondaryKind[] NpcSecChoices = { SecondaryKind.Mine, SecondaryKind.Smoke, SecondaryKind.Barrier }; // 真眼先不带（PVE-112：用户 2026-12-10“PVE精英和boss先移除真眼这个副武器”）；能量站的增益是给玩家席位的，土著还用不了
+        static readonly SecondaryKind[] NpcSecChoices = { SecondaryKind.Mine, SecondaryKind.Smoke, SecondaryKind.Eye, SecondaryKind.Barrier }; // 真眼加回来了（用户 2026-12-11“精英真眼加回去”，取代 PVE-112 的“先移除”）；能量站的增益是给玩家席位的，土著还用不了
 
         /// <summary>
         /// 精英或首领登场时：到了带副武器的文明等级，就随机带一种副武器和一组随机的套装件数（搭配这种副武器）。小怪不带。
@@ -661,15 +676,18 @@ namespace StarStaker.Sim
         /// <summary>
         /// attackerFaction 一方从 a 到 b 的这一击有没有被场上的实体挡下。挡下的话伤害记在它的护盾上（打不坏的不记），打空了它消失。
         /// </summary>
-        public bool ObjectStops(int attackerFaction, Vec2 a, Vec2 b, float damage)
+        /// <summary>同下，没有具体的出手者（陷阱、测试里直接问“这一方的一击会不会被挡”）。</summary>
+        public bool ObjectStops(int attackerFaction, Vec2 a, Vec2 b, float damage) { return ObjectStops(attackerFaction, -1, a, b, damage); }
+
+        public bool ObjectStops(int attackerFaction, int shooter, Vec2 a, Vec2 b, float damage)
         {
             // 不知道高度的调用：按“从一个身体中心到另一个身体中心”的高度算（离地 SightHeight），头顶的真眼不会被这样的一击碰到
             float ya = Terrain.FieldHeight(a.X, a.Z) + Rules.SightHeight, yb = Terrain.FieldHeight(b.X, b.Z) + Rules.SightHeight;
-            return ObjectStops(attackerFaction, a, ya, b, yb, damage);
+            return ObjectStops(attackerFaction, shooter, a, ya, b, yb, damage);
         }
 
         /// <summary>同上，带这一击两端的高度：打得中的实体（真眼、能量站）是空间里的一个球，要高度也对上才打得中。</summary>
-        public bool ObjectStops(int attackerFaction, Vec2 a, float ya, Vec2 b, float yb, float damage)
+        public bool ObjectStops(int attackerFaction, int shooter, Vec2 a, float ya, Vec2 b, float yb, float damage)
         {
             if (attackerFaction < 0 || !AnyStoppers) return false;
             for (int k = 0; k < ObjectCount; k++)
@@ -687,7 +705,7 @@ namespace StarStaker.Sim
                 HitObject(k, damage);
                 return true;
             }
-            return HitAttachedEye(attackerFaction, a, b, damage);
+            return HitAttachedEye(attackerFaction, shooter, a, b, damage);
         }
 
         static bool SegSphere(Vec2 a, float ya, Vec2 b, float yb, Vec2 c, float yc, float r)

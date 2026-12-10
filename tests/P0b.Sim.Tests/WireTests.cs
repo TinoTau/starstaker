@@ -34,6 +34,8 @@ namespace StarStaker.Sim.Tests
             for (int k = 0; k < pn; k++) o.Projectiles.Add(Proto.ReadProjectile(ref r, s.Rules.ArenaSize));
             int en = r.U16();
             for (int k = 0; k < en; k++) o.Events.Add(Proto.ReadEvent(ref r, s.Rules.ArenaSize));
+            // 协议 38：开了局内成长、又不是 PvE 对局的快照，事件后面跟一个“带不带成长段”的字节和成长段
+            if (!s.Rules.Pve.Active && s.GrowthOn && r.U8() != 0) { var g = new GrowthView(); Proto.ReadGrowth(ref r, s.Rules.ArenaSize, ref g); }
             r.Done(); // 读完正好是写出的长度
             return o;
         }

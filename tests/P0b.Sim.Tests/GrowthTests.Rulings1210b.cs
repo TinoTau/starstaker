@@ -191,5 +191,232 @@ namespace StarStaker.Sim.Tests
                 Assert.True((s.E[robot].M.Pos - was).Len < 1f, "the robot left its place under a " + kind + " order whose target is gone");
             }
         }
+
+        [Fact]
+        public void InAPvpZoneEachSideHasTheSameRobotCommanderAndTheRobotsSpreadAndFight()
+        {
+            // PVE-122：“不管是PVE还是PVP对局，都应该有一个AI指挥”。产区 4v4：双方各投运兵舱，机器人围绕集合点铺开，碰上了就打
+            var r = MatchRuleSet.Create("zone-4v4", new MatchParams { Seed = 7, DynamicJoin = true, LagCompMaxMs = 350f });
+            var s = new Simulation(r);
+            var log = new Log(); s.Events = log;
+            var brains = new List<IController>(); var views = new List<WorldView>();
+            var commanders = new List<RobotCommander>();
+            for (int f = 0; f < r.Factions.Length; f++)
+            {
+                if (!r.Factions[f].HasPods) continue;
+                int anchor = s.JoinPlayer(f, Rifle);
+                Assert.True(anchor >= 0);
+                brains.Add(new BotCommander(anchor, new Vec2(r.ArenaSize * 0.5f, r.ArenaSize * 0.5f))); views.Add(new WorldView(s, f));
+                var rc = new RobotCommander(); commanders.Add(rc);
+                brains.Add(rc); views.Add(new WorldView(s, f));
+            }
+            Assert.True(commanders.Count >= 2);
+            bool spreadSeen = false; int robotDeaths = 0;
+            for (int t = 0; t < 30 * 240; t++)
+            {
+                for (int i = 0; i < brains.Count; i++) brains[i].Think(views[i], s);
+                s.Step();
+                if (t % 30 != 0) continue;
+                // 某一刻：一方没在打的机器人里，至少有三台的指令地点落在围绕集合点的圆上（铺开的格子）
+                for (int f = 0; f < r.Factions.Length && !spreadSeen; f++)
+                {
+                    if (!r.Factions[f].HasPods) continue;
+                    int n = 0, onRing = 0;
+                    for (int e = 0; e < s.Count; e++) if (s.E[e].Alive && s.E[e].Kind == EntityKind.Robot && s.E[e].Faction == f) n++;
+                    if (n < 3) continue;
+                    float radius = Math.Max(commanders[0].SpreadMinRadius, n * commanders[0].SpreadSpacing / (2f * (float)Math.PI));
+                    for (int e = 0; e < s.Count; e++)
+                        if (s.E[e].Alive && s.E[e].Kind == EntityKind.Robot && s.E[e].Faction == f && s.E[e].Order == RobotOrderKind.Move
+                            && Math.Abs((s.E[e].OrderPos - s.Rally[f]).Len - radius) < 0.5f) onRing++;
+                    if (onRing >= 3) spreadSeen = true;
+                }
+            }
+            foreach (var e in log.All) if (e.Type == MatchEventType.Kill && e.B >= 0 && e.B < s.Count && s.E[e.B].Kind == EntityKind.Robot) robotDeaths++;
+            Assert.True(spreadSeen, "no side ever had three robots ordered onto the ring around its rally point");
+            Assert.True(robotDeaths > 0, "the two sides' robots never fought");
+        }
+
+        [Fact]
+        public void AimAssistPicksBodiesAndEyesByTheRulesForEachView()
+        {
+            // ROG-08、ROG-10。一个敌人离准星 20 像素，他头顶的真眼离准星 50 像素；另有一只远处的眼离准星 200 像素。吸附半径 60 像素
+            var bodyPos = new List<Vec2> { new Vec2(10, 10) };
+            var eyePos = new List<Vec2> { new Vec2(10.5f, 10), new Vec2(40, 40) };
+            int at;
+            Func<bool, int, bool, float, float, AimPickKind> pick = (close, track, ranged, bodyPx, eyePx) =>
+                AimAssist.Pick(close, track, ranged, 60f, 1.5f, new List<float> { bodyPx }, bodyPos, new List<float> { eyePx, 200f }, eyePos, out at);
+            // 第一、第三人称：没升追踪不吸附；升了追踪谁近瞄谁——平着瞄是身体，抬高枪口（眼更近）换到眼上
+            Assert.Equal(AimPickKind.None, pick(true, 0, true, 20f, 50f));
+            Assert.Equal(AimPickKind.Body, pick(true, 1, true, 20f, 50f));
+            Assert.Equal(AimPickKind.Eye, pick(true, 1, true, 50f, 20f));
+            Assert.Equal(AimPickKind.Eye, pick(true, 6, false, 50f, 20f));
+            // 俯视、远程：不管追踪几级都吸附，而且眼优先——身体更近也瞄眼；眼不在半径里，但就在指着的那个敌人头顶上，也瞄眼
+            Assert.Equal(AimPickKind.Eye, pick(false, 0, true, 20f, 50f));
+            Assert.Equal(AimPickKind.Eye, pick(false, 0, true, 20f, 90f));
+            Assert.Equal(0, AimAssist.Pick(false, 0, true, 60f, 1.5f, new List<float> { 20f }, bodyPos, new List<float> { 90f, 200f }, eyePos, out at) == AimPickKind.Eye ? at : -1);
+            // 俯视、近战：谁近瞄谁，头顶的眼不优先
+            Assert.Equal(AimPickKind.Body, pick(false, 0, false, 20f, 50f));
+            Assert.Equal(AimPickKind.Body, pick(false, 0, false, 20f, 90f));
+            // 什么都不在半径里：不吸附
+            Assert.Equal(AimPickKind.None, pick(false, 6, true, 80f, 90f) == AimPickKind.Eye ? AimPickKind.Eye : AimAssist.Pick(false, 6, true, 60f, 1.5f, new List<float> { 80f }, bodyPos, new List<float> { 90f }, new List<Vec2> { new Vec2(40, 40) }, out at));
+        }
+
+        [Fact]
+        public void APoisonedPlayersFlaskIsUsedUpButRestoresNothing()
+        {
+            // EQP-53：中了毒（烟雾弹套装的毒素，禁止恢复）喝血瓶——次数照扣，护盾不回；毒解了再喝才回
+            Log log; int p;
+            var r = WithSet(SecondaryKind.Smoke, 0, 0);
+            var s = Start(r, out log, out p);
+            float max = s.MaxShieldOf(p);
+            s.E[p].Shield = 30f;
+            Assert.True(s.Afflict(p, StatusKind.Poison, r.WildFaction, -1, false, 0f, 0, 4f));   // 毒 4 秒
+            Press(s, p, InputCmd.Flask);
+            Assert.Equal(2, s.E[p].M.FlaskCharges);
+            for (int k = 0; k < 90; k++) { s.SubmitInput(p, InputCmd.From(new Vec2(0, 0), 0f, 0), seq++, 0, -1f); s.Step(); }
+            Assert.Equal(0, s.E[p].M.FlaskLeft);
+            Assert.InRange(s.E[p].Shield, 29.9f, 30.1f);
+            for (int k = 0; k < 60; k++) { s.SubmitInput(p, InputCmd.From(new Vec2(0, 0), 0f, 0), seq++, 0, -1f); s.Step(); }
+            Assert.False(s.HasStatus(p, StatusKind.Poison));
+            s.E[p].Shield = 30f;                                             // 毒解了以后自动恢复会涨一点，重新摆回去
+            Press(s, p, InputCmd.Flask);
+            for (int k = 0; k < 90; k++) { s.SubmitInput(p, InputCmd.From(new Vec2(0, 0), 0f, 0), seq++, 0, -1f); s.Step(); }
+            Assert.Equal(1, s.E[p].M.FlaskCharges);
+            Assert.True(s.E[p].Shield >= 30f + max * r.Growth.Flask.HealFraction - 0.5f, "the flask restored only " + (s.E[p].Shield - 30f));
+        }
+
+        [Fact]
+        public void APvpMatchWithGrowthSendsEachPlayerTheirGrowthState()
+        {
+            // 开了局内成长的 PvP 对局（八角笼加 Growth.Enabled=true）：客户端从快照里读到自己的副武器、肉鸽等级、血瓶，和 PvE 一样（协议 38）
+            var rules = MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f,
+                Tuning = new[] { "Growth.Enabled=true", "Growth.DefaultSecondary=" + (int)SecondaryKind.Smoke, "Growth.StartMainLevel=3" } });
+            Assert.False(rules.Pve.Active);
+            var host = new StarStaker.Sim.Net.ArenaHost(rules, 0);
+            var pipe = new GearPipe();
+            int id = host.Connect(pipe);
+            var buf = new byte[1024];
+            host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, Rifle, StarStaker.Sim.Net.Proto.TierNone, "p"), 0);
+            Assert.True(pipe.Core.Welcomed);
+            Assert.True(pipe.Core.Rules.Growth.Enabled);
+            double now = 0;
+            for (int k = 0; k < 60; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); }
+            var g = pipe.Core.Growth;
+            Assert.True(g.Seen && g.Own, "the client never received its growth state");
+            Assert.Equal((int)SecondaryKind.Smoke, g.SecKind);
+            Assert.Equal(3, g.Main[Rog.Track]);
+            Assert.Equal(rules.Growth.Flask.Charges, pipe.Core.Predicted.FlaskCharges);
+            Assert.False(pipe.Core.Pve.Seen);
+        }
+
+        [Fact]
+        public void AFlyingMeleeBotApproachesAboveMeleeReachAndComesDownToStrike()
+        {
+            // 满级飞行的近战代打（量“飞行对近战的作用”用）：靠近的路上飞在地面近战够不着的高度，到跟前降下来出手
+            var s = new Simulation(MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
+            var r = s.Rules;
+            int a = s.JoinPlayer(0, MatchRuleSet.UnitSword), b = s.JoinPlayer(1, MatchRuleSet.UnitSword);
+            s.Step();
+            float row = -1f;
+            for (float z = 12f; z <= 36f && row < 0f; z += 1f)
+            {
+                bool free = true;
+                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(x, z, 0.8f);
+                if (free) row = z;
+            }
+            Put(s, a, 14f, row); Put(s, b, 32f, row); s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
+            s.E[b].M.Flight = MatchRuleSet.MaxFlight;
+            var bot = new BotIndividual(b, new BotDifficulty { AimErrorRad = 0f }, 7);
+            var view = new WorldView(s, s.E[b].Faction);
+            uint n = 1; bool high = false, hit = false; float full = s.E[a].Shield, dyAtHit = 0f;
+            for (int k = 0; k < 30 * 20 && !hit; k++)
+            {
+                s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), 0f, 0), n++, 0, -1f);
+                bot.Think(view, s);
+                s.Step();
+                float dy = s.E[b].M.Y - s.E[a].M.Y, d = (s.E[b].M.Pos - s.E[a].M.Pos).Len;
+                if (d > 8f && dy > r.MeleeVertical) high = true;
+                if (s.E[a].Shield < full) { hit = true; dyAtHit = dy; }
+            }
+            Assert.True(high, "the flying bot never rose above melee reach on its way in");
+            Assert.True(hit, "the flying bot never came down and hit the player on the ground");
+            Assert.True(Math.Abs(dyAtHit) <= r.MeleeVertical + 0.4f, "the hit landed from " + dyAtHit + " m above, beyond melee reach"); // 0.4：出手到命中之间还在动
+        }
+
+        [Fact]
+        public void SmokeHidesATargetButABotStillShootsWhereItLastSawIt()
+        {
+            // 烟雾弹只挡视线、不是掩体（用户 2026-12-10 21:11）：烟不挡子弹；代打看不见目标以后朝最后看见的地方打，照样打得中
+            var s = new Simulation(MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
+            int a = s.JoinPlayer(0, MatchRuleSet.UnitSword), b = s.JoinPlayer(1, Rifle);
+            s.Step();
+            float row = -1f;
+            for (float z = 12f; z <= 36f && row < 0f; z += 1f)
+            {
+                bool free = true;
+                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(x, z, 0.8f);
+                if (free) row = z;
+            }
+            Put(s, a, 14f, row); Put(s, b, 28f, row); s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
+            s.E[a].Shield = 1e6f;                                       // 挨得住：只看打不打得中
+            s.Equip(a, (int)SecondaryKind.Smoke, 0, 0);
+            var bot = new BotIndividual(b, new BotDifficulty { AimErrorRad = 0f }, 7);
+            var view = new WorldView(s, s.E[b].Faction);
+            uint n = 1;
+            Action<int, byte> run = (ticks, buttons) =>
+            {
+                for (int k = 0; k < ticks; k++) { s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), 0f, k == 0 ? buttons : (byte)0), n++, 0, -1f); bot.Think(view, s); s.Step(); }
+            };
+            run(45, 0);                                                 // 先看见、开打
+            Assert.True(s.E[a].Shield < 1e6f, "the bot did not open fire before the smoke");
+            run(30 * 3, InputCmd.Secondary);                            // 朝对手扔烟，等它散开
+            Assert.True(view.SmokeBlocksSight(s.E[b].M.Pos, s.E[a].M.Pos), "the smoke is not between the two");
+            Assert.Equal(-1, view.NearestVisibleHostile(s.E[b].M.Pos, 100f));
+            float before = s.E[a].Shield;
+            run(30, 0);
+            Assert.True(s.E[a].Shield < before, "shots stopped landing once the target was behind smoke");
+        }
+
+        [Fact]
+        public void AFlyingRangedBotHoversPicksMeleeFirstAndDoesNotChase()
+        {
+            // 用户 2026-12-10 21:27：“让激光悬停在空中针对近战，而不是追击”。满级飞行的远程代打：看得见近战就先打近战；射程外的目标不追
+            var s = new Simulation(MatchRuleSet.Create("arena-4v4", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
+            int rifle = s.JoinPlayer(0, Rifle), sword = s.JoinPlayer(0, MatchRuleSet.UnitSword), b = s.JoinPlayer(1, MatchRuleSet.UnitLaser);
+            s.Step();
+            float row = -1f;
+            for (float z = 12f; z <= 36f && row < 0f; z += 1f)
+            {
+                bool free = true;
+                for (float x = 8f; x <= 36f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(x, z, 0.8f);
+                if (free) row = z;
+            }
+            Assert.True(row > 0f, "no clear row in this arena");
+            float range = s.Rules.Weapons[s.Rules.Units[MatchRuleSet.UnitLaser].Weapon].Range;
+            // 步枪手近、在射程外一点；剑手远一些。两个都看得见
+            Put(s, b, 34f, row); Put(s, rifle, 34f - range - 2f, row); Put(s, sword, 34f - range - 6f, row);
+            foreach (int e in new[] { rifle, sword, b }) { s.E[e].M.SafeLeft = 0; s.E[e].Shield = s.MaxShieldOf(e); }
+            s.E[b].M.Flight = MatchRuleSet.MaxFlight;
+            var bot = new BotIndividual(b, new BotDifficulty { AimErrorRad = 0f }, 7);
+            var view = new WorldView(s, s.E[b].Faction);
+            uint n = 1; float x0 = s.E[b].M.Pos.X;
+            Action<int> run = ticks =>
+            {
+                for (int k = 0; k < ticks; k++)
+                {
+                    s.SubmitInput(rifle, InputCmd.From(new Vec2(0, 0), 0f, 0), n++, 0, -1f); s.SubmitInput(sword, InputCmd.From(new Vec2(0, 0), 0f, 0), n++, 0, -1f);
+                    bot.Think(view, s); s.Step();
+                }
+            };
+            run(30 * 4);
+            Assert.True(Math.Abs(s.E[b].M.Pos.X - x0) < 1f, "the hovering bot chased a target outside its range (moved " + (s.E[b].M.Pos.X - x0) + " m)");
+            Assert.True(s.E[b].M.Y > s.Terrain.FieldHeight(s.E[b].M.Pos.X, s.E[b].M.Pos.Z) + s.Rules.MeleeVertical, "the bot is not hovering above melee reach");
+            // 两个都走进射程：剑手更远，但先打的是剑手
+            Put(s, rifle, 34f - range * 0.5f, row); Put(s, sword, 34f - range * 0.7f, row);
+            float rifleBefore = s.E[rifle].Shield, swordBefore = s.E[sword].Shield;
+            run(30 * 2);
+            Assert.True(s.E[sword].Shield < swordBefore, "the melee player in range was not attacked");
+            Assert.Equal(rifleBefore, s.E[rifle].Shield);
+        }
     }
 }

@@ -1,0 +1,4 @@
+label,tuning,landform,civ,seed,outcome,seconds,kills,elites_killed,elites,octants_lost,fort_left_pct,boss_left_pct,parts_broken,parts_severed,player_deaths,robots_lost,animals,displaced,eaten,peak_units,ms_mean,ms_p99,ms_max,kbps_mean,kbps_peak,elite_kill_sec,boss_kill_sec,boss_fight_sec,boss_damage,burst_max_pct,fast_deaths,fast_death_sources
+e3-smoke-4-0,"",plain,2,1,Won,874,2537,18,18,4,32,0,0,0,9,48,0,87,0,361,0.399,1.57,40.92,103.4,137.9,45,153,153,15000,47,0,
+e3-smoke-4-0,"",plain,2,2,Won,823,2259,18,18,7,4,0,0,0,10,50,0,65,0,360,0.403,1.56,40.93,112.1,157.3,29,97,97,15000,51,0,
+e3-smoke-4-0,"",plain,2,3,TimeUp,900,2635,18,18,3,28,39,2,0,9,36,0,101,0,360,0.371,1.54,10.79,101.0,147.1,26,-1,180,9166,35,0,

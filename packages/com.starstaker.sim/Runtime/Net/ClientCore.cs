@@ -427,7 +427,8 @@ namespace StarStaker.Sim.Net
             }
 
             ReadEvents(ref r, nowMs);
-            if (Rules.Pve.Active && Proto.ReadPve(ref r, Rules.ArenaSize, ref Pve) && Rules.Growth.Enabled) Proto.ReadGrowth(ref r, Rules.ArenaSize, ref Growth);
+            if (Rules.Pve.Active) { if (Proto.ReadPve(ref r, Rules.ArenaSize, ref Pve) && Rules.Growth.Enabled) Proto.ReadGrowth(ref r, Rules.ArenaSize, ref Growth); }
+            else if (Rules.Growth.Enabled && r.U8() != 0) Proto.ReadGrowth(ref r, Rules.ArenaSize, ref Growth);   // 开了成长的 PvP 对局（协议 38）
             r.Done();
         }
 

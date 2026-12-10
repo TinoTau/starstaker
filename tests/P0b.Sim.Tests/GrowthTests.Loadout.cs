@@ -55,14 +55,14 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(0, s.ObjectCount);                                                                          // 换了副武器：原来的真眼全部销毁（GDD-04-R015.3）
             Assert.Equal(s.SecCapacity(q), s.SecCharges[q]);                                                         // 新副武器满充能（R009.1）
             Assert.Equal(1, s.RogMain[q][Rog.Range]); Assert.Equal(1, s.RogMain[q][Rog.Speed]); Assert.Equal(0, s.RogMain[q][Rog.Track]); // 主武器自带的肉鸽等级（R005）
-            // 只换别的装备：副武器的充能与场上的实体不动（R009.4）；属性随之变
+            // 只换别的装备：副武器的充能不动（R009.4），但场上的实体随这次切换消失（EQP-58：“切换之前的套装增益随着切换消失，副武器实体也直接消失”）；属性随之变
             Put(s, p, s.E[p].M.Pos.X - 20f, s.E[p].M.Pos.Z);
             Wait(s, p, 1);
             Press(s, p, InputCmd.Secondary); Wait(s, p, 0.2);
             int charges = s.SecCharges[q];
             Assert.Equal(1, s.ObjectCount);
             s.Wear(p, Loadout.Parse(Full.Replace("shoes:C:speed3:mine-B", "shoes:C:flight3:-")));
-            Assert.Equal(charges, s.SecCharges[q]); Assert.Equal(1, s.ObjectCount);
+            Assert.Equal(charges, s.SecCharges[q]); Assert.Equal(0, s.ObjectCount);
             Assert.Equal(2, s.Attrs[q][Attr.Speed]); Assert.Equal(3, s.E[p].M.Flight);
             Assert.Equal(Trait.MineGiant | Trait.MineSplit, s.SecTraits[q]);                                         // B 套只剩项链一件：B2 没了
         }
@@ -89,11 +89,20 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(MatchRuleSet.UnitSword, s.E[p].Unit); Assert.Equal(0, s.E[p].M.Ammo);        // 主武器换成剑：弹匣等出手状态清零
             Assert.Equal((int)SecondaryKind.Barrier, s.SecKind[q]); Assert.Equal(1, s.RogMain[q][Rog.Speed]);
             Assert.Equal(s.MaxShieldOf(p), s.E[p].Shield);
-            Assert.Equal(WearResult.Cooldown, s.TryWear(p, Loadout.Parse("weapon:rifle:1-0-0;sec:mine"), out why)); Assert.Contains("wait 60 s", why);   // R008.2：共享冷却
-            Assert.Equal(MatchRuleSet.UnitSword, s.E[p].Unit);
-            Wait(s, p, r.Equip.SwitchCooldownSec + 0.1);
+            // PvE：在堡垒里随时切换，没有冷却（EQP-58）
             Assert.Equal(WearResult.Ok, s.TryWear(p, Loadout.Parse("weapon:rifle:1-0-0;sec:mine"), out why));
             Assert.Equal(Rifle, s.E[p].Unit);
+            // PvP：在己方安全区里换，主副武器与全部装备共享 60 秒冷却（R008.2、EQP-58）
+            var arena = new Simulation(MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
+            int a = arena.JoinPlayer(0, Rifle);
+            arena.Step();
+            Assert.True(arena.CanSwitchHere(a));                                                       // 刚出生：在己方安全区里
+            Assert.Equal(WearResult.Ok, arena.TryWear(a, sword, out why));
+            Assert.Equal(WearResult.Cooldown, arena.TryWear(a, Loadout.Parse("weapon:rifle:1-0-0;sec:mine"), out why)); Assert.Contains("wait 60 s", why);
+            Assert.Equal(MatchRuleSet.UnitSword, arena.E[a].Unit);
+            for (int k = 0; k < (int)((arena.Rules.Equip.SwitchCooldownSec + 0.1f) * arena.Rules.TickHz); k++) arena.Step();
+            Assert.Equal(WearResult.Ok, arena.TryWear(a, Loadout.Parse("weapon:rifle:1-0-0;sec:mine"), out why));
+            Assert.Equal(Rifle, arena.E[a].Unit);
             Assert.Equal(110, EquipRules.TestCatalogue().Length);                                       // 15 把主武器、十套各 5 件防具加 1 条项链、15 件散件、3 条特性项链
             foreach (string item in EquipRules.TestCatalogue()) Assert.Null(r.Equip.Check(Loadout.Parse(item), r.Growth));                             // 清单里每一件单独都合规
         }
@@ -232,12 +241,14 @@ namespace StarStaker.Sim.Tests
             const string set = "helmet:A:speed2+shield3:mine-A;necklace:set:mine-B;armor:A:shield4+regen1:mine-A;weapon:sword:0-1-0;sec:mine";
             Assert.Equal(WearResult.Ok, wear(set));
             Assert.Equal(set, pipe.Core.Worn); Assert.Equal(MatchRuleSet.UnitSword, host.Sim.E[me].Unit); Assert.Equal(MatchRuleSet.UnitSword, host.GetSession(id).Unit);
-            Assert.Equal(WearResult.Cooldown, wear("weapon:rifle:1-0-0;sec:smoke")); Assert.Equal(set, pipe.Core.Worn);
+            // 这是 PvE 对局：在堡垒里随时切换，没有冷却（EQP-58）；PvP 的 60 秒冷却在上面那条测试里
+            Assert.Equal(WearResult.Ok, wear("weapon:rifle:1-0-0;sec:smoke")); Assert.Equal("weapon:rifle:1-0-0;sec:smoke", pipe.Core.Worn);
+            Assert.Equal(WearResult.Ok, wear(set)); Assert.Equal(set, pipe.Core.Worn);
             // 快照里带着自己的属性、能不能换、冷却
             for (int k = 1; k <= 10; k++) host.Tick(k * 1000.0 / rules.TickHz);
             Assert.True(pipe.Core.Growth.Own);
             Assert.Equal(2, pipe.Core.Growth.Attrs[Attr.Speed]); Assert.Equal(7, pipe.Core.Growth.Attrs[Attr.Shield]);
-            Assert.True(pipe.Core.Growth.CanSwitch); Assert.InRange(pipe.Core.Growth.SwitchTicks, 60 * rules.TickHz - 12, 60 * rules.TickHz);
+            Assert.True(pipe.Core.Growth.CanSwitch); Assert.Equal(0, pipe.Core.Growth.SwitchTicks);
             Assert.Equal(0, pipe.Core.Growth.StatusTicks[(int)StatusKind.Poison]);
         }
 

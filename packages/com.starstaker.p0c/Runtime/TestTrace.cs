@@ -31,7 +31,7 @@ namespace StarStaker.P0c
                 trace = new StreamWriter(Path.Combine(dir, "p0c_trace_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv"));
                 trace.WriteLine("row,ms,unit,x,z,y,vx,vz,vy,facing,aim,pitch,view,buttons,shield,maxShield,wind,charge,spin,stall,atkCd,dodgeCd,stagger,ammo,heat,flaskLeft,flaskCharges,"
                     + "firedLight,firedHeavy,lunged,spinning,spinHit,camX,camY,camZ,statuses,objects,afterimages,projectiles,tracers,"
-                    + "enemies15,nearId,nearDist,nearSize,nearShield,minEnemySize,picked,pickX,pickZ,pickShield,robots,robotShield,robotNearest,robotCentreDist,aimPick,eyes");
+                    + "enemies15,nearId,nearDist,nearSize,nearShield,minEnemySize,picked,pickX,pickZ,pickShield,robots,robotShield,robotNearest,robotCentreDist,aimPick,eyes,focus");
             }
             catch (Exception e) { Debug.LogWarning("[P0c] test trace is off: " + e.Message); trace = null; }
         }
@@ -89,7 +89,7 @@ namespace StarStaker.P0c
             int eyes = 0;
             if (g.Seen) for (int k = 0; k < g.Objects; k++) if (g.Obj[k].Kind == SecondaryKind.Eye) eyes++;
             trace.Write(pickN + "," + (pickN > 0 ? F(px / pickN) : "") + "," + (pickN > 0 ? F(pz / pickN) : "") + "," + (pickN > 0 ? F(pSh / pickN) : "") + "," + robots + "," + (robots > 0 ? F(robotSh / robots) : "") + ",");
-            trace.WriteLine((robots > 1 ? F(nn / robots) : "") + "," + (robots > 0 ? F(cd / robots) : "") + "," + aimPick + "," + eyes);
+            trace.WriteLine((robots > 1 ? F(nn / robots) : "") + "," + (robots > 0 ? F(cd / robots) : "") + "," + aimPick + "," + eyes + "," + F(core.Focus01));
             if (++traceRows % 30 == 0) trace.Flush();
         }
 

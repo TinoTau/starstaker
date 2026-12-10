@@ -43,7 +43,8 @@ namespace StarStaker.Sim
         public int AffixMax = 4;                    // 单个词条最高 4 级（R002.2）
         public int NecklaceLow = 1, NecklaceHigh = 2; // 特性项链：两个不同属性，分别 1 级和 2 级（R003.1）
         public int WeaponRogMin = 1, WeaponRogMax = 3; // 主武器制造时自带的肉鸽等级合计 1 到 3（R005；“合计”是 Claude 的读法）
-        public float SwitchCooldownSec = 60f;       // 主副武器及全部装备共享 60 秒切换冷却（GDD-05-R008.2）
+        public float SwitchCooldownSec = 60f;       // PvP：主副武器及全部装备共享 60 秒切换冷却（GDD-05-R008.2）
+        public float SwitchCooldownPveSec = 0f;     // PvE：在堡垒里随时切换（EQP-58）
         public int SetPiecesMax = 4;                // 一套最多算 4 件（最高的效果是 4 件；第 5 件不再有别的效果）
 
         /// <summary>这身装备合不合规则。合规返回 null，否则返回原因。主武器那一件决定玩家用哪种主武器，必须是玩家能用的一种。</summary>

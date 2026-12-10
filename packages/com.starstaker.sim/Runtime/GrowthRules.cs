@@ -156,9 +156,9 @@ namespace StarStaker.Sim
         /// <summary>角色身上的状态，按 StatusKind 的次序（Status.cs）。时长：GDD-03-R010.1、R014.1 与 GDD-04-R014（机器人为玩家的 1/4；怪物按机器人算，假设）。</summary>
         public StatusDef[] Statuses =
         {
-            new StatusDef { Name = "poison",  Effects = StatusEffect.NoRegen, PlayerSec = 60f, OtherSec = 15f, Spread = SpreadBy.Touch, TouchGap = 0.3f, SpreadTrait = Trait.SmokeContagion },
-            new StatusDef { Name = "cloak",   Effects = StatusEffect.Hidden, RevealSec = 1f },
-            new StatusDef { Name = "eye-tag", Effects = StatusEffect.Sight | StatusEffect.Revealed, PlayerSec = 15f, OtherSec = 3.75f, Spread = SpreadBy.Range, ClearedBySmoke = true, SpreadTrait = Trait.EyeSpread },
+            new StatusDef { Name = "poison", FromSecondary = true,  Effects = StatusEffect.NoRegen, PlayerSec = 60f, OtherSec = 15f, Spread = SpreadBy.Touch, TouchGap = 0.3f, SpreadTrait = Trait.SmokeContagion },
+            new StatusDef { Name = "cloak", FromSecondary = true,   Effects = StatusEffect.Hidden, RevealSec = 1f },
+            new StatusDef { Name = "eye-tag", FromSecondary = true, Effects = StatusEffect.Sight | StatusEffect.Revealed, PlayerSec = 15f, OtherSec = 3.75f, Spread = SpreadBy.Range, ClearedBySmoke = true, SpreadTrait = Trait.EyeSpread },
             // ---- 肉鸽 6 级效果落在别人身上的状态（Six.cs）；时长由 SixRules 给 ----
             new StatusDef { Name = "shrunk",  Effects = StatusEffect.Small },                                       // 范围 6 级（GDD-04-R003）
             new StatusDef { Name = "duel",    Effects = StatusEffect.Slow },                                        // 近战追踪 6 级“死斗”（R007）

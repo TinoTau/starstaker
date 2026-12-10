@@ -1,0 +1,28 @@
+arena-4v4  ground plain laser x4 vs rifle x4      now         0.55 (0/20)  pulses 78527 hit 94.0% dodged 5.9%
+arena-4v4  ground plain laser x4 vs rifle x4      all-hit     0.74 (0/20)  pulses 73595 hit 99.2% dodged 0.6%
+arena-4v4  ground plain laser x4 vs rifle/grenade now         0.38 (0/20)  pulses 70203 hit 94.8% dodged 5.0%
+arena-4v4  ground plain laser x4 vs rifle/grenade all-hit     0.49 (0/20)  pulses 66017 hit 99.1% dodged 0.7%
+arena-4v4  ground plain laser x4 vs melee         now         0.24 (0/20)  pulses 43741 hit 91.4% dodged 8.4%
+arena-4v4  ground plain laser x4 vs melee         all-hit     0.29 (0/20)  pulses 44330 hit 96.0% dodged 3.8%
+arena-4v4  hover laser x4 vs rifle x4 (ground)    now         0.67 (3/20)  pulses 86414 hit 149.3% dodged 17.5%
+arena-4v4  hover laser x4 vs rifle x4 (ground)    all-hit     0.94 (4/20)  pulses 90074 hit 149.2% dodged 12.3%
+arena-4v4  hover laser x4 vs rifle x4 (hover)     now         0.00 (0/20)  
+arena-4v4  hover laser x4 vs rifle x4 (hover)     all-hit     0.00 (0/20)  
+arena-4v4  hover laser x4 vs mixed                now         0.54 (3/20)  pulses 60699 hit 159.8% dodged 17.0%
+arena-4v4  hover laser x4 vs mixed                all-hit     0.58 (3/20)  pulses 59947 hit 161.8% dodged 11.1%
+arena-4v4  hover laser x4 vs melee                now        9.98 (20/20)  pulses 114177 hit 130.5% dodged 13.2%
+arena-4v4  hover laser x4 vs melee                all-hit   12.20 (20/20)  pulses 114510 hit 131.6% dodged 7.1%
+zone-4v4   ground plain laser x4 vs rifle x4      now         0.44 (2/20)  pulses 28960 hit 96.2% dodged 3.4%
+zone-4v4   ground plain laser x4 vs rifle x4      all-hit     0.55 (1/20)  pulses 29109 hit 99.2% dodged 0.4%
+zone-4v4   ground plain laser x4 vs rifle/grenade now         0.23 (1/20)  pulses 34002 hit 97.6% dodged 1.9%
+zone-4v4   ground plain laser x4 vs rifle/grenade all-hit     0.33 (1/20)  pulses 31251 hit 99.3% dodged 0.3%
+zone-4v4   ground plain laser x4 vs melee         now         0.67 (6/20)  pulses 35503 hit 95.5% dodged 4.0%
+zone-4v4   ground plain laser x4 vs melee         all-hit     0.73 (8/20)  pulses 35076 hit 98.0% dodged 1.5%
+zone-4v4   hover laser x4 vs rifle x4 (ground)    now         0.38 (3/20)  pulses 23348 hit 195.9% dodged 7.1%
+zone-4v4   hover laser x4 vs rifle x4 (ground)    all-hit     0.43 (2/20)  pulses 22608 hit 174.4% dodged 4.7%
+zone-4v4   hover laser x4 vs rifle x4 (hover)     now         0.62 (3/20)  pulses 8125 hit 191.2% dodged 0.4%
+zone-4v4   hover laser x4 vs rifle x4 (hover)     all-hit     0.56 (3/20)  pulses 8132 hit 161.1% dodged 0.3%
+zone-4v4   hover laser x4 vs mixed                now         0.89 (9/20)  pulses 27720 hit 171.9% dodged 6.9%
+zone-4v4   hover laser x4 vs mixed                all-hit    0.83 (10/20)  pulses 25430 hit 158.3% dodged 3.8%
+zone-4v4   hover laser x4 vs melee                now       13.04 (20/20)  pulses 29750 hit 165.8% dodged 9.9%
+zone-4v4   hover laser x4 vs melee                all-hit   13.36 (20/20)  pulses 28147 hit 162.0% dodged 4.6%

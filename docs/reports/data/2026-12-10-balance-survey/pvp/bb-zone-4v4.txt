@@ -1,0 +1,7 @@
+bot battle | arena zone-4v4 | 10 matches x 300 s
+weapon    slots  kills deaths   K/D  dmg/min   hits dodged% | finishers 1/2/3 layers | staggers  avg s  refused | was staggered
+rifle        16    153     77  1.99      527   1783     3.4 |      0      0      0  |        0   0.00        0 |      127
+sword        16    169    149  1.13      611    765     3.2 |      6    105     10  |        0   0.00        0 |      150
+laser        16     88    101  0.87      315   5285     4.1 |      0      0      0  |      270   0.52       10 |      109
+grenade      16    219     77  2.84     1201   1881     1.6 |      0      0      0  |     1633   0.33       29 |      132
+hammer       16    188    148  1.27      649    739     2.6 |      4     51      1  |       68   0.76       16 |      155

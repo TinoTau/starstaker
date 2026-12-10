@@ -33,6 +33,7 @@ namespace StarStaker.Sim
     public sealed class StatusDef
     {
         public string Name;
+        public bool FromSecondary;          // 由副武器及其套装带来的状态（毒素、迷彩、附着的子眼）：释放者换装时随之消失（EQP-58）。主武器肉鸽效果的状态不是
         public StatusEffect Effects;
         public float PlayerSec, OtherSec;   // 落在玩家身上、落在机器人与怪物身上各持续多久（GDD-04-R014：机器人为玩家的 1/4；怪物规则库没写，按机器人算，假设）
         public SpreadBy Spread;             // 带“会传染”的实例怎么传：身体接触，或别人进入它的范围（R012.2）
@@ -103,13 +104,18 @@ namespace StarStaker.Sim
         /// 附着的真眼可被摧毁（GDD-03-R014.3）：携带者站在自己一方真眼的侦测范围里时，子眼显形；这时他的友方朝他打的一击（平时会穿过队友）打在子眼上，
         /// 扣它的护盾，打空即摧毁。返回这一击有没有被子眼吃掉。
         /// </summary>
-        bool HitAttachedEye(int attackerFaction, Vec2 a, Vec2 b, float damage)
+        /// <summary>
+        /// 这一击（a 到 b）穿过一个身上挂着敌方子眼的己方单位：先打在那只眼上（用户 2026-12-11：“MOBA 模式下都应该先打眼”）。
+        /// shooter 是出手的人：自己头上的那只不算——这一击从自己身上出发，必然“穿过”自己，算进去的话他的每一枪、每一刀都被自己头上的眼吃掉，
+        /// 而眼被打掉后马上又会被附着上，结果是带着眼的人谁也打不死（2026-12-11 实测双方带真眼 B 套时步枪、榴弹 0 击杀）。自己头上的眼要靠队友打掉，或者进烟雾清除。
+        /// </summary>
+        bool HitAttachedEye(int attackerFaction, int shooter, Vec2 a, Vec2 b, float damage)
         {
             if (Status == null || statusActive[(int)StatusKind.EyeTag] == 0) return false;
             var tags = Status[(int)StatusKind.EyeTag];
             for (int e = 0; e < Count; e++)
             {
-                if (tags[e].UntilTick <= Tick || !Body(e) || Rules.IsHostile(attackerFaction, E[e].Faction) || !Rules.IsHostile(attackerFaction, tags[e].Faction)) continue;
+                if (e == shooter || tags[e].UntilTick <= Tick || !Body(e) || Rules.IsHostile(attackerFaction, E[e].Faction) || !Rules.IsHostile(attackerFaction, tags[e].Faction)) continue;
                 if (!SegCircle(a, b, E[e].M.Pos, Rules.Units[E[e].Unit].Radius) || !EyeSees(attackerFaction, E[e].M.Pos)) continue;
                 tags[e].Hp -= damage;
                 if (tags[e].Hp <= 0f) ClearStatus(e, StatusKind.EyeTag);

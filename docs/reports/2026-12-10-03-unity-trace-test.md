@@ -81,3 +81,11 @@ PvE 强度的变化（`docs/reports/data/2026-12-10-robot-commander/`）：平�
 | 援助范围 60 米 | 模拟测试覆盖 | 未在 Unity 里单独验证 |
 
 **一个测试没有通过，没有改它**：`WireTests.ClientHasRobotsAndMonstersAfterSnapshotsAndForgetsTheDestroyed`，差 8 毫米（显示位置落后 1.758 米，容许 1.75 米）。原因和待定事项见 `V0.26.9_pve_match.md` 末尾。
+
+## 19:15 之后的补充
+
+- **产区 PvP 的代打工具不交战**：`server/P1m.SetDuel` 里没有投放运兵舱的指挥，代打玩家只在各自出生点附近转，整局零击杀（服务器本身和 `P1e.BotBattle` 没有这个问题）。已补上和服务器一样的两个指挥。
+- **PvP 里的自动指挥**：新测试 `InAPvpZoneEachSideHasTheSameRobotCommanderAndTheRobotsSpreadAndFight`——产区 4v4，双方各有同一个自动指挥，机器人围绕集合点铺开，双方机器人会交战。
+- **真眼瞄准（ROG-10）有了测试**：选谁的规则搬到 `packages/com.starstaker.sim/Runtime/AimAssist.cs`，客户端只交候选和屏幕距离；测试 `AimAssistPicksBodiesAndEyesByTheRulesForEachView`。屏幕距离的换算仍在客户端，没有测试。
+- **界面**：角色身边的聚焦、蓄力条、势能格、硬直提示在拖动地图时跟着角色走；地貌事件提示有了中文。这两处只过了编译检查，没有在 Unity 里看效果。
+- **产区 4v4 四件 A 套两两对打**（每组 6 局，`docs/reports/data/2026-12-10-zone-pvp/set-a4-round-robin.tsv`）：三角雷对谁都赢（6/6、6/6、对真眼和屏障是对方 0/6）；烟雾弹对谁都输。和八角笼里的结论一致。

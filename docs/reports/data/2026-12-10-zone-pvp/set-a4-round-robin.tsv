@@ -1,0 +1,11 @@
+mode	a	b	kills_per_seat_a	kills_per_seat_b	deaths_per_seat_a	deaths_per_seat_b	edge	a_top
+zone-4v4	barrier:4:0	eye:4:0	2.92	2.00	3.21	6.17	1.46	5/6
+zone-4v4	barrier:4:0	mine:4:0	2.29	5.29	7.79	3.83	0.43	0/6
+zone-4v4	barrier:4:0	smoke:4:0	4.12	2.04	3.21	8.92	2.02	5/6
+zone-4v4	barrier:4:0	station:4:0	3.92	3.33	6.12	8.17	1.17	2/6
+zone-4v4	eye:4:0	mine:4:0	2.25	5.62	8.96	3.50	0.40	0/6
+zone-4v4	eye:4:0	smoke:4:0	4.29	2.00	4.00	9.50	2.15	5/6
+zone-4v4	eye:4:0	station:4:0	3.29	4.12	7.96	5.50	0.80	2/6
+zone-4v4	mine:4:0	smoke:4:0	5.25	1.08	1.67	7.83	4.85	6/6
+zone-4v4	mine:4:0	station:4:0	5.50	2.33	3.79	8.58	2.36	6/6
+zone-4v4	smoke:4:0	station:4:0	3.67	2.12	3.83	6.88	1.73	5/6

@@ -89,16 +89,20 @@ static class Program
         double simSeconds = 0;
         for (int m = 0; m < matches; m++)
         {
-            var rules = arena == "shell" ? MatchRuleSet.SphereArena() : arena == "planet" ? MatchRuleSet.PlanetArena() : MatchRuleSet.PublicArena();
+            // octagon、shell、planet 是三个老名字（每方 4 人，基线用）；别的按规则集的名字开（每方人数按规则集），名字不认识就报错。
+            // 2026-12-10 之前别的名字会悄悄当成八角笼跑，结果看上去是那个模式的、其实不是
+            bool named = arena != "octagon" && arena != "shell" && arena != "planet";
+            var rules = arena == "shell" ? MatchRuleSet.SphereArena() : arena == "planet" ? MatchRuleSet.PlanetArena() : arena == "octagon" ? MatchRuleSet.PublicArena()
+                : MatchRuleSet.Create(arena, new MatchParams { Seed = 1000 + m * 7919, DynamicJoin = true, LagCompMaxMs = 350f });
             rules.Seed = 1000 + m * 7919;
             var sim = new Simulation(rules);
             var sink = new Sink { Sim = sim, S = stats };
             sim.Events = sink;
-            var brains = new List<BotIndividual>(); var views = new List<WorldView>();
+            var brains = new List<IController>(); var views = new List<WorldView>();
             var diff = new BotDifficulty();
             int n = 0;
             for (int f = 0; f < rules.Factions.Length; f++)
-                for (int k = 0; k < 4; k++)
+                for (int k = 0; k < (named ? rules.Factions[f].Players : 4); k++)
                 {
                     int u = (m + f * 2 + k) % Units.Length;
                     int e = sim.JoinPlayer(f, Units[u]);
@@ -107,6 +111,16 @@ static class Program
                     brains.Add(new BotIndividual(e, diff, 7919 * (e + 1) + m * 31 + n++));
                     views.Add(new WorldView(sim, f));
                 }
+            // 有运兵舱的模式：和服务器一样，每一方有投放运兵舱的指挥和机器人的自动指挥（PVE-122）
+            for (int f = 0; f < rules.Factions.Length; f++)
+            {
+                if (!rules.Factions[f].HasPods) continue;
+                int anchor = -1;
+                for (int i = 0; i < sim.Count; i++) if (sim.E[i].Kind == EntityKind.Player && sim.E[i].Faction == f && sim.E[i].Deployed) { anchor = i; break; }
+                if (anchor < 0) continue;
+                brains.Add(new BotCommander(anchor, new Vec2(rules.ArenaSize * 0.5f, rules.ArenaSize * 0.5f))); views.Add(new WorldView(sim, f));
+                brains.Add(new RobotCommander()); views.Add(new WorldView(sim, f));
+            }
             int ticks = (int)(seconds * rules.TickHz);
             for (int t = 0; t < ticks; t++)
             {

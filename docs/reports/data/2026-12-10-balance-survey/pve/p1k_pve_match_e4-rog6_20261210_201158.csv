@@ -1,0 +1,4 @@
+label,tuning,landform,civ,seed,outcome,seconds,kills,elites_killed,elites,octants_lost,fort_left_pct,boss_left_pct,parts_broken,parts_severed,player_deaths,robots_lost,animals,displaced,eaten,peak_units,ms_mean,ms_p99,ms_max,kbps_mean,kbps_peak,elite_kill_sec,boss_kill_sec,boss_fight_sec,boss_damage,burst_max_pct,fast_deaths,fast_death_sources
+e4-rog6,"Growth.StartMainLevel=6",plain,2,1,TimeUp,900,2611,18,18,3,32,60,0,0,4,55,0,89,0,359,0.380,1.58,36.26,113.1,149.9,12,-1,180,6052,47,0,
+e4-rog6,"Growth.StartMainLevel=6",plain,2,2,Won,750,2244,18,18,0,84,0,1,0,0,18,0,91,0,358,0.394,1.63,35.76,102.9,143.9,9,29,29,15000,27,0,
+e4-rog6,"Growth.StartMainLevel=6",plain,2,3,Won,823,2401,18,18,0,75,0,2,0,7,23,0,79,0,359,0.341,1.43,10.82,106.5,149.7,9,102,102,15000,50,0,

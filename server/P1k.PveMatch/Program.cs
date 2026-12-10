@@ -217,7 +217,7 @@ static class Program
             if (ProbeEverySec > 0 && t % (ProbeEverySec * rules.TickHz) == 0) Probe(sim, rules, t / rules.TickHz);
             long a = Stopwatch.GetTimestamp();
             host.Tick(t * dt);
-            if (bossFirstHit < 0 && sim.Phase == PvePhase.Boss && sim.E[sim.BossEntity].Shield < sim.MaxShieldOf(sim.BossEntity)) bossFirstHit = sim.Tick;
+            if (bossFirstHit < 0 && sim.Phase == PvePhase.Boss && sim.BossLeft01 < 1f) bossFirstHit = sim.Tick;
             ms.Add((Stopwatch.GetTimestamp() - a) * toMs);
             int alive = sim.AliveCount();
             if (alive > peak) peak = alive;
@@ -243,11 +243,11 @@ static class Program
             PlayerDeaths = log.PlayerDeaths, PlayerKills = log.PlayerKills, RobotsLost = log.RobotsLost, Captured = log.Captured, Displaced = log.Displaced, Eaten = log.Eaten, PeakUnits = peak,
             FortLeft01 = fort / (Terrain.Octants * rules.Units[MatchRuleSet.UnitOctant].MaxShield),
             Elements = sim.GrowthOn ? sim.ElementsDropped : 0, LevelsPerPlayer = levels / players,
-            Boss01 = sim.Phase == PvePhase.Won ? 0f : sim.E[sim.BossEntity].Shield / sim.MaxShieldOf(sim.BossEntity),
+            Boss01 = sim.Phase == PvePhase.Won ? 0f : sim.BossLeft01,
             EliteTtk = log.EliteTtkN > 0 ? log.EliteTtkSum / log.EliteTtkN : -1, BossTtk = sim.Phase == PvePhase.Won && bossFirstHit >= 0 ? (sim.Tick - bossFirstHit) / (double)rules.TickHz : -1,
             BurstMax01 = log.BurstMax01, FastDeaths = log.FastDeaths, FastBy = FastText(log.FastBy),
             BossFightSec = bossFirstHit >= 0 ? (sim.Tick - bossFirstHit) / (double)rules.TickHz : 0,
-            BossDamage = bossFirstHit >= 0 ? sim.MaxShieldOf(sim.BossEntity) - (sim.Phase == PvePhase.Won ? 0f : sim.E[sim.BossEntity].Shield) : 0,
+            BossDamage = bossFirstHit >= 0 ? sim.MaxShieldOf(sim.BossEntity) * sim.BossCount * (1f - (sim.Phase == PvePhase.Won ? 0f : sim.BossLeft01)) : 0, // 首领小队：几只的总量
             MsMean = sum / ms.Count, MsP99 = ms[(int)(ms.Count * 0.99)], MsMax = ms[ms.Count - 1],
             KbpsMean = total * 8.0 / (ms.Count / (double)rules.TickHz) / 1000.0 / players, KbpsPeak = kbpsPeak,
         };

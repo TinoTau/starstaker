@@ -76,6 +76,14 @@ namespace StarStaker.Sim
         public float FocusSec;            // 持续聚焦到最大所需的时间：3 秒（GDD-02-R006.1）
         public float FocusMaxMul = 1f;    // 聚焦到最大时的伤害倍率（占位）
         public int FocusBreakPulses = 2;  // 停火超过这么多个脉冲间隔即失焦
+        // 聚焦的宽限（EQP-56，用户 2026-12-10：“光线短暂离开目标，在0.5秒内再次命中目标，持续伤害倍率不断”）。不做锁定：光束始终照在准星所指的地方
+        public float FocusGraceSec;       // 离开聚焦目标后这么久以内再照中它，聚焦的倍率接着算
+        // 微追踪（GDD-02-R006.2“激光枪有效微追踪操作可提高伤害”；倍率由用户 2026-12-10 给出：“摇晃激光可以在目标身上造成1.5倍伤害”）
+        public float MicroTrackMul = 1f;        // 照射中一直在动准星（跟着目标微调、来回晃）时的伤害倍率；1 为没有这个机制
+        public float MicroTrackMinRad = 0.01f;  // 占位：相邻两束之间准星转过这么多弧度（约 0.6 度）才算在动
+        public float MicroTrackHoldSec = 0.3f;  // 占位：动过一次之后这么久以内都算“在微追踪”
+        // 横扫接照射（EQP-62，用户 2026-12-10 23:55：“激光横扫之后再用轻攻击能直接造成最大倍率的持续伤害”）
+        public float SweepPrimeSec;             // 被这个人的横扫打中之后这么久以内，他的照射一照上来就是聚焦满的倍率。0 为没有这个机制
         public float BeamShowGraceSec = 2f / 30f; // 光束在别人画面上比一个脉冲间隔多显示这么久，连续照射时不闪烁
         // ---- 榴弹炮（GDD-02-R007；数值占位） ----
         public float ArcGravity;          // 大于 0：抛射弹，受重力，落点爆炸
@@ -436,7 +444,7 @@ namespace StarStaker.Sim
             w[WeaponClaw] = new WeaponDef { Name = "claw",   Class = DamageClass.Melee,  Damage = 25f, Range = 2.0f, CooldownSec = 0.9f, ProjectileSpeed = 0f };
             w[WeaponBolter] = new WeaponDef { Name = "bolter", Class = DamageClass.Ranged, Damage = 12f, Range = 22f,  CooldownSec = 0.5f, ProjectileSpeed = 45f };
             // 激光枪：每 0.1 秒一次脉冲，起始约 30 点/秒，持续聚焦 3 秒升到 3 倍；持续输出时移速减半（CMB-02）；重击（横扫，GDD-02-R006.3）尚未实现
-            w[WeaponLaser] = new WeaponDef { Name = "laser",  Class = DamageClass.Ranged, Damage = 3f, Range = 14f, CooldownSec = 0.1f, ProjectileSpeed = 0f, Hitscan = true, FocusSec = 3f, FocusMaxMul = 3f,
+            w[WeaponLaser] = new WeaponDef { Name = "laser",  Class = DamageClass.Ranged, Damage = 3f, Range = 14f, CooldownSec = 0.1f, ProjectileSpeed = 0f, Hitscan = true, FocusSec = 3f, FocusMaxMul = 3f, FocusGraceSec = 0.5f, MicroTrackMul = 1.5f, SweepPrimeSec = 3f /* 占位：横扫之后要等 1.5 秒才能再出手，留够接上的时间 */,
                                 FireStallSec = 0.2f, FireMoveFactor = 0.5f, WindupSec = 0.2f, HeavyWindupSec = 0.35f, BurstSkipsWindup = true, BurstMoveFactor = 0.35f,
                                 // 重击为横扫：打到面前扇形里的所有敌人，造成硬直（GDD-02-R006.3）
                                 HeavyDamage = 20f, HeavyCooldownSec = 1.5f, HeavyStallSec = 0.4f, StaggerSec = 0.6f, SweepRange = 8f, Severs = true };

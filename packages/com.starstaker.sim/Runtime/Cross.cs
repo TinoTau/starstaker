@@ -123,7 +123,7 @@ namespace StarStaker.Sim
         {
             var donor = DonorOf(i);
             if (donor == MainWeapon.None) return;
-            if (w.Hitscan && E[i].FocusTicks > 0 && Tick > E[i].BeamUntilTick) { CrossFocusLost(i, w); E[i].FocusTicks = 0; }
+            if (w.Hitscan && E[i].FocusTicks > 0 && Tick > E[i].BeamUntilTick) LoseFocus(i, w);
         }
 
         /// <summary>出手那一刻的伤害倍率与触发（StepPlayer 里算好 amount 之后调用）。返回这一击是否带冲击硬直（锤的特性）。</summary>

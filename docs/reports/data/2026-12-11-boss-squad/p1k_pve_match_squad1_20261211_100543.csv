@@ -1,0 +1,16 @@
+label,tuning,landform,civ,seed,outcome,seconds,kills,elites_killed,elites,octants_lost,fort_left_pct,boss_left_pct,parts_broken,parts_severed,player_deaths,robots_lost,animals,displaced,eaten,peak_units,ms_mean,ms_p99,ms_max,kbps_mean,kbps_peak,elite_kill_sec,boss_kill_sec,boss_fight_sec,boss_damage,burst_max_pct,fast_deaths,fast_death_sources
+squad1,"Pve.BossSquad=1",plain,5,1,Lost,350,618,15,16,8,0,0,0,0,24,32,0,3,0,366,0.595,2.65,41.76,137.6,361.9,23,-1,0,0,92,6,native-shooter:38;native-grunt:34;native-flyer:28
+squad1,"Pve.BossSquad=1",plain,5,2,Lost,345,544,7,16,8,0,0,0,0,13,31,0,156,0,367,0.503,2.66,20.10,114.2,290.3,39,-1,0,0,105,1,native-grunt:76;native-shooter:22;native-flyer:1
+squad1,"Pve.BossSquad=1",plain,5,3,Lost,466,945,16,32,8,0,0,0,0,35,53,0,27,0,368,0.408,1.62,19.54,169.1,436.0,13,-1,0,0,104,10,native-flyer:52;native-shooter:37;native-grunt:11
+squad1,"Pve.BossSquad=1",desert,5,1,Lost,433,919,15,32,8,0,0,0,0,34,44,0,0,28,366,0.629,2.79,22.47,144.0,423.3,56,-1,0,0,103,10,native-shooter:55;native-flyer:44;native-grunt:1
+squad1,"Pve.BossSquad=1",desert,5,2,Lost,515,1283,27,32,8,0,0,0,0,26,55,0,0,27,367,0.555,2.41,27.18,133.2,276.7,27,-1,0,0,99,0,
+squad1,"Pve.BossSquad=1",desert,5,3,Lost,388,744,15,32,8,0,0,0,0,26,41,0,0,13,368,0.486,2.13,23.31,151.4,371.2,31,-1,0,0,94,1,native-flyer:51;native-shooter:49
+squad1,"Pve.BossSquad=1",canyon,5,1,Won,826,1242,26,48,1,80,0,6,0,23,64,0,576,0,383,0.459,2.13,18.87,99.7,190.9,19,105,105,15000,101,2,native-grunt:42;native-shooter:24;native-elite:16;native-chief:10;native-flyer:8
+squad1,"Pve.BossSquad=1",canyon,5,2,Won,797,1224,28,48,0,93,0,7,1,14,71,0,555,0,375,0.601,2.88,41.72,94.8,236.7,15,76,76,15000,100,3,native-elite:45;native-grunt:42;native-shooter:9;native-flyer:4
+squad1,"Pve.BossSquad=1",canyon,5,3,Won,776,1192,22,48,0,97,0,2,0,17,53,0,591,0,380,0.454,2.25,16.70,93.4,156.3,17,55,55,15000,96,2,native-grunt:57;native-shooter:22;native-elite:16;native-flyer:4
+squad1,"Pve.BossSquad=1",archipelago,5,1,Lost,303,247,3,16,8,0,0,0,0,60,30,0,0,0,353,0.532,2.43,7.94,356.9,848.8,76,-1,0,0,106,14,native-flyer:82;native-elite:18
+squad1,"Pve.BossSquad=1",archipelago,5,2,Lost,328,346,16,16,8,0,0,0,0,56,30,0,5,0,353,0.407,1.41,5.26,316.5,876.4,67,-1,0,0,101,21,native-flyer:89;native-elite:11
+squad1,"Pve.BossSquad=1",archipelago,5,3,Lost,325,347,16,16,8,0,0,0,0,56,30,0,0,0,356,0.405,1.29,5.69,325.2,832.7,50,-1,0,0,101,22,native-flyer:90;native-elite:10
+squad1,"Pve.BossSquad=1",ruins,5,1,Lost,645,1534,21,48,8,0,0,0,0,23,74,0,0,0,379,0.396,2.04,11.45,101.3,204.2,17,-1,0,0,99,1,native-elite:100
+squad1,"Pve.BossSquad=1",ruins,5,2,Lost,580,1331,25,48,8,0,0,0,0,9,61,0,0,0,370,0.389,2.11,16.08,98.7,174.4,25,-1,0,0,63,0,
+squad1,"Pve.BossSquad=1",ruins,5,3,Lost,761,1956,34,48,8,0,0,0,0,9,78,0,0,0,373,0.481,2.61,20.16,100.6,222.6,14,-1,29,15000,100,1,native-grunt:100

@@ -1,0 +1,97 @@
+arena-4v4	plain 4x laser vs rifle/grenade	off	0.38	0/20
+arena-4v4	plain 4x laser vs melee	off	0.24	0/20
+arena-4v4	plain 4x laser vs 4x rifle	off	0.55	0/20
+arena-4v4	4th=laser ground vs mixed	off	0.71	0/20
+arena-4v4	4th=laser hover+barrierA4 vs mixed	off	0.81	4/20
+arena-4v4	4x laser hover+barrierA4 vs mixed	off	0.75	4/20
+arena-4v4	4th=laser ground vs melee	off	2.65	20/20
+arena-4v4	4th=laser hover+barrierA4 vs melee	off	4.52	20/20
+arena-4v4	4x laser hover+barrierA4 vs melee	off	13.81	20/20
+arena-4v4	4th=laser ground vs ranged	off	0.43	0/20
+arena-4v4	4th=laser hover+barrierA4 vs ranged	off	0.51	2/20
+arena-4v4	4x laser hover+barrierA4 vs ranged	off	0.81	4/20
+arena-4v4	plain 4x laser vs rifle/grenade	lock	0.38	0/20
+arena-4v4	plain 4x laser vs melee	lock	0.24	0/20
+arena-4v4	plain 4x laser vs 4x rifle	lock	0.55	0/20
+arena-4v4	4th=laser ground vs mixed	lock	0.69	0/20
+arena-4v4	4th=laser hover+barrierA4 vs mixed	lock	0.81	4/20
+arena-4v4	4x laser hover+barrierA4 vs mixed	lock	0.77	4/20
+arena-4v4	4th=laser ground vs melee	lock	2.63	20/20
+arena-4v4	4th=laser hover+barrierA4 vs melee	lock	4.55	20/20
+arena-4v4	4x laser hover+barrierA4 vs melee	lock	14.91	20/20
+arena-4v4	4th=laser ground vs ranged	lock	0.43	0/20
+arena-4v4	4th=laser hover+barrierA4 vs ranged	lock	0.50	1/20
+arena-4v4	4x laser hover+barrierA4 vs ranged	lock	0.80	4/20
+arena-4v4	plain 4x laser vs rifle/grenade	lock+pierce	0.41	0/20
+arena-4v4	plain 4x laser vs melee	lock+pierce	0.24	0/20
+arena-4v4	plain 4x laser vs 4x rifle	lock+pierce	0.58	0/20
+arena-4v4	4th=laser ground vs mixed	lock+pierce	0.71	0/20
+arena-4v4	4th=laser hover+barrierA4 vs mixed	lock+pierce	0.80	4/20
+arena-4v4	4x laser hover+barrierA4 vs mixed	lock+pierce	0.85	6/20
+arena-4v4	4th=laser ground vs melee	lock+pierce	3.12	20/20
+arena-4v4	4th=laser hover+barrierA4 vs melee	lock+pierce	4.48	20/20
+arena-4v4	4x laser hover+barrierA4 vs melee	lock+pierce	18.79	20/20
+arena-4v4	4th=laser ground vs ranged	lock+pierce	0.46	0/20
+arena-4v4	4th=laser hover+barrierA4 vs ranged	lock+pierce	0.49	2/20
+arena-4v4	4x laser hover+barrierA4 vs ranged	lock+pierce	0.88	6/20
+zone-4v4	plain 4x laser vs rifle/grenade	off	0.23	1/20
+zone-4v4	plain 4x laser vs melee	off	0.67	6/20
+zone-4v4	plain 4x laser vs 4x rifle	off	0.44	2/20
+zone-4v4	4th=laser ground vs mixed	off	0.77	3/20
+zone-4v4	4th=laser hover+barrierA4 vs mixed	off	0.87	6/20
+zone-4v4	4x laser hover+barrierA4 vs mixed	off	1.49	13/20
+zone-4v4	4th=laser ground vs melee	off	2.08	18/20
+zone-4v4	4th=laser hover+barrierA4 vs melee	off	2.28	20/20
+zone-4v4	4x laser hover+barrierA4 vs melee	off	15.55	20/20
+zone-4v4	4th=laser ground vs ranged	off	0.39	0/20
+zone-4v4	4th=laser hover+barrierA4 vs ranged	off	0.42	1/20
+zone-4v4	4x laser hover+barrierA4 vs ranged	off	0.53	4/20
+zone-4v4	plain 4x laser vs rifle/grenade	lock	0.23	1/20
+zone-4v4	plain 4x laser vs melee	lock	0.67	6/20
+zone-4v4	plain 4x laser vs 4x rifle	lock	0.44	2/20
+zone-4v4	4th=laser ground vs mixed	lock	0.77	3/20
+zone-4v4	4th=laser hover+barrierA4 vs mixed	lock	0.87	7/20
+zone-4v4	4x laser hover+barrierA4 vs mixed	lock	1.36	12/20
+zone-4v4	4th=laser ground vs melee	lock	2.08	18/20
+zone-4v4	4th=laser hover+barrierA4 vs melee	lock	2.41	20/20
+zone-4v4	4x laser hover+barrierA4 vs melee	lock	14.48	20/20
+zone-4v4	4th=laser ground vs ranged	lock	0.37	0/20
+zone-4v4	4th=laser hover+barrierA4 vs ranged	lock	0.45	1/20
+zone-4v4	4x laser hover+barrierA4 vs ranged	lock	0.53	2/20
+zone-4v4	plain 4x laser vs rifle/grenade	lock+pierce	0.20	0/20
+zone-4v4	plain 4x laser vs melee	lock+pierce	0.70	6/20
+zone-4v4	plain 4x laser vs 4x rifle	lock+pierce	0.59	3/20
+zone-4v4	4th=laser ground vs mixed	lock+pierce	0.71	3/20
+zone-4v4	4th=laser hover+barrierA4 vs mixed	lock+pierce	0.82	7/20
+zone-4v4	4x laser hover+barrierA4 vs mixed	lock+pierce	1.46	17/20
+zone-4v4	4th=laser ground vs melee	lock+pierce	1.88	18/20
+zone-4v4	4th=laser hover+barrierA4 vs melee	lock+pierce	2.36	20/20
+zone-4v4	4x laser hover+barrierA4 vs melee	lock+pierce	20.44	20/20
+zone-4v4	4th=laser ground vs ranged	lock+pierce	0.37	0/20
+zone-4v4	4th=laser hover+barrierA4 vs ranged	lock+pierce	0.47	1/20
+zone-4v4	4x laser hover+barrierA4 vs ranged	lock+pierce	0.70	4/20
+---
+arena-4v4  plain 4x laser vs rifle/grenade        off    0.38 (0/20)  lock    0.38 (0/20)  lock+pierce    0.41 (0/20)
+arena-4v4  plain 4x laser vs melee                off    0.24 (0/20)  lock    0.24 (0/20)  lock+pierce    0.24 (0/20)
+arena-4v4  plain 4x laser vs 4x rifle             off    0.55 (0/20)  lock    0.55 (0/20)  lock+pierce    0.58 (0/20)
+arena-4v4  4th=laser ground vs mixed              off    0.71 (0/20)  lock    0.69 (0/20)  lock+pierce    0.71 (0/20)
+arena-4v4  4th=laser hover+barrierA4 vs mixed     off    0.81 (4/20)  lock    0.81 (4/20)  lock+pierce    0.80 (4/20)
+arena-4v4  4x laser hover+barrierA4 vs mixed      off    0.75 (4/20)  lock    0.77 (4/20)  lock+pierce    0.85 (6/20)
+arena-4v4  4th=laser ground vs melee              off   2.65 (20/20)  lock   2.63 (20/20)  lock+pierce   3.12 (20/20)
+arena-4v4  4th=laser hover+barrierA4 vs melee     off   4.52 (20/20)  lock   4.55 (20/20)  lock+pierce   4.48 (20/20)
+arena-4v4  4x laser hover+barrierA4 vs melee      off  13.81 (20/20)  lock  14.91 (20/20)  lock+pierce  18.79 (20/20)
+arena-4v4  4th=laser ground vs ranged             off    0.43 (0/20)  lock    0.43 (0/20)  lock+pierce    0.46 (0/20)
+arena-4v4  4th=laser hover+barrierA4 vs ranged    off    0.51 (2/20)  lock    0.50 (1/20)  lock+pierce    0.49 (2/20)
+arena-4v4  4x laser hover+barrierA4 vs ranged     off    0.81 (4/20)  lock    0.80 (4/20)  lock+pierce    0.88 (6/20)
+zone-4v4   plain 4x laser vs rifle/grenade        off    0.23 (1/20)  lock    0.23 (1/20)  lock+pierce    0.20 (0/20)
+zone-4v4   plain 4x laser vs melee                off    0.67 (6/20)  lock    0.67 (6/20)  lock+pierce    0.70 (6/20)
+zone-4v4   plain 4x laser vs 4x rifle             off    0.44 (2/20)  lock    0.44 (2/20)  lock+pierce    0.59 (3/20)
+zone-4v4   4th=laser ground vs mixed              off    0.77 (3/20)  lock    0.77 (3/20)  lock+pierce    0.71 (3/20)
+zone-4v4   4th=laser hover+barrierA4 vs mixed     off    0.87 (6/20)  lock    0.87 (7/20)  lock+pierce    0.82 (7/20)
+zone-4v4   4x laser hover+barrierA4 vs mixed      off   1.49 (13/20)  lock   1.36 (12/20)  lock+pierce   1.46 (17/20)
+zone-4v4   4th=laser ground vs melee              off   2.08 (18/20)  lock   2.08 (18/20)  lock+pierce   1.88 (18/20)
+zone-4v4   4th=laser hover+barrierA4 vs melee     off   2.28 (20/20)  lock   2.41 (20/20)  lock+pierce   2.36 (20/20)
+zone-4v4   4x laser hover+barrierA4 vs melee      off  15.55 (20/20)  lock  14.48 (20/20)  lock+pierce  20.44 (20/20)
+zone-4v4   4th=laser ground vs ranged             off    0.39 (0/20)  lock    0.37 (0/20)  lock+pierce    0.37 (0/20)
+zone-4v4   4th=laser hover+barrierA4 vs ranged    off    0.42 (1/20)  lock    0.45 (1/20)  lock+pierce    0.47 (1/20)
+zone-4v4   4x laser hover+barrierA4 vs ranged     off    0.53 (4/20)  lock    0.53 (2/20)  lock+pierce    0.70 (4/20)

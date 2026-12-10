@@ -47,7 +47,7 @@ namespace StarStaker.Telemetry
         {
             // ---- 主动 PvE（V0.26.9）----
             { "pve.match", Server("landform", "civ", "party", "outcome", "seconds", "octants_lost", "fort_left_01", "monsters_killed", "elites_spawned", "elites_killed",
-                                  "boss_spawn_s", "boss_first_hit_s", "boss_dead_s", "boss_left_01", "parts_broken", "parts_severed", "pods_landed", "robots_lost", "beacons",
+                                  "boss_spawn_s", "boss_first_hit_s", "boss_dead_s", "boss_left_01", "bosses", "parts_broken", "parts_severed", "pods_landed", "robots_lost", "beacons",
                                   "animals_appeared", "animals_captured", "displaced_players", "displaced_others", "player_deaths") },
             { "pve.octant", Server("octant", "second") },
             { "pve.part", Server("unit", "part", "stage", "second", "weapon") },          // 首领的部位被破坏、被斩断：哪个部位、第几秒、谁的什么武器（账号在公共字段里）
@@ -56,7 +56,7 @@ namespace StarStaker.Telemetry
             // ---- 捕获能源动物 ----
             { "animal", Server("grade", "result", "seconds") },                           // result：captured、left；seconds：从出现到有结果
             // ---- 每名玩家在一局（PvE）或一个回合（PvP）里的表现 ----
-            { "match.player", Server("mode", "unit", "seconds", "kills", "deaths", "damage_dealt", "damage_taken", "hits", "staggers_taken", "won") },
+            { "match.player", Server("mode", "unit", "seconds", "kills", "deaths", "damage_dealt", "damage_taken", "hits", "staggers_taken", "won", "left") }, // left：中途离开（自己退出，或连续金边被请出场），记录写在离开的那一刻
             // ---- 装备词条与套装效果的表现（EQP-26；只在开了成长线的对局里有）----
             // 每名玩家一条：穿了什么（六种属性各几级、副武器、A 套 B 套各几件、整身装备的文本写法）与这一局的战果。按属性等级、按套装件数分组比较战果用它。
             // loadout 为空表示没有穿具体的装备、属性取的是这一局的测试值。regenerated：自动恢复的护盾总量；secondary_uses：副武器用了几次。

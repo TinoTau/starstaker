@@ -294,6 +294,19 @@ namespace StarStaker.Sim.Tests
             Assert.True(s.ObjectStops(wild, c + new Vec2(3f, 0f), c - new Vec2(3f, 0f), hp - 1f)); Assert.True(s.HasStatus(carrier, StatusKind.EyeTag));
             Assert.True(s.ObjectStops(wild, c + new Vec2(3f, 0f), c - new Vec2(3f, 0f), 2f)); Assert.False(s.HasStatus(carrier, StatusKind.EyeTag));
 
+            // 自己头上的子眼不吃自己的出手（2026-12-11）：这一击从携带者自己身上出发，必然穿过自己；算进去的话他每一枪都打在自己头上的眼上
+            int carrier2 = Native(s, p, Grunt, r.Growth.Eye.ThrowDist + 2f);
+            s.SecReadyTick[q] = 0;
+            Press(s, p, InputCmd.Secondary); Wait(s, p, 0.2);
+            Assert.True(s.HasStatus(carrier2, StatusKind.EyeTag));
+            Vec2 c2 = s.E[carrier2].M.Pos;
+            s.Objects[s.ObjectCount++] = new FieldObject { Kind = SecondaryKind.Eye, Faction = (byte)wild, Owner = carrier2, Pos = c2, Radius = 10f, DieTick = int.MaxValue, AspectSet = s.Objects[0].AspectSet, Id = 998 };
+            float hp2 = s.Status[(int)StatusKind.EyeTag][carrier2].Hp;
+            Assert.False(s.ObjectStops(wild, carrier2, c2, c2 + new Vec2(0f, 6f), 5f));               // 携带者自己朝外打：不被自己头上的眼挡
+            Assert.Equal(hp2, s.Status[(int)StatusKind.EyeTag][carrier2].Hp);
+            Assert.True(s.ObjectStops(wild, carrier, c2 + new Vec2(0f, 3f), c2 - new Vec2(0f, 3f), 5f)); // 队友的一击穿过他（横着穿，不经过地上那只母眼）：照旧先打在子眼上
+            Assert.Equal(hp2 - 5f, s.Status[(int)StatusKind.EyeTag][carrier2].Hp);
+
             // 屏障阻挡烟雾扩散（R016.3）：烟在屏障这一边，屏障另一边不在烟里
             var r2 = WithSet(SecondaryKind.Smoke, 0, 0, 2);
             var s2 = new Simulation(r2);
@@ -461,6 +474,19 @@ namespace StarStaker.Sim.Tests
             s.E[inside].Shield = 20f; s.E[outside].Shield = 20f;
             Press(s, p, InputCmd.Secondary); Wait(s, p, r.Growth.Smoke.SpreadSec + 0.2);
             Assert.True(s.HasStatus(inside, StatusKind.Poison)); Assert.False(s.HasStatus(outside, StatusKind.Poison));
+
+            // 换装：切换之前的套装增益随切换消失，副武器的实体也直接消失（EQP-58）。另开一局验证，不影响下面的断言
+            {
+                Log log2; int p2;
+                var r2 = WithSet(SecondaryKind.Smoke, 2, 0);
+                var s2 = Start(r2, out log2, out p2);
+                int victim = Native(s2, p2, Monster, d);
+                Press(s2, p2, InputCmd.Secondary); Wait(s2, p2, r2.Growth.Smoke.SpreadSec + 0.2);
+                Assert.True(s2.HasStatus(victim, StatusKind.Poison)); Assert.True(s2.ObjectCount > 0);
+                s2.Equip(p2, (int)SecondaryKind.Mine, 0, 0);
+                Assert.False(s2.HasStatus(victim, StatusKind.Poison));
+                Assert.Equal(0, s2.ObjectCount);
+            }
             Assert.False(s.HasStatus(robot, StatusKind.Poison)); Assert.False(s.HasStatus(p, StatusKind.Poison));  // 不落在释放者一方（GDD-04-R012.4）
             float poisoned = s.E[inside].Shield, healthy = s.E[outside].Shield;
             Assert.True(poisoned <= 20f + 3f, "poison must not let it regenerate");                                 // 中毒之前可能回了一点

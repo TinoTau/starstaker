@@ -20,7 +20,7 @@ namespace StarStaker.Sim
         public float Shield;   // 角色只有护盾（GDD-01-R003.1）
         public int NextAttackTick, RespawnTick;      // 机器人与怪物的出手间隔按服务器时钟
         public int PendTarget, PendLeft, PendPart; public float PendAmount; public uint PendSeq; // 突进中尚未结算的近战出手（PendPart：出手时判定打中的部位，-1 为没有）
-        public int FocusTarget, FocusTicks; public uint LastPulseSeq; // 激光聚焦：对同一目标持续命中的时间（GDD-02-R006.1）
+        public int FocusTarget, FocusTicks, FocusHitTick, MicroTrackUntil, SweptBy, SweptUntil; /* SweptBy、SweptUntil：被谁的横扫打中、到哪一刻为止他照上来直接满聚焦 */ public float BeamAim, BeamPitch; public uint LastPulseSeq; // 激光聚焦：对同一目标持续命中的时间（GDD-02-R006.1）
         public int BeamUntilTick, BeamTarget;                          // 激光束的显示：到哪个 tick 为止、照着谁（-1 为没照到人）
         public bool PendFinisher; public int PendLayers; public float PendCharge; public float PendArcCos, PendReach; // 突进结束时结算的那一击：带不带冲击硬直、终结技的层数、蓄力程度（交叉特性用）
         public int StaggerCount, StaggerImmuneUntil, LastStaggerTick; // 统一记录硬直：4 次衰减后免疫（GDD-01-R007）
@@ -1118,13 +1118,30 @@ namespace StarStaker.Sim
             float pitch = c.AutoPitch ? 0f : c.PitchRad;
             int part;
             int t = AimTarget(i, dir, w.Range * rmul, rewind, c.AutoPitch, pitch, tolMul, out part);
-            if (t >= 0 && !c.AutoPitch && AimsAtObject(i, dir, pitch, w.Range * rmul)) t = -1; // 自己抬枪瞄着真眼：照在眼上，不照人
             int pulse = Math.Max(1, Ticks(w.CooldownSec));
             // 按出手者自己的输入序号算间隔：网络卡顿不算停火
             bool paused = seq - E[i].LastPulseSeq > (uint)(pulse * w.FocusBreakPulses);
             E[i].LastPulseSeq = seq;
-            if (t < 0 || t != E[i].FocusTarget || paused) { if (RogMain != null) CrossFocusLost(i, w); E[i].FocusTicks = 0; }
-            E[i].FocusTarget = t; E[i].BeamTarget = t; E[i].BeamUntilTick = Tick + pulse + Ticks(w.BeamShowGraceSec);
+            // 聚焦还在不在（GDD-02-R006.1、EQP-56）：没有停火，离上一束照中聚焦目标不超过“一个脉冲 + 宽限”。宽限以内偏开了再照回来，倍率接着涨
+            bool focused = !paused && E[i].FocusTarget >= 0 && E[E[i].FocusTarget].Alive && E[i].FocusTicks > 0 && Tick - E[i].FocusHitTick <= pulse + Ticks(w.FocusGraceSec);
+            if (!focused) LoseFocus(i, w);
+            // 微追踪（GDD-02-R006.2）：不停火的情况下，这一束与上一束之间准星动了（水平加俯仰），之后一小段时间里的伤害有倍率
+            float aimNow = (float)Math.Atan2(dir.Z, dir.X), turned = Math.Abs(aimNow - E[i].BeamAim);
+            if (turned > 3.14159274f) turned = 6.28318548f - turned;
+            if (!paused && turned + Math.Abs(pitch - E[i].BeamPitch) >= w.MicroTrackMinRad) E[i].MicroTrackUntil = Tick + Ticks(w.MicroTrackHoldSec);
+            if (paused) E[i].MicroTrackUntil = 0;
+            E[i].BeamAim = aimNow; E[i].BeamPitch = pitch;
+            if (t >= 0 && !c.AutoPitch && AimsAtObject(i, dir, pitch, w.Range * rmul)) t = -1; // 自己抬枪瞄着真眼：照在眼上，不照人
+            // 俯视（自动俯仰）：这一束到目标的路上有打得中的敌方实体、或穿过身上挂着敌方子眼的队友，先照在眼上（“MOBA 模式下都应该先打眼”），与子弹同一个判断
+            if (t >= 0 && c.AutoPitch && AnyStoppers && ObjectStops(E[i].Faction, i, E[i].M.Pos, E[t].M.Pos, amount)) { E[i].BeamTarget = -1; E[i].BeamUntilTick = Tick + pulse + Ticks(w.BeamShowGraceSec); return; }
+            // 横扫接照射（EQP-62）：照到的是刚被自己横扫打中的人，直接从满聚焦开始；用掉即止
+            if (t >= 0 && E[t].SweptBy == i && Tick <= E[t].SweptUntil)
+            {
+                E[t].SweptUntil = 0;
+                E[i].FocusTarget = t; E[i].FocusTicks = (int)Math.Ceiling(w.FocusSec * Rules.TickHz); E[i].FocusHitTick = Tick;
+            }
+            if (E[i].FocusTarget < 0) E[i].FocusTarget = t; // 没有聚焦目标：照到谁就从谁聚起
+            E[i].BeamTarget = t; E[i].BeamUntilTick = Tick + pulse + Ticks(w.BeamShowGraceSec);
             if (t < 0)
             {
                 // 没有照到身体：这一束沿着枪口的方向（含俯仰）照出去，路上有打得中的实体（真眼、能量站）就照在它上面
@@ -1132,15 +1149,32 @@ namespace StarStaker.Sim
                 {
                     float cp = (float)Math.Cos(pitch), range = w.Range * rmul;
                     float y0 = E[i].M.Y + Rules.SightHeight;
-                    ObjectStops(E[i].Faction, E[i].M.Pos, y0, E[i].M.Pos + dir * (range * cp), y0 + (float)Math.Sin(pitch) * range, amount);
+                    ObjectStops(E[i].Faction, i, E[i].M.Pos, y0, E[i].M.Pos + dir * (range * cp), y0 + (float)Math.Sin(pitch) * range, amount);
                 }
                 return;
             }
-            float f = w.FocusSec > 0f ? Math.Min(1f, E[i].FocusTicks / (w.FocusSec * Rules.TickHz)) : 0f;
+            // 聚焦的倍率只给聚焦目标；宽限以内照到的别人（准星扫过去、或原目标被挡住）按基础伤害算，也不抢走聚焦
+            bool onFocus = t == E[i].FocusTarget;
+            float f = onFocus && w.FocusSec > 0f ? Math.Min(1f, E[i].FocusTicks / (w.FocusSec * Rules.TickHz)) : 0f;
             if (HeadAim(i, t, c.AutoPitch, pitch)) { amount *= Rules.HeadshotMul; E[i].Headshots++; }
+            if (Tick <= E[i].MicroTrackUntil) amount *= w.MicroTrackMul;
             Damage(i, E[i].Faction, BandOf(i), t, w, amount * (1f + (w.FocusMaxMul - 1f) * f), seq, 0, part);
-            if (lastDamageHit) { E[i].FocusTicks += pulse; if (RogMain != null) CrossFocus(i, t, w); }
-            else { if (RogMain != null) CrossFocusLost(i, w); E[i].FocusTicks = 0; } // 被闪避：失焦
+            if (!onFocus) return;
+            if (lastDamageHit) { E[i].FocusTicks += pulse; E[i].FocusHitTick = Tick; if (RogMain != null) CrossFocus(i, t, w); }
+            else LoseFocus(i, w); // 被闪避：失焦
+        }
+
+        /// <summary>
+        /// 给界面看的聚焦进度（脉冲累计的 tick 数）：还在开火才有，松开了键就是 0。
+        /// 核心里的 FocusTicks 要到下一次开火才清（按输入序号判断停火，网络卡顿不算），直接下发的话松手后界面会停在旧值上。
+        /// </summary>
+        public int FocusShown(int i) { return Tick <= E[i].BeamUntilTick ? E[i].FocusTicks : 0; }
+
+        /// <summary>失焦：倍率清零，没有聚焦目标了。</summary>
+        void LoseFocus(int i, WeaponDef w)
+        {
+            if (E[i].FocusTicks > 0 && RogMain != null) CrossFocusLost(i, w);
+            E[i].FocusTicks = 0; E[i].FocusTarget = -1;
         }
 
         /// <summary>激光重击：横扫面前的扇形，命中的敌人都受伤并硬直（GDD-02-R006.3）。闪避中的人不受影响。</summary>
@@ -1162,7 +1196,7 @@ namespace StarStaker.Sim
                 if (d > w.SweepPointBlank && Vec2.Dot(h, dir) / d < w.SweepCos) continue;
                 if (!Terrain.Los(a, ay, p, py)) continue;
                 Damage(i, E[i].Faction, BandOf(i), j, w, amount, seq, 0, PartNear(j, a, ay));
-                if (lastDamageHit) Stagger(i, j, w.StaggerSec);
+                if (lastDamageHit) { Stagger(i, j, w.StaggerSec); if (w.SweepPrimeSec > 0f) { E[j].SweptBy = i; E[j].SweptUntil = Tick + Ticks(w.SweepPrimeSec); } }
             }
         }
 
@@ -1727,7 +1761,7 @@ namespace StarStaker.Sim
                         // 屏障挡敌方的弹道（GDD-03-R016.2）：这一步要走的那一小段穿过屏障就停在那里
                         Vec2 toAim = aimAt - a; float al = toAim.Len;
                         Vec2 stepEnd = al <= speed * Dt ? aimAt : a + toAim * (speed * Dt / al);
-                        if (ObjectStops(Proj[p].Faction, a, stepEnd, Proj[p].Damage)) { gone = true; EmitHit(Proj[p].Owner, t, Proj[p].ShotSeq, Proj[p].Id, HitVerdict.Blocked, 0f); }
+                        if (ObjectStops(Proj[p].Faction, Proj[p].Owner, a, stepEnd, Proj[p].Damage)) { gone = true; EmitHit(Proj[p].Owner, t, Proj[p].ShotSeq, Proj[p].Id, HitVerdict.Blocked, 0f); }
                     }
                     if (!gone && HitGeometry.Chase(Shape, ref Proj[p].Pos, ref Proj[p].Y, ref Proj[p].Vel, ref Proj[p].VelY, aimAt, aimY, speed, Dt, aimRadius))
                     {
@@ -1742,7 +1776,7 @@ namespace StarStaker.Sim
                 // 在弹道当前所在处的坐标系里前进一步；壳体里换算回内壁坐标
                 Vec2 b; float pya = Proj[p].Y, pyb;
                 Shape.FromLocal(a, pya, Proj[p].Vel * Dt, Proj[p].VelY * Dt, out b, out pyb);
-                if (AnyStoppers && ObjectStops(Proj[p].Faction, a, pya, b, pyb, Proj[p].Damage))
+                if (AnyStoppers && ObjectStops(Proj[p].Faction, Proj[p].Owner, a, pya, b, pyb, Proj[p].Damage))
                 {
                     if (arc) Explode(p, a, Math.Max(Terrain.FieldHeight(a.X, a.Z), pya)); // 榴弹撞在屏障上：就地爆炸
                     Proj[p] = Proj[--ProjCount]; continue;

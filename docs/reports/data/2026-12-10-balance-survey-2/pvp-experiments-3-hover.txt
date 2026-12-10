@@ -1,0 +1,48 @@
+arena-4v4	4th=grenade ground vs mixed	22.61	22.70	22.70	22.61	1.00	6/20
+arena-4v4	4th=grenade ground vs melee	37.58	6.78	6.78	37.58	5.55	20/20
+arena-4v4	4th=grenade ground vs ranged	15.91	27.60	27.60	15.91	0.58	0/20
+arena-4v4	4th=rifle ground vs mixed	22.07	25.61	25.61	22.07	0.86	0/20
+arena-4v4	4th=rifle ground vs melee	36.15	10.34	10.34	36.15	3.50	20/20
+arena-4v4	4th=rifle ground vs ranged	14.78	31.20	31.20	14.78	0.47	0/20
+arena-4v4	4th=laser ground vs mixed	19.69	27.54	27.54	19.69	0.71	0/20
+arena-4v4	4th=laser ground vs melee	32.01	12.07	12.07	32.01	2.65	20/20
+arena-4v4	4th=laser ground vs ranged	13.86	31.88	31.88	13.86	0.43	0/20
+arena-4v4	4th=laser hover vs mixed	18.02	23.34	23.34	18.02	0.77	5/20
+arena-4v4	4th=laser hover vs melee	33.85	7.80	7.80	33.85	4.34	20/20
+arena-4v4	4th=laser hover vs ranged	12.65	27.71	27.71	12.65	0.46	2/20
+arena-4v4	4th=laser hover+barrierA4 vs mixed	18.49	22.93	22.93	18.49	0.81	4/20
+arena-4v4	4th=laser hover+barrierA4 vs melee	32.96	7.29	7.29	32.96	4.52	20/20
+arena-4v4	4th=laser hover+barrierA4 vs ranged	13.34	26.36	26.36	13.34	0.51	2/20
+arena-4v4	4th=rifle hover vs mixed	19.52	23.23	23.23	19.52	0.84	3/20
+arena-4v4	4th=rifle hover vs melee	33.96	9.43	9.43	33.96	3.60	20/20
+arena-4v4	4th=rifle hover vs ranged	13.80	27.23	27.23	13.80	0.51	1/20
+arena-4v4	4x laser hover+barrierA4 vs mixed	14.51	19.44	19.44	14.51	0.75	4/20
+arena-4v4	4x laser hover+barrierA4 vs melee	27.10	1.96	1.96	27.10	13.81	20/20
+arena-4v4	4x laser hover+barrierA4 vs ranged	16.25	20.01	20.01	16.25	0.81	4/20
+arena-4v4	4x rifle hover+barrierA4 vs mixed	23.89	13.46	13.46	23.89	1.77	20/20
+arena-4v4	4x rifle hover+barrierA4 vs melee	32.02	0.33	0.33	32.02	98.54	20/20
+arena-4v4	4x rifle hover+barrierA4 vs ranged	23.19	14.75	14.75	23.19	1.57	19/20
+zone-4v4	4th=grenade ground vs mixed	6.49	6.33	7.92	9.26	1.03	9/20
+zone-4v4	4th=grenade ground vs melee	10.32	3.50	5.10	13.80	2.95	19/20
+zone-4v4	4th=grenade ground vs ranged	4.66	8.30	10.51	6.36	0.56	1/20
+zone-4v4	4th=rifle ground vs mixed	6.25	7.14	9.80	7.78	0.88	4/20
+zone-4v4	4th=rifle ground vs melee	9.24	4.45	6.51	11.47	2.08	18/20
+zone-4v4	4th=rifle ground vs ranged	3.51	9.61	12.30	4.91	0.37	0/20
+zone-4v4	4th=laser ground vs mixed	5.66	7.34	10.10	7.80	0.77	3/20
+zone-4v4	4th=laser ground vs melee	10.15	4.89	7.12	12.95	2.08	18/20
+zone-4v4	4th=laser ground vs ranged	3.52	9.06	12.55	4.99	0.39	0/20
+zone-4v4	4th=laser hover vs mixed	4.89	5.89	8.53	6.95	0.83	6/20
+zone-4v4	4th=laser hover vs melee	7.36	3.75	6.25	9.72	1.96	20/20
+zone-4v4	4th=laser hover vs ranged	3.20	7.71	10.82	4.76	0.41	1/20
+zone-4v4	4th=laser hover+barrierA4 vs mixed	5.11	5.89	8.40	7.26	0.87	6/20
+zone-4v4	4th=laser hover+barrierA4 vs melee	8.50	3.73	6.44	10.96	2.28	20/20
+zone-4v4	4th=laser hover+barrierA4 vs ranged	3.33	7.83	10.96	4.84	0.42	1/20
+zone-4v4	4th=rifle hover vs mixed	5.06	6.22	9.05	6.94	0.81	6/20
+zone-4v4	4th=rifle hover vs melee	8.49	3.96	6.76	10.62	2.14	20/20
+zone-4v4	4th=rifle hover vs ranged	3.62	7.88	10.57	4.53	0.46	4/20
+zone-4v4	4x laser hover+barrierA4 vs mixed	2.92	1.96	6.47	3.86	1.49	13/20
+zone-4v4	4x laser hover+barrierA4 vs melee	4.28	0.28	4.39	6.04	15.55	20/20
+zone-4v4	4x laser hover+barrierA4 vs ranged	2.08	3.95	8.57	2.85	0.53	4/20
+zone-4v4	4x rifle hover+barrierA4 vs mixed	4.20	1.23	5.11	5.21	3.43	20/20
+zone-4v4	4x rifle hover+barrierA4 vs melee	5.67	0.05	4.53	6.74	113.50	20/20
+zone-4v4	4x rifle hover+barrierA4 vs ranged	2.81	2.76	7.21	3.80	1.02	10/20

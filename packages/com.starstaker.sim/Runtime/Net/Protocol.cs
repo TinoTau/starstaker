@@ -13,7 +13,7 @@ namespace StarStaker.Sim.Net
 
     public static class Proto
     {
-        public const byte Version = 37;
+        public const byte Version = 38;
         // 客户端 -> 服务器
         public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
@@ -208,7 +208,7 @@ namespace StarStaker.Sim.Net
                 w.U32(sim.LastSeq[q]); w.U32(sim.LastClientTime[q]); w.U8(1);
                 WriteMotor(ref w, in sim.E[viewer].M);
                 var fw = rules.Weapons[rules.Units[sim.E[viewer].Unit].Weapon];
-                w.U8(fw.FocusSec > 0f ? (int)Math.Min(255f, 255f * sim.E[viewer].FocusTicks / (fw.FocusSec * rules.TickHz)) : 0); // 激光聚焦进度
+                w.U8(fw.FocusSec > 0f ? (int)Math.Min(255f, 255f * sim.FocusShown(viewer) / (fw.FocusSec * rules.TickHz)) : 0); // 激光聚焦进度
                 w.F32(sim.E[viewer].Shield); w.U8(sim.E[viewer].Alive ? 1 : 0);
                 w.U16(sim.E[viewer].Alive ? 0 : Math.Min(65535, Math.Max(0, sim.E[viewer].RespawnTick - sim.Tick)));
             }
@@ -275,6 +275,13 @@ namespace StarStaker.Sim.Net
                 bool full = turn % rules.Pve.StateEverySnapshots == 0;
                 WritePve(ref w, sim, full);
                 if (full && sim.GrowthOn) WriteGrowth(ref w, sim, viewer);
+            }
+            else if (sim.GrowthOn)
+            {
+                // 开了局内成长的 PvP 对局（协议 38 起）：没有 PvE 对局状态段，成长段自己带一个“这一次带不带”的字节，节奏与 PvE 相同
+                bool full = turn % rules.Pve.StateEverySnapshots == 0;
+                w.U8(full ? 1 : 0);
+                if (full) WriteGrowth(ref w, sim, viewer);
             }
         }
 

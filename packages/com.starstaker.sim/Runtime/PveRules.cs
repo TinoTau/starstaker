@@ -90,7 +90,12 @@ namespace StarStaker.Sim
         // 小怪的刷新速度随地主小队的人数变（PVE-84，占位）：上面两个数是 4 人时的；人少时乘这个比例。此前不随人数变，单人对局面对的是 4 人份的怪
         public float SpawnMul1 = 0.4f, SpawnMul2 = 0.6f, SpawnMul3 = 0.8f, SpawnMul4 = 1f;
         public float SpawnMul(int party) { return party <= 1 ? SpawnMul1 : party == 2 ? SpawnMul2 : party == 3 ? SpawnMul3 : SpawnMul4; }
-        public int MaxMonsters = 320;          // 小怪同时在场的上限
+        public int MaxMonsters = 320;          // 小怪同时在场的上限（4 人份）
+        /// <summary>
+        /// 这一局小怪同时在场的上限：随小队人数变，比例和刷新量用同一组（SpawnMul，PVE-126）。
+        /// 只让刷新量随人数变不够：刷新量远大于打得掉的量，在场数一直顶在上限，单人面对的仍是 4 人份的怪潮。
+        /// </summary>
+        public int MonsterCap { get { return Math.Max(1, (int)Math.Round(MaxMonsters * SpawnMul(Party))); } }
         public float SlotReuseSec = 2f;        // 被打掉的怪物，过这么久它的实体编号才给新刷的用（还锁着它的弹道先飞完）
         public float ShooterShare = 0.25f;     // 2 级文明起：地面小怪里投射角色的比例
         public float SpawnEdgeInset = 2f;      // 怪物出现在离产区边界这么远的地方（WLD-46）
@@ -121,6 +126,10 @@ namespace StarStaker.Sim
         /// </summary>
         /// <summary>精英与首领从这一级文明起带副武器（PVE-107：用户 2026-12-10“土著小怪不带副武器，精英怪和boss在4级文明以后开始带副武器”）；套装随机并搭配这种副武器（EQP-09）。</summary>
         public int NpcSecondaryFromCiv = 4;
+        // 首领小队（PVE-105，用户 2026-12-10“文明5级的首领改成小队”“4级仍是1只”；只数 2026-12-11“boss小队2-4只根据测试结果而定”）
+        public int BossSquadFromCiv = 5;     // 从这一级文明起首领是小队
+        public int BossSquad = 2;            // 小队几只。占位：2 到 4 之间，按测试结果定
+        public int BossSquadMax = 4;         // 最多几只（预留实体用）
         /// <summary>3 级文明起土著带肉鸽等级（PVE-110：用户 2026-12-10；4 级以上 3 级来自旧档摘要，3 级文明的 1 级是占位）。作用在出手间隔、射程与近战距离、追踪（远程锁定、近战吸能）上，与玩家同一套算法。</summary>
         public int NativeRogLevel3 = 1, NativeRogLevel4 = 3, NativeRogLevel5 = 3;
         /// <summary>这一局土著的肉鸽等级（三个维度同一个数）：1、2 级文明没有（PVE-110）。</summary>
@@ -169,6 +178,8 @@ namespace StarStaker.Sim
         public AnimalRules Animals = new AnimalRules();
 
         // ---- 地貌事件的数值（原型 P1g、P1k 的占位）----
+        /// <summary>被这种事件卷走要多久到落点（期间不能行动）：飓风是先转再抛，水是 DisplaceSec。</summary>
+        public float CarrySec(ZoneEvent cause) { return cause == ZoneEvent.Hurricane ? HurricaneSpinSec + HurricaneThrowSec : DisplaceSec; }
         public float DisplaceSec = 2f;            // 被飓风卷走、被水冲走要这么久到目的地；期间不能行动，不掉护盾、不计死亡（PVE-55、61）
         public float ShoreStep = 4f; public int ShoreRings = 64, ShoreDirections = 16; // 被水漫过时找最近干地：一圈一圈往外找的步长（米）、圈数、每圈的方向数
         public float WaterStep = 0.25f;           // 水位按这么大的台阶变化（米）：每变一次寻路格要重算一遍，不能每个 tick 都变
@@ -178,6 +189,9 @@ namespace StarStaker.Sim
         public float HurricaneTurnRad = 0.8f;     // 终点大致在起点的正对面，左右偏这么多弧度以内
         public float ShelterDist = 6f;            // PVE-09：离任何墙（堡垒、残墙、石桥）这么近算躲好了
         public float HurricaneEdgeInset = 3f;     // 吹到离边界这么远的地方
+        // 被飓风卷走的过程（PVE-127，用户 2026-12-10：“在飓风里被吹2秒然后被抛出去”）：先在风里转 HurricaneSpinSec，再用 HurricaneThrowSec 被抛到落点
+        public float HurricaneSpinSec = 2f;
+        public float HurricaneThrowSec = 1f;      // 占位
         public float HurricaneFortDps = 20f;      // 飓风罩住堡垒时，每个还在的象限每秒掉这么多耐久
         // 沙虫（沙漠，WLD-76、81 至 83）：每 45 秒一轮，先有 10 秒沙面隆起的预兆，再用 6 秒穿过一段流沙带；碰到的不分敌我都被吃掉，飞在上空的没事
         public float WormCycleSec = 45f, WormWarnSec = 10f, WormPassSec = 6f;

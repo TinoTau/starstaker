@@ -1,0 +1,7 @@
+bot battle | arena octagon | 10 matches x 300 s
+weapon    slots  kills deaths   K/D  dmg/min   hits dodged% | finishers 1/2/3 layers | staggers  avg s  refused | was staggered
+rifle        16    223    118  1.89      953   3047     5.6 |      0      0      0  |        0   0.00        0 |      244
+sword        16    182    240  0.76      833   1034     5.3 |      9    210     22  |        0   0.00        0 |      392
+laser        16     80    156  0.51      424   7152     7.4 |      0      0      0  |      291   0.50       34 |      258
+grenade      16    182    103  1.77      868   1375     4.6 |      0      0      0  |     1118   0.31       75 |      220
+hammer       16    179    229  0.78      763    840     5.7 |      5     90      7  |       61   0.74       12 |      356

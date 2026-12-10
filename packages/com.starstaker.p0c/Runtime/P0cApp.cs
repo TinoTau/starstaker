@@ -28,6 +28,7 @@ namespace StarStaker.P0c
         readonly int[] attrLevel = new int[Attr.Count]; // 测试用：六种装备属性里的五种各几级（滞空是下面的 flight level），装备库做出来之前由这里指定
         static readonly string[] AttrSet = { "Equip.StartSpeed", "Equip.StartShield", "Equip.StartRegen", "Equip.StartChargeSpeed", "Equip.StartChargeCount" };
         int setA = 0, setB = 0; // 测试用：当前副武器的 A 套、B 套各穿几件（0 / 2 / 4，合计不超过 6）
+        bool pvpGrowth;         // 测试用：PvP 玩法里开不开局内成长（房间选项 Growth.Enabled=true）
         int pveSecondary = -1, pveRogue = 0; // 测试用：这一局带哪种副武器（-1 不带）、开局的肉鸽等级（装备系统做出来之前由这里指定）
         static readonly string[] SecondaryNames = { "tri-mine", "smoke", "true eye", "barrier", "energy station" };
         static readonly Color[] RogColors = { new Color(1f, 0.55f, 0.2f), new Color(0.3f, 0.9f, 1f), new Color(0.75f, 0.45f, 1f) }; // 范围、速度、追踪
@@ -66,6 +67,9 @@ namespace StarStaker.P0c
         }
         bool selfFired, selfFiredHeavy;
         float camHoldUntil;
+        readonly List<float> aimBodyPx = new List<float>(), aimEyePx = new List<float>();
+        readonly List<Vec2> aimBodyPos = new List<Vec2>(), aimEyePos = new List<Vec2>();
+        readonly List<Vector3> aimBodyAt = new List<Vector3>(), aimEyeAt = new List<Vector3>();
         int aimPick;                            // 这一帧瞄准吸到了什么：0 没有，1 敌人的身体，2 敌方的真眼（试玩记录用）
         const float AimPickFrac = 0.07f;        // 准星、鼠标离目标不到屏幕高度的这么多就算指着它（原有数值）
         const float AimEyeOverDist = 1.5f;      // 俯视：真眼离鼠标指着的敌人水平不到这么远，就算在他头顶上（占位）
@@ -99,8 +103,46 @@ namespace StarStaker.P0c
         int terrainSeen = -1;
         readonly List<RemoteProjectile> projs = new List<RemoteProjectile>();
         readonly List<Vec2> ownShots = new List<Vec2>();
-        struct Carried { public Vector3 From, To; public double StartMs; }
+        struct Carried { public Vector3 From, To; public double StartMs; public ZoneEvent Cause; public int Unit, Faction; public bool Self; public float Angle; }
+        const float CarrySpinRadius = 4f, CarrySpinTurns = 3f, CarrySpinRise = 5f, CarryThrowArc = 6f; // 占位：在风里转的半径、圈数、升多高，抛出去的弧高
         readonly List<Carried> carried = new List<Carried>(); // 正被飓风、水卷走的玩家（PVE-61）：服务器上他这段时间不在场，这里画一个沿路移动的标记占位
+
+        /// <summary>
+        /// 被卷走的人现在画在哪。飓风（PVE-127）：先在风眼周围转 HurricaneSpinSec（风眼在动，跟着它），越转越高，再用 HurricaneThrowSec 沿一道弧线被抛到落点；
+        /// 水：贴着地面直线带过去。过了时间返回 false。
+        /// </summary>
+        bool CarriedPos(Carried c, out Vector3 pos, out float facing)
+        {
+            var pr = core.Rules.Pve;
+            float t = (float)((clockMs - c.StartMs) * 0.001), total = pr.CarrySec(c.Cause);
+            pos = c.To; facing = 0f;
+            if (t >= total) return false;
+            if (c.Cause != ZoneEvent.Hurricane)
+            {
+                pos = Vector3.Lerp(c.From, c.To, t / total);
+                pos.y = GroundY(pos.x, pos.z);
+                return true;
+            }
+            float spin = pr.HurricaneSpinSec;
+            float u = Mathf.Clamp01(t / spin);
+            // 风眼：飓风还在就用它现在的位置，否则用被卷起来的地方
+            Vector3 eye = core.Pve.Hurricane ? new Vector3(core.Pve.ZonePos.X, 0f, core.Pve.ZonePos.Z) : new Vector3(c.From.x, 0f, c.From.z);
+            float ang = c.Angle + u * CarrySpinTurns * 6.2831853f;
+            Vector3 swirl = eye + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * CarrySpinRadius;
+            swirl.y = GroundY(swirl.x, swirl.z) + 1f + u * CarrySpinRise;
+            facing = ang + 1.5708f;
+            if (t < spin)
+            {
+                // 头半秒从原地被吸进风里
+                pos = Vector3.Lerp(c.From, swirl, Mathf.Clamp01(t / 0.5f));
+                return true;
+            }
+            float v = (t - spin) / Mathf.Max(0.01f, total - spin);
+            pos = Vector3.Lerp(swirl, new Vector3(c.To.x, GroundY(c.To.x, c.To.z), c.To.z), v);
+            pos.y += Mathf.Sin(v * 3.14159265f) * CarryThrowArc;
+            return true;
+        }
+
         readonly List<float> ownShotY = new List<float>();
         struct Blast { public Vector3 Pos; public float Radius; public double At; }
         readonly List<Blast> blasts = new List<Blast>();
@@ -455,43 +497,33 @@ namespace StarStaker.P0c
                 // 下面的 la 是瞄准点相对自己身体中心的位置，按自己所在处的坐标系：x、z 在地面内，y 是高度差。壳体里各处的“上”不同，所以都换到自己这里来算
                 Vector3 meW = view.ToWorld(me); Quaternion meInv = Quaternion.Inverse(view.FrameRot(me));
                 Vector3 la = Vector3.zero;
-                // 自动瞄准：准星、鼠标指着某个敌人（按屏幕距离）就直接朝他的身体瞄，不管他在地面还是空中，也不管自己在不在空中。
-                // 俯视时一直有（鼠标给不出高度）；第一、第三人称只有升了追踪等级才有——追踪与爆头二选一（ROG-08，用户 2026-12-10：
-                // “爆头确实和追踪冲突，也就是让玩家自己选择，如果升级了追踪等级，就无法进行爆头操作了”），没升追踪的要自己瞄，才打得到头
+                // 自动瞄准：准星、鼠标指着某个敌人或敌方打得中的真眼（按屏幕距离）就直接朝它瞄，不管它在地面还是空中，也不管自己在不在空中。
+                // 选谁由 AimAssist.Pick 定（ROG-08、ROG-10；规则写在那里，有测试），这里只负责把候选和它们离准星的屏幕距离交过去
                 var gw = core.Growth;
                 int trackLv = gw.Seen && gw.Own && gw.Main != null ? gw.Main[Rog.Track] + (gw.BuffTicks > 0 ? 1 : 0) : 0;
-                bool snap = !close || trackLv > 0;
-                bool picked = false; float pickPx = Screen.height * AimPickFrac, bestPx = pickPx; Vector3 aimAt = Vector3.zero; Vec2 pickedPos = new Vec2(0, 0);
-                aimPick = 0;
-                for (int id = 0; snap && id < core.EntityCount; id++)
+                aimBodyPx.Clear(); aimBodyPos.Clear(); aimBodyAt.Clear(); aimEyePx.Clear(); aimEyePos.Clear(); aimEyeAt.Clear();
+                for (int id = 0; id < core.EntityCount; id++)
                 {
                     RemoteEntity e;
                     if (id == core.Entity || !core.GetRemote(id, clockMs, out e) || !e.Alive || e.Hidden || !core.Rules.IsHostile(core.Faction, e.Faction)) continue; // 中立的能源动物不是瞄准对象
                     Vector3 w = view.ToWorld(new Vector3(e.Pos.X, e.Y + center, e.Pos.Z));
                     Vector3 s = cam.WorldToScreenPoint(w);
-                    if (s.z <= 0f) continue;
-                    float px = Vector2.Distance(new Vector2(s.x, s.y), mp);
-                    if (px < bestPx) { bestPx = px; aimAt = w; picked = true; pickedPos = e.Pos; aimPick = 1; }
+                    aimBodyPx.Add(s.z > 0f ? Vector2.Distance(new Vector2(s.x, s.y), mp) : float.MaxValue); aimBodyPos.Add(e.Pos); aimBodyAt.Add(w);
                 }
-                // 敌方打得中的真眼（地上的、浮在别人头顶的）也是瞄准对象（ROG-10，用户 2026-12-10：“浮在玩家头上的真眼，仍然是可以通过抬高枪口进行目标切换来攻击的。
-                // moba模式下远程攻击优先以寄生真眼为目标”）。第一、第三人称：它和敌人谁离准星近瞄谁，所以抬高枪口就换到头顶的眼上；
-                // 俯视下的远程武器：眼优先——鼠标在它附近，或者指着的那个敌人头顶上有眼，都瞄眼
-                if (snap && gw.Seen)
+                for (int k = 0; gw.Seen && k < gw.Objects; k++)
                 {
-                    bool eyeFirst = !close && core.Rules.Weapons[core.Rules.Units[core.Unit].Weapon].Class == DamageClass.Ranged;
-                    float eyePx = eyeFirst ? pickPx : bestPx; bool overPicked = false;
-                    for (int k = 0; k < gw.Objects; k++)
-                    {
-                        var o = gw.Obj[k];
-                        if (o.Kind != SecondaryKind.Eye || (o.Flags & ObjFlags.Hittable) == 0 || (o.Flags & ObjFlags.Unseen) != 0 || !core.Rules.IsHostile(core.Faction, o.Faction)) continue;
-                        Vector3 w = view.ToWorld(new Vector3(o.Pos.X, GroundY(o.Pos.X, o.Pos.Z) + o.Lift, o.Pos.Z));
-                        Vector3 s = cam.WorldToScreenPoint(w);
-                        if (s.z <= 0f) continue;
-                        float px = Vector2.Distance(new Vector2(s.x, s.y), mp);
-                        bool over = eyeFirst && aimPick == 1 && !overPicked && Vec2.DistSq(o.Pos, pickedPos) <= AimEyeOverDist * AimEyeOverDist;
-                        if (px < eyePx || over) { if (px < eyePx) eyePx = px; else overPicked = true; aimAt = w; picked = true; aimPick = 2; }
-                    }
+                    var o = gw.Obj[k];
+                    if (o.Kind != SecondaryKind.Eye || (o.Flags & ObjFlags.Hittable) == 0 || (o.Flags & ObjFlags.Unseen) != 0 || !core.Rules.IsHostile(core.Faction, o.Faction)) continue;
+                    Vector3 w = view.ToWorld(new Vector3(o.Pos.X, GroundY(o.Pos.X, o.Pos.Z) + o.Lift, o.Pos.Z));
+                    Vector3 s = cam.WorldToScreenPoint(w);
+                    aimEyePx.Add(s.z > 0f ? Vector2.Distance(new Vector2(s.x, s.y), mp) : float.MaxValue); aimEyePos.Add(o.Pos); aimEyeAt.Add(w);
                 }
+                int aimIndex;
+                var aimKind = AimAssist.Pick(close, trackLv, core.Rules.Weapons[core.Rules.Units[core.Unit].Weapon].Class == DamageClass.Ranged, Screen.height * AimPickFrac, AimEyeOverDist,
+                    aimBodyPx, aimBodyPos, aimEyePx, aimEyePos, out aimIndex);
+                aimPick = (int)aimKind;
+                bool picked = aimKind != AimPickKind.None;
+                Vector3 aimAt = aimKind == AimPickKind.Body ? aimBodyAt[aimIndex] : aimKind == AimPickKind.Eye ? aimEyeAt[aimIndex] : Vector3.zero;
                 // 否则：第一、第三人称朝准星方向远处的一点；俯视朝鼠标指着的地面点（身体中心的高度）
                 if (!picked && close) { aimAt = ray.origin + ray.direction * 30f; picked = true; }
                 if (picked) la = meInv * (aimAt - meW);
@@ -612,6 +644,8 @@ namespace StarStaker.P0c
             if (shell && !core.Shape.Sphere) focus = new Vector3(4f, 0, core.Shape.Width * 0.5f);
             float dist = shell ? 30f : 46f, pitch = 68f;
             if (core.Entity >= 0) { focus = SelfRenderPos(); dist = touchUi ? 26f : 24f; pitch = 58f; }
+            // 自己正被卷走：镜头跟着被卷走的自己（PVE-127），不停在原地等复活
+            for (int k = 0; k < carried.Count; k++) { Vector3 cpos; float cf; if (carried[k].Self && CarriedPos(carried[k], out cpos, out cf)) focus = cpos; }
             if (cmdMode && core.Entity >= 0) { focus.x += camPan.x; focus.z += camPan.z; focus.y = GroundY(focus.x, focus.z); } // 指挥时拖动了地图
             // 镜头先在“脚下的坐标系”里摆好，再换到真实空间。俯视时屏幕朝上的方向用 northW（随移动连续地转）
             Quaternion frame = view.FrameRot(focus);
@@ -648,11 +682,13 @@ namespace StarStaker.P0c
             DrawCommandMarkers();
             for (int k = carried.Count - 1; k >= 0; k--)
             {
-                float along = (float)((clockMs - carried[k].StartMs) / (core.Rules.Pve.DisplaceSec * 1000.0));
-                if (along >= 1f) { carried.RemoveAt(k); continue; }
-                Vector3 cp = Vector3.Lerp(carried[k].From, carried[k].To, along);
-                cp.y = GroundY(cp.x, cp.z);
-                view.DrawMarker(cp, new Color(0.85f, 0.92f, 1f), 2.4f); // 占位：贴着地面被带走的一个亮圈
+                float facing;
+                Vector3 cp;
+                if (!CarriedPos(carried[k], out cp, out facing)) { carried.RemoveAt(k); continue; }
+                // 被卷走的人：画他本人的模型（飓风里转着、再被抛出去；水里贴着地面被带走）
+                if (carried[k].Unit >= 0 && carried[k].Unit < core.Rules.Units.Length)
+                    view.DrawPlayer(cp, facing, carried[k].Faction, carried[k].Unit, false, false, false, 1f, false, core.Rules.Units[carried[k].Unit].Radius, new ArenaView.Pose { Time = (float)(clockMs * 0.001) });
+                else view.DrawMarker(cp, new Color(0.85f, 0.92f, 1f), 2.4f);
             }
             for (int id = 0; id < core.EntityCount; id++)
             {
@@ -801,8 +837,8 @@ namespace StarStaker.P0c
                     {
                         if (e.A == core.Entity) Feed(e.B == (int)ZoneEvent.Hurricane ? "swept away by the hurricane (no damage)" : "swept away by the water (no damage)");
                         RemoteEntity ce;
-                        if (e.A == core.Entity) carried.Add(new Carried { From = new Vector3(core.Predicted.Pos.X, core.Predicted.Y, core.Predicted.Pos.Z), To = new Vector3(e.X, 0f, e.Z), StartMs = clockMs });
-                        else if (core.GetRemote(e.A, clockMs, out ce) && ce.Kind == EntityKind.Player) carried.Add(new Carried { From = new Vector3(ce.Pos.X, ce.Y, ce.Pos.Z), To = new Vector3(e.X, 0f, e.Z), StartMs = clockMs });
+                        if (e.A == core.Entity) carried.Add(new Carried { From = new Vector3(core.Predicted.Pos.X, core.Predicted.Y, core.Predicted.Pos.Z), To = new Vector3(e.X, 0f, e.Z), StartMs = clockMs, Cause = (ZoneEvent)e.B, Unit = unit, Faction = core.Faction, Self = true, Angle = (float)(clockMs * 0.001 % 6.28) });
+                        else if (core.GetRemote(e.A, clockMs, out ce) && ce.Kind == EntityKind.Player) carried.Add(new Carried { From = new Vector3(ce.Pos.X, ce.Y, ce.Pos.Z), To = new Vector3(e.X, 0f, e.Z), StartMs = clockMs, Cause = (ZoneEvent)e.B, Unit = ce.Unit, Faction = ce.Faction, Angle = e.A * 1.7f });
                         break;
                     }
                     case MatchEventType.ZoneEvent: Feed(ZoneText(e.A, e.B)); break;
@@ -840,17 +876,17 @@ namespace StarStaker.P0c
             return part < parts.Length ? parts[part].Name : "part " + part;
         }
 
-        static string ZoneText(int kind, int stage)
+        string ZoneText(int kind, int stage)
         {
             switch ((ZoneEvent)kind)
             {
-                case ZoneEvent.Hurricane: return stage == (int)ZoneStage.Start ? "HURRICANE: take shelter next to a wall" : "the hurricane has passed";
-                case ZoneEvent.Sandworm: return stage == (int)ZoneStage.Warning ? "the sand is swelling: sandworm in 10 s" : stage == (int)ZoneStage.Start ? "SANDWORM passing: stay off the quicksand" : "the sandworm is gone";
-                case ZoneEvent.Flood: return "RAINSTORM: everyone is washed down to the canyon mouth";
-                case ZoneEvent.Tide: return stage == (int)ZoneStage.Start ? "LOW TIDE: land bridges link the islands, ground monsters attack" : "the tide returns: land bridges are cut again";
-                case ZoneEvent.RoofBreak: return "THE ROOF BREAKS: flying monsters pour in";
+                case ZoneEvent.Hurricane: return stage == (int)ZoneStage.Start ? T("HURRICANE: take shelter next to a wall", "飓风来了：躲到墙边") : T("the hurricane has passed", "飓风过去了");
+                case ZoneEvent.Sandworm: return stage == (int)ZoneStage.Warning ? T("the sand is swelling: sandworm in 10 s", "沙地在隆起：10 秒后沙虫经过") : stage == (int)ZoneStage.Start ? T("SANDWORM passing: stay off the quicksand", "沙虫经过：别踩流沙") : T("the sandworm is gone", "沙虫走了");
+                case ZoneEvent.Flood: return T("RAINSTORM: everyone is washed down to the canyon mouth", "暴雨：所有人被冲到峡谷口");
+                case ZoneEvent.Tide: return stage == (int)ZoneStage.Start ? T("LOW TIDE: land bridges link the islands, ground monsters attack", "退潮：陆桥连起各岛，地面怪物来袭") : T("the tide returns: land bridges are cut again", "涨潮：陆桥又断了");
+                case ZoneEvent.RoofBreak: return T("THE ROOF BREAKS: flying monsters pour in", "穹顶破了：飞行怪物涌入");
             }
-            return "zone event";
+            return T("zone event", "地貌事件");
         }
 
         /// <summary>堡垒的八个象限（按耐久着色）、信标、飓风与沙虫的位置。</summary>
@@ -1021,6 +1057,56 @@ namespace StarStaker.P0c
         }
 
 
+
+        /// <summary>底部居中的护盾条与带按键的格子（闪避、副武器、肉鸽三维、主武器、血瓶）。开了局内成长的对局都画：PvE，以及开了成长的 PvP。</summary>
+        void HudBar(float w, float h)
+        {
+            var rules = core.Rules; var g = core.Growth; int hz = rules.TickHz;
+            if (core.Entity >= 0)
+            {
+                var def = rules.Units[core.Unit];
+                var wpn = rules.Weapons[def.Weapon];
+                float bx = w * 0.5f - 300f;
+                Panel(new Rect(bx, h - 126f, 600f, 30f));
+                GUI.Label(new Rect(bx + 12f, h - 121f, 60f, 20f), T("shield", "护盾"), inkBold);
+                Fill(new Rect(bx + 66f, h - 117f, 440f, 12f), ClayGrey);
+                float maxShield = core.OwnMaxShield; // 自己的属性等级随快照下发；别人的还没有，按这一局的测试值
+                Fill(new Rect(bx + 66f, h - 117f, 440f * Mathf.Clamp01(core.Shield / maxShield), 12f), ClayBlue);
+                GUI.Label(new Rect(bx + 512f, h - 121f, 84f, 20f), Mathf.CeilToInt(core.Shield) + " / " + Mathf.RoundToInt(maxShield), inkBold);
+
+                float sx = bx + 14f, sy = h - 88f;
+                const float sw = 76f, gap = 8f;
+                int dodge = core.Predicted.DodgeCd;
+                Slot(new Rect(sx, sy, sw, sw), T("dodge", "闪避"), dodge > 0 ? (dodge / (float)hz).ToString("F1") : T("ready", "就绪"), "Shift", dodge > 0 ? new Color(0.85f, 0.85f, 0.85f) : Color.white);
+                sx += sw + gap;
+                if (g.Seen && g.Own)
+                {
+                    string sec = g.SecKind < 0 ? T("none", "无") : g.Charges + " / " + rules.Equip.Capacity(rules.Growth.Capacity((SecondaryKind)g.SecKind), g.Attrs != null ? g.Attrs[Attr.ChargeCount] : rules.Equip.StartChargeCount);
+                    if (g.SecKind >= 0 && g.Charges == 0 && g.ReadyTicks > 0) sec = Mathf.CeilToInt(g.ReadyTicks / (float)hz) + " s";
+                    Slot(new Rect(sx, sy, sw, sw), g.SecKind < 0 ? T("secondary", "副武器") : SecondaryTitle(g.SecKind), sec, "F", g.SecKind >= 0 && g.Charges > 0 ? new Color(1f, 0.93f, 0.75f) : Color.white);
+                    sx += sw + gap + 10f;
+                    for (int d = 0; d < Rog.Dims; d++)
+                    {
+                        // 带着元素的那一格用那个维度的颜色提示：按键即用
+                        Color tint = g.Carry[d] ? Color.Lerp(Color.white, RogColors[d], 0.45f) : Color.white;
+                        Slot(new Rect(sx, sy, sw, sw), RogTitle(d), "Lv " + g.Main[d] + (g.BuffTicks > 0 ? "+" : ""), (d + 1).ToString(), tint);
+                        if (g.Carry[d]) Fill(new Rect(sx + sw - 16f, sy + 6f, 10f, 10f), RogColors[d]);
+                        sx += sw + gap;
+                    }
+                    sx += 10f;
+                }
+                string ammo = wpn.MagSize > 0 ? (core.Predicted.Ammo == 0 ? wpn.MagSize : core.Predicted.Ammo) + " / " + wpn.MagSize : wpn.HeatMax > 0 ? "heat " + core.Predicted.Heat : "-";
+                Slot(new Rect(sx, sy, sw, sw), wpn.Name, ammo, "", Color.white);
+                if (rules.Growth.Enabled)
+                {
+                    // 血瓶（EQP-33）：剩几次；正在喝的时候变色
+                    sx += sw + gap;
+                    bool drinking = core.Predicted.FlaskLeft > 0;
+                    Slot(new Rect(sx, sy, sw, sw), T("flask", "血瓶"), core.Predicted.FlaskCharges + " / " + rules.Growth.Flask.Charges, "R", drinking ? new Color(1f, 0.75f, 0.75f) : core.Predicted.FlaskCharges > 0 ? new Color(1f, 0.9f, 0.9f) : new Color(0.85f, 0.85f, 0.85f));
+                }
+            }
+        }
+
         /// <summary>PvE 对局的信息界面。</summary>
         void HudPve(float w, float h)
         {
@@ -1082,49 +1168,7 @@ namespace StarStaker.P0c
             if (Event.current.type == EventType.Repaint) EdgeMarks(w, h);
 
             // ---- 底部居中：护盾与带按键的格子 ----
-            if (core.Entity >= 0)
-            {
-                var def = rules.Units[core.Unit];
-                var wpn = rules.Weapons[def.Weapon];
-                float bx = w * 0.5f - 300f;
-                Panel(new Rect(bx, h - 126f, 600f, 30f));
-                GUI.Label(new Rect(bx + 12f, h - 121f, 60f, 20f), T("shield", "护盾"), inkBold);
-                Fill(new Rect(bx + 66f, h - 117f, 440f, 12f), ClayGrey);
-                float maxShield = core.OwnMaxShield; // 自己的属性等级随快照下发；别人的还没有，按这一局的测试值
-                Fill(new Rect(bx + 66f, h - 117f, 440f * Mathf.Clamp01(core.Shield / maxShield), 12f), ClayBlue);
-                GUI.Label(new Rect(bx + 512f, h - 121f, 84f, 20f), Mathf.CeilToInt(core.Shield) + " / " + Mathf.RoundToInt(maxShield), inkBold);
-
-                float sx = bx + 14f, sy = h - 88f;
-                const float sw = 76f, gap = 8f;
-                int dodge = core.Predicted.DodgeCd;
-                Slot(new Rect(sx, sy, sw, sw), T("dodge", "闪避"), dodge > 0 ? (dodge / (float)hz).ToString("F1") : T("ready", "就绪"), "Shift", dodge > 0 ? new Color(0.85f, 0.85f, 0.85f) : Color.white);
-                sx += sw + gap;
-                if (g.Seen && g.Own)
-                {
-                    string sec = g.SecKind < 0 ? T("none", "无") : g.Charges + " / " + rules.Equip.Capacity(rules.Growth.Capacity((SecondaryKind)g.SecKind), g.Attrs != null ? g.Attrs[Attr.ChargeCount] : rules.Equip.StartChargeCount);
-                    if (g.SecKind >= 0 && g.Charges == 0 && g.ReadyTicks > 0) sec = Mathf.CeilToInt(g.ReadyTicks / (float)hz) + " s";
-                    Slot(new Rect(sx, sy, sw, sw), g.SecKind < 0 ? T("secondary", "副武器") : SecondaryTitle(g.SecKind), sec, "F", g.SecKind >= 0 && g.Charges > 0 ? new Color(1f, 0.93f, 0.75f) : Color.white);
-                    sx += sw + gap + 10f;
-                    for (int d = 0; d < Rog.Dims; d++)
-                    {
-                        // 带着元素的那一格用那个维度的颜色提示：按键即用
-                        Color tint = g.Carry[d] ? Color.Lerp(Color.white, RogColors[d], 0.45f) : Color.white;
-                        Slot(new Rect(sx, sy, sw, sw), RogTitle(d), "Lv " + g.Main[d] + (g.BuffTicks > 0 ? "+" : ""), (d + 1).ToString(), tint);
-                        if (g.Carry[d]) Fill(new Rect(sx + sw - 16f, sy + 6f, 10f, 10f), RogColors[d]);
-                        sx += sw + gap;
-                    }
-                    sx += 10f;
-                }
-                string ammo = wpn.MagSize > 0 ? (core.Predicted.Ammo == 0 ? wpn.MagSize : core.Predicted.Ammo) + " / " + wpn.MagSize : wpn.HeatMax > 0 ? "heat " + core.Predicted.Heat : "-";
-                Slot(new Rect(sx, sy, sw, sw), wpn.Name, ammo, "", Color.white);
-                if (rules.Growth.Enabled)
-                {
-                    // 血瓶（EQP-33）：剩几次；正在喝的时候变色
-                    sx += sw + gap;
-                    bool drinking = core.Predicted.FlaskLeft > 0;
-                    Slot(new Rect(sx, sy, sw, sw), T("flask", "血瓶"), core.Predicted.FlaskCharges + " / " + rules.Growth.Flask.Charges, "R", drinking ? new Color(1f, 0.75f, 0.75f) : core.Predicted.FlaskCharges > 0 ? new Color(1f, 0.9f, 0.9f) : new Color(0.85f, 0.85f, 0.85f));
-                }
-            }
+            HudBar(w, h);
 
             // ---- 左下：消息 ----
             if (feed.Count > 0)
@@ -1327,9 +1371,14 @@ namespace StarStaker.P0c
             if (mode == 0) return "";
             string q = "?mode=" + ModeKeys[mode];
             for (int a = 0; a < Attr.Count; a++) if (attrLevel[a] > 0) q += "&set=" + System.Uri.EscapeDataString(AttrSet[a] + "=" + attrLevel[a]);
-            if (ModeKeys[mode] != "pve") return q;
-            q += "&landform=" + LandformKeys[pveLandform] + "&civ=" + pveCiv + "&bots=" + pveMates;
-            foreach (string s in PveTestCases.Sets[pveCase].Split(' ')) if (s.Length > 0) q += "&set=" + System.Uri.EscapeDataString(s);
+            bool pveMode = ModeKeys[mode] == "pve";
+            if (!pveMode && !pvpGrowth) return q;
+            if (pveMode)
+            {
+                q += "&landform=" + LandformKeys[pveLandform] + "&civ=" + pveCiv + "&bots=" + pveMates;
+                foreach (string s in PveTestCases.Sets[pveCase].Split(' ')) if (s.Length > 0) q += "&set=" + System.Uri.EscapeDataString(s);
+            }
+            else q += "&set=" + System.Uri.EscapeDataString("Growth.Enabled=true");   // PvP 里开局内成长（副武器、套装、肉鸽、血瓶、装备界面）
             q += "&set=" + System.Uri.EscapeDataString("Growth.DefaultSecondary=" + pveSecondary);
             if (setA > 0) q += "&set=" + System.Uri.EscapeDataString("Growth.SetA=" + setA);
             if (setB > 0) q += "&set=" + System.Uri.EscapeDataString("Growth.SetB=" + setB);
@@ -1361,7 +1410,9 @@ namespace StarStaker.P0c
                 for (int c = 0; c < PveTestCases.Names.Length; c += 2)
                     pveCase = c + 1 < PveTestCases.Names.Length ? Choice(new[] { PveTestCases.Names[c], PveTestCases.Names[c + 1] }, new[] { c, c + 1 }, pveCase) : Choice(new[] { PveTestCases.Names[c] }, new[] { c }, pveCase);
             }
-            if (ModeKeys[mode] == "pve")
+            if (mode != 0 && ModeKeys[mode] != "pve")
+                pvpGrowth = Choice(new[] { "PvP: no growth", "PvP: with growth (secondary, sets, roguelike, flask)" }, new[] { 0, 1 }, pvpGrowth ? 1 : 0) == 1;
+            if (ModeKeys[mode] == "pve" || (mode != 0 && pvpGrowth))
             {
                 GUILayout.Label("secondary weapon (F), starting roguelike level (test switches)", small);
                 pveSecondary = Choice(new[] { "none", SecondaryNames[0], SecondaryNames[1] }, new[] { -1, 0, 1 }, pveSecondary);
@@ -1424,11 +1475,22 @@ namespace StarStaker.P0c
                 GUI.DrawTexture(new Rect(w * 0.5f - 1f, h * 0.5f - 9f, 2f, 18f), Texture2D.whiteTexture);
                 GUI.DrawTexture(new Rect(w * 0.5f - 9f, h * 0.5f - 1f, 18f, 2f), Texture2D.whiteTexture);
             }
+            // 画在角色身边的几样（聚焦、蓄力条、势能格、硬直）跟着角色在屏幕上的位置走：平时角色在屏幕中央；指挥机器人时拖动了地图（camPan），角色就不在中央了
+            float pcx = w * 0.5f, pcy = h * 0.5f;
+            if (c.Entity >= 0 && cam != null && camPan != Vector3.zero)
+            {
+                Vector3 self = SelfRenderPos();
+                Vector3 a = cam.WorldToScreenPoint(view.ToWorld(self)), b = cam.WorldToScreenPoint(view.ToWorld(self + camPan));
+                float gs = Mathf.Max(1f, Screen.height / 720f);
+                pcx += (a.x - b.x) / gs; pcy -= (a.y - b.y) / gs;
+            }
             if (c.Entity >= 0 && c.Rules.Weapons[c.Rules.Units[Mathf.Clamp(c.Unit, 0, c.Rules.Units.Length - 1)].Weapon].FocusSec > 0f)
-                GUI.Label(new Rect(w * 0.5f - 60f, h * 0.5f + 40f, 160f, 22f), "focus " + Mathf.RoundToInt(c.Focus01 * 100f) + "%", small);
+                GUI.Label(new Rect(pcx - 60f, pcy + 40f, 160f, 22f), "focus " + Mathf.RoundToInt(c.Focus01 * 100f) + "%", small);
             DrawEnemyBubbles(w, h, Mathf.Max(1f, Screen.height / 720f));
             bool pve = c.Pve.Seen; // PvE 对局有自己的一套信息界面（HudPve）：下面八角笼的状态条、回合标题、消息列表在这时不画
+            bool clayBar = pve || (c.Rules != null && c.Rules.Growth.Enabled);   // 底部那排格子已经有护盾、闪避、过热：八角笼原来左下角的三条就不再画
             if (pve) HudPve(w, h);
+            else if (c.Rules != null && c.Rules.Growth.Enabled) { ClayStyles(); HudBar(w, h); }   // 开了成长的 PvP：没有 PvE 的那套面板，但底部的格子照样要有
             if (c.Rules != null && c.Rules.Growth.Enabled) { ClayStyles(); StatusRow(w, h); GearUi(w, h); }
             if (c.Entity >= 0 && c.Alive)
             {
@@ -1438,8 +1500,8 @@ namespace StarStaker.P0c
                     // 蓄力条：蓄满变金色，此时松开命中会造成硬直
                     float c01 = Mathf.Clamp01(c.Predicted.ChargeTicks / (hw.ChargeMaxSec * hz));
                     var old = GUI.color;
-                    GUI.color = new Color(0f, 0f, 0f, 0.6f); GUI.DrawTexture(new Rect(w * 0.5f - 61f, h * 0.5f + 43f, 122f, 10f), Texture2D.whiteTexture);
-                    GUI.color = c01 >= 1f ? new Color(1f, 0.82f, 0.2f) : Color.white; GUI.DrawTexture(new Rect(w * 0.5f - 60f, h * 0.5f + 44f, 120f * c01, 8f), Texture2D.whiteTexture);
+                    GUI.color = new Color(0f, 0f, 0f, 0.6f); GUI.DrawTexture(new Rect(pcx - 61f, pcy + 43f, 122f, 10f), Texture2D.whiteTexture);
+                    GUI.color = c01 >= 1f ? new Color(1f, 0.82f, 0.2f) : Color.white; GUI.DrawTexture(new Rect(pcx - 60f, pcy + 44f, 120f * c01, 8f), Texture2D.whiteTexture);
                     GUI.color = old;
                 }
                 if (hw.Momentum)
@@ -1449,12 +1511,12 @@ namespace StarStaker.P0c
                     for (int k = 0; k < c.Rules.MomentumMax; k++)
                     {
                         GUI.color = k < c.Predicted.Momentum ? new Color(1f, 0.82f, 0.2f) : new Color(0f, 0f, 0f, 0.5f);
-                        GUI.DrawTexture(new Rect(w * 0.5f - 32f + k * 22f, h * 0.5f + 26f, 18f, 8f), Texture2D.whiteTexture);
+                        GUI.DrawTexture(new Rect(pcx - 32f + k * 22f, pcy + 26f, 18f, 8f), Texture2D.whiteTexture);
                     }
                     GUI.color = old2;
-                    if (finisherTimer > 0f) GUI.Label(new Rect(w * 0.5f - 60f, h * 0.5f - 60f, 200f, 22f), "FINISHER x" + finisherLayers, small);
+                    if (finisherTimer > 0f) GUI.Label(new Rect(pcx - 60f, pcy - 60f, 200f, 22f), "FINISHER x" + finisherLayers, small);
                 }
-                if (c.Predicted.StaggerLeft > 0) GUI.Label(new Rect(w * 0.5f - 60f, h * 0.5f + 60f, 160f, 22f), "STAGGERED", small);
+                if (c.Predicted.StaggerLeft > 0) GUI.Label(new Rect(pcx - 60f, pcy + 60f, 160f, 22f), "STAGGERED", small);
             }
             if (!touchUi && !pve) GUI.Label(new Rect(w - 250, h - 26, 240, 22), "view: " + (viewMode == 0 ? "top-down" : viewMode == 1 ? "third person" : "first person") + "  (V to switch)", small);
             // 顶部：回合与地形
@@ -1472,18 +1534,20 @@ namespace StarStaker.P0c
                 var def = c.Rules.Units[c.Unit];
                 var wpn = c.Rules.Weapons[def.Weapon];
                 float y = h - 96;
-                if (!c.Alive) GUI.Label(new Rect(w * 0.5f - 160, h * 0.4f, 320, 30), "respawn in " + (c.RespawnTicks / hz + 1) + " s", big);
-                if (!pve) Bar(new Rect(14, y, 260, 18), c.Shield / (def.MaxShield * c.Rules.Equip.ShieldMul(c.Rules.Equip.StartShield)), new Color(0.35f, 0.9f, 1f), "shield " + Mathf.CeilToInt(c.Shield));
+                bool sweptNow = false;
+                for (int k = 0; k < carried.Count; k++) sweptNow |= carried[k].Self;
+                if (!c.Alive) GUI.Label(new Rect(w * 0.5f - 160, h * 0.4f, 320, 30), sweptNow ? T("swept away...", "被卷走了……") : "respawn in " + (c.RespawnTicks / hz + 1) + " s", big);
+                if (!clayBar) Bar(new Rect(14, y, 260, 18), c.Shield / (def.MaxShield * c.Rules.Equip.ShieldMul(c.Rules.Equip.StartShield)), new Color(0.35f, 0.9f, 1f), "shield " + Mathf.CeilToInt(c.Shield));
                 float cd = c.Predicted.DodgeCd / (float)(c.Rules.DodgeCooldownSec * hz);
-                if (!pve) Bar(new Rect(14, y + 24, 260, 14), 1f - cd, cd > 0 ? new Color(0.6f, 0.6f, 0.6f) : new Color(0.5f, 1f, 0.5f), cd > 0 ? "dodge " + (c.Predicted.DodgeCd / hz + 1) + " s" : "dodge ready");
-                if (wpn.HeatMax > 0 && !pve) Bar(new Rect(14, y + 44, 260, 14), c.Predicted.Heat / (float)wpn.HeatMax, c.Predicted.Heat >= wpn.HeatMax ? new Color(1f, 0.4f, 0.2f) : new Color(1f, 0.8f, 0.3f), c.Predicted.Heat >= wpn.HeatMax ? "OVERHEATED: heavy x2" : "heat");
+                if (!clayBar) Bar(new Rect(14, y + 24, 260, 14), 1f - cd, cd > 0 ? new Color(0.6f, 0.6f, 0.6f) : new Color(0.5f, 1f, 0.5f), cd > 0 ? "dodge " + (c.Predicted.DodgeCd / hz + 1) + " s" : "dodge ready");
+                if (wpn.HeatMax > 0 && !clayBar) Bar(new Rect(14, y + 44, 260, 14), c.Predicted.Heat / (float)wpn.HeatMax, c.Predicted.Heat >= wpn.HeatMax ? new Color(1f, 0.4f, 0.2f) : new Color(1f, 0.8f, 0.3f), c.Predicted.Heat >= wpn.HeatMax ? "OVERHEATED: heavy x2" : "heat");
                 if (wpn.MagSize > 0 && !pve)
                 {
                     bool reloading = c.Predicted.AttackCd > wpn.CooldownSec * hz + 1 && wpn.ReloadSec > 0f && c.Predicted.AttackCd > wpn.HeavyCooldownSec * hz + 1;
                     int ammo = c.Predicted.Ammo == 0 ? wpn.MagSize : c.Predicted.Ammo;
                     GUI.Label(new Rect(284, y + 42, 220, 22), reloading ? "RELOADING" : "ammo " + ammo + " / " + wpn.MagSize, small);
                 }
-                if (c.Predicted.SafeLeft > 0) GUI.Label(new Rect(14, y - 26, 420, 24), "protected " + (c.Predicted.SafeLeft / hz + 1) + " s (cannot attack; ends when you leave)", small);
+                if (c.Predicted.SafeLeft > 0) GUI.Label(new Rect(14, clayBar ? h - 160f : y - 26, 420, 24), "protected " + (c.Predicted.SafeLeft / hz + 1) + " s (cannot attack; ends when you leave)", small);
                 if (hitFlash > 0f) { var col = GUI.color; GUI.color = new Color(1, 0.2f, 0.2f, hitFlash * 1.6f); GUI.DrawTexture(new Rect(0, 0, w, h), Texture2D.whiteTexture); GUI.color = col; }
             }
             else
