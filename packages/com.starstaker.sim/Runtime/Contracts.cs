@@ -101,7 +101,7 @@ namespace StarStaker.Sim
         PartSevered = 16,    // 部位断裂：同上
         MaterialDrop = 17,   // 掉落材料（内容是占位，PVE-25）：A=得到的人 B=来自哪个单位 C=材料序号 D=部位序号
         PvePhase = 18,       // 对局进入新的一段：A=PvePhase B=数量（精英来了几只） C=单位（首领、精英的实体，没有为 0）
-        OctantDestroyed = 19,// 堡垒的一个象限被毁：A=造成者 B=象限编号
+        FortWallDestroyed = 19,// 堡垒的一个象限被毁：A=造成者 B=象限编号
         AnimalAppeared = 20, // 能源动物出现：A=它的实体 B=等级（0 低 1 高）
         AnimalCaptured = 21, // 被捕获：A=玩家 B=它的实体 C=等级
         AnimalLeft = 22,     // 没人抓到，离开了：A=它的实体

@@ -163,7 +163,7 @@ namespace StarStaker.Telemetry
                     if (pve && sim.E[e.B].Unit == rules.Pve.NativeElite) elitesKilled++;
                     if (pve && sim.IsBoss(e.B) && sim.BossesAlive == 0) bossDead = Sec(e.Tick); // 首领小队：最后一只倒下才算
                     break;
-                case MatchEventType.OctantDestroyed:
+                case MatchEventType.FortWallDestroyed:
                     Write(new Record("pve.octant").Set("octant", e.B).Set("second", Sec(e.Tick)));
                     break;
                 case MatchEventType.PartBroken:
@@ -293,11 +293,11 @@ namespace StarStaker.Telemetry
         void EndPve(int tick, PvePhase outcome)
         {
             var sim = host.Sim; var rules = host.Rules;
-            float fort = 0f, full = rules.Units[MatchRuleSet.UnitOctant].MaxShield * Terrain.Octants;
-            for (int k = 0; k < Terrain.Octants; k++) { var o = sim.E[sim.OctantEntity(k)]; if (o.Alive) fort += o.Shield; }
+            float fort = 0f, full = rules.Units[MatchRuleSet.UnitFortWall].MaxShield * sim.Terrain.FortWalls;
+            for (int k = 0; k < sim.Terrain.FortWalls; k++) { var o = sim.E[sim.FortWallEntity(k)]; if (o.Alive) fort += o.Shield; }
             var r = new Record("pve.match");
             r.Set("landform", rules.Landform.ToString()).Set("civ", rules.Pve.CivLevel).Set("party", rules.Pve.Party).Set("outcome", outcome.ToString()).Set("seconds", Sec(tick))
-             .Set("octants_lost", sim.OctantsLost).Set("fort_left_01", fort / full).Set("monsters_killed", sim.NativeKills).Set("elites_spawned", sim.ElitesSpawned).Set("elites_killed", elitesKilled)
+             .Set("octants_lost", sim.FortWallsLost).Set("fort_left_01", fort / full).Set("monsters_killed", sim.NativeKills).Set("elites_spawned", sim.ElitesSpawned).Set("elites_killed", elitesKilled)
              .Set("boss_spawn_s", bossSpawn).Set("boss_first_hit_s", bossFirstHit).Set("boss_dead_s", bossDead)
              .Set("boss_left_01", bossSpawn < 0f ? 1f : bossDead >= 0f ? 0f : sim.BossLeft01).Set("bosses", sim.BossCount)
              .Set("parts_broken", sim.PartsBroken).Set("parts_severed", sim.PartsSevered).Set("pods_landed", pods).Set("robots_lost", robotsLost).Set("beacons", beacons)

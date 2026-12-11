@@ -856,7 +856,9 @@ namespace StarStaker.Sim.Tests
             {
                 var r = MatchRuleSet.Create(name);
                 if (r.LandformTerrain) continue;
+                if (r.SolidLevel != null) continue;   // 带方块体的场地不是“只有平地与格子掩体”的场地，由 SolidTests 查
                 var s = new Simulation(r); var t = s.Terrain;
+                Assert.Null(t.Solids);
                 Assert.Null(t.H); Assert.Null(t.Surface);
                 Assert.Equal(Terrain.NoWater, t.WaterLevel);
                 Assert.Equal(1f, t.NavCell); Assert.Equal(t.N, t.NavN);

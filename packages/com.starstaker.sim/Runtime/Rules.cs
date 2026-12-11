@@ -313,6 +313,9 @@ namespace StarStaker.Sim
         public float MaxWalkSlope = 1.11f;         // 走得上去的最大坡度（高差 ÷ 水平距离，按最陡的方向量）：约 48 度（P1g 原型的取值）。更陡的是崖壁，斜着走也上不去
         public float ShallowWaterDepth = 0.15f;    // 脚底在水面以下超过这么多算涉水（WLD-87）
         public float ShallowWaterSpeedFactor = 0.5f; // 涉水时的移速倍率
+        /// <summary>这张场地上的方块体关卡的名字（SolidLevels）；null 为没有。</summary>
+        public string SolidLevel;
+        public float SolidSlideSpeed = 4f;         // 占位：在站不住的方块体表面上滑下去的速度，米/秒（ARC-R17 的占位原先写的是按重力分量加速；加速度要在运动状态里多存一个量，先用匀速）
         public float DeepWaterDepth = 0.8f;        // 水深超过这么多，地面单位过不去（WLD-87）
         public float EdgeBuffer = 0f;              // 场地边缘的缓冲带宽度（米，PVE-53）：玩家不能主动往里走得更深（被卷进去的可以走出来）；机器人、怪物不受限。0 为没有
         // ---- 地面单位绕路（寻路格与寻路场；数值均为占位）----
@@ -399,7 +402,7 @@ namespace StarStaker.Sim
         public const int WeaponSword = 0, WeaponRifle = 1, WeaponClaw = 2, WeaponBolter = 3, WeaponLaser = 4, WeaponGrenade = 5, WeaponHammer = 6,
                          WeaponNativeClaw = 7, WeaponNativeDart = 8, WeaponNativeSling = 9, WeaponEliteMaul = 10, WeaponBossFist = 11, WeaponNone = 12, WeaponEnvironment = 13, WeaponFortTurret = 14, WeaponTriMine = 15, WeaponMarkShot = 16, WeaponCount = 17;
         public const int UnitRifle = 0, UnitSword = 1, UnitMonster = 2, UnitRobotMelee = 3, UnitRobotRanged = 4, UnitLaser = 5, UnitGrenade = 6, UnitHammer = 7,
-                         UnitNativeGrunt = 8, UnitNativeFlyer = 9, UnitNativeShooter = 10, UnitNativeElite = 11, UnitNativeBoss = 12, UnitAnimalLow = 13, UnitAnimalHigh = 14, UnitOctant = 15, UnitShip = 16, UnitCount = 17;
+                         UnitNativeGrunt = 8, UnitNativeFlyer = 9, UnitNativeShooter = 10, UnitNativeElite = 11, UnitNativeBoss = 12, UnitAnimalLow = 13, UnitAnimalHigh = 14, UnitFortWall = 15, UnitShip = 16, UnitCount = 17;
         /// <summary>玩家入场时可选的单位：步枪、剑、激光枪、榴弹炮、双手锤（CMB-08：目前只在入场时选）。陪练机器人也按这个次序轮换。</summary>
         public static readonly int[] PlayerUnits = { UnitRifle, UnitSword, UnitLaser, UnitGrenade, UnitHammer };
         public static bool IsPlayerUnit(int u) { return Array.IndexOf(PlayerUnits, u) >= 0; }
@@ -491,7 +494,7 @@ namespace StarStaker.Sim
             // 环境造成的伤害（沙虫、飓风拆墙、破顶的落石、首领撤退时的外墙损伤）：数额由事件给，不受单次伤害上限限制
             // 堡垒外墙上的武器（PVE-72，占位：GDD-07 尚未展开）：每个还在的象限一座，每隔 CooldownSec 打一下 Range 以内最近的敌人，直接命中，飞行的也打
             // 数值是 PVE-76（用户 2026-12-09 试玩后把候选值转正）：每下 5、射程 20 米
-            w[WeaponFortTurret]  = new WeaponDef { Name = "fort-turret",  Class = DamageClass.Ranged, Damage = 5f, Range = 20f, CooldownSec = 0.5f };
+            w[WeaponFortTurret]  = new WeaponDef { Name = "fort-turret",  Class = DamageClass.Ranged, Damage = 10f /* 占位：每栋外墙一座。原来每个象限一座、每下 5（PVE-76），八座合计与现在四座合计相同——外墙武器的总火力先保持不变（同 ARC-R46 对总耐久的处理）；2026-12-12 的自动对局里不翻倍时守方明显变弱 */, Range = 20f, CooldownSec = 0.5f };
             // 三角雷（GDD-03-R004）：落地后过一小段引信爆炸。基础形态固定造成目标最大护盾 33% 的伤害（GDD-01-R009.3：是 33%，不是 1/3）；爆炸半径是占位
             w[WeaponMarkShot]    = new WeaponDef { Name = "mark-shot", Class = DamageClass.Ranged, Range = 30f, ProjectileSpeed = 40f, Tracer = true }; // 永久标靶的派生弹道（肉鸽远程追踪 6 级）：伤害是目标最大护盾的 1%（SixRules.MarkDamage）；射程、弹速占位
             w[WeaponTriMine]     = new WeaponDef { Name = "tri-mine",     Class = DamageClass.Fixed, MaxShieldFraction = 0.33f, HeavyShieldFraction = 0.10f, StructureShieldFraction = 0.03f, BlastRadius = 5f };
@@ -520,7 +523,7 @@ namespace StarStaker.Sim
             u[UnitAnimalLow]     = new UnitDef { Name = "energy-animal",      MaxShield = 100f, Speed = 5f, Radius = 0.6f, SightRange = 25f, Weapon = WeaponNone, Brain = UnitBrain.Animal };
             u[UnitAnimalHigh]    = new UnitDef { Name = "energy-animal-high", MaxShield = 100f, Speed = 9f, Radius = 0.7f, SightRange = 25f, Weapon = WeaponNone, Brain = UnitBrain.Animal };
             // 堡垒的一个象限（PVE-07、08）：2000 耐久，按“20 只小怪（每秒 5）围攻 20 秒”算出；不恢复
-            u[UnitOctant]        = new UnitDef { Name = "fortress-octant", MaxShield = 8000f /* PVE-70；PVE-08：约 20 只小怪围攻 20 秒拆掉一个象限 */, Radius = 1f, Weapon = WeaponNone };
+            u[UnitFortWall]        = new UnitDef { Name = "fortress-wall", MaxShield = 16000f /* 由 ApplyFortHealth 按 Pve.FortHealth ÷ 建筑数 改写（ARC-R44）；这里只是没有 PvE 的规则集里的默认值 */, Radius = 1f, Weapon = WeaponNone };
             u[UnitShip]          = new UnitDef { Name = "transport-ship", MaxShield = 30000f /* 占位（SQD-03）：归档没有给运输船的耐久；30000 是自动对局里两边胜率持平、平均 12 分钟一局的值（docs/reports/2026-12-11-02-squad-balance.md） */, Radius = 2.5f, Weapon = WeaponNone, Immovable = true, Brain = UnitBrain.Inert, Structure = true };
             return u;
         }
@@ -558,7 +561,7 @@ namespace StarStaker.Sim
         // ---------- 规则集的身份：名字 + MatchParams。按名字取规则集只有这一个入口 ----------
         public static readonly string[] Names =
         {
-            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "dualship-4v4", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots",
+            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots",
         };
 
         /// <summary>按名字取规则集（各量取默认值）。不认识的名字直接报错。</summary>
@@ -572,6 +575,7 @@ namespace StarStaker.Sim
                 case "cylinder-arena": return ShellArena();
                 case "arena-4v4": return Arena();
                 case "squad-4v4": return Squad4v4();
+                case "solid-yard": return SolidYard();
                 case "dualship-4v4": return DualShip4v4();
                 case "arena-4v4v4v4": return ArenaFourWay();
                 case "raid-12v4": return Raid();
@@ -602,8 +606,15 @@ namespace StarStaker.Sim
             r.Tuning = p.Tuning ?? new string[0];
             for (int k = 0; k < r.Tuning.Length; k++) ApplyTuning(r, r.Tuning[k]);
             if (r.LandformTerrain) r.ApplyLandform();
+            if (r.Pve.Enabled) r.ApplyFortHealth();
             return r;
         }
+
+        /// <summary>
+        /// 每栋外墙的耐久（ARC-R44）：堡垒的总耐久（Pve.FortHealth）除以建筑的总数，平均分。建筑数取自围墙的蓝图定型的结果。
+        /// 调参（Pve.FortHealth、Pve.Fort.*）套用之后调一次；服务器与客户端走同一个 Create，所以算出来的是同一个数。
+        /// </summary>
+        void ApplyFortHealth() { Units[UnitFortWall].MaxShield = BuildingHealth.PerBuilding(Pve.FortHealth, Simulation.FortWallCount(this)); }
 
         /// <summary>这一局套用的数值覆盖（MatchParams.Tuning），按套用的次序。</summary>
         public string[] Tuning = new string[0];
@@ -783,6 +794,7 @@ namespace StarStaker.Sim
             r.Pods.StartCharges = 0; r.Pods.MaxCharges = 0; // PvE 没有“次数”：生产满一舱就发
             r.Pods.PodUnitDefs = new[] { UnitRobotMelee, UnitRobotRanged };
             r.ApplyLandform();
+            r.ApplyFortHealth();
             return r;
         }
 
@@ -903,6 +915,24 @@ namespace StarStaker.Sim
         /// 公共八角笼的完整规则集（V0.25.4–V0.25.6，PRO-01）：红蓝各 4 席、随时进出、10 秒复活、
         /// 安全区 30 秒无敌、180 秒回合、金边、每 10 回合轮换地形。场地尺寸为占位（TEST_PENDING）。
         /// </summary>
+        /// <summary>
+        /// 方块体的测试场（统一架构 A1）：48 米的平地加一组手写的方块体（SolidLevels.Yard），两方对打、随时进出。
+        /// 只用来试任意朝向的墙、能站的顶面、滑落、坡道、头顶的板；不是一种正式玩法。
+        /// </summary>
+        public static MatchRuleSet SolidYard()
+        {
+            var r = Base("solid-yard", 48f);
+            r.DynamicJoin = true;
+            r.WallDensity = 0f;
+            r.SolidLevel = "yard";
+            r.Factions = new[]
+            {
+                new FactionSetup { Players = 4, Spawn = new Vec2(5, 24) },
+                new FactionSetup { Players = 4, Spawn = new Vec2(43, 24) },
+            };
+            return r;
+        }
+
         public static MatchRuleSet PublicArena()
         {
             var r = Base("public-arena", 48f);

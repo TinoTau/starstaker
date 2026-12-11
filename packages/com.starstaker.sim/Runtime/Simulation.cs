@@ -47,7 +47,7 @@ namespace StarStaker.Sim
         public int WindTargetPlus1, WindPart;          // 机器人、怪物的近战前摇（M.WindLeft 在走）打算打谁（编号加 1，0 为没有在前摇）、打在哪个部位
         public Vec2 LastDry;                           // 最近一次脚下不是深水时站的位置（PVE-55：被水漫过时送回这里）
         public int ObjTarget;                          // 机器人、怪物正在打的副武器实体（FieldObject.Id；0 为没有）
-        public int SiegeOctant; public Vec2 SiegePos; // 土著正在拆的那一格墙：属于哪个象限（-1 为没有）、格子中心（PVE-08）
+        public int SiegeWall; public Vec2 SiegePos; // 土著正在拆的那一格墙：属于哪个象限（-1 为没有）、格子中心（PVE-08）
         public int Kills, Deaths;           // 本次进入以来的累计（ARE-09）
         public int RoundKills, RoundDeaths; // 当前回合（ARE-06）
     }
@@ -286,7 +286,7 @@ namespace StarStaker.Sim
             {
                 Kind = kind, Faction = (byte)faction, Unit = unit, M = OnGround(new MotorState(), pos), Alive = deployed, Deployed = deployed,
                 Shield = MaxShield(kind, i, unit), ViewLag = -1f, Target = -1, OrderTarget = -1, Order = RobotOrderKind.Move, OrderPos = pos, OrderPos2 = pos,
-                SiegeOctant = -1, PendPart = -1,
+                SiegeWall = -1, PendPart = -1,
             };
             int parts = Rules.Units[unit].Parts.Length;
             if (parts == 0) Parts[i] = null;
@@ -582,6 +582,7 @@ namespace StarStaker.Sim
         public void Step()
         {
             Tick++;
+            Terrain.SetMoverTick(Tick);   // 会动的方块体摆到这一个 tick 的位置（没有的场地什么都不做）
             fieldBuildsThisTick = 0;
             ApplyCommands();
             UpdatePods();
@@ -885,7 +886,7 @@ namespace StarStaker.Sim
                     {
                         // 先打视野里的玩家；没有玩家就不找单位（下面会去拆墙）；堡垒的墙都没了才打别的（机器人）
                         E[i].Target = NearestHostilePlayer(E[i].M.Pos, def.SightRange, f);
-                        if (E[i].Target < 0 && Terrain.OctantMask == 0) E[i].Target = NearestHostile(E[i].M.Pos, def.AggroRange, f, f, true);
+                        if (E[i].Target < 0 && Terrain.FortWallMask == 0) E[i].Target = NearestHostile(E[i].M.Pos, def.AggroRange, f, f, true);
                     }
                     else
                     {
@@ -1448,7 +1449,7 @@ namespace StarStaker.Sim
             if (blockerCount > 0) BlastObjects(faction, w, amount, radius, at, y);
             // 爆炸也炸敌方的墙（EQP-70，用户 2026-12-11：“榴弹炮爆炸也应该能炸敌方的墙，按固定伤害来算”）：碰到的每个象限各吃一次，
             // 数值与炸到单位的同一个（固定伤害；三角雷这类按比例的对建筑是 3%，SQD-08）
-            int walls = Terrain.OctantsInBlast(at, y, radius);
+            int walls = Terrain.FortWallsInBlast(at, y, radius);
             for (int k = 0; walls != 0; k++, walls >>= 1)
             {
                 int oe = octFirst + k;
@@ -1652,7 +1653,7 @@ namespace StarStaker.Sim
             Damage(source, sourceFaction, BandOf(source), target, w, amount, shotSeq, projId, -1);
         }
 
-        /// <summary>活着、在场、有身体的实体：瞄准、近战、横扫、爆炸只对它们判定。建筑没有身体（它的墙在地形里），打它走 Terrain.OctantHit、NearestWall。</summary>
+        /// <summary>活着、在场、有身体的实体：瞄准、近战、横扫、爆炸只对它们判定。建筑没有身体（它的墙在地形里），打它走 Terrain.FortWallHit、NearestWall。</summary>
         bool Body(int j) { return E[j].Alive && E[j].Deployed && E[j].Kind != EntityKind.Structure; }
 
         /// <summary>范围攻击与机器人、怪物的近战记到目标的哪个部位（HitGeometry.NearestPart）；目标没有部位返回 -1。</summary>
@@ -1822,6 +1823,7 @@ namespace StarStaker.Sim
                 bool flying = def.FlyHeight > 0f;
                 // 与玩家同一条通行规则（Terrain.MoveBlocked）；涉水减速也相同（WLD-87）。会飞的悬在地面以上，所以坡、水都碰不到它
                 float step = Dt * (!flying && Terrain.WaterLevel - E[i].M.Y > Rules.ShallowWaterDepth ? Rules.ShallowWaterSpeedFactor : 1f);
+                if (!flying && Terrain.Movers.Length > 0) Terrain.CarryOnMovers(ref E[i].M.Pos, ref E[i].M.Y, r);   // 站在会动的方块体上：与玩家同一条规则
                 Vec2 from = E[i].M.Pos; float y = E[i].M.Y;
                 float nx = from.X + E[i].M.Vel.X * step;
                 if (nx > r && nx < max - r && !Terrain.MoveBlocked(from.X, from.Z, nx, from.Z, r, y))
@@ -1850,6 +1852,13 @@ namespace StarStaker.Sim
                     if (E[i].M.Y > ground) continue;
                 }
                 E[i].M.Y = ground; E[i].M.VelY = 0f; E[i].Jumping = false;
+                // 踩在站不住的方块体表面上：与玩家同一条规则，从一边滑下去（ARC-R17、R22；Terrain.SlidesOffSolid）
+                Vec2 slide;
+                if (Terrain.SlidesOffSolid(at.X, at.Z, r, ground, out slide))
+                {
+                    Vec2 to = at + slide * (Rules.SolidSlideSpeed * Dt);
+                    if (to.X > r && to.X < max - r && to.Z > r && to.Z < max - r && !Terrain.MoveBlocked(at.X, at.Z, to.X, to.Z, r, ground)) E[i].M.Pos = to;
+                }
             }
             // 单位互相挤开（一遍）
             for (int i = 0; i < Count; i++)
@@ -1975,7 +1984,7 @@ namespace StarStaker.Sim
                 else if (!arc && Terrain.HasFort)
                 {
                     // 直射弹道撞上了堡垒的墙：伤害记到那个象限上（同一条伤害管线；自己人的子弹过不了阵营那一关）
-                    int octant = Terrain.OctantHit(a, pya, b, pyb);
+                    int octant = Terrain.FortWallHit(a, pya, b, pyb);
                     if (octant >= 0) Damage(Proj[p].Owner, Proj[p].Faction, Proj[p].Band, octFirst + octant, Rules.Weapons[Proj[p].Weapon], Proj[p].Damage, Proj[p].ShotSeq, Proj[p].Id, -1);
                 }
                 if (dead)

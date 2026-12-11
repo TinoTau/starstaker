@@ -41,7 +41,7 @@ namespace StarStaker.Sim
         public float GroundUntilSec = float.MaxValue;
     }
 
-    /// <summary>堡垒（PVE-07、08）：一圈方形的围墙，四面各有一个门。按中心分成八个象限：东西 × 南北 × 上下两层，各有一份耐久（单位表里的 fortress-octant）。</summary>
+    /// <summary>堡垒（PVE-07、08）：一圈方形的围墙，四面各有一个门。按中心分成八个象限：东西 × 南北 × 上下两层，各有一份耐久（单位表里的 fortress-wall）。</summary>
     public sealed class FortRules
     {
         public float HalfSize = 24f;        // 围墙外沿到中心的距离（米）
@@ -74,6 +74,10 @@ namespace StarStaker.Sim
     {
         /// <summary>这份规则集有没有 PvE 对局（pve-zone 有）。</summary>
         public bool Enabled;
+        /// <summary>
+        /// 堡垒的总耐久，平均分给每一栋建筑（ARC-R44）。64000 是换成“按栋”之前八个象限各 8000 的总和（PVE-70），先保持不变（ARC-R46），占位。
+        /// </summary>
+        public float FortHealth = 64000f;
         /// <summary>这一局的文明等级（MatchParams.CivLevel）。0：没有土著，不开对局。</summary>
         public int CivLevel;
         public bool Active { get { return Enabled && CivLevel > 0; } }

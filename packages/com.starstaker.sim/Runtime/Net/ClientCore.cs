@@ -280,6 +280,7 @@ namespace StarStaker.Sim.Net
                 var def = Rules.Units[Unit];
                 preFirePos = Predicted.Pos; preFireY = Predicted.Y;
                 PlayerMotor.ApplyPending(ref Predicted, seq);
+                Terrain.SetMoverTick(TickOfInput(seq));
                 LastResult = PlayerMotor.Step(ref Predicted, cmd, Terrain, Rules, def, Faction, FieldNow());
                 if (LastResult.FiredLight || LastResult.FiredHeavy) PredictShot(seq, nowMs, def, cmd);
             }
@@ -383,7 +384,7 @@ namespace StarStaker.Sim.Net
                 Terrain.LoadZone(Rules);
             }
             Terrain.SetWaterLevel(h.WaterLevel);
-            if (Terrain.HasFort) Terrain.SetOctants(h.Octants); // 被毁的象限：墙格清掉，不再挡自己的预测
+            if (Terrain.HasFort) Terrain.SetFortWalls(h.FortWalls); // 被毁的象限：墙格清掉，不再挡自己的预测
             TerrainVersionSeen++;
         }
 
@@ -502,8 +503,17 @@ namespace StarStaker.Sim.Net
         }
 
         // ------------------------------------------------------------------ 预测校正
+        /// <summary>
+        /// 序号 seq 的那条输入在服务器上是哪个 tick 执行的：服务器每个 tick 执行我一条输入，最近一张快照是 ServerTick、它已经执行到 ackSeen，
+        /// 所以是 ServerTick 加上“比 ackSeen 晚几条”。会动的方块体按这个 tick 摆位置，预测才与服务器一致（IWA-06）。
+        /// 输入迟到、服务器空过一个 tick 时这个对应会差一个 tick，下一张快照到了重新对齐，中间的误差由原有的校正处理。
+        /// </summary>
+        int TickOfInput(uint seq) { return ServerTick + (int)(seq - ackSeen); }
+        uint ackSeen;
+
         void Reconcile(MotorState sv, uint ack, uint ackTime, bool alive, double nowMs)
         {
+            ackSeen = ack;
             bool wasAlive = Alive;
             Alive = alive;
             if (ack != 0 && ack != lastAck)
@@ -541,6 +551,7 @@ namespace StarStaker.Sim.Net
                 int i = (int)(q % Hist);
                 if (hSeq[i] != q) continue;
                 PlayerMotor.ApplyPending(ref s, q);
+                Terrain.SetMoverTick(TickOfInput(q));
                 PlayerMotor.Step(ref s, hCmd[i], Terrain, Rules, def, Faction, FieldNow());
                 hState[i] = s; hLive[i] = true;
             }

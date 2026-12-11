@@ -31,7 +31,7 @@ namespace StarStaker.Sim.Tests
 
         /// <summary>不刷小怪、不出能源动物、不生产机器人、精英与首领远在测试时长之外：只留测试自己摆上去的单位。</summary>
         /// <summary>一个象限的满耐久（规则集里的默认值）。测试里凡是说到象限耐久都用它，调数值时不必改测试。</summary>
-        static readonly float OctantFull = MatchRuleSet.Create("pve-zone").Units[MatchRuleSet.UnitOctant].MaxShield;
+        static readonly float WallFull = MatchRuleSet.Create("pve-zone").Units[MatchRuleSet.UnitFortWall].MaxShield;
         /// <summary>精英的满血量（规则集里的默认值，PVE-90 改过一次）：同样不在测试里写死。</summary>
         static readonly float EliteFull = MatchRuleSet.Create("pve-zone").Units[MatchRuleSet.UnitNativeElite].MaxShield;
 
@@ -109,7 +109,7 @@ namespace StarStaker.Sim.Tests
             for (int i = 0; i < s.BossEntity; i++)
             {
                 if (s.E[i].Kind != EntityKind.Monster || s.E[i].Faction != s.Rules.WildFaction || s.E[i].Alive) continue;
-                s.E[i].Unit = (short)unit; s.E[i].Shield = s.Rules.Units[unit].MaxShield; s.E[i].Target = -1; s.E[i].SiegeOctant = -1;
+                s.E[i].Unit = (short)unit; s.E[i].Shield = s.Rules.Units[unit].MaxShield; s.E[i].Target = -1; s.E[i].SiegeWall = -1;
                 Put(s, i, x, z);
                 if (hold) s.E[i].M.StaggerLeft = 1000000;
                 return i;
@@ -156,7 +156,7 @@ namespace StarStaker.Sim.Tests
         static float FortTotal(Simulation s)
         {
             float sum = 0f;
-            for (int k = 0; k < Terrain.Octants; k++) sum += s.E[s.OctantEntity(k)].Shield;
+            for (int k = 0; k < s.Terrain.FortWalls; k++) sum += s.E[s.FortWallEntity(k)].Shield;
             return sum;
         }
 
@@ -174,7 +174,9 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(4, r.Factions[0].Players); Assert.Equal(768f, r.ArenaSize);
             // 象限耐久：20 只小怪（每秒 5）围攻 20 秒打掉一个（PVE-08）
             var claw = r.Weapons[r.Units[r.Pve.NativeGrunt].Weapon];
-            Assert.Equal(r.Units[MatchRuleSet.UnitOctant].MaxShield, 20 * 20f * claw.Damage / claw.CooldownSec);
+            // PVE-08、PVE-70 定的是“20 只小怪 20 秒拆掉一个象限”（8000）。总耐久保持八个象限之和（ARC-R46），平均到四栋外墙（ARC-R44）：每栋 16000，20 只小怪 40 秒
+            Assert.Equal(8 * 20 * 20f * claw.Damage / claw.CooldownSec, r.Pve.FortHealth);
+            Assert.Equal(r.Units[MatchRuleSet.UnitFortWall].MaxShield, 20 * 40f * claw.Damage / claw.CooldownSec);
             // 部位：破坏 6%，断裂再 9%（PVE-20）；单手剑、步枪、激光能断裂，锤子、榴弹不能（PVE-18、19）
             Assert.Equal(0.06f, MatchRuleSet.PartBreakFraction); Assert.Equal(0.09f, MatchRuleSet.PartSeverFraction);
             Assert.True(r.Weapons[MatchRuleSet.WeaponSword].Severs && r.Weapons[MatchRuleSet.WeaponRifle].Severs && r.Weapons[MatchRuleSet.WeaponLaser].Severs);
@@ -229,7 +231,7 @@ namespace StarStaker.Sim.Tests
                 r.Pve.SpawnMul1 = mul;
                 r.Pve.SpawnBasePerSec = 20f;                                                 // 刷得快：两分钟内一定顶到上限
                 r.Pve.EliteEverySec = 1e6f; r.Pve.Animals.FirstSec = 1e6f; r.Pve.HurricaneEverySec = 1e6f; r.Pods.ProduceEverySec = 1e6f;
-                r.Units[MatchRuleSet.UnitOctant].MaxShield = 1e9f;
+                r.Units[MatchRuleSet.UnitFortWall].MaxShield = 1e9f;
                 int cap = (int)Math.Round(r.Pve.MaxMonsters * mul);
                 Assert.Equal(cap, r.Pve.MonsterCap);
                 Log log;
@@ -247,7 +249,7 @@ namespace StarStaker.Sim.Tests
             r.Pve.MatchSec = 300f; r.Pve.EliteEverySec = 60f; r.Pve.BossLastSec = 60f;   // 同样的结构，压到 5 分钟
             r.Pve.SpawnMul1 = 1f;                                                         // 这条量的是刷怪节奏本身（4 人份的数）；单人按比例减少是 PVE-84，另有断言
             r.Pve.Animals.FirstSec = 1e6f; r.Pve.HurricaneEverySec = 1e6f; r.Pods.ProduceEverySec = 1e6f;
-            r.Units[MatchRuleSet.UnitOctant].MaxShield = 1e9f;                            // 堡垒打不穿：只看节奏
+            r.Units[MatchRuleSet.UnitFortWall].MaxShield = 1e9f;                            // 堡垒打不穿：只看节奏
             Log log;
             var s = Start(r, out log);
             Assert.Equal(PvePhase.None, new Simulation(Pve(Landform.Plain, 1)).Phase);   // 没有玩家入场，时钟不走
@@ -338,7 +340,7 @@ namespace StarStaker.Sim.Tests
             Run(s, 40);
             Assert.Equal(tick, s.MatchTick);                       // 时钟停了；到了原定的结束时刻也不会再变成“时间到”
             Assert.Equal(PvePhase.Won, s.Phase); Assert.Single(log.Of(MatchEventType.MatchEnd));
-            Assert.Equal(8f * OctantFull, FortTotal(s));
+            Assert.Equal(4f * WallFull, FortTotal(s));
         }
 
         [Fact]
@@ -359,31 +361,31 @@ namespace StarStaker.Sim.Tests
                 Assert.False(s.E[s.BossEntity].Alive);             // 首领撤退
                 var end = log.Of(MatchEventType.MatchEnd);
                 Assert.Single(end); Assert.Equal(r.Pve.Defenders, end[0].A); Assert.Equal((int)PvePhase.TimeUp, end[0].B);
-                float full = r.Units[MatchRuleSet.UnitOctant].MaxShield;
+                float full = r.Units[MatchRuleSet.UnitFortWall].MaxShield;
                 var seen = new HashSet<float>();
-                for (int k = 0; k < Terrain.Octants; k++)
+                for (int k = 0; k < s.Terrain.FortWalls; k++)
                 {
-                    float gone = full - s.E[s.OctantEntity(k)].Shield;
+                    float gone = full - s.E[s.FortWallEntity(k)].Shield;
                     Assert.InRange(gone, full * r.Pve.RetreatDamageMinFrac, full * r.Pve.RetreatDamageMaxFrac);
                     seen.Add(gone); lost.Add(gone);
                 }
-                Assert.True(seen.Count >= 6, "the eight octants lost only " + seen.Count + " different amounts");
+                Assert.True(seen.Count >= 3, "the four walls lost only " + seen.Count + " different amounts");
             }
             bool differs = false;
-            for (int k = 0; k < Terrain.Octants; k++) if (lost[k] != lost[Terrain.Octants + k]) differs = true;
+            for (int k = 0; k < lost.Count / 2; k++) if (lost[k] != lost[lost.Count / 2 + k]) differs = true;
             Assert.True(differs);                                  // 换一个对局种子，损伤不同
         }
 
         [Fact]
-        public void TheMatchIsLostWhenTheNativesDestroyEveryOctant()
+        public void TheMatchIsLostWhenTheNativesDestroyEveryWallBuilding()
         {
             var r = Pve(Landform.Plain, 1);
             r.Pve.SpawnBasePerSec = 0f; r.Pve.SpawnRampPerMin = 0f; r.Pve.Animals.FirstSec = 1e6f; r.Pods.ProduceEverySec = 1e6f; r.Pve.HurricaneEverySec = 1e6f;
-            r.Units[MatchRuleSet.UnitOctant].MaxShield = 40f;      // 让测试短
+            r.Units[MatchRuleSet.UnitFortWall].MaxShield = 40f;      // 让测试短
             Log log;
             var s = Start(r, out log);
             var c = s.Terrain.FortCentre; float d = s.Terrain.FortHalf + 3f;
-            // 四个角各两只小怪、两只飞行怪物：近战拆下层，再拆剩下的上层；飞行的从上面打
+            // 四个角各两只小怪、两只飞行怪物：四栋外墙都被拆成废墟，对局失败（ARC-R46：全部建筑被摧毁）
             for (int q = 0; q < 4; q++)
             {
                 float x = c.X + ((q & 1) != 0 ? d : -d), z = c.Z + ((q & 2) != 0 ? d : -d);
@@ -393,11 +395,11 @@ namespace StarStaker.Sim.Tests
             int p = s.SlotEntity[0];
             for (int t = 0; t < 120 * r.TickHz && !s.Ended; t++) { s.E[p].Shield = 300f; s.Step(); }
             Assert.True(s.Ended); Assert.Equal(PvePhase.Lost, s.Phase); Assert.Equal(r.WildFaction, s.Winner);
-            Assert.Equal(8, s.OctantsLost); Assert.Equal(0, s.Terrain.OctantMask); Assert.Equal(0f, FortTotal(s));
-            var down = log.Of(MatchEventType.OctantDestroyed);
-            Assert.Equal(8, down.Count);
+            Assert.Equal(4, s.FortWallsLost); Assert.Equal(0, s.Terrain.FortWallMask); Assert.Equal(0f, FortTotal(s));
+            var down = log.Of(MatchEventType.FortWallDestroyed);
+            Assert.Equal(4, down.Count);
             var which = new HashSet<int>(); foreach (var e in down) which.Add(e.B);
-            Assert.Equal(8, which.Count);
+            Assert.Equal(4, which.Count);
             var end = log.Of(MatchEventType.MatchEnd);
             Assert.Single(end); Assert.Equal(r.WildFaction, end[0].A); Assert.Equal((int)PvePhase.Lost, end[0].B);
         }
@@ -405,46 +407,52 @@ namespace StarStaker.Sim.Tests
         // ------------------------------------------------------------------ 堡垒与八个象限（PVE-07、08）
 
         [Fact]
-        public void FortressDurabilityIsTheSumOfEightOctantPools()
+        public void FortressDurabilityIsSharedEvenlyAmongItsWallBuildings()
         {
             var r = Quiet(Pve(Landform.Desert, 1));
             Log log;
             var s = Start(r, out log);
             var t = s.Terrain;
-            Assert.True(t.HasFort); Assert.Equal(Terrain.AllOctants, t.OctantMask);
-            Assert.Equal(8f * OctantFull, FortTotal(s));
-            // 原点在围墙外包范围的中心：四个角各有两层
-            for (int k = 0; k < Terrain.Octants; k++)
-            {
-                int e = s.OctantEntity(k);
-                Assert.Equal(EntityKind.Structure, s.E[e].Kind); Assert.Equal(0, s.E[e].Faction);
-                Assert.Equal((k & 1) != 0, s.E[e].M.Pos.X > t.FortCentre.X); Assert.Equal((k & 4) != 0, s.E[e].M.Pos.Z > t.FortCentre.Z);
-                Assert.Equal(Terrain.OctantUpper(k) ? t.StructMid : t.FortBase, s.E[e].M.Y);
-            }
-            // 小怪拆西南角：只有那一个象限掉耐久，掉的正好是小怪的出手伤害；总耐久等于八份之和
+            // ARC-R39、R44：围墙被四个门断成四个拐角，是四栋外墙；总耐久平均分
+            Assert.True(t.HasFort); Assert.Equal(4, t.FortWalls); Assert.Equal(15, t.FortWallMask);
+            Assert.Equal(r.Pve.FortHealth / 4f, WallFull);
+            Assert.Equal(4f * WallFull, FortTotal(s));
+            // 四个拐角各一栋
+            var corners = new HashSet<int>();
+            foreach (bool east in new[] { false, true })
+                foreach (bool north in new[] { false, true })
+                {
+                    int k = t.FortWallAt(east, north); Assert.True(k >= 0); corners.Add(k);
+                    int e = s.FortWallEntity(k);
+                    Assert.Equal(EntityKind.Structure, s.E[e].Kind); Assert.Equal(0, s.E[e].Faction);
+                    Assert.Equal(east, s.E[e].M.Pos.X > t.FortCentre.X); Assert.Equal(north, s.E[e].M.Pos.Z > t.FortCentre.Z);
+                    Assert.Equal(t.FortBase, s.E[e].M.Y);
+                }
+            Assert.Equal(4, corners.Count);
+            // 小怪拆西南角：只有那一栋掉耐久，掉的正好是小怪的出手伤害；总耐久等于四栋之和
             float d = t.FortHalf + 1.5f;
             int g = Native(s, r.Pve.NativeGrunt, t.FortCentre.X - d, t.FortCentre.Z - 10f);
             Run(s, 5);
-            int sw = Terrain.Octant(false, false, false);
-            float hits = OctantFull - s.E[s.OctantEntity(sw)].Shield;
+            int sw = s.Terrain.FortWallAt(false, false);
+            float hits = WallFull - s.E[s.FortWallEntity(sw)].Shield;
             float claw = r.Weapons[r.Units[r.Pve.NativeGrunt].Weapon].Damage;
             Assert.InRange(hits, 4f * claw, 6f * claw);            // 每秒一爪，5 秒
             Assert.Equal(0f, hits % claw);
-            for (int k = 0; k < Terrain.Octants; k++) if (k != sw) Assert.Equal(OctantFull, s.E[s.OctantEntity(k)].Shield);
-            Assert.Equal(8f * OctantFull - hits, FortTotal(s));
-            Assert.Equal(sw, s.E[g].SiegeOctant);
+            for (int k = 0; k < s.Terrain.FortWalls; k++) if (k != sw) Assert.Equal(WallFull, s.E[s.FortWallEntity(k)].Shield);
+            Assert.Equal(4f * WallFull - hits, FortTotal(s));
+            Assert.Equal(sw, s.E[g].SiegeWall);
             // 自己人的子弹打在墙上不掉耐久（同一条伤害管线的阵营那一关）
             int p = s.SlotEntity[0];
-            s.Damage(p, 0, s.OctantEntity(sw), W(s, MatchRuleSet.WeaponRifle), 500f, 0, 0);
-            Assert.Equal(8f * OctantFull - hits, FortTotal(s));
+            s.Damage(p, 0, s.FortWallEntity(sw), W(s, MatchRuleSet.WeaponRifle), 500f, 0, 0);
+            Assert.Equal(4f * WallFull - hits, FortTotal(s));
             // 堡垒不自己恢复
             s.E[g].Alive = false;
             Run(s, 5);
-            Assert.Equal(8f * OctantFull - hits, FortTotal(s));
+            Assert.Equal(4f * WallFull - hits, FortTotal(s));
         }
 
         [Fact]
-        public void TwentyGruntsBreakOneOctantInAboutTwentySeconds()
+        public void TwentyGruntsBreakOneWallBuildingInAboutFortySeconds()
         {
             var r = Quiet(Pve(Landform.Desert, 1));
             Log log;
@@ -454,13 +462,17 @@ namespace StarStaker.Sim.Tests
             for (int k = 0; k < 20; k++) Native(s, r.Pve.NativeGrunt, t.FortCentre.X - t.FortHalf - 1.2f - (k % 2) * 1.3f, t.FortCentre.Z - 4f - (k / 2) * 1.5f);
             int p = s.SlotEntity[0];
             double took = -1;
-            for (int tick = 1; tick <= 40 * r.TickHz && took < 0; tick++) { s.E[p].Shield = 300f; s.Step(); if (s.OctantsLost > 0) took = tick / (double)r.TickHz; }
-            Assert.InRange(took, 19.0, 26.0);                      // 目标是 20 秒左右（PVE-08）；挤在后排的有几只够不着，所以略多
-            Assert.Equal(Terrain.Octant(false, false, false), log.Of(MatchEventType.OctantDestroyed)[0].B);
+            for (int tick = 1; tick <= 80 * r.TickHz && took < 0; tick++) { s.E[p].Shield = 300f; s.Step(); if (s.FortWallsLost > 0) took = tick / (double)r.TickHz; }
+            // 原来的目标是 20 秒左右拆掉一个象限（PVE-08）。总耐久不变、平均到四栋之后（ARC-R44、R46），一栋是原来一个象限的两倍，所以是 40 秒左右；
+            // 挤在后排的有几只够不着，所以略多
+            Assert.InRange(took, 38.0, 52.0);
+            Assert.Equal(s.Terrain.FortWallAt(false, false), log.Of(MatchEventType.FortWallDestroyed)[0].B);
         }
 
+        // ARC-R41（用户 2026-12-12 00:22）：“围墙生命值归零以后变成废墟，所有单位就可以通过了，当然围墙是按栋被破坏的”；
+        // ARC-R46：0% 之前完整地挡路。原来这里查的是“下层被毁、上层还悬着”（PVE-57），外墙不再分上下层，那一段没有了
         [Fact]
-        public void ADestroyedOctantNoLongerBlocksShotsOrMovementOrAbsorbsDamage()
+        public void ADestroyedWallBuildingNoLongerBlocksShotsOrMovementOrAbsorbsDamage()
         {
             var r = Quiet(Pve(Landform.Desert, 1));
             Log log;
@@ -470,46 +482,46 @@ namespace StarStaker.Sim.Tests
             int p = s.SlotEntity[0];
             Put(s, p, cx - half + 5f, cz - 10f);                   // 墙里
             int m = Native(s, r.Pve.NativeElite, cx - half - 6f, cz - 10f, true); // 墙外，正西
-            float eye = t.FortBase + r.SightHeight;
-            int lower = Terrain.Octant(false, false, false), upper = Terrain.Octant(false, true, false);
+            float eye = t.FortBase + r.SightHeight, high = t.FortTop - 0.5f;
+            int sw = t.FortWallAt(false, false);
             var inside = new Vec2(cx - half + 5f, cz - 10f); var outside = new Vec2(cx - half - 6f, cz - 10f);
 
-            Assert.False(t.Los(inside, eye, outside, eye));
+            Assert.False(t.Los(inside, eye, outside, eye)); Assert.False(t.Los(inside, high, outside, high));
             Assert.True(t.MoveBlocked(cx - half + 2.6f, cz - 10f, cx - half + 2.3f, cz - 10f, 0.45f, t.FortBase));
             Assert.False(t.WalkClear(inside, outside));
             Press(s, p, 3.14159265f, InputCmd.Light, 45);          // 朝西连发
             Assert.Equal(EliteFull, s.E[m].Shield);                    // 全打在墙上
-            Assert.Equal(8f * OctantFull, FortTotal(s));                    // 自己的墙不掉耐久
+            Assert.Equal(4f * WallFull, FortTotal(s));                    // 自己的墙不掉耐久
 
-            // 下层被毁：从下面走得过去、打得过去；上层还在，从上层的高度看仍被挡
-            s.Damage(-1, -1, 0, s.OctantEntity(lower), W(s, MatchRuleSet.WeaponEnvironment), OctantFull * 2f, 0, 0, -1);
-            Assert.False(s.E[s.OctantEntity(lower)].Alive);
-            Assert.False(t.OctantAlive(lower)); Assert.True(t.OctantAlive(upper));
-            Assert.True(t.Los(inside, eye, outside, eye));
-            Assert.False(t.Los(inside, t.StructMid + 1f, outside, t.StructMid + 1f));
+            // 打到只剩一点：仍然完整地挡路、挡视线
+            s.Damage(-1, -1, 0, s.FortWallEntity(sw), W(s, MatchRuleSet.WeaponEnvironment), WallFull * 0.9f, 0, 0, -1);
+            Assert.True(t.FortWallAlive(sw));
+            Assert.False(t.Los(inside, eye, outside, eye)); Assert.False(t.WalkClear(inside, outside));
+            // 打到 0：整栋变成废墟，走得过去、打得过去，从多高看都不挡
+            s.Damage(-1, -1, 0, s.FortWallEntity(sw), W(s, MatchRuleSet.WeaponEnvironment), WallFull, 0, 0, -1);
+            Assert.False(s.E[s.FortWallEntity(sw)].Alive); Assert.False(t.FortWallAlive(sw));
+            Assert.True(t.Los(inside, eye, outside, eye)); Assert.True(t.Los(inside, high, outside, high));
             Assert.False(t.MoveBlocked(cx - half + 2.6f, cz - 10f, cx - half + 2.3f, cz - 10f, 0.45f, t.FortBase));
             Assert.True(t.WalkClear(inside, outside));
-            // 别的角不受影响
+            // 整个拐角都没了：同一栋的南墙西半段也不挡了
+            Assert.True(t.Los(new Vec2(cx - 10f, cz - half + 5f), eye, new Vec2(cx - 10f, cz - half - 6f), eye));
+            // 别的拐角不受影响
             Assert.False(t.Los(new Vec2(cx + half - 5f, cz - 10f), eye, new Vec2(cx + half + 6f, cz - 10f), eye));
             float before = s.E[m].Shield;
             Press(s, p, 3.14159265f, InputCmd.Light, 45);
-            Assert.True(s.E[m].Shield < before, "shots through the destroyed octant did not reach the monster");
-            // 已被毁的象限不再吸收伤害（PVE-07）；近战拆墙转而拆同一角还在的上层——前提是够得着（PVE-57）
+            Assert.True(s.E[m].Shield < before, "shots through the ruined wall did not reach the monster");
+            // 已经是废墟的外墙不再吸收伤害（PVE-07）；拆墙的转去拆别的还在的外墙
             float total = FortTotal(s);
-            s.Damage(-1, -1, 0, s.OctantEntity(lower), W(s, MatchRuleSet.WeaponEnvironment), 500f, 0, 0, -1);
+            s.Damage(-1, -1, 0, s.FortWallEntity(sw), W(s, MatchRuleSet.WeaponEnvironment), 500f, 0, 0, -1);
             Assert.Equal(total, FortTotal(s));
-            Vec2 cell;
-            float mid = t.StructMid - t.FortBase;
-            Assert.Equal(upper, t.NearestWall(outside, 10f, true, mid + 0.1f, -1, out cell));
-            Assert.NotEqual(upper, t.NearestWall(outside, 10f, true, mid - 0.1f, -1, out cell)); // 够不着悬空的上层：不选它
-            // 上层也被毁：那一角什么都不剩
-            s.Damage(-1, -1, 0, s.OctantEntity(upper), W(s, MatchRuleSet.WeaponEnvironment), OctantFull * 2f, 0, 0, -1);
-            Assert.True(t.Los(inside, t.StructMid + 1f, outside, t.StructMid + 1f));
-            Assert.Equal(2, s.OctantsLost); Assert.Equal(6f * OctantFull, FortTotal(s));
+            Vec2 at;
+            int next = t.NearestWall(outside, 60f, -1, out at);
+            Assert.True(next >= 0 && next != sw, "the nearest standing wall from the ruined corner is " + next);
+            Assert.Equal(1, s.FortWallsLost); Assert.Equal(3f * WallFull, FortTotal(s));
         }
 
         [Fact]
-        public void NativeShotsThatHitTheWallDamageTheOctantTheyHit()
+        public void NativeShotsThatHitTheWallDamageTheWallBuildingTheyHit()
         {
             var r = Quiet(Pve(Landform.Desert, 2));
             Log log;
@@ -520,16 +532,16 @@ namespace StarStaker.Sim.Tests
             int gr = Native(s, r.Pve.NativeGrunt, t.FortCentre.X + t.FortHalf + 25f, t.FortCentre.Z + 14f);
             int p = s.SlotEntity[0];
             float shooterAt = -1f, gruntAt = -1f;
-            int ne = Terrain.Octant(true, true, true), neLow = Terrain.Octant(true, false, true);
+            int ne = s.Terrain.FortWallAt(true, true);   // 外墙不再分上下层：投射的与近战的打的是同一栋
             for (int k = 0; k < 20 * r.TickHz; k++)
             {
                 s.E[p].Shield = 300f;
                 s.Step();
-                if (shooterAt < 0f && s.E[s.OctantEntity(ne)].Shield < OctantFull) shooterAt = s.E[sh].M.Pos.X - (t.FortCentre.X + t.FortHalf);
-                if (gruntAt < 0f && s.E[s.OctantEntity(neLow)].Shield < OctantFull) gruntAt = s.E[gr].M.Pos.X - (t.FortCentre.X + t.FortHalf);
+                if (shooterAt < 0f && s.E[s.FortWallEntity(ne)].Shield < WallFull) shooterAt = s.E[sh].M.Pos.X - (t.FortCentre.X + t.FortHalf);
+                if (gruntAt < 0f && s.E[gr].SiegeWall == ne && s.E[gr].NextAttackTick > s.Tick) gruntAt = s.E[gr].M.Pos.X - (t.FortCentre.X + t.FortHalf);   // 近战的第一次出手
             }
-            Assert.InRange(shooterAt, 9f, 14.5f);                  // 投射：隔着十几米，打的是上层
-            Assert.InRange(gruntAt, 0f, 3.5f);                     // 近战：贴着墙，拆的是下层
+            Assert.InRange(shooterAt, 9f, 14.5f);                  // 投射：隔着十几米就打到了墙
+            Assert.InRange(gruntAt, 0f, 3.5f);                     // 近战：贴着墙才出手
             Assert.Equal(0f, s.E[sh].M.Vel.Len);                   // 停着打，不再往前
             Assert.True(s.E[sh].M.Pos.X - (t.FortCentre.X + t.FortHalf) > 9f);
         }
@@ -539,7 +551,7 @@ namespace StarStaker.Sim.Tests
         static HashSet<int> UnitsSeen(int civ, Landform lf, double seconds)
         {
             var r = Pve(lf, civ);
-            r.Units[MatchRuleSet.UnitOctant].MaxShield = 1e9f; r.Pods.ProduceEverySec = 1e6f; r.Pve.Animals.FirstSec = 1e6f;
+            r.Units[MatchRuleSet.UnitFortWall].MaxShield = 1e9f; r.Pods.ProduceEverySec = 1e6f; r.Pve.Animals.FirstSec = 1e6f;
             Log log;
             var s = Start(r, out log);
             var seen = new HashSet<int>();
@@ -650,14 +662,15 @@ namespace StarStaker.Sim.Tests
         }
 
         /// <summary>八只同种怪物围着堡垒摆一圈，东北角的下层象限预先打掉一半；跑 25 秒后各自在拆哪一角（位 0 东、位 1 北）。</summary>
+        const int NorthEast = 100;   // CornersAttacked 里代表“东北角那一栋外墙”的记号（别的外墙用它们自己的编号）
         static List<int> CornersAttacked(int civ, bool flyers)
         {
             var r = Quiet(Pve(Landform.Desert, civ));
-            r.Units[MatchRuleSet.UnitOctant].MaxShield = 1e9f;
+            r.Units[MatchRuleSet.UnitFortWall].MaxShield = 1e9f;
             Log log;
             var s = Start(r, out log);
             var t = s.Terrain;
-            s.E[s.OctantEntity(Terrain.Octant(true, false, true))].Shield *= 0.5f;
+            s.E[s.FortWallEntity(s.Terrain.FortWallAt(true, true))].Shield *= 0.5f;
             var who = new List<int>();
             for (int k = 0; k < 8; k++)
             {
@@ -668,26 +681,25 @@ namespace StarStaker.Sim.Tests
             Put(s, p, t.FortCentre.X, t.FortCentre.Z + 250f);      // 玩家远在一边：怪物没有可打的单位，只管拆堡垒
             for (int k = 0; k < 25 * r.TickHz; k++) s.Step();
             var corners = new List<int>();
-            foreach (int i in who) if (s.E[i].SiegeOctant >= 0) corners.Add((s.E[i].SiegeOctant & 1) | ((s.E[i].SiegeOctant & 4) >> 1));
+            foreach (int i in who) if (s.E[i].SiegeWall >= 0) corners.Add(s.E[i].SiegeWall == t.FortWallAt(true, true) ? NorthEast : s.E[i].SiegeWall);
             return corners;
         }
 
         [Fact]
-        public void LevelFourGoesForTheWeakestOctantAndLevelFiveBringsTheFlyersAlong()
+        public void LevelFourGoesForTheWeakestFortWallAndLevelFiveBringsTheFlyersAlong()
         {
-            const int northEast = 3;
             // 3 级：各拆各自最近的墙，四个角都有人
             var three = CornersAttacked(3, false);
             Assert.Equal(8, three.Count); Assert.Equal(4, new HashSet<int>(three).Count);
             // 4 级：地面怪物全去最薄弱的那一角；飞行怪物还是各打各的
             var four = CornersAttacked(4, false);
-            Assert.Equal(8, four.Count); Assert.All(four, c => Assert.Equal(northEast, c));
+            Assert.Equal(8, four.Count); Assert.All(four, c => Assert.Equal(NorthEast, c));
             var fourAir = CornersAttacked(4, true);
             Assert.Equal(8, fourAir.Count); Assert.True(new HashSet<int>(fourAir).Count >= 3);
             // 5 级：飞行的与地面的打同一个目标（SPC-10）
             var fiveAir = CornersAttacked(5, true);
-            Assert.Equal(8, fiveAir.Count); Assert.All(fiveAir, c => Assert.Equal(northEast, c));
-            Assert.All(CornersAttacked(5, false), c => Assert.Equal(northEast, c));
+            Assert.Equal(8, fiveAir.Count); Assert.All(fiveAir, c => Assert.Equal(NorthEast, c));
+            Assert.All(CornersAttacked(5, false), c => Assert.Equal(NorthEast, c));
         }
 
         [Fact]
@@ -732,7 +744,7 @@ namespace StarStaker.Sim.Tests
             Assert.NotEqual(robot, s.E[elite].Target); Assert.NotEqual(p, s.E[elite].Target);
             Assert.True(Vec2.DistSq(s.E[elite].M.Pos, c) < before, "the elite did not head for the fortress");
             // 墙都没了：才打机器人
-            s.Terrain.SetOctants(0);
+            s.Terrain.SetFortWalls(0);
             Put(s, robot, s.E[elite].M.Pos.X + 3f, s.E[elite].M.Pos.Z);
             Run(s, 0.5);
             Assert.Equal(robot, s.E[elite].Target);
@@ -1151,7 +1163,7 @@ namespace StarStaker.Sim.Tests
             run(6.5);
             Assert.True(host.Sim.Ended); Assert.Equal(PvePhase.TimeUp, host.Sim.Phase); Assert.Equal(0, host.Rematches);
             var first = host.Sim;
-            host.Sim.Damage(-1, -1, 0, host.Sim.OctantEntity(0), r.Weapons[MatchRuleSet.WeaponEnvironment], OctantFull * 2f, 0, 0, -1); // 上一局留下一个被毁的象限
+            host.Sim.Damage(-1, -1, 0, host.Sim.FortWallEntity(0), r.Weapons[MatchRuleSet.WeaponEnvironment], WallFull * 2f, 0, 0, -1); // 上一局留下一个被毁的象限
             run(1.0);
             Assert.Same(first, host.Sim);                          // 还没到时间：不重开
             run(1.5);
@@ -1159,11 +1171,11 @@ namespace StarStaker.Sim.Tests
             Assert.False(host.Sim.Ended); Assert.Equal(PvePhase.Swarm, host.Sim.Phase);   // 小队（1 人）已经在场：新的一局立刻开战
             Assert.Equal(r.Seed + 1, host.Rules.Seed);             // 换了随机种子，其余数值（连同覆盖）不变
             Assert.Equal(6f, host.Rules.Pve.MatchSec);
-            Assert.Equal(0, host.Sim.OctantsLost);                 // 堡垒完好如初
+            Assert.Equal(0, host.Sim.FortWallsLost);                 // 堡垒完好如初
             var c = pipe.Core;
             Assert.True(c.Welcomed && c.Entity >= 0 && c.Rejected == 0);
             Assert.Null(MatchRuleSet.FirstDifference(host.Rules, c.Rules));
-            Assert.True(c.Terrain.OctantAlive(0));
+            Assert.True(c.Terrain.FortWallAlive(0));
             run(1.0);
             Assert.True(c.Alive); Assert.Equal(PvePhase.Swarm, c.Pve.Phase);
             Assert.InRange(host.Sim.MatchTick, 1, 3 * r.TickHz);
@@ -1241,7 +1253,7 @@ namespace StarStaker.Sim.Tests
         }
 
         [Fact]
-        public void WallTurretsShootTheNearestEnemyInRangeAndDieWithTheirOctant()
+        public void WallTurretsShootTheNearestEnemyInRangeAndDieWithTheirWallBuilding()
         {
             // PVE-72（占位）：每个还在的象限一座武器，打墙角射程内最近的敌人，飞行的也打；象限被毁就不再开火
             var r = Quiet(Pve(Landform.Plain, 1));
@@ -1249,9 +1261,9 @@ namespace StarStaker.Sim.Tests
             Log log;
             var s = Start(r, out log);
             var t = s.Terrain;
-            int oct = Terrain.Octant(true, false, false);
-            Vec2 corner = t.OctantCorner(oct, 0f);
-            Vec2 opposite = t.OctantCorner(Terrain.Octant(false, false, true), 0f);
+            int oct = s.Terrain.FortWallAt(true, false);
+            Vec2 corner = t.FortWallCorner(oct, 0f);
+            Vec2 opposite = t.FortWallCorner(s.Terrain.FortWallAt(false, true), 0f);
             float away = (opposite - corner).Len;
             Assert.True(away > tw.Range + 5f, "the fortress is too small for this test");
             // 放在这个角外面：只有这一角的两座（上下层）够得着
@@ -1267,11 +1279,11 @@ namespace StarStaker.Sim.Tests
             Run(s, 2);
             Assert.Equal(farFull, s.E[far].Shield);
             // 这一角的上下两层都毁掉：进到射程里也没人打它
-            s.Damage(-1, -1, 0, s.OctantEntity(oct), W(s, MatchRuleSet.WeaponEnvironment), OctantFull * 2f, 0, 0, -1);
-            s.Damage(-1, -1, 0, s.OctantEntity(oct | 2), W(s, MatchRuleSet.WeaponEnvironment), OctantFull * 2f, 0, 0, -1);
+            s.Damage(-1, -1, 0, s.FortWallEntity(oct), W(s, MatchRuleSet.WeaponEnvironment), WallFull * 2f, 0, 0, -1);
+            s.Damage(-1, -1, 0, s.FortWallEntity(oct | 2), W(s, MatchRuleSet.WeaponEnvironment), WallFull * 2f, 0, 0, -1);
             Put(s, far, corner.X + dir.X * 3f, corner.Z + dir.Z * 3f);
             float d0 = float.MaxValue;
-            for (int k = 0; k < Terrain.Octants; k++) if (s.E[s.OctantEntity(k)].Alive) d0 = Math.Min(d0, (t.OctantCorner(k, 0f) - s.E[far].M.Pos).Len);
+            for (int k = 0; k < s.Terrain.FortWalls; k++) if (s.E[s.FortWallEntity(k)].Alive) d0 = Math.Min(d0, (t.FortWallCorner(k, 0f) - s.E[far].M.Pos).Len);
             Assert.True(d0 > tw.Range, "another corner is still in range: " + d0);
             Run(s, 2);
             Assert.Equal(farFull, s.E[far].Shield);
@@ -1431,7 +1443,7 @@ namespace StarStaker.Sim.Tests
         {
             var r = Pve(Landform.Ruins, 1);
             r.Pve.Lands[(int)Landform.Ruins].FlyersFromSec = 20f;
-            r.Pods.ProduceEverySec = 1e6f; r.Pve.Animals.FirstSec = 1e6f; r.Units[MatchRuleSet.UnitOctant].MaxShield = 1e9f;
+            r.Pods.ProduceEverySec = 1e6f; r.Pve.Animals.FirstSec = 1e6f; r.Units[MatchRuleSet.UnitFortWall].MaxShield = 1e9f;
             Log log;
             var s = Start(r, out log, Rifle, Sword);
             var t = s.Terrain; var hole = t.RoofHole;
@@ -1752,8 +1764,8 @@ namespace StarStaker.Sim.Tests
             join(Hammer); run(5);
             Assert.Equal(PvePhase.Swarm, host.Sim.Phase);
             // 开战之后毁掉一个象限：在场的人看到的地形里，那一角的墙不在了
-            int gone = Terrain.Octant(true, false, false);
-            host.Sim.Damage(-1, -1, 0, host.Sim.OctantEntity(gone), r.Weapons[MatchRuleSet.WeaponEnvironment], OctantFull * 2f, 0, 0, -1);
+            int gone = host.Sim.Terrain.FortWallAt(true, false);
+            host.Sim.Damage(-1, -1, 0, host.Sim.FortWallEntity(gone), r.Weapons[MatchRuleSet.WeaponEnvironment], WallFull * 2f, 0, 0, -1);
             run(5);
             Assert.Equal(4, host.SessionCount);
             int matchTick = host.Sim.MatchTick;
@@ -1772,16 +1784,17 @@ namespace StarStaker.Sim.Tests
                 Assert.Null(MatchRuleSet.FirstDifference(host.Rules, c.Rules));
                 Assert.Equal(3, c.Rules.Pve.CivLevel);
                 Assert.True(c.Terrain.HasFort);
-                Assert.Equal(host.Sim.Terrain.OctantMask, c.Terrain.OctantMask);
-                Assert.False(c.Terrain.OctantAlive(gone));
-                Vec2 wall = host.Sim.Terrain.OctantCorner(gone, -1f);
+                Assert.Equal(host.Sim.Terrain.FortWallMask, c.Terrain.FortWallMask);
+                Assert.False(c.Terrain.FortWallAlive(gone));
+                Vec2 wall = host.Sim.Terrain.FortWallCorner(gone, -1f);
                 Assert.Equal(host.Sim.Terrain.Kind((int)wall.X, (int)wall.Z), c.Terrain.Kind((int)wall.X, (int)wall.Z));
                 Assert.Equal(host.Sim.Terrain.FieldHeight(wall.X, wall.Z), c.Terrain.FieldHeight(wall.X, wall.Z));
                 Assert.True(c.Pve.Seen);
                 Assert.Equal(PvePhase.Swarm, c.Pve.Phase);
                 Assert.InRange(c.Pve.TicksLeft, host.Sim.MatchTicksLeft, host.Sim.MatchTicksLeft + r.Pve.StateEverySnapshots);
-                Assert.Equal(0f, c.Pve.Octant01[gone]);
-                for (int o = 0; o < Terrain.Octants; o++) Assert.InRange(c.Pve.Octant01[o], host.Sim.E[host.Sim.OctantEntity(o)].Shield / OctantFull - 0.03f, host.Sim.E[host.Sim.OctantEntity(o)].Shield / OctantFull + 0.005f);
+                Assert.Equal(0f, c.Pve.FortWall01[gone]);
+                Assert.Equal(host.Sim.Terrain.FortWalls, c.Pve.FortWall01.Length);
+                for (int o = 0; o < host.Sim.Terrain.FortWalls; o++) Assert.InRange(c.Pve.FortWall01[o], host.Sim.E[host.Sim.FortWallEntity(o)].Shield / WallFull - 0.03f, host.Sim.E[host.Sim.FortWallEntity(o)].Shield / WallFull + 0.005f);
                 Assert.Equal(7, c.Pve.PartStage.Length); Assert.Equal(-1, c.Pve.Boss);
                 Assert.InRange(c.Pve.Monsters, host.Sim.MonstersAlive - 8, host.Sim.MonstersAlive);
                 Assert.Equal(host.Sim.Beacon[0].X, c.Pve.Beacon.X, 1);
@@ -1903,7 +1916,7 @@ namespace StarStaker.Sim.Tests
                 s.Step();
                 h = (h ^ s.StateHash()) * 1099511628211UL;
             }
-            return new Played { Outcome = s.Phase, Hash = h, Kills = s.NativeKills, Ticks = t, Lost = s.OctantsLost, Broken = s.PartsBroken };
+            return new Played { Outcome = s.Phase, Hash = h, Kills = s.NativeKills, Ticks = t, Lost = s.FortWallsLost, Broken = s.PartsBroken };
         }
 
         [Fact]

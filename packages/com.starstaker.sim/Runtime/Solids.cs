@@ -81,6 +81,35 @@ namespace StarStaker.Sim
             return t0 <= t1;
         }
 
+        /// <summary>
+        /// 两个长方体是不是碰在一起或者相距不超过 tol（分离轴：两个长方体各三条轴，加上两两叉乘的九条）。
+        /// 定型时用来判断两个零件是不是粘成了一体（Bake）。
+        /// </summary>
+        public bool Touches(Solid o, float tol)
+        {
+            Vec3 d = o.Centre - Centre;
+            var a = new[] { AxisX, AxisY, AxisZ }; var b = new[] { o.AxisX, o.AxisY, o.AxisZ };
+            var ha = new[] { Half.X, Half.Y, Half.Z }; var hb = new[] { o.Half.X, o.Half.Y, o.Half.Z };
+            for (int i = 0; i < 3; i++) if (Apart(a[i], d, a, ha, b, hb, tol)) return false;
+            for (int i = 0; i < 3; i++) if (Apart(b[i], d, a, ha, b, hb, tol)) return false;
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                {
+                    var c = new Vec3(a[i].Y * b[j].Z - a[i].Z * b[j].Y, a[i].Z * b[j].X - a[i].X * b[j].Z, a[i].X * b[j].Y - a[i].Y * b[j].X);
+                    float len = c.Len;
+                    if (len < 1e-5f) continue;   // 两条轴平行：这条叉乘轴不提供新的方向
+                    if (Apart(c * (1f / len), d, a, ha, b, hb, tol)) return false;
+                }
+            return true;
+        }
+
+        static bool Apart(Vec3 axis, Vec3 d, Vec3[] a, float[] ha, Vec3[] b, float[] hb, float tol)
+        {
+            float ra = 0f, rb = 0f;
+            for (int k = 0; k < 3; k++) { ra += ha[k] * Math.Abs(Vec3.Dot(a[k], axis)); rb += hb[k] * Math.Abs(Vec3.Dot(b[k], axis)); }
+            return Math.Abs(Vec3.Dot(d, axis)) > ra + rb + tol;
+        }
+
         /// <summary>一点到长方体的距离的平方（点在里面是 0）。</summary>
         public float DistSq(Vec3 p)
         {
@@ -117,6 +146,22 @@ namespace StarStaker.Sim
             return DistSqSegment(new Vec3(x, lo, z), new Vec3(x, hi, z)) < r * r;
         }
 
+        /// <summary>
+        /// 被这个长方体挡住的身体该朝哪个水平方向让开（墙面朝外的方向）：身体到长方体的距离朝哪边增大得最快。
+        /// 用来把“顶着墙走”分解成“沿着墙面走”。身体的中线已经在长方体里面（距离处处是 0）时给不出方向，返回 false。
+        /// </summary>
+        public bool PushOut(float x, float z, float r, float feetY, float height, out Vec2 n)
+        {
+            const float e = 0.05f;   // 量方向用的步长（米），几何上的量
+            float lo = feetY + r, hi = feetY + height - r;
+            if (hi < lo) { lo = hi = feetY + height * 0.5f; }
+            float gx = DistSqSegment(new Vec3(x + e, lo, z), new Vec3(x + e, hi, z)) - DistSqSegment(new Vec3(x - e, lo, z), new Vec3(x - e, hi, z));
+            float gz = DistSqSegment(new Vec3(x, lo, z + e), new Vec3(x, hi, z + e)) - DistSqSegment(new Vec3(x, lo, z - e), new Vec3(x, hi, z - e));
+            float len = (float)Math.Sqrt(gx * gx + gz * gz);
+            n = len > 1e-6f ? new Vec2(gx / len, gz / len) : new Vec2(0f, 0f);
+            return len > 1e-6f;
+        }
+
         /// <summary>从 (x, fromY, z) 竖直往下看，这个长方体的表面在多高；正下方没有它（或者 fromY 在它里面、下面）时返回 false。</summary>
         public bool TopBelow(float x, float z, float fromY, out float y) { Vec3 n; return TopBelow(x, z, fromY, out y, out n); }
 
@@ -151,18 +196,77 @@ namespace StarStaker.Sim
 
     public enum Footing { None, Stand, Slide }
 
-    /// <summary>一组长方体（一栋定型后的建筑、一张内部关卡的静止部分）。查询逐个过外包范围；数量上来之后的分格粗筛是 A1 后面的事。</summary>
+    /// <summary>
+    /// 一组长方体（一栋定型后的建筑、一张内部关卡的静止部分）。
+    /// 粗筛：水平面上按 GridCell 米一格分格，每格记下外包范围盖到它的长方体；问一个点、一个身体时只看它所在的那几格。射线逐个过外包范围。
+    /// </summary>
     public sealed class SolidSet
     {
         public readonly Solid[] Items;
-        public SolidSet(Solid[] items) { Items = items ?? throw new ArgumentNullException("items"); }
+        public const float GridCell = 4f;   // 粗筛的格子边长（米）：只影响快慢，不影响结果
+        readonly float gridX, gridZ; readonly int gridW, gridH;
+        readonly int[][] cells;
+        static readonly int[] none = new int[0];
+
+        public SolidSet(Solid[] items)
+        {
+            Items = items ?? throw new ArgumentNullException("items");
+            if (items.Length == 0) { cells = new int[0][]; return; }
+            float minX = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxZ = float.MinValue;
+            for (int i = 0; i < items.Length; i++)
+            {
+                minX = Math.Min(minX, items[i].Min.X); minZ = Math.Min(minZ, items[i].Min.Z);
+                maxX = Math.Max(maxX, items[i].Max.X); maxZ = Math.Max(maxZ, items[i].Max.Z);
+            }
+            gridX = minX; gridZ = minZ;
+            gridW = (int)Math.Floor((maxX - minX) / GridCell) + 1; gridH = (int)Math.Floor((maxZ - minZ) / GridCell) + 1;
+            var lists = new System.Collections.Generic.List<int>[gridW * gridH];
+            for (int i = 0; i < items.Length; i++)
+            {
+                int x0 = CellX(items[i].Min.X), x1 = CellX(items[i].Max.X), z0 = CellZ(items[i].Min.Z), z1 = CellZ(items[i].Max.Z);
+                for (int z = z0; z <= z1; z++)
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        if (lists[z * gridW + x] == null) lists[z * gridW + x] = new System.Collections.Generic.List<int>();
+                        lists[z * gridW + x].Add(i);
+                    }
+            }
+            cells = new int[lists.Length][];
+            for (int c = 0; c < lists.Length; c++) cells[c] = lists[c] == null ? none : lists[c].ToArray();
+        }
+
+        int CellX(float x) { return Math.Min(gridW - 1, Math.Max(0, (int)Math.Floor((x - gridX) / GridCell))); }
+        int CellZ(float z) { return Math.Min(gridH - 1, Math.Max(0, (int)Math.Floor((z - gridZ) / GridCell))); }
+
+        /// <summary>水平面上的点 (x, z) 所在的那一格里的长方体（下标）；在所有长方体的范围之外时是空的。</summary>
+        int[] At(float x, float z)
+        {
+            if (cells.Length == 0 || x < gridX || z < gridZ || x > gridX + gridW * GridCell || z > gridZ + gridH * GridCell) return none;
+            return cells[CellZ(z) * gridW + CellX(x)];
+        }
+
+        /// <summary>这一点在不在某个长方体里面。</summary>
+        public bool Contains(Vec3 p)
+        {
+            int[] near = At(p.X, p.Z);
+            for (int k = 0; k < near.Length; k++)
+            {
+                var s = Items[near[k]];
+                if (p.X < s.Min.X || p.X > s.Max.X || p.Y < s.Min.Y || p.Y > s.Max.Y || p.Z < s.Min.Z || p.Z > s.Max.Z) continue;
+                if (s.DistSq(p) == 0f) return true;
+            }
+            return false;
+        }
 
         /// <summary>射线最先碰到哪一个；都没碰到返回 -1。</summary>
         public int Ray(Vec3 from, Vec3 dir, float maxT, out float t)
         {
             int hit = -1; t = maxT;
+            Vec3 end = from + dir * maxT;
+            float lx = Math.Min(from.X, end.X), hx = Math.Max(from.X, end.X), ly = Math.Min(from.Y, end.Y), hy = Math.Max(from.Y, end.Y), lz = Math.Min(from.Z, end.Z), hz = Math.Max(from.Z, end.Z);
             for (int i = 0; i < Items.Length; i++)
             {
+                if (hx < Items[i].Min.X || lx > Items[i].Max.X || hy < Items[i].Min.Y || ly > Items[i].Max.Y || hz < Items[i].Min.Z || lz > Items[i].Max.Z) continue;
                 float ti;
                 if (Items[i].Ray(from, dir, t, out ti) && (hit < 0 || ti < t)) { t = ti; hit = i; }
             }
@@ -171,7 +275,30 @@ namespace StarStaker.Sim
 
         public bool BlocksBody(float x, float z, float r, float feetY, float height)
         {
-            for (int i = 0; i < Items.Length; i++) if (Items[i].BlocksBody(x, z, r, feetY, height)) return true;
+            if (cells.Length == 0 || x + r < gridX || z + r < gridZ || x - r > gridX + gridW * GridCell || z - r > gridZ + gridH * GridCell) return false;
+            int x0 = CellX(x - r), x1 = CellX(x + r), z0 = CellZ(z - r), z1 = CellZ(z + r);
+            for (int cz = z0; cz <= z1; cz++)
+                for (int cx = x0; cx <= x1; cx++)
+                {
+                    int[] near = cells[cz * gridW + cx];
+                    for (int k = 0; k < near.Length; k++) if (Items[near[k]].BlocksBody(x, z, r, feetY, height)) return true;
+                }
+            return false;
+        }
+
+        /// <summary>挡住这个身体的第一块长方体的墙面朝外的水平方向；没有被挡住（或者给不出方向）返回 false。</summary>
+        public bool PushOut(float x, float z, float r, float feetY, float height, out Vec2 n)
+        {
+            n = new Vec2(0f, 0f);
+            if (cells.Length == 0 || x + r < gridX || z + r < gridZ || x - r > gridX + gridW * GridCell || z - r > gridZ + gridH * GridCell) return false;
+            int x0 = CellX(x - r), x1 = CellX(x + r), z0 = CellZ(z - r), z1 = CellZ(z + r);
+            for (int cz = z0; cz <= z1; cz++)
+                for (int cx = x0; cx <= x1; cx++)
+                {
+                    int[] near = cells[cz * gridW + cx];
+                    for (int k = 0; k < near.Length; k++)
+                        if (Items[near[k]].BlocksBody(x, z, r, feetY, height)) return Items[near[k]].PushOut(x, z, r, feetY, height, out n);
+                }
             return false;
         }
 
@@ -181,10 +308,11 @@ namespace StarStaker.Sim
         public bool GroundBelow(float x, float z, float fromY, out float y, out Vec3 normal)
         {
             bool any = false; y = 0f; normal = new Vec3(0f, 1f, 0f);
-            for (int i = 0; i < Items.Length; i++)
+            int[] near = At(x, z);
+            for (int k = 0; k < near.Length; k++)
             {
                 float yi; Vec3 ni;
-                if (Items[i].TopBelow(x, z, fromY, out yi, out ni) && (!any || yi > y)) { y = yi; normal = ni; any = true; }
+                if (Items[near[k]].TopBelow(x, z, fromY, out yi, out ni) && (!any || yi > y)) { y = yi; normal = ni; any = true; }
             }
             return any;
         }
@@ -192,51 +320,189 @@ namespace StarStaker.Sim
         /// <summary>
         /// 半径 r 的身体从 fromY 往下落到 (x, z)，脚下是什么（ARC-R17、R21、R22，用户 2026-12-11 22:30、22:39）：
         /// “站得住就站，站不住就滑落”“多少宽度能容纳一个单位就能站”“落到不能站的顶面上就从一边滑落”。
-        ///   None：正下方没有方块体。
+        ///   None：脚下不是方块体（正下方没有，或者方块体的表面不比场地的地面高）。
         ///   Stand：站得住——脚下那一处的坡度不超过 maxSlope（升高 ÷ 水平距离），并且身体一圈（FootRim 个点）底下都有高度相近的表面托着。
-        ///   Slide：站不住——slide 是滑下去的水平方向：太陡时顺着坡往下；托不住时朝没有东西托着的那一边。
-        /// y 是脚下表面的高度。几块方块体拼成的一片顶面当作一片来看（一圈的点由哪一块托着都算）。
+        ///   Slide：站不住——slide 是滑下去的水平方向：太陡时顺着坡往下；托不住时朝没有东西托着的那一边；
+        ///          身体的正中已经悬空、只有边上还搭着一块时，朝离开那一块的方向。
+        /// y 是托着身体的那个表面的高度。floor 是场地本身的地面高度（可以为 null：没有地面）；几块方块体拼成的顶面、方块体与地面相接的地方都当作一片来看。
         /// </summary>
-        public Footing FootingBelow(float x, float z, float r, float fromY, float maxSlope, out float y, out Vec2 slide)
+        public Footing FootingBelow(float x, float z, float r, float fromY, float maxSlope, Func<float, float, float> floor, out float y, out Vec2 slide)
         {
             slide = new Vec2(0f, 0f);
             Vec3 n;
-            if (!GroundBelow(x, z, fromY, out y, out n)) return Footing.None;
+            float allow = r * maxSlope + FootTolerance;
+            float baseY = floor != null ? floor(x, z) : float.NegativeInfinity;
+            bool onSolid = GroundBelow(x, z, fromY, out y, out n) && y > baseY;
+            float sx = 0f, sz = 0f, ox = 0f, oz = 0f, rimTop = float.NegativeInfinity; int open = 0, held = 0;
+            for (int k = 0; k < FootRim; k++)
+            {
+                double ang = k * 2.0 * Math.PI / FootRim;
+                float cx = (float)Math.Cos(ang), cz = (float)Math.Sin(ang), px = x + cx * r, pz = z + cz * r, yk;
+                bool solidK = GroundBelow(px, pz, fromY, out yk);
+                float floorK = floor != null ? floor(px, pz) : float.NegativeInfinity;
+                if (onSolid)
+                {
+                    // 这一点底下最高的表面（方块体或地面）比脚下低出一截：这一边悬空
+                    float under = solidK ? Math.Max(yk, floorK) : floorK;
+                    if (under < y - allow) { ox += cx; oz += cz; open++; }
+                }
+                else if (solidK && yk > Math.Max(baseY, floorK) + allow)
+                {
+                    // 正中悬空，这一点还搭在一块高出地面的方块体上
+                    sx += cx; sz += cz; held++; if (yk > rimTop) rimTop = yk;
+                }
+            }
+            if (!onSolid)
+            {
+                if (held == 0) { y = baseY; return Footing.None; }
+                y = rimTop;
+                float hl = (float)Math.Sqrt(sx * sx + sz * sz);
+                slide = hl > 0.01f ? new Vec2(-sx / hl, -sz / hl) : new Vec2(1f, 0f);
+                return Footing.Slide;
+            }
             float flat = (float)Math.Sqrt(n.X * n.X + n.Z * n.Z);
             if (n.Y <= 0f || flat > maxSlope * n.Y)
             {
-                // 太陡（或者落在侧面、底面上）：顺着表面朝外的水平方向滑下去
+                // 太陡（或者落在侧面上）：顺着表面朝外的水平方向滑下去
                 slide = flat > 0f ? new Vec2(n.X / flat, n.Z / flat) : new Vec2(1f, 0f);
                 return Footing.Slide;
             }
-            float allow = r * maxSlope + FootTolerance, ox = 0f, oz = 0f; int open = 0;
+            if (open == 0) return Footing.Stand;
+            float len = (float)Math.Sqrt(ox * ox + oz * oz);
+            if (len > 0.01f) { slide = new Vec2(ox / len, oz / len); return Footing.Slide; }
+            // 两边对称地悬空（正站在比身体窄的一道墙顶的中线上）：朝外的方向互相抵消，取一圈里第一个悬空的方向
             for (int k = 0; k < FootRim; k++)
             {
                 double ang = k * 2.0 * Math.PI / FootRim;
                 float cx = (float)Math.Cos(ang), cz = (float)Math.Sin(ang), yk;
-                if (GroundBelow(x + cx * r, z + cz * r, fromY, out yk) && Math.Abs(yk - y) <= allow) continue;
-                ox += cx; oz += cz; open++;
+                float under = GroundBelow(x + cx * r, z + cz * r, fromY, out yk) ? yk : float.NegativeInfinity;
+                if (floor != null) under = Math.Max(under, floor(x + cx * r, z + cz * r));
+                if (under < y - allow) { slide = new Vec2(cx, cz); break; }
             }
-            if (open == 0) return Footing.Stand;
-            float len = (float)Math.Sqrt(ox * ox + oz * oz);
-            // 两边对称地悬空（比身体窄的一道墙顶）：朝外的方向互相抵消，取这块表面在水平面里最窄的那个方向
-            slide = len > 0.01f ? new Vec2(ox / len, oz / len) : new Vec2(-n.Z, n.X).LenSq > 0.01f ? new Vec2(-n.Z, n.X).Normalized : NarrowSide(x, z, r, fromY, y, allow);
             return Footing.Slide;
         }
 
-        /// <summary>身体一圈取几个点查脚下有没有东西托着；高度相差在“r × maxSlope + FootTolerance”以内算同一片表面。几何上的量，不是玩法数值。</summary>
+        /// <summary>身体一圈取几个点查脚下有没有东西托着；比脚下低不超过“r × maxSlope + FootTolerance”算同一片表面。几何上的量，不是玩法数值。</summary>
         public const int FootRim = 8;
         public const float FootTolerance = 0.05f;
 
-        Vec2 NarrowSide(float x, float z, float r, float fromY, float y, float allow)
+        /// <summary>
+        /// 身体脚下最高的方块体表面：正中的那一处，加上一圈 FootRim 个点里站得住的表面（坡度不超过 maxSlope）中最高的——
+        /// 半个身子搭在台子上也是被它托着，与格子掩体“圆盖住的格子里最高的”同一个意思。一圈里太陡的面不托人：否则人会被陡板的边架在半空。
+        /// </summary>
+        public bool GroundUnderBody(float x, float z, float r, float fromY, float maxSlope, out float y)
         {
+            bool any = GroundBelow(x, z, fromY, out y);
             for (int k = 0; k < FootRim; k++)
             {
                 double ang = k * 2.0 * Math.PI / FootRim;
-                float cx = (float)Math.Cos(ang), cz = (float)Math.Sin(ang), yk;
-                if (!GroundBelow(x + cx * r, z + cz * r, fromY, out yk) || Math.Abs(yk - y) > allow) return new Vec2(cx, cz);
+                float yk; Vec3 n;
+                if (!GroundBelow(x + (float)Math.Cos(ang) * r, z + (float)Math.Sin(ang) * r, fromY, out yk, out n)) continue;
+                if (n.Y <= 0f || (float)Math.Sqrt(n.X * n.X + n.Z * n.Z) > maxSlope * n.Y) continue;
+                if (!any || yk > y) { y = yk; any = true; }
             }
-            return new Vec2(1f, 0f);
+            return any;
         }
+    }
+
+    /// <summary>一组方块体整体所在的位置与朝向（只绕竖直轴转：载具、移动平台都不会侧翻，ARC-R34）。</summary>
+    public struct SolidPose
+    {
+        public Vec3 Pos; public float YawDeg;
+        public SolidPose(Vec3 pos, float yawDeg) { Pos = pos; YawDeg = yawDeg; }
+    }
+
+    /// <summary>
+    /// 会动的一组方块体（ARC-R27、R34：载具是会动的建筑单位；内部关卡的移动平台与它共用）。
+    /// 方块体存的是这一组自己的坐标（Local）；整组带着一个位置与朝向。查询时把问题换到这一组自己的坐标里去问 Local，再把答案换回来——
+    /// 因为只绕竖直轴转，竖直的身体换过去还是竖直的，所以与静止的方块体是同一套判断，没有第二份。
+    /// </summary>
+    public sealed class SolidGroup
+    {
+        public readonly SolidSet Local;
+        public SolidPose Pose;
+        public SolidGroup(SolidSet local, SolidPose pose) { Local = local ?? throw new ArgumentNullException("local"); Pose = pose; }
+
+        void Turn(out float c, out float s) { double a = Pose.YawDeg * Math.PI / 180.0; c = (float)Math.Cos(a); s = (float)Math.Sin(a); }
+
+        /// <summary>世界里的一点换到这一组自己的坐标。朝向的约定与 Solid.Turned 的 yaw 相同。</summary>
+        public Vec3 ToLocal(Vec3 p)
+        {
+            float c, s; Turn(out c, out s);
+            float dx = p.X - Pose.Pos.X, dz = p.Z - Pose.Pos.Z;
+            return new Vec3(c * dx - s * dz, p.Y - Pose.Pos.Y, s * dx + c * dz);
+        }
+
+        public Vec3 ToWorld(Vec3 l)
+        {
+            float c, s; Turn(out c, out s);
+            return new Vec3(Pose.Pos.X + c * l.X + s * l.Z, Pose.Pos.Y + l.Y, Pose.Pos.Z - s * l.X + c * l.Z);
+        }
+
+        Vec3 DirToLocal(Vec3 d) { float c, s; Turn(out c, out s); return new Vec3(c * d.X - s * d.Z, d.Y, s * d.X + c * d.Z); }
+        Vec2 DirToWorld(Vec2 d) { float c, s; Turn(out c, out s); return new Vec2(c * d.X + s * d.Z, -s * d.X + c * d.Z); }
+
+        public bool BlocksBody(float x, float z, float r, float feetY, float height)
+        {
+            Vec3 l = ToLocal(new Vec3(x, feetY, z));
+            return Local.BlocksBody(l.X, l.Z, r, l.Y, height);
+        }
+
+        public bool GroundBelow(float x, float z, float fromY, out float y)
+        {
+            Vec3 l = ToLocal(new Vec3(x, fromY, z));
+            if (!Local.GroundBelow(l.X, l.Z, l.Y, out y)) return false;
+            y += Pose.Pos.Y;
+            return true;
+        }
+
+        public int Ray(Vec3 from, Vec3 dir, float maxT, out float t) { return Local.Ray(ToLocal(from), DirToLocal(dir), maxT, out t); }
+
+        public bool Contains(Vec3 p) { return Local.Contains(ToLocal(p)); }
+
+        /// <summary>同 SolidSet.FootingBelow；这一组底下没有“场地的地面”，所以只看这一组自己的表面。</summary>
+        public Footing FootingBelow(float x, float z, float r, float fromY, float maxSlope, out float y, out Vec2 slide)
+        {
+            Vec3 l = ToLocal(new Vec3(x, fromY, z));
+            var f = Local.FootingBelow(l.X, l.Z, r, l.Y, maxSlope, null, out y, out slide);
+            y += Pose.Pos.Y;
+            slide = DirToWorld(slide);
+            return f;
+        }
+
+        /// <summary>
+        /// 这一组从 before 动到现在的位置与朝向时，原来在世界里 p 这一点、跟着它一起动的东西（站在它上面的人）现在在哪。
+        /// </summary>
+        public Vec3 Carried(Vec3 p, SolidPose before)
+        {
+            var now = Pose; Pose = before;
+            Vec3 l = ToLocal(p);
+            Pose = now;
+            return ToWorld(l);
+        }
+    }
+
+    /// <summary>
+    /// 一组方块体怎么动（内部关卡的移动平台、升降机，IWA-06）：在 A、B 两点之间来回，走一个来回用 PeriodTicks 个 tick；同时每个 tick 转 YawDegPerTick 度。
+    /// 位置只由 tick 决定，所以服务器与客户端的预测各自算出来的是同一个位置。载具不用它：载具的位置来自它自己的移动（以后接）。
+    /// </summary>
+    public struct SolidTrack
+    {
+        public Vec3 A, B; public int PeriodTicks; public float YawDeg, YawDegPerTick;
+
+        public SolidPose At(int tick)
+        {
+            if (PeriodTicks <= 0) return new SolidPose(A, YawDeg + YawDegPerTick * tick);
+            int phase = ((tick % PeriodTicks) + PeriodTicks) % PeriodTicks;
+            float u = phase * 2f / PeriodTicks;
+            if (u > 1f) u = 2f - u;
+            return new SolidPose(A + (B - A) * u, YawDeg + YawDegPerTick * tick);
+        }
+    }
+
+    /// <summary>场地上一组会动的方块体：它的形状、怎么动、上一个 tick 在哪（带着上面的人走要用）。</summary>
+    public sealed class SolidMover
+    {
+        public SolidGroup Group; public SolidTrack Track; public SolidPose Prev;
     }
 }

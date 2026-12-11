@@ -507,6 +507,36 @@ namespace StarStaker.P0c
             if (!self && shield01 >= 0f) DrawBar(p + Vector3.up * 2.25f, 1.2f, shield01, faction);
         }
 
+        /// <summary>
+        /// 方块体（统一架构 A1 的测试场）：每块按它自己的朝向画成一个长方体。占位画法，等美术；颜色按它是不是与坐标轴对齐分两种，便于在测试场里辨认。
+        /// </summary>
+        public void DrawSolids(SolidSet solids)
+        {
+            for (int i = 0; i < solids.Items.Length; i++)
+            {
+                var s = solids.Items[i];
+                var rot = Quaternion.LookRotation(new Vector3(s.AxisZ.X, s.AxisZ.Y, s.AxisZ.Z), new Vector3(s.AxisY.X, s.AxisY.Y, s.AxisY.Z));
+                bool aligned = s.AxisX.X == 1f && s.AxisY.Y == 1f;
+                Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), aligned ? WallCol : new Color(0.72f, 0.60f, 0.45f));
+            }
+        }
+
+        /// <summary>会动的方块体：每一组按它此刻的位置与朝向画（占位画法，蓝色，便于辨认）。</summary>
+        public void DrawMovers(SolidMover[] movers)
+        {
+            for (int m = 0; m < movers.Length; m++)
+            {
+                var g = movers[m].Group;
+                var pose = Matrix4x4.TRS(new Vector3(g.Pose.Pos.X, g.Pose.Pos.Y, g.Pose.Pos.Z), Quaternion.Euler(0f, g.Pose.YawDeg, 0f), Vector3.one);
+                for (int i = 0; i < g.Local.Items.Length; i++)
+                {
+                    var s = g.Local.Items[i];
+                    var rot = Quaternion.LookRotation(new Vector3(s.AxisZ.X, s.AxisZ.Y, s.AxisZ.Z), new Vector3(s.AxisY.X, s.AxisY.Y, s.AxisY.Z));
+                    Draw(box, lit, pose * Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), new Color(0.40f, 0.62f, 0.85f));
+                }
+            }
+        }
+
         /// <summary>每一帧由宿主写入：相机的朝向（头顶的条正对着它），和看的人自己的阵营（分己方、敌方的颜色；观战时是 -1）。</summary>
         public Quaternion BarFacing = Quaternion.identity;
         public int ViewerFaction = -1;
@@ -576,23 +606,29 @@ namespace StarStaker.P0c
         }
 
         /// <summary>
-        /// 堡垒的围墙：每个象限画两段墙（那一角的两条边，各从门边到墙角），下层与上层各一层；颜色按耐久从绿到红，被毁的象限不画。
-        /// 尺寸取自规则集（FortRules）与地形（中心、墙脚与两层的高度），与碰撞用的墙格是同一份数据。
+        /// 堡垒的围墙（ARC-R40、R41）：每一栋外墙按它定型出来的方块体画（与挡人的是同一份数据）。
+        /// 破损分四个阶段，由剩余耐久决定（BuildingHealth.Stage）：完好是墙的颜色；75%、50%、25% 以下逐级变深变红，表示露出了更多内部；
+        /// 被摧毁的画成贴在地上的一层深色废墟，不挡路。**占位画法**：真正的“露出内部世界的贴图”“地基废墟”需要美术定。
         /// </summary>
-        public void DrawFort(StarStaker.Sim.Terrain t, FortRules f, float[] octant01)
+        public void DrawFort(StarStaker.Sim.Terrain t, float[] wall01)
         {
-            if (octant01 == null) return;
-            float half = t.FortHalf, thick = f.WallThickness, gate = f.GateHalfWidth, len = half - gate;
-            for (int k = 0; k < octant01.Length; k++)
+            if (wall01 == null || t.Fort == null) return;
+            var baked = t.Fort;
+            for (int i = 0; i < baked.Solids.Items.Length; i++)
             {
-                if (octant01[k] <= 0f) continue;
-                float sx = (k & 1) != 0 ? 1f : -1f, sz = (k & 4) != 0 ? 1f : -1f;
-                bool upper = StarStaker.Sim.Terrain.OctantUpper(k);
-                float y0 = upper ? t.StructMid : t.FortBase, y1 = upper ? t.StructTop : t.StructMid, yc = (y0 + y1) * 0.5f, hh = y1 - y0;
-                Color col = Color.Lerp(new Color(0.75f, 0.25f, 0.2f), new Color(0.55f, 0.62f, 0.68f), Mathf.Clamp01(octant01[k]));
-                // 沿 z 方向的那一段（在 x = ±half 的边上），与沿 x 方向的那一段
-                Draw(box, lit, Trs(new Vector3(t.FortCentre.X + sx * (half - thick * 0.5f), yc, t.FortCentre.Z + sz * (gate + len * 0.5f)), 0, new Vector3(thick, hh, len)), col);
-                Draw(box, lit, Trs(new Vector3(t.FortCentre.X + sx * (gate + len * 0.5f), yc, t.FortCentre.Z + sz * (half - thick * 0.5f)), 0, new Vector3(len, hh, thick)), col);
+                int w = baked.UnitOfSolid[i];
+                if (w >= wall01.Length) continue;
+                var s = baked.Solids.Items[i];
+                var rot = Quaternion.LookRotation(new Vector3(s.AxisZ.X, s.AxisZ.Y, s.AxisZ.Z), new Vector3(s.AxisY.X, s.AxisY.Y, s.AxisY.Z));
+                int stage = BuildingHealth.Stage(wall01[w]);
+                if (stage == 4)
+                {
+                    // 废墟：同样的占地，高 0.2 米
+                    Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, t.FortBase + 0.1f, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, 0.2f, s.Half.Z * 2f)), new Color(0.22f, 0.20f, 0.19f));
+                    continue;
+                }
+                Color col = Color.Lerp(new Color(0.55f, 0.62f, 0.68f), new Color(0.70f, 0.28f, 0.22f), stage / 3f);
+                Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), col);
             }
         }
 

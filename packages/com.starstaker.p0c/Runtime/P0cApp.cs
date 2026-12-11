@@ -35,7 +35,7 @@ namespace StarStaker.P0c
         /// <summary>稀有程度（0 到 3）的颜色：地上的光柱与背包里的格子用同一份。</summary>
         public static Color LootColor(int rarity) { return LootColors[Mathf.Clamp(rarity, 0, LootColors.Length - 1)]; }
         // 六种玩法，两排各三个。原来还有一项“server default”（不带玩法、进服务器默认的那个房间）：服务器入口只剩一个之后它就是八角笼，留着只是多一个选项（2026-12-11 清掉）
-        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship" };
+        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship", "solidyard" };
         static readonly string[] LandformKeys = { "plain", "desert", "canyon", "archipelago", "ruins" };
         bool wantRtc = NetSocket.RtcSupported; // 网页版默认同时开不可靠通道；编辑器里没有
         int rtcPhase;   // 0 未开始 1 已启动，等 offer 2 offer 已发出
@@ -747,6 +747,9 @@ namespace StarStaker.P0c
             }
 
             DrawCommandMarkers();
+
+            if (core.Terrain != null && core.Terrain.Solids != null && !core.Terrain.HasFort) view.DrawSolids(core.Terrain.Solids);   // 堡垒的围墙由 DrawFort 画（带破损的阶段）
+            if (core.Terrain != null && core.Terrain.Movers.Length > 0) view.DrawMovers(core.Terrain.Movers);
             if (cam != null) view.BarFacing = cam.transform.rotation;   // 头顶的条正对相机（UI-04）
             view.ViewerFaction = core.Faction;
             for (int k = carried.Count - 1; k >= 0; k--)
@@ -914,7 +917,7 @@ namespace StarStaker.P0c
                     case MatchEventType.ElementTaken: if (e.A == core.Entity && e.B == Pickup.FlaskCharge) Feed(T("picked up a flask charge", "捡到一次血瓶充能")); else if (e.A == core.Entity) Feed("picked up a " + Rog.Names[e.B % Rog.Dims] + " element: " + (e.B % Rog.Dims + 1) + " = main weapon, " + (e.B % Rog.Dims + 4) + " = secondary"); break;
                     case MatchEventType.RogueLevel: if (e.A == core.Entity) Feed((e.D == 1 ? "secondary " : "main weapon ") + Rog.Names[e.B % Rog.Dims] + " is now level " + e.C); break;
                     case MatchEventType.StationBuff: if (e.A == core.Entity) Feed(T("energy station: every roguelike level +1 for a while", "能量站：一段时间内肉鸽等级全部 +1")); break;
-                    case MatchEventType.OctantDestroyed: Feed(T("a fortress octant has fallen: its walls are gone", "堡垒的一段外墙被打掉了")); break;
+                    case MatchEventType.FortWallDestroyed: Feed(T("a fortress wall has been reduced to ruins", "堡垒的一栋外墙被打成了废墟")); break;
                     case MatchEventType.AnimalAppeared: Feed(T("an energy animal appeared: stay close to it to capture it", "出现了能源动物：靠近它就能捕获")); break;
                     case MatchEventType.AnimalCaptured: Feed(Name(e.A) + " captured an energy animal" + (e.C == 1 ? " (HIGH grade)" : "")); break;
                     case MatchEventType.BeaconPlaced: Feed(T("beacon placed: the next pod lands there", "信标已放下：下一个空投舱落在那里")); break;
@@ -981,7 +984,7 @@ namespace StarStaker.P0c
             var pv = core.Pve;
             var t = core.Terrain;
             if (t == null || !t.HasFort) return;
-            view.DrawFort(t, core.Rules.Pve.Fort, pv.Octant01);
+            view.DrawFort(t, pv.FortWall01);
             view.DrawMarker(new Vector3(pv.Beacon.X, GroundY(pv.Beacon.X, pv.Beacon.Z) + 0.05f, pv.Beacon.Z), ArenaView.Yellow, 1.2f);
             if (pv.Hurricane)
             {
@@ -1247,13 +1250,13 @@ namespace StarStaker.P0c
             float cx = w * 0.5f - 260f;
             Panel(new Rect(cx, 12f, 520f, boss ? 112f : 54f));
             int standing = 0;
-            for (int k = 0; k < pv.Octant01.Length; k++) if (pv.Octant01[k] > 0f) standing++;
-            GUI.Label(new Rect(cx + 14f, 18f, 300f, 20f), T("fortress walls  ", "堡垒外墙  ") + standing + " / " + pv.Octant01.Length, inkBold);
-            for (int k = 0; k < pv.Octant01.Length; k++)
+            for (int k = 0; k < pv.FortWall01.Length; k++) if (pv.FortWall01[k] > 0f) standing++;
+            GUI.Label(new Rect(cx + 14f, 18f, 300f, 20f), T("fortress walls  ", "堡垒外墙  ") + standing + " / " + pv.FortWall01.Length, inkBold);
+            for (int k = 0; k < pv.FortWall01.Length; k++)
             {
                 var r = new Rect(cx + 14f + k * 62f, 42f, 58f, 12f);
                 Fill(r, ClayGrey);
-                if (pv.Octant01[k] > 0f) Fill(new Rect(r.x, r.y, r.width * Mathf.Clamp01(pv.Octant01[k]), r.height), pv.Octant01[k] > 0.5f ? ClayGreen : ClayAmber);
+                if (pv.FortWall01[k] > 0f) Fill(new Rect(r.x, r.y, r.width * Mathf.Clamp01(pv.FortWall01[k]), r.height), pv.FortWall01[k] > 0.5f ? ClayGreen : ClayAmber);
             }
             if (boss)
             {
@@ -1379,11 +1382,11 @@ namespace StarStaker.P0c
                 for (int qz = 0; qz < 2; qz++)
                 {
                     float worst = 1f;
-                    for (int k = 0; k < pv.Octant01.Length; k++)
+                    for (int k = 0; k < pv.FortWall01.Length; k++)
                     {
-                        Vec2 corner = t.OctantCorner(k, 0f);
+                        Vec2 corner = t.FortWallCorner(k, 0f);
                         if ((corner.X > t.FortCentre.X) != (qx == 1) || (corner.Z > t.FortCentre.Z) != (qz == 1)) continue;
-                        worst = Mathf.Min(worst, pv.Octant01[k]);
+                        worst = Mathf.Min(worst, pv.FortWall01[k]);
                     }
                     Fill(new Rect(mid.x + (qx == 1 ? 0f : -fh), mid.y + (qz == 1 ? -fh : 0f), fh, fh), worst <= 0f ? ClayRed : worst > 0.5f ? ClayGreen : ClayAmber);
                 }
@@ -1486,6 +1489,7 @@ namespace StarStaker.P0c
         {
             string q = "?mode=" + ModeKeys[mode];
             bool pveMode = ModeKeys[mode] == "pve";
+            if (ModeKeys[mode] == "solidyard") return q + "&bots=0";   // 测试场用来试走方块体：不要代打（进去就被打死，什么也试不了）
             if (ModeKeys[mode] == "squad" || ModeKeys[mode] == "dualship") return q;   // 战术小队：成长线与 15 个升级道具是这个玩法自带的，没有别的选项
             if (!pveMode && !pvpGrowth) return q;
             if (pveMode)
@@ -1808,8 +1812,8 @@ namespace StarStaker.P0c
             "Pve.HurricaneEverySec=20 Pve.WormCycleSec=25 Pve.WormWarnSec=8 Pve.FloodAtSec=20 Pve.FloodHoldUntilSec=60 Pve.FloodFallUntilSec=80 Pve.Lands.Ruins.FlyersFromSec=20 Land.TideTurnSec=10 Land.TideLowSec=30 Land.TideHoldSec=60",
             "Pve.SpawnBasePerSec=0 Pve.SpawnRampPerMin=0 Pve.EliteEverySec=100000",
             "Pve.SpawnBasePerSec=8",
-            "Units.fortress-octant.MaxShield=80000",
-            "Units.fortress-octant.MaxShield=800",
+            "Pve.FortHealth=640000",
+            "Pve.FortHealth=6400",
             "Pve.MatchSec=180 Pve.BossLastSec=60 Pve.EliteEverySec=60",
             "Pve.MatchSec=180 Pve.BossLastSec=60 Pve.EliteEverySec=60 Pve.SpawnBasePerSec=8",   // 测试用：三分钟打完（对局结束时才写装备数据），怪又来得多
         };

@@ -46,6 +46,12 @@ namespace StarStaker.Sim
             SightHeight = rules.SightHeight; BodyHeight = rules.BodyHeight;
             MaxWalkSlope = rules.MaxWalkSlope; DeepWaterDepth = rules.DeepWaterDepth; EdgeBuffer = rules.EdgeBuffer; ArenaSize = rules.ArenaSize;
             if (NavCell != rules.NavCellSize || NavSlopeMargin != rules.NavSlopeMargin) { NavCell = rules.NavCellSize; NavSlopeMargin = rules.NavSlopeMargin; navVersion = -1; }
+            if (rules.SolidLevel != null && Solids == null)
+            {
+                var level = SolidLevels.Build(rules.SolidLevel, rules.TickHz);
+                Solids = level.Statics; Movers = level.Movers; MoverTick = int.MinValue; navVersion = -1;
+                SetMoverTick(0);
+            }
         }
 
         /// <summary>水位变化（潮汐、暴雨）。模拟调它；Version 递增，寻路场随之失效，宿主把新水位发给客户端。</summary>
@@ -167,6 +173,7 @@ namespace StarStaker.Sim
         public bool BlocksAt(Vec2 p, float y)
         {
             if (y < FieldHeight(p.X, p.Z)) return true; // 钻进了地面
+            if (Solids != null && SolidsContain(new Vec3(p.X, y, p.Z))) return true;
             if (Shape.Sphere) return SphereBlocksPoint(Shape.World(p, y));
             return BlocksSpan((int)Math.Floor(p.X), (int)Math.Floor(p.Z), y, y);
         }
@@ -289,13 +296,10 @@ namespace StarStaker.Sim
             cx = Wx(cx);
             if ((uint)cx >= (uint)N || (uint)cz >= (uint)N) return true;
             byte k = solid[cz * N + cx];
-            return k == 1 || k == 2 || k == KindWall || k == KindWallLower; // 顶棚、只剩上层的墙下面是空的，不算实心
+            return k == 1 || k == 2; // 顶棚下面是空的，不算实心
         }
 
         // 格子的种类：0 空地，1 掩体（高 CoverHeight），2 不可越过的边界，3 顶棚（离地 RoofBottom 到 RoofTop 的一块板，下面可以站人）；
-        // 建筑的墙（Fortress.cs）分上下两层：4 两层都在（实心到 StructTop），5 只剩下层（实心到 StructMid），6 只剩上层（StructMid 到 StructTop 的一块板，下面可以走）
-        public const byte KindWall = 4, KindWallLower = 5, KindWallUpper = 6;
-        public float StructMid, StructTop; // 建筑的墙两层的分界与墙顶（绝对高度）
         public float RoofBottom = 2.2f, RoofTop = 2.5f;
         /// <summary>
         /// 身高，与只给两个地面坐标的视线查询（机器人、怪物、机器人玩家的索敌）在弯曲场地上取的视线高度。
@@ -316,9 +320,6 @@ namespace StarStaker.Sim
             if (k == 0) return false;
             if (k == 1) return CoverTop(cx, cz) > lo;
             if (k == 3) return hi >= RoofBottom && lo <= RoofTop;
-            if (k == KindWall) return StructTop > lo;
-            if (k == KindWallLower) return StructMid > lo;
-            if (k == KindWallUpper) return hi >= StructMid && lo <= StructTop;
             return true;
         }
 
@@ -330,12 +331,17 @@ namespace StarStaker.Sim
             int x0 = (int)Math.Floor(x - r), x1 = (int)Math.Floor(x + r);
             int z0 = (int)Math.Floor(z - r), z1 = (int)Math.Floor(z + r);
             float room = float.MaxValue;
+            if (Solids != null)
+            {
+                // 头顶的方块体：从脚边那一截的上沿往上找，身高顶到它的底面为止
+                float up, from = y + FootClear(r);
+                if (SolidsAbove(x, z, from, out up)) room = Math.Max(y, from + up - BodyHeight);
+            }
             for (int cz = z0; cz <= z1; cz++)
                 for (int cx = x0; cx <= x1; cx++)
                 {
                     int k = Kind(cx, cz);
                     if (k == 3 && underRoof) return RoofBottom - BodyHeight;
-                    if (k == KindWallUpper && y + BodyHeight <= StructMid) room = StructMid - BodyHeight; // 只剩上层的墙：从下面走过时头顶到板底为止
                 }
             return room;
         }
@@ -353,13 +359,14 @@ namespace StarStaker.Sim
             cx = Wx(cx);
             if ((uint)cx >= (uint)N || (uint)cz >= (uint)N) return Tall;
             byte v = solid[cz * N + cx];
-            return v == 0 || v == 3 || v == KindWallUpper ? 0f : v == 1 ? CoverTop(cx, cz) : v == KindWall ? StructTop : v == KindWallLower ? StructMid : Tall;
+            return v == 0 || v == 3 ? 0f : v == 1 ? CoverTop(cx, cz) : Tall;
         }
 
         /// <summary>脚底在 y 高度的圆是否被挡住：碰到比脚底高的格子。</summary>
         public bool Blocked3(float x, float z, float r, float y)
         {
             if (Shape.Sphere) { float sg, sh; return SphereBody(x, z, r, y, out sg, out sh); }
+            if (Solids != null && SolidsBlockBody(x, z, r, y)) return true;
             int x0 = (int)Math.Floor(x - r), x1 = (int)Math.Floor(x + r);
             int z0 = (int)Math.Floor(z - r), z1 = (int)Math.Floor(z + r);
             for (int cz = z0; cz <= z1; cz++)
@@ -371,10 +378,6 @@ namespace StarStaker.Sim
                     {
                         // 顶棚：身体碰到那块板才算挡住；站在板上面、或者整个人在板下面都可以通过
                         if (y + BodyHeight > RoofBottom && y < RoofTop - 0.05f) return true;
-                    }
-                    else if (k == KindWallUpper)
-                    {
-                        if (y + BodyHeight > StructMid && y < StructTop - 0.05f) return true;
                     }
                     else if (Height(cx, cz) > y + 0.05f) return true;
                 }
@@ -395,10 +398,12 @@ namespace StarStaker.Sim
                 for (int cx = x0; cx <= x1; cx++)
                 {
                     int k = Kind(cx, cz);
-                    if (k == 0 || k == 2 || (k == 3 && y < RoofTop - 0.05f) || (k == KindWallUpper && y < StructTop - 0.05f)) continue; // 空地与顶棚下面：就是高度场；边界墙不能站
-                    float h = k == 3 ? RoofTop : k == 1 ? CoverTop(cx, cz) : k == KindWallLower ? StructMid : StructTop;
+                    if (k == 0 || k == 2 || (k == 3 && y < RoofTop - 0.05f)) continue; // 空地与顶棚下面：就是高度场；边界墙不能站
+                    float h = k == 3 ? RoofTop : CoverTop(cx, cz);
                     if (h > g) g = h;
                 }
+            float top;
+            if (Solids != null && SolidsGround(x, z, r, y, out top) && top > g) g = top;
             return g;
         }
 
@@ -406,6 +411,7 @@ namespace StarStaker.Sim
         public bool Los(Vec2 a, float ay, Vec2 b, float by)
         {
             if (Shape.Shell) return LosShell(a, ay, b, by);
+            if (Solids != null && SolidsBlockSight(a, ay, b, by)) return false;
             int x = (int)Math.Floor(a.X), z = (int)Math.Floor(a.Z);
             int x1 = (int)Math.Floor(b.X), z1 = (int)Math.Floor(b.Z);
             float dx = b.X - a.X, dz = b.Z - a.Z;
@@ -513,6 +519,7 @@ namespace StarStaker.Sim
         public bool CircleBlocked(float x, float z, float r)
         {
             if (WaterDepth(x, z) > DeepWaterDepth || Steep(x, z)) return true;
+            if (Solids != null && SolidsBlockBody(x, z, r, FieldHeight(x, z))) return true;
             if (Shape.Sphere) return Blocked3(x, z, r, 0f);
             int x0 = (int)Math.Floor(x - r), x1 = (int)Math.Floor(x + r);
             int z0 = (int)Math.Floor(z - r), z1 = (int)Math.Floor(z + r);
@@ -527,6 +534,7 @@ namespace StarStaker.Sim
         {
             if (Shape.Shell) return LosShell(a, SightHeight, b, SightHeight);
             if (H != null) return Los(a, FieldHeight(a.X, a.Z) + SightHeight, b, FieldHeight(b.X, b.Z) + SightHeight);
+            if (Solids != null && SolidsBlockSight(a, SightHeight, b, SightHeight)) return false;
             int x = (int)Math.Floor(a.X), z = (int)Math.Floor(a.Z);
             int x1 = (int)Math.Floor(b.X), z1 = (int)Math.Floor(b.Z);
             float dx = b.X - a.X, dz = b.Z - a.Z;
@@ -747,6 +755,16 @@ namespace StarStaker.Sim
                     {
                         float mx = (cx + (k == 0 ? 0.5f : k < 3 ? 0f : 1f)) * NavCell, mz = (cz + (k == 0 ? 0.5f : (k & 1) == 0 ? 1f : 0f)) * NavCell;
                         blocked = WaterDepth(mx, mz) > DeepWaterDepth || Slope(mx, mz) > steep;
+                    }
+                    // 方块体：这一格里有它占着的地方就不能走——取格子的正中与四角（各往里收一点）、半个身高处五个点，有一个在方块体里就算。
+                    // 与格子墙“这一格里有墙格就不能走”是同一个意思；不按身体的宽度往外扩：
+                    // 扩出去的那一圈格子人其实站得进去，寻路却说不能走，代打贴着墙打的时候会被当成“站在走不了的地方”硬拉开（2026-12-12 换堡垒时查出）
+                    for (int k = 0; Solids != null && !blocked && k < 5; k++)
+                    {
+                        const float inset = 0.05f;
+                        float mx = k == 0 ? (cx + 0.5f) * NavCell : (cx + (k < 3 ? 0f : 1f)) * NavCell + (k < 3 ? inset : -inset);
+                        float mz = k == 0 ? (cz + 0.5f) * NavCell : (cz + ((k & 1) == 0 ? 1f : 0f)) * NavCell + ((k & 1) == 0 ? -inset : inset);
+                        blocked = SolidsContain(new Vec3(mx, FieldHeight(mx, mz) + BodyHeight * 0.5f, mz));
                     }
                     navBlocked[cz * navN + cx] = blocked;
                 }

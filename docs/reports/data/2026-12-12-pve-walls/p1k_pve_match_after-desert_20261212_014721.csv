@@ -1,0 +1,16 @@
+label,tuning,landform,civ,seed,outcome,seconds,kills,elites_killed,elites,octants_lost,fort_left_pct,boss_left_pct,parts_broken,parts_severed,player_deaths,robots_lost,animals,displaced,eaten,peak_units,ms_mean,ms_p99,ms_max,kbps_mean,kbps_peak,elite_kill_sec,boss_kill_sec,boss_fight_sec,boss_damage,burst_max_pct,fast_deaths,fast_death_sources
+after-desert,"",desert,1,1,Won,839,2550,18,18,1,30,0,0,0,2,39,0,0,62,355,0.675,2.72,57.10,111.3,145.8,13,117,117,15000,60,0,
+after-desert,"",desert,1,2,Won,848,2616,18,18,0,62,0,2,0,2,29,0,0,48,356,0.643,2.63,20.68,104.3,135.7,19,128,128,15000,47,0,
+after-desert,"",desert,1,3,Won,805,2401,18,18,0,55,0,0,0,1,24,0,0,37,355,0.667,2.42,33.06,106.5,137.1,16,85,85,15000,35,0,
+after-desert,"",desert,2,1,Won,870,2629,18,18,0,70,0,0,0,11,40,0,0,64,355,0.766,2.80,33.51,113.0,152.3,21,150,150,15000,45,0,
+after-desert,"",desert,2,2,TimeUp,900,2749,18,18,0,24,33,0,0,4,41,0,0,69,355,0.602,2.01,28.97,110.6,137.7,34,-1,180,9985,40,0,
+after-desert,"",desert,2,3,TimeUp,900,2708,18,18,0,37,10,1,0,10,46,0,0,46,356,0.600,2.14,20.84,115.6,153.2,21,-1,180,13490,74,1,native-grunt:87;native-shooter:9;native-flyer:4
+after-desert,"",desert,3,1,Won,855,2686,18,18,0,43,0,1,0,13,43,0,0,30,355,0.675,2.69,24.40,113.4,153.8,11,135,135,15000,68,0,
+after-desert,"",desert,3,2,Won,899,2925,18,18,0,60,0,3,0,6,54,0,0,93,355,0.699,2.57,51.29,110.6,157.5,22,179,179,15000,55,0,
+after-desert,"",desert,3,3,Won,824,2621,18,18,0,70,0,3,0,3,31,0,0,61,354,0.724,2.75,20.86,115.9,156.3,21,104,104,15000,47,0,
+after-desert,"",desert,4,1,Lost,635,1790,16,24,4,0,100,0,0,23,57,0,0,56,356,1.009,3.15,39.34,124.8,234.1,35,-1,0,0,105,1,native-elite:100
+after-desert,"",desert,4,2,Lost,670,1866,21,24,4,0,100,0,0,17,69,0,0,45,355,0.801,2.36,38.59,119.8,192.3,38,-1,0,0,59,0,
+after-desert,"",desert,4,3,Lost,659,1830,23,24,4,0,100,0,0,24,58,0,0,34,355,0.770,2.33,33.43,132.7,226.9,25,-1,0,0,62,1,native-shooter:90;native-flyer:10
+after-desert,"",desert,5,1,Lost,433,970,16,32,4,0,100,0,0,28,38,0,0,9,365,0.670,2.17,24.34,140.9,323.9,25,-1,0,0,79,5,native-shooter:42;native-flyer:37;native-elite:20
+after-desert,"",desert,5,2,Lost,385,829,15,32,4,0,100,0,0,6,42,0,0,20,364,0.817,2.90,35.65,120.6,299.8,31,-1,0,0,99,1,native-grunt:91;native-shooter:9
+after-desert,"",desert,5,3,Lost,528,1282,20,32,4,0,100,0,0,23,51,0,0,51,360,0.882,3.19,34.84,134.8,290.2,15,-1,0,0,99,1,native-elite:100

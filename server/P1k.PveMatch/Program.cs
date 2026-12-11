@@ -103,7 +103,7 @@ static class Program
         public double EliteTtk, BossTtk; // 精英平均、首领的击杀用时（秒，从第一次被打中算起）；没有打死过为 -1
         public double BossFightSec, BossDamage; // 首领从第一次掉血到对局结束过了多久、一共掉了多少护盾
         public double BurstMax01; public int FastDeaths; public string FastBy = "";
-        public PvePhase Outcome; public double Seconds; public int Kills, Elites, ElitesKilled, OctantsLost, Broken, Severed, PlayerDeaths, PlayerKills, RobotsLost, Captured, Displaced, Eaten, PeakUnits;
+        public PvePhase Outcome; public double Seconds; public int Kills, Elites, ElitesKilled, FortWallsLost, Broken, Severed, PlayerDeaths, PlayerKills, RobotsLost, Captured, Displaced, Eaten, PeakUnits;
         public float FortLeft01, Boss01;
         public int Elements; public double LevelsPerPlayer; // 这一局掉了多少个肉鸽元素；局末每名玩家主武器三个维度的等级之和（平均）
         public double MsMean, MsP99, MsMax, KbpsMean, KbpsPeak;
@@ -215,15 +215,15 @@ static class Program
         double sum = 0; foreach (double m in ms) sum += m;
         long total = 0; foreach (var s in sessions) total += s.BytesDown;
         float fort = 0f;
-        for (int k = 0; k < Terrain.Octants; k++) fort += sim.E[sim.OctantEntity(k)].Shield;
+        for (int k = 0; k < sim.Terrain.FortWalls; k++) fort += sim.E[sim.FortWallEntity(k)].Shield;
         double levels = 0;
         if (sim.GrowthOn) for (int q = 0; q < players; q++) for (int d = 0; d < Rog.Dims; d++) levels += sim.RogMain[q][d];
         return new Row
         {
             Landform = lf.ToString().ToLowerInvariant(), Civ = civ, Seed = seed, Outcome = sim.Phase, Seconds = sim.MatchTick / (double)rules.TickHz,
-            Kills = sim.NativeKills, Elites = sim.ElitesSpawned, ElitesKilled = log.ElitesKilled, OctantsLost = sim.OctantsLost, Broken = sim.PartsBroken, Severed = sim.PartsSevered,
+            Kills = sim.NativeKills, Elites = sim.ElitesSpawned, ElitesKilled = log.ElitesKilled, FortWallsLost = sim.FortWallsLost, Broken = sim.PartsBroken, Severed = sim.PartsSevered,
             PlayerDeaths = log.PlayerDeaths, PlayerKills = log.PlayerKills, RobotsLost = log.RobotsLost, Captured = log.Captured, Displaced = log.Displaced, Eaten = log.Eaten, PeakUnits = peak,
-            FortLeft01 = fort / (Terrain.Octants * rules.Units[MatchRuleSet.UnitOctant].MaxShield),
+            FortLeft01 = fort / (sim.Terrain.FortWalls * rules.Units[MatchRuleSet.UnitFortWall].MaxShield),
             Elements = sim.GrowthOn ? sim.ElementsDropped : 0, LevelsPerPlayer = levels / players,
             Boss01 = sim.Phase == PvePhase.Won ? 0f : sim.BossLeft01,
             EliteTtk = log.EliteTtkN > 0 ? log.EliteTtkSum / log.EliteTtkN : -1, BossTtk = sim.Phase == PvePhase.Won && bossFirstHit >= 0 ? (sim.Tick - bossFirstHit) / (double)rules.TickHz : -1,
@@ -248,13 +248,13 @@ static class Program
     static string Line(Row r)
     {
         return string.Format("{0,-12} {1,3} {2,4} {3,-7} {4,5:F0} {5,7} {6,3}/{7,-2} {8,7} {9,5:F0} {10,5:F0} {11,5} {12,5} {13,6} {14,7} {15,6} {16,5} {17,5} | {18,5} {19,8:F3} {20,6:F2} {21,6:F2} | {22,7:F1} {23,6:F1}",
-            r.Landform, r.Civ, r.Seed, r.Outcome, r.Seconds, r.Kills, r.ElitesKilled, r.Elites, r.OctantsLost, 100f * r.FortLeft01, 100f * r.Boss01, r.Broken, r.Severed, r.PlayerDeaths, r.RobotsLost,
+            r.Landform, r.Civ, r.Seed, r.Outcome, r.Seconds, r.Kills, r.ElitesKilled, r.Elites, r.FortWallsLost, 100f * r.FortLeft01, 100f * r.Boss01, r.Broken, r.Severed, r.PlayerDeaths, r.RobotsLost,
             r.Captured, r.Displaced, r.Eaten, r.PeakUnits, r.MsMean, r.MsP99, r.MsMax, r.KbpsMean, r.KbpsPeak);
     }
     const string CsvHeader = "label,tuning,landform,civ,seed,outcome,seconds,kills,elites_killed,elites,octants_lost,fort_left_pct,boss_left_pct,parts_broken,parts_severed,player_deaths,robots_lost,animals,displaced,eaten,peak_units,ms_mean,ms_p99,ms_max,kbps_mean,kbps_peak,elite_kill_sec,boss_kill_sec,boss_fight_sec,boss_damage,burst_max_pct,fast_deaths,fast_death_sources";
     static string Csv(Row r, string label, string tuning)
     {
-        return string.Join(",", label, "\"" + tuning + "\"", r.Landform, r.Civ, r.Seed, r.Outcome, r.Seconds.ToString("F0"), r.Kills, r.ElitesKilled, r.Elites, r.OctantsLost, (100f * r.FortLeft01).ToString("F0"), (100f * r.Boss01).ToString("F0"),
+        return string.Join(",", label, "\"" + tuning + "\"", r.Landform, r.Civ, r.Seed, r.Outcome, r.Seconds.ToString("F0"), r.Kills, r.ElitesKilled, r.Elites, r.FortWallsLost, (100f * r.FortLeft01).ToString("F0"), (100f * r.Boss01).ToString("F0"),
             r.Broken, r.Severed, r.PlayerDeaths, r.RobotsLost, r.Captured, r.Displaced, r.Eaten, r.PeakUnits, r.MsMean.ToString("F3"), r.MsP99.ToString("F2"), r.MsMax.ToString("F2"), r.KbpsMean.ToString("F1"), r.KbpsPeak.ToString("F1"), r.EliteTtk.ToString("F0"), r.BossTtk.ToString("F0"), r.BossFightSec.ToString("F0"), r.BossDamage.ToString("F0"), (100.0 * r.BurstMax01).ToString("F0"), r.FastDeaths, r.FastBy);
     }
 
@@ -284,7 +284,7 @@ static class Program
         {
             if (r.Outcome == PvePhase.Won) won++; else if (r.Outcome == PvePhase.TimeUp) held++; else { lost++; lostAt += r.Seconds; }
             if (r.Boss01 < 0.999f) bossHit++;
-            secs += r.Seconds; oct += r.OctantsLost; fort += r.FortLeft01; broke += r.Broken; sever += r.Severed; deaths += r.PlayerDeaths; robots += r.RobotsLost; kills += r.Kills; animals += r.Captured; bossLeft += r.Boss01;
+            secs += r.Seconds; oct += r.FortWallsLost; fort += r.FortLeft01; broke += r.Broken; sever += r.Severed; deaths += r.PlayerDeaths; robots += r.RobotsLost; kills += r.Kills; animals += r.Captured; bossLeft += r.Boss01;
         }
         var m = new List<KeyValuePair<string, double>>();
         Action<string, double> add = (name, v) => m.Add(new KeyValuePair<string, double>(name, v));

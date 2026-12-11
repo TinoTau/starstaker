@@ -101,7 +101,7 @@ namespace StarStaker.Sim.Tests
             for (int i = 0; i < s.BossEntity; i++)
             {
                 if (s.E[i].Kind != EntityKind.Monster || s.E[i].Faction != s.Rules.WildFaction || s.E[i].Alive) continue;
-                s.E[i].Unit = (short)unit; s.E[i].Shield = s.Rules.Units[unit].MaxShield; s.E[i].Target = -1; s.E[i].SiegeOctant = -1;
+                s.E[i].Unit = (short)unit; s.E[i].Shield = s.Rules.Units[unit].MaxShield; s.E[i].Target = -1; s.E[i].SiegeWall = -1;
                 Put(s, i, s.E[player].M.Pos.X + dx, s.E[player].M.Pos.Z + dz);
                 if (hold) s.E[i].M.StaggerLeft = 1000000;
                 return i;
@@ -765,7 +765,7 @@ namespace StarStaker.Sim.Tests
                 if (!win)
                 {
                     var env = r.Weapons[MatchRuleSet.WeaponEnvironment];
-                    for (int k = 0; k < Terrain.Octants; k++) s.Damage(-1, -1, 0, s.OctantEntity(k), env, 1e9f, 0, 0, -1);
+                    for (int k = 0; k < s.Terrain.FortWalls; k++) s.Damage(-1, -1, 0, s.FortWallEntity(k), env, 1e9f, 0, 0, -1);
                 }
                 for (int t = 0; t < 60 * r.TickHz && !s.Ended; t++) { s.E[p].Shield = 300f; s.Step(); }
                 Assert.True(s.Ended); Assert.Equal(win ? PvePhase.TimeUp : PvePhase.Lost, s.Phase); // 守到时间到也是守方胜（PVE-58）
@@ -926,11 +926,11 @@ namespace StarStaker.Sim.Tests
             for (int k = 0; k < 5; k++) s.Step();
             var t = s.Terrain;
             Assert.True(t.HasFort);
-            int near = Terrain.Octant(false, false, false), far = Terrain.Octant(true, false, true);   // 西南角下层；东北角下层
-            int ne = s.OctantEntity(near), fe = s.OctantEntity(far);
+            int near = s.Terrain.FortWallAt(false, false), far = s.Terrain.FortWallAt(true, true);   // 西南角下层；东北角下层
+            int ne = s.FortWallEntity(near), fe = s.FortWallEntity(far);
             float full = s.MaxShieldOf(ne);
-            for (int k = 0; k < Terrain.Octants; k++) s.E[s.OctantEntity(k)].Shield = s.MaxShieldOf(s.OctantEntity(k));
-            Vec2 at = t.OctantCorner(near, 0.5f); float y = t.FortBase + 0.5f;
+            for (int k = 0; k < s.Terrain.FortWalls; k++) s.E[s.FortWallEntity(k)].Shield = s.MaxShieldOf(s.FortWallEntity(k));
+            Vec2 at = t.FortWallCorner(near, 0.5f); float y = t.FortBase + 0.5f;
             var grenade = r.Weapons[MatchRuleSet.WeaponGrenade]; var mine = r.Weapons[MatchRuleSet.WeaponTriMine];
             int enemy = r.WildFaction, own = r.Pve.Defenders;
             // 自己人的爆炸：墙没事
@@ -941,7 +941,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(full - grenade.Damage, s.E[ne].Shield, 1);
             Assert.Equal(s.MaxShieldOf(fe), s.E[fe].Shield);
             // 炸在墙够不着的地方：没事
-            s.BlastAt(-1, enemy, 0, grenade, grenade.Damage, 3f, 0, 0, t.OctantCorner(near, 6f), y);
+            s.BlastAt(-1, enemy, 0, grenade, grenade.Damage, 3f, 0, 0, t.FortWallCorner(near, 6f), y);
             Assert.Equal(full - grenade.Damage, s.E[ne].Shield, 1);
             // 敌方的三角雷：按比例的伤害对建筑是 3%
             s.E[ne].Shield = full;

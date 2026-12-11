@@ -170,6 +170,8 @@ namespace StarStaker.Sim
             if (s.StallLeft > 0) s.StallLeft--;
             if (s.LungeCd > 0) s.LungeCd--;
             if (s.HangLeft > 0) s.HangLeft--;
+            // 站在会动的方块体上：先被它带着走（位置、高度、起落点一起动，不算坠落也不算起跳）
+            if (terrain.Movers.Length > 0) s.PeakY += terrain.CarryOnMovers(ref s.Pos, ref s.Y, def.Radius);
             bool grounded = s.Y <= terrain.Ground(s.Pos.X, s.Pos.Z, def.Radius, s.Y) + GroundEps;
             bool onField = grounded && s.Y <= terrain.FieldHeight(s.Pos.X, s.Pos.Z) + GroundEps; // 站在地面（高度场）上，而不是掩体或顶棚上
             bool staggered = s.StaggerLeft > 0;
@@ -354,15 +356,35 @@ namespace StarStaker.Sim
             // 沿地面走：高度不变，平行于内壁；壳体里离内壁越高，同样的速度扫过的内壁越长（ARN-10）。两个方向分开试，贴着障碍物可以滑过去。
             // 上坡时每走成一步，脚底就按新位置的地面抬高，第二个方向的坡度从那里量起
             Vec2 prePos = s.Pos; float walkY = s.Y;
-            Vec2 n1 = shape.Step(s.Pos, s.Y, new Vec2(s.Vel.X * dt, 0f));
-            if (!Blocked(s.Pos, n1.X, n1.Z, r, terrain, rules.Zones, faction, walkY))
+            // 顶着方块体的墙面走（墙可以是任意朝向的，两个方向分开试会在斜墙上卡死）：去掉朝墙里的那一部分速度，沿着墙面走。
+            // 没有方块体的场地不走这一段；这一步走不成（墙角、别的东西挡着）就退回下面两个方向分开试
+            bool alongWall = false;
+            Vec2 wallN;
+            if (terrain.Solids != null && s.Vel.LenSq > 0f)
             {
-                s.Pos = n1;
-                float f1 = terrain.FieldHeight(n1.X, n1.Z);
-                if (f1 > walkY) walkY = f1;
+                Vec2 full = shape.Step(s.Pos, s.Y, s.Vel * dt);
+                if (terrain.SolidWallNormal(full.X, full.Z, r, walkY, out wallN))
+                {
+                    float into = s.Vel.X * wallN.X + s.Vel.Z * wallN.Z;
+                    if (into < 0f)
+                    {
+                        Vec2 to = shape.Step(s.Pos, s.Y, (s.Vel - wallN * into) * dt);
+                        if (!Blocked(s.Pos, to.X, to.Z, r, terrain, rules.Zones, faction, walkY)) { s.Pos = to; alongWall = true; }
+                    }
+                }
             }
-            Vec2 n2 = shape.Step(s.Pos, s.Y, new Vec2(0f, s.Vel.Z * dt));
-            if (!Blocked(s.Pos, n2.X, n2.Z, r, terrain, rules.Zones, faction, walkY)) s.Pos = n2;
+            if (!alongWall)
+            {
+                Vec2 n1 = shape.Step(s.Pos, s.Y, new Vec2(s.Vel.X * dt, 0f));
+                if (!Blocked(s.Pos, n1.X, n1.Z, r, terrain, rules.Zones, faction, walkY))
+                {
+                    s.Pos = n1;
+                    float f1 = terrain.FieldHeight(n1.X, n1.Z);
+                    if (f1 > walkY) walkY = f1;
+                }
+                Vec2 n2 = shape.Step(s.Pos, s.Y, new Vec2(0f, s.Vel.Z * dt));
+                if (!Blocked(s.Pos, n2.X, n2.Z, r, terrain, rules.Zones, faction, walkY)) s.Pos = n2;
+            }
 
             // ---- 纵向 ----
             float vert = c.Vert;
@@ -427,6 +449,14 @@ namespace StarStaker.Sim
             }
             else if (ny > s.PeakY) s.PeakY = ny;
             s.Y = ny;
+
+            // 踩在站不住的方块体表面上（太陡，或者容不下身体）：从一边滑下去（ARC-R17、R22）。滑出去之后脚下空了，下一个 tick 起照常下落
+            Vec2 slide;
+            if (terrain.SlidesOffSolid(s.Pos.X, s.Pos.Z, r, s.Y, out slide))
+            {
+                Vec2 to = s.Pos + slide * (rules.SolidSlideSpeed / rules.TickHz);
+                if (!Blocked(s.Pos, to.X, to.Z, r, terrain, rules.Zones, faction, s.Y)) s.Pos = to;
+            }
 
             if (around != null && around.Count > 0) around.Apply(ref s, startPos, terrain, rules, def, faction);
 

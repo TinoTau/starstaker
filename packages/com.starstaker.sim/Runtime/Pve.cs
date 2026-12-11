@@ -9,7 +9,7 @@ namespace StarStaker.Sim
     {
         public PvePhase Phase;
         public int MatchTick;                 // 对局开始以来的 tick（第一名玩家入场时开始计）
-        public int ElitesSpawned, MonstersAlive, NativeKills, AnimalsCaptured, OctantsLost;
+        public int ElitesSpawned, MonstersAlive, NativeKills, AnimalsCaptured, FortWallsLost;
         int bossFirst = -1;
         /// <summary>这一局的首领有几只（PVE-105：文明 5 级是首领小队，其余是一只）。登场时定下。</summary>
         public int BossCount = 1;
@@ -53,7 +53,7 @@ namespace StarStaker.Sim
         int monScan, nextEliteTick, nextAnimalTick, nextHurricaneTick, squadSide, wormCycle = -1;
         float spawnAcc, squadAt, baseWater;
         Vec2 hurricaneEnd;
-        int weakOctant = -1, weakTick = -1;
+        int weakWall = -1, weakTick = -1;
         DistanceField fortField;              // 朝堡垒中心的寻路场：常备一张，地形变了才重算
         struct AnimalState { public int NeedTicks, LeaveTick; public float Near; }
         AnimalState[] animals;
@@ -63,7 +63,7 @@ namespace StarStaker.Sim
         /// <summary>主动 PvE 开战之后不再接受加入（PVE-51）。别的对局、还没开战的 PvE 都是开着的。</summary>
         public bool JoinClosed { get { return Rules.Pve.Active && Phase != PvePhase.None; } }
         public bool MatchRunning { get { return Phase == PvePhase.Swarm || Phase == PvePhase.Boss; } }
-        public int OctantEntity(int octant) { return octFirst + octant; }
+        public int FortWallEntity(int octant) { return octFirst + octant; }
         public int AnimalFirst { get { return animalFirst; } }
         public int AnimalSlots { get { return animalCount; } }
         /// <summary>能源动物的捕获进度 0 到 1；这个实体不是在场的能源动物时为负。</summary>
@@ -95,8 +95,11 @@ namespace StarStaker.Sim
         static int PveEntityCount(MatchRuleSet rules)
         {
             var p = rules.Pve;
-            return p.MaxMonsters + EliteWaves(p) * MaxEliteGroup(p) + p.BossSquadMax + p.Animals.MaxAlive + Terrain.Octants;
+            return p.MaxMonsters + EliteWaves(p) * MaxEliteGroup(p) + p.BossSquadMax + p.Animals.MaxAlive + FortWallCount(rules);
         }
+
+        /// <summary>这套规则的堡垒有几栋外墙：围墙的蓝图定型出来的建筑单位数（与 Terrain.PlaceFortress 用的是同一份蓝图、同一段定型）。</summary>
+        public static int FortWallCount(MatchRuleSet rules) { return Bake.Run(Blueprints.PveFort(rules.Pve.Fort), new Vec3(0f, 0f, 0f)).Units.Length; }
 
         void InitPve(int idx)
         {
@@ -111,10 +114,11 @@ namespace StarStaker.Sim
             animalFirst = idx; animalCount = p.Animals.MaxAlive;
             for (int k = 0; k < animalCount; k++) Spawn(idx++, EntityKind.Monster, Rules.NeutralFaction, MatchRuleSet.UnitAnimalLow, new Vec2(0, 0), false);
             octFirst = idx;
-            for (int k = 0; k < Terrain.Octants; k++)
+            if (Terrain.FortWalls > WallHitTick.Length) throw new InvalidOperationException("the fortress has " + Terrain.FortWalls + " wall buildings; the wall-under-attack record holds " + WallHitTick.Length);
+            for (int k = 0; k < Terrain.FortWalls; k++)
             {
-                Spawn(idx++, EntityKind.Structure, p.Defenders, MatchRuleSet.UnitOctant, Terrain.OctantCorner(k, 0f), true);
-                E[octFirst + k].M.Y = Terrain.OctantUpper(k) ? Terrain.StructMid : Terrain.FortBase;
+                Spawn(idx++, EntityKind.Structure, p.Defenders, MatchRuleSet.UnitFortWall, Terrain.FortWallCorner(k, 0f), true);
+                E[octFirst + k].M.Y = Terrain.FortBase;
             }
             animals = new AnimalState[animalCount];
             displaced = new bool[SlotEntity.Length]; displaceTo = new Vec2[SlotEntity.Length];
@@ -340,8 +344,8 @@ namespace StarStaker.Sim
             var p = Rules.Pve;
             EndMatch(PvePhase.TimeUp);
             var env = Rules.Weapons[MatchRuleSet.WeaponEnvironment];
-            float full = Rules.Units[MatchRuleSet.UnitOctant].MaxShield;
-            for (int k = 0; k < Terrain.Octants; k++)
+            float full = Rules.Units[MatchRuleSet.UnitFortWall].MaxShield;
+            for (int k = 0; k < Terrain.FortWalls; k++)
                 if (E[octFirst + k].Alive) Damage(-1, -1, 0, octFirst + k, env, full * rng.Range(p.RetreatDamageMinFrac, p.RetreatDamageMaxFrac), 0, 0, -1);
         }
 
@@ -351,10 +355,10 @@ namespace StarStaker.Sim
             if (E[target].Kind == EntityKind.Structure)
             {
                 int octant = target - octFirst;
-                OctantsLost++;
-                Terrain.SetOctants(Terrain.OctantMask & ~(1 << octant)); // 这个象限的墙不再挡路、挡弹道，也不再吸收伤害（PVE-07）
-                Emit(MatchEventType.OctantDestroyed, source, octant, E[target].M.Pos);
-                if (Terrain.OctantMask == 0 && MatchRunning) EndMatch(PvePhase.Lost);
+                FortWallsLost++;
+                Terrain.SetFortWalls(Terrain.FortWallMask & ~(1 << octant)); // 这个象限的墙不再挡路、挡弹道，也不再吸收伤害（PVE-07）
+                Emit(MatchEventType.FortWallDestroyed, source, octant, E[target].M.Pos);
+                if (Terrain.FortWallMask == 0 && MatchRunning) EndMatch(PvePhase.Lost);
                 return;
             }
             if (E[target].Faction != Rules.WildFaction) return;
@@ -365,14 +369,14 @@ namespace StarStaker.Sim
 
         // ------------------------------------------------------------------ 土著拆堡垒（PVE-08、PVE-10）
         /// <summary>堡垒此刻最薄弱的象限：还在的里面耐久最少的；都没了返回 -1。每 tick 只算一次。</summary>
-        int WeakestOctant()
+        int WeakestFortWall()
         {
-            if (weakTick == Tick) return weakOctant;
-            weakTick = Tick; weakOctant = -1;
+            if (weakTick == Tick) return weakWall;
+            weakTick = Tick; weakWall = -1;
             float least = float.MaxValue;
-            for (int k = 0; k < Terrain.Octants; k++)
-                if (E[octFirst + k].Alive && E[octFirst + k].Shield < least) { least = E[octFirst + k].Shield; weakOctant = k; }
-            return weakOctant;
+            for (int k = 0; k < Terrain.FortWalls; k++)
+                if (E[octFirst + k].Alive && E[octFirst + k].Shield < least) { least = E[octFirst + k].Shield; weakWall = k; }
+            return weakWall;
         }
 
         /// <summary>
@@ -386,13 +390,13 @@ namespace StarStaker.Sim
             var civ = p.Behaviour;
             var w = Rules.Weapons[def.Weapon];
             bool melee = w.ProjectileSpeed <= 0f, flying = def.FlyHeight > 0f;
-            int corner = civ.TargetWeakest && (!flying || civ.AirGroundCoordinated) ? WeakestOctant() : -1;
-            if ((Tick + i) % retargetTicks == 0 || (E[i].SiegeOctant >= 0 && !Terrain.OctantAlive(E[i].SiegeOctant)))
-                E[i].SiegeOctant = Terrain.NearestWall(E[i].M.Pos, p.SiegeApproach, melee, Rules.BodyHeight + w.Range, corner, out E[i].SiegePos);
-            if (E[i].SiegeOctant < 0)
+            int corner = civ.TargetWeakest && (!flying || civ.AirGroundCoordinated) ? WeakestFortWall() : -1;
+            if ((Tick + i) % retargetTicks == 0 || (E[i].SiegeWall >= 0 && !Terrain.FortWallAlive(E[i].SiegeWall)))
+                E[i].SiegeWall = Terrain.NearestWall(E[i].M.Pos, p.SiegeApproach, corner, out E[i].SiegePos);
+            if (E[i].SiegeWall < 0)
             {
                 if (corner < 0) return SteerTo(i, Terrain.FortCentre, fortField);
-                return SteerTo(i, Terrain.OctantCorner(corner, p.Fort.WeakPointOutside));
+                return SteerTo(i, Terrain.FortWallCorner(corner, p.Fort.WeakPointOutside));
             }
             Vec2 to = E[i].SiegePos - E[i].M.Pos;
             float d = to.Len, range = w.Range;
@@ -403,11 +407,11 @@ namespace StarStaker.Sim
             StatusOnAttack(i);
             // 外墙挨打了：记下时间和地点（那一格墙朝外 WallStandOff 处），自动指挥据此把没有指令的机器人都调过去（PVE-124）
             Vec2 outward = E[i].SiegePos - Terrain.FortCentre;
-            WallHitTick[E[i].SiegeOctant] = Tick;
-            WallHitAt[E[i].SiegeOctant] = E[i].SiegePos + (outward.Len > 1e-3f ? outward.Normalized : new Vec2(1, 0)) * p.WallStandOff;
+            WallHitTick[E[i].SiegeWall] = Tick;
+            WallHitAt[E[i].SiegeWall] = E[i].SiegePos + (outward.Len > 1e-3f ? outward.Normalized : new Vec2(1, 0)) * p.WallStandOff;
             float amount = w.Damage * PartMul(i, PartEffect.DamageMul);
-            if (melee) Damage(i, E[i].Faction, BandOf(i), octFirst + E[i].SiegeOctant, w, amount, 0, 0, -1);
-            else Shoot(i, E[i].SiegePos, Terrain.OctantAimHeight(E[i].SiegeOctant) - (E[i].M.Y + Rules.SightHeight), w, def.Weapon, amount);
+            if (melee) Damage(i, E[i].Faction, BandOf(i), octFirst + E[i].SiegeWall, w, amount, 0, 0, -1);
+            else Shoot(i, E[i].SiegePos, Terrain.FortWallAimHeight - (E[i].M.Y + Rules.SightHeight), w, def.Weapon, amount);
             return new Vec2(0, 0);
         }
 
@@ -444,11 +448,11 @@ namespace StarStaker.Sim
         {
             var w = Rules.Weapons[MatchRuleSet.WeaponFortTurret];
             if (w.Damage <= 0f) return;
-            for (int k = 0; k < Terrain.Octants; k++)
+            for (int k = 0; k < Terrain.FortWalls; k++)
             {
                 int e = octFirst + k;
                 if (!E[e].Alive || Tick < E[e].NextAttackTick) continue;
-                int t = NearestHostile(Terrain.OctantCorner(k, 0f), w.Range, E[e].Faction, -1);
+                int t = NearestHostile(Terrain.FortWallCorner(k, 0f), w.Range, E[e].Faction, -1);
                 if (t < 0) continue;
                 E[e].NextAttackTick = Tick + Ticks(w.CooldownSec);
                 Damage(e, E[e].Faction, BandOf(e), t, w, w.Damage, 0, 0, -1);
@@ -535,7 +539,7 @@ namespace StarStaker.Sim
             {
                 E[i].CarryFrom = E[i].M.Pos; E[i].CarryTo = to; E[i].CarryStartTick = Tick; E[i].CarryEndTick = Tick + Ticks(Rules.Pve.CarrySec(cause));
                 E[i].M.Vel = new Vec2(0, 0); E[i].M.VelY = 0f;
-                E[i].Target = -1; E[i].SiegeOctant = -1;
+                E[i].Target = -1; E[i].SiegeWall = -1;
                 if (E[i].Kind == EntityKind.Robot) { E[i].Order = RobotOrderKind.Move; E[i].OrderPos = to; } // 留在被吹到、冲到的地方，等新的指令
             }
             Emit(MatchEventType.Displaced, i, (int)cause, to);
@@ -572,7 +576,7 @@ namespace StarStaker.Sim
             if (Terrain.HasFort && Math.Abs(HurricanePos.X - Terrain.FortCentre.X) < Terrain.FortHalf + p.HurricaneRadius && Math.Abs(HurricanePos.Z - Terrain.FortCentre.Z) < Terrain.FortHalf + p.HurricaneRadius)
             {
                 var env = Rules.Weapons[MatchRuleSet.WeaponEnvironment];
-                for (int k = 0; k < Terrain.Octants; k++)
+                for (int k = 0; k < Terrain.FortWalls; k++)
                     if (E[octFirst + k].Alive) Damage(-1, -1, 0, octFirst + k, env, p.HurricaneFortDps * Dt, 0, 0, -1);
             }
         }
