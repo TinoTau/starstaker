@@ -16,6 +16,9 @@ namespace StarStaker.Telemetry
         readonly string gameVersion, group;
         /// <summary>首领血量曲线每隔多少秒记一个点。</summary>
         public float BossSampleSec = 30f;
+        /// <summary>战术小队里运输船的耐久曲线每隔多少秒记一个点。</summary>
+        public float ShipSampleSec = 30f;
+        int nextShipSample; int[] factionKills = new int[0];
 
         RecordContext ctx;
         readonly float[] dealt, taken; readonly int[] hits, kills, deaths, staggers, appearTick, grade;
@@ -55,6 +58,7 @@ namespace StarStaker.Telemetry
             Array.Clear(deaths, 0, deaths.Length); Array.Clear(staggers, 0, staggers.Length);
             for (int i = 0; i < appearTick.Length; i++) appearTick[i] = -1;
             startTick = tick; nextBossSample = 0;
+            nextShipSample = 0; factionKills = new int[r.Factions.Length];
             SnapshotPerf();
             bossSpawn = bossFirstHit = bossDead = -1f;
             elitesKilled = robotsLost = pods = beacons = animalsAppeared = animalsCaptured = displacedPlayers = displacedOthers = playerDeaths = roundKills = 0;
@@ -130,7 +134,7 @@ namespace StarStaker.Telemetry
                     // 不写的话，回合结束时他已经不在场，这一回合的数据就丢了——丢的恰好是连续两回合第一名的人
                     if (!pve && running && Valid(e.A) && e.Tick > startTick)
                     {
-                        Player(e.A, e.Tick, "pvp", -1, true);
+                        Player(e.A, e.Tick, rules.Squad.Active ? "squad" : "pvp", -1, true);
                         kills[e.A] = deaths[e.A] = hits[e.A] = staggers[e.A] = 0; dealt[e.A] = taken[e.A] = 0f; // 这个座位接下来可能换人
                     }
                     break;
@@ -147,6 +151,7 @@ namespace StarStaker.Telemetry
                     if (!running || !Valid(e.B)) break;
                     if (Valid(e.A)) kills[e.A]++;
                     deaths[e.B]++; roundKills++;
+                    if (rules.Squad.Active && sim.E[e.B].Kind == EntityKind.Player && Valid(e.A) && (uint)sim.E[e.A].Faction < (uint)factionKills.Length) factionKills[sim.E[e.A].Faction]++;
                     if (sim.E[e.B].Kind == EntityKind.Player) playerDeaths++;
                     if (sim.E[e.B].Kind == EntityKind.Robot) robotsLost++;
                     if (pve && sim.E[e.B].Unit == rules.Pve.NativeElite) elitesKilled++;
@@ -189,10 +194,42 @@ namespace StarStaker.Telemetry
                         appearTick[e.A] = -1;
                     }
                     break;
+                case MatchEventType.MaterialDrop:
+                    // 怪物或首领的部位掉了一份素材（D：255 是打死怪物掉的，否则是部位的序号）
+                    Write(new Record("loot.drop").Set("kind", "material").Set("item", rules.Materials[(int)e.C]).Set("rarity", (int)rules.MaterialRarity[(int)e.C]).Set("count", 1)
+                        .Set("source", e.D == 255 ? "monster" : "part").Set("second", Sec(e.Tick)));
+                    break;
+                case MatchEventType.LootDropped:
+                    if (Valid(e.A)) // 玩家扔的；怪物掉的素材在 MaterialDrop 里已经记了
+                    {
+                        var r = new Record("loot.drop") { Account = accountOf(e.A) };
+                        Loot(r, e.B, (int)e.C).Set("source", "player").Set("second", Sec(e.Tick));
+                        if (e.B == Pickup.Gear) r.Set("count", 1);
+                        Write(r);
+                    }
+                    break;
+                case MatchEventType.LootTaken:
+                {
+                    var r = new Record("loot.pickup") { Account = Valid(e.A) ? accountOf(e.A) : 0 };
+                    // 素材：C 是份数，哪一种在 B 里；装备：C 是清单里的序号
+                    Loot(r, e.B, e.B == Pickup.Gear ? (int)e.C : e.B - Pickup.MaterialBase).Set("count", e.B == Pickup.Gear ? 1 : (int)e.C).Set("second", Sec(e.Tick));
+                    Write(r);
+                    break;
+                }
+                case MatchEventType.LootRefused:
+                    Write(new Record("loot.refused") { Account = Valid(e.A) ? accountOf(e.A) : 0 }.Set("kind", e.B == Pickup.Gear ? "gear" : "material").Set("reason", ((LootRefusal)e.C).ToString()).Set("second", Sec(e.Tick)));
+                    break;
+                case MatchEventType.LootSettled:
+                    Write(new Record("loot.settled").Set("result", e.A != 0 ? "landlord" : "vanished").Set("gear", (int)e.B).Set("materials", (int)e.C).Set("materials_lost", sim.MaterialsLost).Set("second", Sec(e.Tick)));
+                    break;
                 case MatchEventType.PodLanded: pods++; break;
                 case MatchEventType.BeaconPlaced: beacons++; break;
                 case MatchEventType.MatchEnd:
                     if (pve && running) { EndPve(e.Tick, (PvePhase)e.B); running = false; }
+                    else if (rules.Squad.Active && running) { EndSquad(e.Tick, e.A, (WinReason)e.B); running = false; }
+                    break;
+                case MatchEventType.Showdown:
+                    if (running) Write(new Record("squad.showdown").Set("second", Sec(e.Tick)));
                     break;
             }
         }
@@ -201,6 +238,7 @@ namespace StarStaker.Telemetry
         public void AfterTick()
         {
             var sim = host.Sim;
+            if (host.Rules.Squad.Active) { SquadTick(); return; }
             if (!running || !host.Rules.Pve.Active || sim.BossEntity < 0 || sim.BossesAlive == 0) return;
             if (sim.Tick < nextBossSample) return;
             nextBossSample = sim.Tick + (int)(BossSampleSec * host.Rules.TickHz);
@@ -223,6 +261,27 @@ namespace StarStaker.Telemetry
              .Set("damage_dealt", dealt[i]).Set("damage_taken", taken[i]).Set("hits", hits[i]).Set("staggers_taken", staggers[i]).Set("won", winner >= 0 && sim.E[i].Faction == winner).Set("left", left);
             Write(r);
             Loadouts(i, mode, tick, winner >= 0 && sim.E[i].Faction == winner);
+            Held(i, mode);
+        }
+
+        /// <summary>把“这是哪一样东西”写进一条掉落记录：dim 是 Pickup.Dim，index 是素材序号或装备清单里的序号。</summary>
+        Record Loot(Record r, int dim, int index)
+        {
+            var rules = host.Rules;
+            if (dim == Pickup.Gear) return r.Set("kind", "gear").Set("item", rules.Equip.Catalogue[index]).Set("rarity", (int)rules.Equip.GearRarity(index));
+            return r.Set("kind", "material").Set("item", rules.Materials[index]).Set("rarity", (int)rules.MaterialRarity[index]);
+        }
+
+        /// <summary>这名玩家此刻背包里的每一样（素材，和这一局捡到的装备）各一条。</summary>
+        void Held(int i, string mode)
+        {
+            var sim = host.Sim;
+            int q = sim.SlotOf[i];
+            if (!sim.GrowthOn || q < 0) return;
+            for (int m = 0; m < sim.MaterialsOf[q].Length; m++)
+                if (sim.MaterialsOf[q][m] > 0) Write(Loot(new Record("loot.held") { Account = accountOf(i) }.Set("mode", mode), Pickup.MaterialBase, m).Set("count", (int)sim.MaterialsOf[q][m]));
+            for (int k = 0; k < sim.Pack[q].Length; k++)
+                if (sim.Pack[q][k] > 0) Write(Loot(new Record("loot.held") { Account = accountOf(i) }.Set("mode", mode), Pickup.Gear, k).Set("count", sim.Pack[q][k]));
         }
 
         void EndPve(int tick, PvePhase outcome)
@@ -239,6 +298,34 @@ namespace StarStaker.Telemetry
              .Set("animals_appeared", animalsAppeared).Set("animals_captured", animalsCaptured).Set("displaced_players", displacedPlayers).Set("displaced_others", displacedOthers).Set("player_deaths", playerDeaths);
             Write(r);
             Players(tick, "pve", sim.Winner);
+        }
+
+        /// <summary>战术小队每个 tick：再来一局之后重新开始记；按间隔记双方运输船的耐久。</summary>
+        void SquadTick()
+        {
+            var sim = host.Sim;
+            if (!running)
+            {
+                if (sim.Ended) return;
+                Begin(sim.Tick); running = true; // 上一局结束、服务器换了新的一局
+            }
+            if (sim.SquadTick == 0 || sim.Tick < nextShipSample) return; // 钟还没开始走（没有人上场）
+            nextShipSample = sim.Tick + (int)(ShipSampleSec * host.Rules.TickHz);
+            for (int f = 0; f < sim.ShipEntity.Length; f++)
+                if (sim.ShipEntity[f] >= 0) Write(new Record("squad.ship_health").Set("side", f).Set("second", sim.SquadTick / (float)host.Rules.TickHz).Set("left_01", ShipLeft(f)));
+        }
+
+        float ShipLeft(int f) { var sim = host.Sim; int e = sim.ShipEntity[f]; return e >= 0 && sim.E[e].Alive ? sim.E[e].Shield / sim.MaxShieldOf(e) : 0f; }
+
+        /// <summary>一局战术小队结束：胜方、胜利方式、时长、双方的船与占旗、双方的击杀；再写每名玩家的记录。只支持两方。</summary>
+        void EndSquad(int tick, int winner, WinReason why)
+        {
+            var sim = host.Sim; int hz = host.Rules.TickHz;
+            if (sim.ShipEntity.Length != 2) throw new InvalidOperationException("squad.match records two sides; this match has " + sim.ShipEntity.Length);
+            Write(new Record("squad.match").Set("winner", winner).Set("reason", why.ToString()).Set("seconds", sim.SquadTick / (float)hz).Set("showdown", sim.Showdown)
+                .Set("ship_left_01_0", ShipLeft(0)).Set("ship_left_01_1", ShipLeft(1)).Set("flag_s_0", sim.FlagHeldTicks[0] / hz).Set("flag_s_1", sim.FlagHeldTicks[1] / hz)
+                .Set("kills_0", factionKills[0]).Set("kills_1", factionKills[1]));
+            Players(tick, "squad", winner);
         }
 
         void EndRound(int tick, int round)

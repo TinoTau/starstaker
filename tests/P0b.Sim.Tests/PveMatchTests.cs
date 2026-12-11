@@ -1115,7 +1115,8 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(0, bots);
             var pipe = new Pipe { Now = now }; var buf = new byte[64];
             int id = host.Connect(pipe);
-            host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, Rifle, Proto.TierNone, "p"), now);
+            host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(Rifle));
+            host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, Proto.TierNone, "p"), now);
             run(2);
             Assert.True(pipe.Core.Welcomed && pipe.Core.Entity >= 0 && pipe.Core.Rejected == 0);
             Assert.Equal(PvePhase.Swarm, host.Sim.Phase);
@@ -1133,7 +1134,8 @@ namespace StarStaker.Sim.Tests
             var pipe = new Pipe(); var buf = new byte[64];
             double now = 0;
             int id = host.Connect(pipe);
-            host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, Rifle, Proto.TierNone, "p"), now);
+            host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(Rifle));
+            host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, Proto.TierNone, "p"), now);
             Action<double> run = seconds => { for (int k = 0; k < (int)(seconds * r.TickHz); k++) { now += 1000.0 / r.TickHz; pipe.Now = now; host.Tick(now); } };
             run(6.5);
             Assert.True(host.Sim.Ended); Assert.Equal(PvePhase.TimeUp, host.Sim.Phase); Assert.Equal(0, host.Rematches);
@@ -1171,7 +1173,8 @@ namespace StarStaker.Sim.Tests
             var host = new ArenaHost(r, 0);
             var pipe = new Pipe(); var buf = new byte[64];
             int id = host.Connect(pipe);
-            host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, Rifle, Proto.TierNone, "t"), 0);
+            host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(Rifle));
+            host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, Proto.TierNone, "t"), 0);
             Assert.True(pipe.Core.Welcomed);
             Assert.Null(MatchRuleSet.FirstDifference(r, pipe.Core.Rules));
             Assert.Equal(240f, pipe.Core.Rules.Pve.MatchSec);
@@ -1715,7 +1718,8 @@ namespace StarStaker.Sim.Tests
             {
                 var pipe = new Pipe { Now = now };
                 int id = host.Connect(pipe);
-                host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, unit, Proto.TierNone, "p" + pipes.Count), now);
+                host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(unit));
+                host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, Proto.TierNone, "p" + pipes.Count), now);
                 pipes.Add(pipe); ids.Add(id);
             };
             Action<double> run = seconds =>
@@ -1746,7 +1750,8 @@ namespace StarStaker.Sim.Tests
             // 开战后再来的人被拒绝，并被告知原因（PVE-51）
             var late = new Pipe { Now = now };
             int lateId = host.Connect(late);
-            host.Receive(lateId, buf, late.Core.WriteHello(buf, 0, Rifle, Proto.TierNone, "late"), now);
+            host.SetSavedLoadout(lateId, host.Rules.Equip.WeaponItem(Rifle));
+            host.Receive(lateId, buf, late.Core.WriteHello(buf, 0, Proto.TierNone, "late"), now);
             run(0.5);
             Assert.Equal(Proto.RejectInProgress, late.Core.Rejected); Assert.False(late.Core.Welcomed);
             for (int k = 0; k < 4; k++)
@@ -1788,7 +1793,8 @@ namespace StarStaker.Sim.Tests
             var pipe = new Pipe();
             int id = host.Connect(pipe);
             var buf = new byte[256];
-            host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, Rifle, Proto.TierNone, "p"), 0);
+            host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(Rifle));
+            host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, Proto.TierNone, "p"), 0);
             var s = host.Sim; var c = pipe.Core;
             double now = 0;
             byte hold = 0;

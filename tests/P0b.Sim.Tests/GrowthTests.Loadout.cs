@@ -70,6 +70,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void GearIsSwitchedOnlyInsideTheFortressOnASixtySecondCooldownAndTheWeaponItemPicksTheWeapon()
         {
+            // EQP-68：主武器、防具带出堡垒是“未充能激活”的，在野外只能放在背包里、扔在地上给别人，“必须回堡垒才能装备”
             Log log; int p;
             var r = WithSet(SecondaryKind.Mine, 0, 0);
             var s = Start(r, out log, out p);
@@ -80,10 +81,12 @@ namespace StarStaker.Sim.Tests
             Put(s, p, inside.X - 40f, inside.Z);                                                       // 堡垒外面
             Assert.False(s.CanSwitchHere(p));
             Assert.Equal(WearResult.NotInFort, s.TryWear(p, sword, out why)); Assert.Contains("inside your fortress", why);   // R008.1
-            Assert.Equal(Rifle, s.E[p].Unit); Assert.Null(s.Worn[q]);
+            Assert.Equal(WearResult.NotInFort, s.TryWear(p, Loadout.Parse("shoes:C:flight3:-;sec:mine"), out why));          // 只换防具也不行
+            Assert.Equal(Rifle, s.E[p].Unit); Assert.Null(s.Worn[q]); Assert.Equal(0, s.E[p].M.Flight);
             Put(s, p, inside.X, inside.Z);
             Assert.True(s.CanSwitchHere(p));
-            Assert.Equal(WearResult.Invalid, s.TryWear(p, Loadout.Parse("helmet:A:speed5:-"), out why)); Assert.Contains("1 to 4", why);
+            Assert.Equal(WearResult.Invalid, s.TryWear(p, Loadout.Parse("helmet:A:speed5:-;weapon:rifle:1-0-0"), out why)); Assert.Contains("1 to 4", why);
+            Assert.Equal(WearResult.Invalid, s.TryWear(p, Loadout.Parse("helmet:A:speed2+shield3:-;sec:mine"), out why)); Assert.Contains("need a main weapon", why); // 武器格不能空着（EQP-69）
             s.E[p].Shield = 20f; s.E[p].M.Ammo = 3;
             Assert.Equal(WearResult.Ok, s.TryWear(p, sword, out why));
             Assert.Equal(MatchRuleSet.UnitSword, s.E[p].Unit); Assert.Equal(0, s.E[p].M.Ammo);        // 主武器换成剑：弹匣等出手状态清零
@@ -103,7 +106,7 @@ namespace StarStaker.Sim.Tests
             for (int k = 0; k < (int)((arena.Rules.Equip.SwitchCooldownSec + 0.1f) * arena.Rules.TickHz); k++) arena.Step();
             Assert.Equal(WearResult.Ok, arena.TryWear(a, Loadout.Parse("weapon:rifle:1-0-0;sec:mine"), out why));
             Assert.Equal(Rifle, arena.E[a].Unit);
-            Assert.Equal(110, EquipRules.TestCatalogue().Length);                                       // 15 把主武器、十套各 5 件防具加 1 条项链、15 件散件、3 条特性项链
+            Assert.Equal(110, EquipRules.TestCatalogue().Length);                                       // 15 把主武器、十套各 5 件防具加 1 条项链、15 件散件、20 条特性项链
             foreach (string item in EquipRules.TestCatalogue()) Assert.Null(r.Equip.Check(Loadout.Parse(item), r.Growth));                             // 清单里每一件单独都合规
         }
 
@@ -164,7 +167,8 @@ namespace StarStaker.Sim.Tests
             var pipe = new GearPipe();
             int id = host.Connect(pipe);
             var buf = new byte[1024];
-            host.Receive(id, buf, pipe.Core.WriteHello(buf, rules.Pve.Defenders, Rifle, StarStaker.Sim.Net.Proto.TierNone, "p"), 0);
+            host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(Rifle));
+            host.Receive(id, buf, pipe.Core.WriteHello(buf, rules.Pve.Defenders, StarStaker.Sim.Net.Proto.TierNone, "p"), 0);
             int me = host.GetSession(id).Entity;
             var s = host.Sim;
             int robot = s.Pods[0].First;
@@ -231,9 +235,15 @@ namespace StarStaker.Sim.Tests
             var pipe = new GearPipe();
             int id = host.Connect(pipe);
             var buf = new byte[1024];
-            host.Receive(id, buf, pipe.Core.WriteHello(buf, rules.Pve.Defenders, Rifle, StarStaker.Sim.Net.Proto.TierNone, "p"), 0);
+            host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(Rifle));
+            // 进场时身上的就是服务器存着的那一身（EQP-69）：这里是步枪加三角雷
+            host.SetSavedLoadout(id, "weapon:rifle:1-0-0;sec:mine");
+            var saved = new System.Collections.Generic.List<string>();
+            host.LoadoutChanged = (session, text) => { Assert.Equal(id, session); saved.Add(text); };
+            host.Receive(id, buf, pipe.Core.WriteHello(buf, rules.Pve.Defenders, StarStaker.Sim.Net.Proto.TierNone, "p"), 0);
             int me = host.GetSession(id).Entity;
-            Assert.Equal(110, pipe.Core.Inventory.Length); Assert.Equal("", pipe.Core.Worn); Assert.Equal(1, pipe.Core.GearSeq);
+            Assert.Equal(Rifle, host.Sim.E[me].Unit); Assert.Equal((int)SecondaryKind.Mine, host.Sim.SecKind[host.Sim.SlotOf[me]]);
+            Assert.Equal(110, pipe.Core.Inventory.Length); Assert.Equal("weapon:rifle:1-0-0;sec:mine", pipe.Core.Worn); Assert.Equal(1, pipe.Core.GearSeq);
             Func<string, WearResult> wear = text => { host.Receive(id, buf, pipe.Core.WriteWear(buf, text), 0); return pipe.Core.GearResult; };
             // 出生在堡垒里：可以换。仓库里没有的装备不行
             Assert.Equal(WearResult.NotOwned, wear("helmet:A:speed4+shield1:-;sec:mine")); Assert.Contains("do not own", pipe.Core.GearReason);
@@ -244,12 +254,46 @@ namespace StarStaker.Sim.Tests
             // 这是 PvE 对局：在堡垒里随时切换，没有冷却（EQP-58）；PvP 的 60 秒冷却在上面那条测试里
             Assert.Equal(WearResult.Ok, wear("weapon:rifle:1-0-0;sec:smoke")); Assert.Equal("weapon:rifle:1-0-0;sec:smoke", pipe.Core.Worn);
             Assert.Equal(WearResult.Ok, wear(set)); Assert.Equal(set, pipe.Core.Worn);
+            // 每次换成了，服务器都拿到新的一身去存（下一次对局直接用）；没换成的不存
+            Assert.Equal(new[] { set, "weapon:rifle:1-0-0;sec:smoke", set }, saved.ToArray());
+            // 下一次进场（这里是另一条连接交进同一身）：直接穿着它
+            {
+                var again = new GearPipe(); int id2 = host.Connect(again);
+                host.SetSavedLoadout(id2, saved[saved.Count - 1]);
+                Assert.Equal(MatchRuleSet.UnitSword, host.GetSession(id2).Unit);
+            }
             // 快照里带着自己的属性、能不能换、冷却
             for (int k = 1; k <= 10; k++) host.Tick(k * 1000.0 / rules.TickHz);
             Assert.True(pipe.Core.Growth.Own);
             Assert.Equal(2, pipe.Core.Growth.Attrs[Attr.Speed]); Assert.Equal(7, pipe.Core.Growth.Attrs[Attr.Shield]);
             Assert.True(pipe.Core.Growth.CanSwitch); Assert.Equal(0, pipe.Core.Growth.SwitchTicks);
+            // 扔一件装备（EQP-60）：背包少一件（服务器把新的背包发过来），地上多一件，快照里带着它是清单里的哪一件
+            int had = pipe.Core.Inventory.Length, bagSeq = pipe.Core.BagSeq;
+            const string loose = "gloves:B:regen4:-";
+            int thrown = rules.Equip.CatalogueIndex(loose);
+            host.Receive(id, buf, pipe.Core.WriteDropGear(buf, thrown), 0);
+            for (int k = 11; k <= 20; k++) host.Tick(k * 1000.0 / rules.TickHz);
+            Assert.Equal(had - 1, pipe.Core.Inventory.Length); Assert.True(pipe.Core.BagSeq > bagSeq);
+            Assert.DoesNotContain(loose, pipe.Core.Inventory);
+            bool onGround = false;
+            for (int k = 0; k < pipe.Core.Growth.Pickups; k++) onGround |= pipe.Core.Growth.PickupDim[k] == Pickup.Gear && pipe.Core.Growth.PickupExtra[k] == thrown;
+            Assert.True(onGround, "the thrown item is not among the pickups in the snapshot");
+            Assert.Equal(WearResult.NotOwned, wear(loose + ";weapon:sword:0-1-0;sec:mine"));   // 扔掉了就不能再穿
             Assert.Equal(0, pipe.Core.Growth.StatusTicks[(int)StatusKind.Poison]);
+            // 扔的人走开再回来才捡得回去：这里把地上那一件挪远，免得下面数背包时被它占一格
+            for (int k = 0; k < host.Sim.PickupCount; k++) if (host.Sim.Pickups[k].Dim == Pickup.Gear) host.Sim.Pickups[k].Pos = new Vec2(host.Sim.Pickups[k].Pos.X + 60f, host.Sim.Pickups[k].Pos.Z);
+            // 背包（协议 40，EQP-65）：一共几格、用了几格、里面捡到的装备和素材都发给本人；素材从背包里整堆扔掉
+            Assert.Equal(rules.Equip.PackSlots, pipe.Core.PackSlots); Assert.Equal(0, pipe.Core.PackUsed); Assert.Empty(pipe.Core.PackGear);
+            Vec2 feet = host.Sim.E[host.GetSession(id).Entity].M.Pos;
+            int other = rules.Equip.CatalogueIndex("legs:C:flight3:-");
+            host.Sim.Pickups[host.Sim.PickupCount++] = new Pickup { Pos = new Vec2(feet.X + 0.5f, feet.Z), Dim = Pickup.Gear, Item = (ushort)other, Count = 1, DieTick = int.MaxValue };
+            host.Sim.Pickups[host.Sim.PickupCount++] = new Pickup { Pos = new Vec2(feet.X + 0.5f, feet.Z), Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatCore), Count = 4, DieTick = int.MaxValue };
+            for (int k = 21; k <= 30; k++) host.Tick(k * 1000.0 / rules.TickHz);
+            Assert.Equal(2, pipe.Core.PackUsed); Assert.Equal(new[] { other }, pipe.Core.PackGear);
+            Assert.Equal(4, pipe.Core.Growth.Materials[MatchRuleSet.MatCore]);
+            host.Receive(id, buf, pipe.Core.WriteDropMaterial(buf, MatchRuleSet.MatCore), 0);
+            for (int k = 31; k <= 40; k++) host.Tick(k * 1000.0 / rules.TickHz);
+            Assert.Equal(1, pipe.Core.PackUsed); Assert.Equal(0, pipe.Core.Growth.Materials[MatchRuleSet.MatCore]);
         }
 
         [Fact]

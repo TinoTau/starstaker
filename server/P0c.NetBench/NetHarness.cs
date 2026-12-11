@@ -136,7 +136,8 @@ namespace StarStaker.NetBench
                 for (int p = 0; p < rules.Factions[f].Players; p++)
                 {
                     int id = host.Connect(sink);
-                    host.Receive(id, buf, hello.WriteHello(buf, f, rules.InitialPlayerUnits[p % rules.InitialPlayerUnits.Length], Proto.TierNone, "seat" + sessions.Count, 0), 0);
+                    host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(rules.InitialPlayerUnits[p % rules.InitialPlayerUnits.Length]));
+                    host.Receive(id, buf, hello.WriteHello(buf, f, Proto.TierNone, "seat" + sessions.Count), 0);
                     var s = host.GetSession(id);
                     if (s.Entity < 0) throw new InvalidOperationException("seat " + p + " of faction " + f + " could not join '" + rules.Name + "'");
                     sessions.Add(s);
@@ -144,7 +145,8 @@ namespace StarStaker.NetBench
             for (int k = 0; k < spectators; k++)
             {
                 int id = host.Connect(sink);
-                host.Receive(id, buf, hello.WriteHello(buf, Proto.SideSpectator, rules.InitialPlayerUnits[0], Proto.TierNone, "watch" + k, 0), 0);
+                host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(rules.InitialPlayerUnits[0]));
+                host.Receive(id, buf, hello.WriteHello(buf, Proto.SideSpectator, Proto.TierNone, "watch" + k), 0);
                 sessions.Add(host.GetSession(id));
             }
             host.FillWithBots(new BotDifficulty());
@@ -183,7 +185,8 @@ namespace StarStaker.NetBench
                 pipes[i] = new Pipe { Core = bots[i].Core, Datagram = datagram };
                 bots[i].Core.Unreliable = datagram;
                 ids[i] = host.Connect(pipes[i]);
-                int n = bots[i].Core.WriteHello(buf, i % rules.Factions.Length, Units[i % Units.Length], tier < 0 ? Proto.TierNone : tier, "bot" + i);
+                host.SetSavedLoadout(ids[i], rules.Equip.WeaponItem(Units[i % Units.Length]));
+                int n = bots[i].Core.WriteHello(buf, i % rules.Factions.Length, tier < 0 ? Proto.TierNone : tier, "bot" + i);
                 host.Receive(ids[i], buf, n, 0);
                 bots[i].NextTickAt = rng.Range(0f, (float)dt); // 各客户端的 tick 相位互不相同
             }
@@ -205,7 +208,7 @@ namespace StarStaker.NetBench
                     if (c.Entity < 0 && c.Welcomed && c.RemovedReason != 0)
                     {
                         // 被移出后立刻再进（ARE-32）
-                        int jn = c.WriteJoin(buf, i % rules.Factions.Length, (i / 2) % 2);
+                        int jn = c.WriteJoin(buf, i % rules.Factions.Length);
                         host.Receive(ids[i], buf, jn, now);
                         continue;
                     }

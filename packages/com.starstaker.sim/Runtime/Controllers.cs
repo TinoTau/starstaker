@@ -82,6 +82,36 @@ namespace StarStaker.Sim
         public bool GrowthOn { get { return s.GrowthOn; } }
         bool Mine(int e) { return s.GrowthOn && (uint)e < (uint)s.Count && s.SlotOf[e] >= 0 && s.E[e].Faction == Faction; }
         public bool Carries(int e, int dim) { return Mine(e) && s.Carry[s.SlotOf[e]][dim]; }
+        /// <summary>自己还剩几个升级道具（战术小队）。</summary>
+        public int UpgradeItems(int e) { return Mine(e) && s.UpgradeItems != null ? s.UpgradeItems[s.SlotOf[e]] : 0; }
+        public int MainLevelOf(int e, int dim) { return Mine(e) ? s.RogMain[s.SlotOf[e]][dim] : 0; }
+        public int SecLevelOf(int e, int dim) { return Mine(e) ? s.RogSec[s.SlotOf[e]][dim] : 0; }
+
+        /// <summary>
+        /// 这名代打没有目标时往哪里去。战术小队里按目标分工（数值在 BotDifficulty）：一部分去打对方的运输船；其余去中场占旗，
+        /// 己方的船边上来了敌方玩家就回防；进入决战之后都去中场找人。别的玩法是 Roam。
+        /// </summary>
+        public Vec2 RoamFor(int e, BotDifficulty d)
+        {
+            if (!s.Rules.Squad.Active) return Roam;
+            if (s.Showdown) return s.FlagPos;
+            int own = s.ShipEntity[Faction], foe = -1;
+            for (int f = 0; f < s.ShipEntity.Length; f++) if (f != Faction && s.ShipEntity[f] >= 0 && s.E[s.ShipEntity[f]].Alive) foe = s.ShipEntity[f];
+            // 分工按“本方第几个座位”定，不按实体编号：两边同一个座位（同一种主武器）做同一件事，双方对称
+            int seat = 0;
+            for (int q = 0; q < s.SlotEntity.Length && s.SlotEntity[q] != e; q++) if (s.E[s.SlotEntity[q]].Faction == Faction) seat++;
+            if (d.SquadShipAttackEvery > 0 && foe >= 0 && seat % d.SquadShipAttackEvery == d.SquadShipAttackEvery - 1) return s.E[foe].M.Pos;
+            if (d.SquadDefendRadius > 0f && own >= 0 && s.E[own].Alive)
+            {
+                float r2 = d.SquadDefendRadius * d.SquadDefendRadius;
+                for (int q = 0; q < s.SlotEntity.Length; q++)
+                {
+                    int p = s.SlotEntity[q];
+                    if (s.E[p].Deployed && s.E[p].Alive && s.E[p].Faction != Faction && Vec2.DistSq(s.E[p].M.Pos, s.E[own].M.Pos) <= r2) return s.E[own].M.Pos;
+                }
+            }
+            return s.FlagPos;
+        }
         public bool MainFull(int e, int dim) { return !Mine(e) || s.RogMain[s.SlotOf[e]][dim] >= s.Rules.Growth.MainMax; }
         public bool SecFull(int e, int dim) { return !Mine(e) || s.RogSec[s.SlotOf[e]][dim] >= s.Rules.Growth.SecMax; }
         /// <summary>副武器此刻能用的话是哪一种（SecondaryKind 的数值）；没带或没有次数返回 -1。</summary>
@@ -115,7 +145,7 @@ namespace StarStaker.Sim
             }
             return state;
         }
-        /// <summary>离 e 最近、range 以内、他还捡得起来（那一种没带着）也用得上（主武器或副武器那个维度没满）的元素在哪；没有返回 false。</summary>
+        /// <summary>离 e 最近、range 以内、值得他去捡的东西在哪：还捡得起来也用得上的元素、没满时的血瓶充能、背包放得下的素材；没有返回 false。</summary>
         public bool NearestPickup(int e, float range, out Vec2 pos)
         {
             pos = new Vec2(0, 0);
@@ -124,8 +154,10 @@ namespace StarStaker.Sim
             for (int k = 0; k < s.PickupCount; k++)
             {
                 int dim = s.Pickups[k].Dim;
-                if (dim == Pickup.FlaskCharge) { if (s.E[e].M.FlaskCharges >= s.Rules.Growth.Flask.Charges) continue; } // 血瓶的充能：没满就值得去捡
-                else if (Carries(e, dim) || (MainFull(e, dim) && SecFull(e, dim))) continue;
+                if (dim == Pickup.Gear) continue;                 // 别人扔在地上的装备：代打不去捡（那是玩家之间递东西用的）
+                if (s.Pickups[k].IsMaterial) { if (s.MaterialRoom(s.SlotOf[e], s.Pickups[k].Material) <= 0) continue; } // 素材：背包里放得下就值得捡（EQP-65）
+                else if (dim == Pickup.FlaskCharge) { if (s.E[e].M.FlaskCharges >= s.Rules.Growth.Flask.Charges) continue; } // 血瓶的充能：没满就值得去捡
+                else if (Carries(e, dim) || (MainFull(e, dim) && SecFull(e, dim)) || s.PackUsed(s.SlotOf[e]) >= s.Rules.Equip.PackSlots) continue; // 元素也占一格（EQP-67）
                 float d = Vec2.DistSq(s.E[e].M.Pos, s.Pickups[k].Pos);
                 if (d < best) { best = d; pos = s.Pickups[k].Pos; found = true; }
             }
@@ -152,6 +184,10 @@ namespace StarStaker.Sim
         public float AimErrorRad = 0.05f;     // 瞄准的随机偏差
         public float LeashRange = 0f;         // 大于 0：不追离集合点（WorldView.Roam，守堡垒时是堡垒）这么远以外的目标，自己走出去了就回来。0：不限。八角笼的陪练为 0
         public float FocusEliteRange = 0f;    // 大于 0：这么近以内有精英就先打精英，并且打护盾最少的那只（几个机器人玩家自然打同一只：集火，PVE-89）。0：只打最近的
+        // ---- 战术小队（SQD-03 至 05）：代打怎么对待目标 ----
+        public int SquadShipAttackEvery = 3;  // 每这么多名代打里有一名去打对方的运输船（按实体编号分）；0：没有人专门去打船。其余的去中场占旗
+        public float SquadDefendRadius = 25f; // 敌方玩家离己方运输船这么近以内，去占旗的那些代打回防；0：不回防
+        public bool SpendUpgradeItems = true; // 开局的升级道具马上用掉：主武器三项轮着升，升满了再升副武器
         public bool UseGrowth;                // 用局内成长：捡到的元素马上用在主武器上（满了用在副武器上），副武器充好了、时机合适就用。八角笼的陪练为假（那里也没有成长）
         public float PickupSeekRange = 30f;   // 这么近以内地上有自己用得上的元素就走过去捡（照样出手）
         public float SmokeBelowShield = 0.5f; // 护盾低于这个比例才扔烟
@@ -298,7 +334,7 @@ namespace StarStaker.Sim
                 if (roam.LenSq == 0 || v.Terrain.Shape.Delta(me.M.Pos, roam).LenSq < diff.RoamArriveDist * diff.RoamArriveDist || v.Tick % PlayerMotor.Ticks(diff.RoamRepickSec, v.TickHz) == 0)
                 {
                     // 没有目标时朝集合点附近游走
-                    Vec2 c = v.Roam;
+                    Vec2 c = v.RoamFor(entity, diff);
                     roam = new Vec2(c.X + rng.Range(-diff.RoamSpread, diff.RoamSpread), c.Z + rng.Range(-diff.RoamSpread, diff.RoamSpread));
                     if (v.Terrain.Shape.Sphere) roam = new Vec2(rng.Range(0f, v.Terrain.Shape.Chart), rng.Range(0f, v.Terrain.Shape.Chart)); // 球壳：整个内壁都可以去
                     else if (v.Terrain.Shape.Shell) roam = new Vec2(v.Terrain.Shape.WrapU(c.X + rng.Range(-diff.ShellRoamSpread, diff.ShellRoamSpread)), diff.ShellRoamEdgeMargin + rng.Range(0f, v.Terrain.Shape.Width - 2f * diff.ShellRoamEdgeMargin));
@@ -318,6 +354,14 @@ namespace StarStaker.Sim
             {
                 for (int dim = 0; dim < Rog.Dims; dim++)
                     if (v.Carries(entity, dim) && !(v.MainFull(entity, dim) && v.SecFull(entity, dim))) sink.SubmitUseElement(entity, dim, v.MainFull(entity, dim));
+                if (diff.SpendUpgradeItems && v.UpgradeItems(entity) > 0)
+                {
+                    // 升级道具（战术小队）：主武器三项里最低的那一项先升，都满了再升副武器最低的一项；一个 tick 用一个
+                    int low = -1; bool sec = false;
+                    for (int dim = 0; dim < Rog.Dims; dim++) if (!v.MainFull(entity, dim) && (low < 0 || v.MainLevelOf(entity, dim) < v.MainLevelOf(entity, low))) low = dim;
+                    if (low < 0) { sec = true; for (int dim = 0; dim < Rog.Dims; dim++) if (!v.SecFull(entity, dim) && (low < 0 || v.SecLevelOf(entity, dim) < v.SecLevelOf(entity, low))) low = dim; }
+                    if (low >= 0) sink.SubmitUseElement(entity, low, sec);
+                }
                 int kind = targetDist >= 0f ? v.SecondaryReady(entity) : -1;
                 var g = v.Rules.Growth;
                 bool use = false;

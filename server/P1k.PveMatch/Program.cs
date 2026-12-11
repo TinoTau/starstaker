@@ -164,24 +164,10 @@ static class Program
         }
     }
 
-    /// <summary>
-    /// 每名玩家带什么（--loadout，逗号分开，按玩家次序循环使用）：主武器:副武器:A套件数:B套件数，如 rifle:mine:2:0,sword:barrier:0:4。
-    /// 副武器写 none 为不带。不给 --loadout 时照旧：主武器按种子轮换，副武器与套装按数值覆盖（Growth.DefaultSecondary 等）全队相同。
-    /// </summary>
-    public static string[] Loadouts = new string[0];
-    /// <summary>每名玩家穿的整身装备（--wear，用 | 分开，按玩家次序循环）：写法见 Loadout.cs 开头。给了它就不看 --loadout；主武器取装备里 weapon 那一件，没有则步枪。</summary>
+    /// <summary>每名玩家穿的整身装备（--wear，用 | 分开，按玩家次序循环）：写法见 Loadout.cs 开头。必须写主武器（weapon 那一件）。不给时只有一把按种子轮换的主武器（没有副武器、属性、套装）。属性、副武器、套装只有穿实物装备这一条路（EQP-60）。</summary>
     public static string[] Wears = new string[0];
     static readonly string[] UnitNames = { "rifle", "sword", "laser", "grenade", "hammer" };
     static readonly int[] UnitIds = { MatchRuleSet.UnitRifle, MatchRuleSet.UnitSword, MatchRuleSet.UnitLaser, MatchRuleSet.UnitGrenade, MatchRuleSet.UnitHammer };
-    static readonly string[] SecNames = { "none", "mine", "smoke", "eye", "barrier", "station" };
-    static void ParseLoadout(string text, out int unit, out int secondary, out int a, out int b)
-    {
-        var f = text.Split(':');
-        int u = f.Length == 4 ? Array.IndexOf(UnitNames, f[0]) : -1, sk = f.Length == 4 ? Array.IndexOf(SecNames, f[1]) : -1;
-        if (u < 0 || sk < 0 || !int.TryParse(f[2], out a) || !int.TryParse(f[3], out b)) throw new ArgumentException("--loadout entry '" + text + "' is not weapon:secondary:setA:setB (weapons: " + string.Join(", ", UnitNames) + "; secondaries: " + string.Join(", ", SecNames) + ")");
-        unit = UnitIds[u]; secondary = sk - 1;
-    }
-
     static Row Play(Landform lf, int civ, int seed, int terrainSeed, int players, bool trace, string[] tuning, string bots)
     {
         var rules = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = seed, Landform = lf, TerrainSeed = terrainSeed, CivLevel = civ, Party = players, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = tuning });
@@ -194,15 +180,11 @@ static class Program
         for (int k = 0; k < players; k++)
         {
             int id = host.Connect(sink);
-            int unit = MatchRuleSet.PlayerUnits[(seed + k) % MatchRuleSet.PlayerUnits.Length], sec = 0, setA = 0, setB = 0;
-            if (Loadouts.Length > 0) ParseLoadout(Loadouts[k % Loadouts.Length], out unit, out sec, out setA, out setB);
-            Loadout wear = Wears.Length > 0 ? Loadout.Parse(Wears[k % Wears.Length]) : null;
-            if (wear != null) unit = wear.Items[(int)Slot.Weapon] != null ? wear.Items[(int)Slot.Weapon].Unit : MatchRuleSet.UnitRifle;
-            host.Receive(id, buf, hello.WriteHello(buf, rules.Pve.Defenders, unit, Proto.TierNone, "bot" + k, 0), 0);
+            // 每名玩家进场时身上的那一身：给了 --wear 就是它（必须写主武器），没给就只有一把按种子轮换的主武器。和真人一样走“存着的那一身”（EQP-69）
+            host.SetSavedLoadout(id, Wears.Length > 0 ? Wears[k % Wears.Length] : rules.Equip.WeaponItem(MatchRuleSet.PlayerUnits[(seed + k) % MatchRuleSet.PlayerUnits.Length]));
+            host.Receive(id, buf, hello.WriteHello(buf, rules.Pve.Defenders, Proto.TierNone, "bot" + k), 0);
             var s = host.GetSession(id);
             if (s.Entity < 0) throw new InvalidOperationException("player " + k + " could not join");
-            if (wear != null) host.Sim.Wear(s.Entity, wear);
-            else if (Loadouts.Length > 0) host.Sim.Equip(s.Entity, sec, setA, setB);
             host.AddController(new BotIndividual(s.Entity, diff, seed * 31 + s.Entity), rules.Pve.Defenders);
             sessions.Add(s);
         }
@@ -526,7 +508,7 @@ static class Program
             else if (a == "--tuning-file") { sets.AddRange(MatchRuleSet.ParseTuning(File.ReadAllText(v))); i++; }
             else if (a == "--compare") compare = true;
             else if (a == "--bots") { bots = v; i++; }
-            else if (a == "--loadout") { Loadouts = v.Split(','); i++; }
+            else if (a == "--loadout") throw new ArgumentException("--loadout was removed (EQP-60): give each player real equipment with --wear \"<loadout>|<loadout>\" (format at the top of Loadout.cs)");
             else if (a == "--wear") { Wears = v.Split('|'); i++; }
             else if (a == "--skill-gap") skillGap = true;
             else if (a == "--evade-range") { SkilledEvadeRange = float.Parse(v, CultureInfo.InvariantCulture); i++; }

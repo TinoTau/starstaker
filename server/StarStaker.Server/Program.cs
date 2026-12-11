@@ -85,17 +85,44 @@ static class Program
     }
 
     // ---- 房间（--rooms）：一个进程里同时开多个对局，客户端用查询串选，换玩法不用重启服务器。只给本机测试用 ----
-    sealed class Room { public string Key; public ArenaHost Host; public MatchRecorder Recorder; public int BadSeen; public double EmptySinceMs = -1; }
+    sealed class Room
+    {
+        public string Key; public ArenaHost Host; public MatchRecorder Recorder; public int BadSeen; public double EmptySinceMs = -1;
+        public readonly Dictionary<int, string> Players = new Dictionary<int, string>(); // 连接编号 → 玩家的身份（存装备用的键）；由 gate 保护
+    }
     static readonly List<Room> rooms = new List<Room>();   // 第 0 个是命令行指定的那一个，永不关；其余按需创建。由 gate 保护
     static bool roomsEnabled; static string tuningFile;
     const double RoomIdleSec = 5;                           // 房间空了这么久就关掉（PvE 开战后不能再进，留着也没用）
     const int MaxRooms = 8;
     static string gameVersion = "", recordGroup = "default";
 
+    /// <summary>
+    /// 这条连接是谁（存装备用的键）：带着登录令牌的是账号；否则是客户端自己记住的访客标识（占位：登录接进对局握手之后去掉）；都没有返回 null（不存，每次都是第一次来的那一身）。
+    /// 令牌无效、访客标识不合用时抛 ArgumentException：不悄悄当成没带。
+    /// </summary>
+    static string IdentityOf(IQueryCollection q)
+    {
+        if (q.ContainsKey("token"))
+        {
+            long account = accounts.AccountOf(q["token"].ToString(), DateTime.UtcNow);
+            if (account == 0) throw new ArgumentException("the login token is not valid or has expired: log in again");
+            return "account:" + account;
+        }
+        if (q.ContainsKey("player"))
+        {
+            string key = q["player"].ToString();
+            if (!LoadoutStore.GuestKeyOk(key)) throw new ArgumentException("player must be 8 to 64 letters, digits or hyphens");
+            return "guest:" + key;
+        }
+        return null;
+    }
+
     static Room AddRoom(string key, ArenaHost h)
     {
         var room = new Room { Key = key, Host = h, Recorder = new MatchRecorder(h, telemetry, gameVersion, recordGroup, entity => 0 /* 对局握手还不带账号：登录接进握手之后在这里返回账号编号 */) };
         h.Tap = room.Recorder;
+        // 玩家在堡垒里换装成功：把这一身按玩家存起来，下一次对局（PvE、PvP 都是）直接用（EQP-69）
+        h.LoadoutChanged = (id, text) => { string who; if (room.Players.TryGetValue(id, out who)) loadouts.Save(who, text); };
         rooms.Add(room);
         return room;
     }
@@ -103,10 +130,13 @@ static class Program
     /// <summary>按查询串找到或创建房间。没有查询串：命令行的那一个。选项不对时抛 ArgumentException。调用方持有 gate。</summary>
     static Room RoomFor(IQueryCollection q)
     {
-        if (q.Count == 0) return rooms[0];
+        // player、token 说的是“谁”，不是“哪个房间”（见 IdentityOf）
+        int roomOptions = 0;
+        foreach (string k in q.Keys) if (k != "player" && k != "token") roomOptions++;
+        if (roomOptions == 0) return rooms[0];
         if (!roomsEnabled) throw new ArgumentException("this server was started without --rooms; connect to /ws without a query");
         string mode = q["mode"].ToString();
-        if (mode != "octagon" && mode != "shell" && mode != "planet" && mode != "pve") throw new ArgumentException("mode must be octagon, shell, planet or pve, got '" + mode + "'");
+        if (mode != "octagon" && mode != "shell" && mode != "planet" && mode != "pve" && mode != "squad") throw new ArgumentException("mode must be octagon, shell, planet, pve or squad, got '" + mode + "'");
         string landform = q.ContainsKey("landform") ? q["landform"].ToString() : null;
         int civ = q.ContainsKey("civ") ? int.Parse(q["civ"].ToString(), CultureInfo.InvariantCulture) : -1;
         int bots = q.ContainsKey("bots") ? int.Parse(q["bots"].ToString(), CultureInfo.InvariantCulture) : -1;
@@ -115,11 +145,11 @@ static class Program
         // 调参候选文件（--tuning-file）对每个 PvE 房间生效，并且在开房间时重新读：改了文件，退出再进就是新数值，不用重启服务器
         if (mode == "pve" && tuningFile != null) sets.AddRange(MatchRuleSet.ParseTuning(File.ReadAllText(tuningFile)));
         foreach (string v in q["set"]) sets.Add(v);
-        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set") throw new ArgumentException("unknown room option '" + k + "'");
+        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set" && k != "player" && k != "token") throw new ArgumentException("unknown room option '" + k + "'");
         string key = mode + "|" + landform + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
         foreach (var r in rooms) if (r.Key == key) return r;
         if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
-        var h = MakeHost(mode == "pve" ? "pve-zone" : mode, landform, -1, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
+        var h = MakeHost(mode == "pve" ? "pve-zone" : mode == "squad" ? "squad-4v4" : mode, landform, -1, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
         if (h.Rules.TickHz != rooms[0].Host.Rules.TickHz) throw new ArgumentException("rule set '" + h.Rules.Name + "' ticks at " + h.Rules.TickHz + " Hz, the server loop at " + rooms[0].Host.Rules.TickHz);
         Console.WriteLine("room opened: " + key);
         return AddRoom(key, h);
@@ -190,6 +220,7 @@ static class Program
         Directory.CreateDirectory(dataDir);
         var recordStore = new SqliteRecordStore(Path.Combine(dataDir, "telemetry.db"));
         accounts = new AccountStore(Path.Combine(dataDir, "accounts.db"));
+        loadouts = new LoadoutStore(Path.Combine(dataDir, "loadouts.db"));
         telemetry = new Recorder(recordStore);
         gameVersion = typeof(Program).Assembly.GetName().Version.ToString(); recordGroup = group;
         AddRoom("", host);
@@ -214,14 +245,14 @@ static class Program
             if (path == "/ws")
             {
                 if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
-                Room room;
-                try { lock (gate) room = RoomFor(ctx.Request.Query); }
+                Room room; string who;
+                try { who = IdentityOf(ctx.Request.Query); lock (gate) room = RoomFor(ctx.Request.Query); }
                 catch (Exception e) when (e is ArgumentException || e is FormatException)
                 {
                     Console.WriteLine("room refused (" + ctx.Request.QueryString + "): " + e.Message);
                     ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync(e.Message); return;
                 }
-                using (var ws = await ctx.WebSockets.AcceptWebSocketAsync()) await Serve(ws, room.Host);
+                using (var ws = await ctx.WebSockets.AcceptWebSocketAsync()) await Serve(ws, room, who);
                 return;
             }
             if (path == "/shutdown")
@@ -339,7 +370,7 @@ static class Program
         return 0;
     }
 
-    static AccountStore accounts; static Recorder telemetry; static RecordContext activityContext;
+    static AccountStore accounts; static LoadoutStore loadouts; static Recorder telemetry; static RecordContext activityContext;
     static int telemetryFailedSeen;
 
     /// <summary>读请求体里的 JSON。太大回 413，不是 JSON 回 400，这两种情况返回 null（响应已经写好）。</summary>
@@ -394,11 +425,30 @@ static class Program
         }
     }
 
-    static async Task Serve(WebSocket ws, ArenaHost host)
+    static async Task Serve(WebSocket ws, Room room, string who)
     {
+        var host = room.Host;
         var box = new WsOutbox();
         int id;
-        lock (gate) id = host.Connect(box);
+        lock (gate)
+        {
+            id = host.Connect(box);
+            if (who != null)
+            {
+                room.Players[id] = who;
+                // 存着的那一身：进场就穿上。从没存过的是第一次来（宿主默认给一把单手剑）
+                string saved = loadouts.Load(who);
+                if (saved != null)
+                {
+                    try { host.SetSavedLoadout(id, saved); }
+                    catch (Exception e) when (e is ArgumentException || e is FormatException)
+                    {
+                        // 存着的那一身在现在的规则下不合规了（装备清单或规则改过）：说明原因，这一次按第一次来的那一身进场；他下次换装成功时会覆盖掉
+                        Console.WriteLine("saved loadout of " + who + " is no longer usable (" + e.Message + "): entering with the first-time loadout");
+                    }
+                }
+            }
+        }
         var cts = new CancellationTokenSource();
         var sender = Task.Run(async () =>
         {

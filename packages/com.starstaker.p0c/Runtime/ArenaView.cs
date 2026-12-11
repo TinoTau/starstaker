@@ -517,9 +517,10 @@ namespace StarStaker.P0c
         /// </summary>
         public void DrawUnit(Vector3 p, float facing, EntityKind kind, int faction, int unit, float shield01, float radius)
         {
-            bool monster = kind == EntityKind.Monster;
+            bool ship = unit == MatchRuleSet.UnitShip;          // 运输船（战术小队，SQD-03）：用阵营色，画得高一些。占位，等美术
+            bool monster = kind == EntityKind.Monster && !ship;
             Color body = monster ? new Color(0.62f, 0.30f, 0.78f) : Color.Lerp(FactionColor(faction), new Color(0.5f, 0.5f, 0.5f), 0.35f);
-            float d = radius * 2f, h = monster ? 1.2f : unit == MatchRuleSet.UnitRobotRanged ? 1.6f : 1.3f;
+            float d = radius * 2f, h = ship ? 3f : monster ? 1.2f : unit == MatchRuleSet.UnitRobotRanged ? 1.6f : 1.3f;
             float wide = d; // 身体的横向宽度（飞行怪物是扁的）
             // PvE 的土著与能源动物：各有一个占位的形状与颜色，一眼分得出（等美术定稿）
             if (unit == MatchRuleSet.UnitNativeFlyer) { body = new Color(0.45f, 0.75f, 0.95f); h = 0.5f; wide = d * 1.6f; }

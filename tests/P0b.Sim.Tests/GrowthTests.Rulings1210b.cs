@@ -290,15 +290,17 @@ namespace StarStaker.Sim.Tests
         {
             // 开了局内成长的 PvP 对局（八角笼加 Growth.Enabled=true）：客户端从快照里读到自己的副武器、肉鸽等级、血瓶，和 PvE 一样（协议 38）
             var rules = MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f,
-                Tuning = new[] { "Growth.Enabled=true", "Growth.DefaultSecondary=" + (int)SecondaryKind.Smoke, "Growth.StartMainLevel=3" } });
+                Tuning = new[] { "Growth.Enabled=true", "Growth.StartMainLevel=3" } });
             Assert.False(rules.Pve.Active);
             var host = new StarStaker.Sim.Net.ArenaHost(rules, 0);
             var pipe = new GearPipe();
             int id = host.Connect(pipe);
             var buf = new byte[1024];
-            host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, Rifle, StarStaker.Sim.Net.Proto.TierNone, "p"), 0);
+            host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(Rifle));
+            host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, StarStaker.Sim.Net.Proto.TierNone, "p"), 0);
             Assert.True(pipe.Core.Welcomed);
             Assert.True(pipe.Core.Rules.Growth.Enabled);
+            host.Sim.Equip(pipe.Core.Entity, (int)SecondaryKind.Smoke, 0, 0);
             double now = 0;
             for (int k = 0; k < 60; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); }
             var g = pipe.Core.Growth;

@@ -158,12 +158,23 @@ namespace StarStaker.Sim.Tests
             var pipe = new Pipe();
             var buf = new byte[64];
             int id = host.Connect(pipe);
-            host.Receive(id, buf, pipe.Core.WriteHello(buf, Proto.SideSpectator, MatchRuleSet.UnitRifle, Proto.TierNone, "watch", 0), 0);
+            host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
+            host.Receive(id, buf, pipe.Core.WriteHello(buf, Proto.SideSpectator, Proto.TierNone, "watch"), 0);
             var c = pipe.Core;
             Assert.True(c.Welcomed);
             Assert.Equal(s.Count, c.EntityCount);   // 客户端按握手里的实体总数分配：不再有 16 个的上限
             double dt = 1000.0 / s.Rules.TickHz; int tick = 0;
             for (int k = 0; k < 30 * 20; k++) { pipe.Now = ++tick * dt; host.Tick(pipe.Now); c.Events.Clear(); }
+            // 远处的单位每 SnapshotFarEvery 次快照才下发一次：刚刚重新上场的单位客户端可能还没收到。再走几步，直到最近这一段里没有单位重新上场，下面才逐个比对
+            int settle = s.Rules.SnapshotFarEvery * s.Rules.SnapshotEveryTicks + 2;
+            for (int guard = 0; guard < 300; guard++)
+            {
+                bool fresh = false;
+                for (int i = 0; i < s.Count && !fresh; i++) fresh = s.E[i].Kind != EntityKind.Player && s.E[i].Alive && s.E[i].Deployed && s.Tick - s.E[i].RespawnTick < settle;
+                if (!fresh) break;
+                // 一次走满一轮远处单位的下发间隔，停下来比对的那一刻仍然是“刚好都发过一遍”的时刻（和上面 600 个 tick 一样）
+                for (int k = 0; k < s.Rules.SnapshotFarEvery * s.Rules.SnapshotEveryTicks; k++) { pipe.Now = ++tick * dt; host.Tick(pipe.Now); c.Events.Clear(); }
+            }
 
             double latest = pipe.Now + 100000; // 取每个单位最新的样本，不做插值
             int robots = 0, monsters = 0, above255 = 0, players = 0, checkedNow = 0;
@@ -314,36 +325,36 @@ namespace StarStaker.Sim.Tests
             Assert.False(host.GetSession(oldId).Hello);
             Assert.Equal(0, host.Sim.AliveCount());
 
-            // 非法的单位（怪物、不存在的编号）：拒绝，不改成步枪
-            foreach (int unit in new[] { MatchRuleSet.UnitMonster, MatchRuleSet.UnitRobotMelee, 200 })
+            // 机体不由客户端指定（协议 42，EQP-69）：入场消息里没有它，用的是服务器按玩家存着的那一身装备里的主武器。
+            // 存着的那一身必须合规、必须有主武器，而且主武器得是玩家能用的；不是的交不进来
             {
                 var p = new Pipe(); int id = host.Connect(p);
-                host.Receive(id, buf, p.Core.WriteHello(buf, 0, unit, Proto.TierNone, "cheat", 0), 0);
-                Assert.Equal(Proto.RejectUnit, p.Core.Rejected);
-                Assert.True(p.Core.RejectText.Length > 0);
-                Assert.False(p.Core.Welcomed);
-                Assert.Equal(-1, host.GetSession(id).Entity);
+                foreach (int unit in new[] { MatchRuleSet.UnitMonster, MatchRuleSet.UnitRobotMelee, 200 }) Assert.Throws<ArgumentException>(() => host.Rules.Equip.WeaponItem(unit));
+                Assert.Throws<ArgumentException>(() => host.SetSavedLoadout(id, "helmet:A:speed2+shield3:-"));       // 没有主武器
+                Assert.Throws<ArgumentException>(() => host.SetSavedLoadout(id, "helmet:A:speed5:-;weapon:rifle:1-0-0")); // 不合规
+                Assert.Equal(MatchRuleSet.UnitSword, host.GetSession(id).Unit);                                       // 没交过：第一次来的那一身，一把单手剑
                 Assert.Equal(0, host.Sim.AliveCount());
             }
 
             // 不存在的阵营：拒绝，不改成“自动”
             var side = new Pipe(); int sideId = host.Connect(side);
-            host.Receive(sideId, buf, side.Core.WriteHello(buf, 7, MatchRuleSet.UnitRifle, Proto.TierNone, "side", 0), 0);
+            host.SetSavedLoadout(sideId, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
+            host.Receive(sideId, buf, side.Core.WriteHello(buf, 7, Proto.TierNone, "side"), 0);
             Assert.Equal(Proto.RejectSide, side.Core.Rejected);
             Assert.Equal(0, host.Sim.AliveCount());
 
-            // 观战者入场时报非法单位：同样拒绝，仍是观战
+            // 观战者入场时报不存在的阵营：同样拒绝，仍是观战
             var watch = new Pipe(); int watchId = host.Connect(watch);
-            host.Receive(watchId, buf, watch.Core.WriteHello(buf, Proto.SideSpectator, MatchRuleSet.UnitRifle, Proto.TierNone, "watch", 0), 0);
+            host.Receive(watchId, buf, watch.Core.WriteHello(buf, Proto.SideSpectator, Proto.TierNone, "watch"), 0);
             Assert.True(watch.Core.Welcomed); Assert.Equal(0, watch.Core.Rejected);
-            host.Receive(watchId, buf, watch.Core.WriteJoin(buf, 0, MatchRuleSet.UnitMonster, 0), 0);
-            Assert.Equal(Proto.RejectUnit, watch.Core.Rejected);
+            host.Receive(watchId, buf, watch.Core.WriteJoin(buf, 7), 0);
+            Assert.Equal(Proto.RejectSide, watch.Core.Rejected);
             Assert.Equal(-1, host.GetSession(watchId).Entity);
 
             // 截短的握手、不认识的消息：记一笔并说明是谁、错在哪；握手另外回一条拒绝
             Assert.Equal(0, host.BadMessages);
             var cut = new Pipe(); int cutId = host.Connect(cut);
-            int full = cut.Core.WriteHello(buf, 0, MatchRuleSet.UnitRifle, Proto.TierNone, "cut", 0);
+            int full = cut.Core.WriteHello(buf, 0, Proto.TierNone, "cut");
             host.Receive(cutId, buf, full - 3, 0);
             Assert.Equal(1, host.BadMessages);
             Assert.Contains("session " + cutId, host.LastBadMessage);
@@ -354,7 +365,8 @@ namespace StarStaker.Sim.Tests
 
             // 正常的握手照常入场
             var ok = new Pipe(); int okId = host.Connect(ok);
-            host.Receive(okId, buf, ok.Core.WriteHello(buf, 1, MatchRuleSet.UnitHammer, Proto.TierNone, "a name that is much longer than sixteen characters", 0), 0);
+            host.SetSavedLoadout(okId, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitHammer));
+            host.Receive(okId, buf, ok.Core.WriteHello(buf, 1, Proto.TierNone, "a name that is much longer than sixteen characters"), 0);
             Assert.True(ok.Core.Welcomed); Assert.Equal(0, ok.Core.Rejected);
             Assert.True(ok.Core.Entity >= 0);
             Assert.Equal(Proto.MaxNameChars, host.GetSession(okId).Name.Length);
@@ -367,7 +379,8 @@ namespace StarStaker.Sim.Tests
             var host = new ArenaHost(MatchRuleSet.PublicArena(), 3);
             var cap = new Capture(); int id = host.Connect(cap);
             var hello = new ClientCore(); var buf = new byte[64];
-            host.Receive(id, buf, hello.WriteHello(buf, 0, MatchRuleSet.UnitRifle, Proto.TierNone, "cap", 0), 0);
+            host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
+            host.Receive(id, buf, hello.WriteHello(buf, 0, Proto.TierNone, "cap"), 0);
             for (int k = 1; k <= 30; k++) host.Tick(k * 1000.0 / 30);
             byte[] welcome = cap.Messages.Find(m => m[0] == Proto.SWelcome), terrain = cap.Messages.Find(m => m[0] == Proto.STerrain), snapshot = cap.Messages.FindLast(m => m[0] == Proto.SSnapshot);
             Assert.NotNull(welcome); Assert.NotNull(terrain); Assert.NotNull(snapshot);
@@ -400,7 +413,8 @@ namespace StarStaker.Sim.Tests
             var small = new ArenaHost(MatchRuleSet.PublicArena(), 0);   // 8 个实体
             var big = new ArenaHost(MatchRuleSet.ArenaFourWay(), 0);    // 16 个实体，全部在场
             var scap = new Capture(); int sid = small.Connect(scap);
-            small.Receive(sid, buf, hello.WriteHello(buf, Proto.SideSpectator, MatchRuleSet.UnitRifle, Proto.TierNone, "w", 0), 0);
+            small.SetSavedLoadout(sid, small.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
+            small.Receive(sid, buf, hello.WriteHello(buf, Proto.SideSpectator, Proto.TierNone, "w"), 0);
             var mixed = new ClientCore();
             byte[] smallWelcome = scap.Messages.Find(m => m[0] == Proto.SWelcome);
             mixed.OnMessage(smallWelcome, smallWelcome.Length, 0);
@@ -418,7 +432,8 @@ namespace StarStaker.Sim.Tests
         {
             var pipe = new Pipe(); var buf = new byte[64];
             int id = host.Connect(pipe);
-            host.Receive(id, buf, pipe.Core.WriteHello(buf, Proto.SideSpectator, MatchRuleSet.UnitRifle, Proto.TierNone, "watch", 0), 0);
+            host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
+            host.Receive(id, buf, pipe.Core.WriteHello(buf, Proto.SideSpectator, Proto.TierNone, "watch"), 0);
             Assert.True(pipe.Core.Welcomed);
             return pipe.Core;
         }
@@ -506,7 +521,8 @@ namespace StarStaker.Sim.Tests
             var host = new ArenaHost(MatchRuleSet.PublicArena(), 0);
             var cap = new Capture(); var buf = new byte[64];
             int id = host.Connect(cap);
-            host.Receive(id, buf, new ClientCore().WriteHello(buf, Proto.SideSpectator, MatchRuleSet.UnitRifle, Proto.TierNone, "w", 0), 0);
+            host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
+            host.Receive(id, buf, new ClientCore().WriteHello(buf, Proto.SideSpectator, Proto.TierNone, "w"), 0);
             byte[] welcome = cap.Messages.Find(m => m[0] == Proto.SWelcome);
             int at = Array.IndexOf(welcome, (byte)'p', 11); // 名字 "public-arena" 的第一个字母
             Assert.Equal("public-arena", System.Text.Encoding.UTF8.GetString(welcome, at, 12));

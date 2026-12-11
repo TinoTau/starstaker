@@ -383,7 +383,7 @@ namespace StarStaker.Sim
             }
             else if (grounded)
             {
-                if (jump && s.DashLeft == 0) { s.VelY = (float)Math.Sqrt(2f * rules.Gravity * rules.JumpHeight) - 0.5f * rules.Gravity * rules.GravityScale(s.Flight) * gscale * dt; res.Jumped = true; }
+                if (jump && s.DashLeft == 0) { s.VelY = rules.JumpSpeed - 0.5f * rules.Gravity * rules.GravityScale(s.Flight) * gscale * dt; res.Jumped = true; }
                 else if (s.VelY < 0f) s.VelY = 0f;
             }
             else

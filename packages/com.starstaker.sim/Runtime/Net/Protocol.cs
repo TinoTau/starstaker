@@ -13,15 +13,15 @@ namespace StarStaker.Sim.Net
 
     public static class Proto
     {
-        public const byte Version = 38;
+        public const byte Version = 45;
         // 客户端 -> 服务器
-        public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
+        public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CDropGear = 12 /* 把背包里的一件装备扔在脚下：u16 装备清单里的序号 */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
         public const byte CRtcOffer = 6, SRtcAnswer = 8;
         // 服务器 -> 客户端
-        public const byte SWelcome = 1, SSnapshot = 2, STerrain = 3, SPong = 4, SRemoved = 5, SFull = 6, SEvents = 7, SReject = 9, SLandform = 10, SGear = 11;
+        public const byte SWelcome = 1, SSnapshot = 2, STerrain = 3, SPong = 4, SRemoved = 5, SFull = 6, SEvents = 7, SReject = 9, SLandform = 10, SGear = 11, SBag = 12 /* 背包里的装备变了（扔了、捡了）：u16 件数、各一段装备文本 */;
         /// <summary>SReject 的原因：握手或入场请求被拒绝，服务器不会再回别的。消息体是 u8 原因 + u8 服务器的协议版本（这两个字节的位置不随版本变）。</summary>
-        public const byte RejectVersion = 1, RejectUnit = 2, RejectSide = 3, RejectMalformed = 4, RejectInProgress = 5;
+        public const byte RejectVersion = 1, RejectSide = 3, RejectMalformed = 4, RejectInProgress = 5; // 2 原来是“机体不合法”：机体不再由客户端指定（v42）
         public const byte SideAuto = 255, SideSpectator = 254;
         public const byte TierNone = 255;
         /// <summary>实体编号在线上是 u16。最后两个值有专门的含义，所以一场对局最多 65534 个实体。</summary>
@@ -365,7 +365,13 @@ namespace StarStaker.Sim.Net
                 for (int k = 0; k < (int)StatusKind.Count; k++) w.U16(Math.Min(65535, Math.Max(0, sim.Status[k][viewer].UntilTick - sim.Tick)));
             }
             w.U8(sim.PickupCount);
-            for (int k = 0; k < sim.PickupCount; k++) { w.U16(QPos(sim.Pickups[k].Pos.X, rules.ArenaSize)); w.U16(QPos(sim.Pickups[k].Pos.Z, rules.ArenaSize)); w.U8(sim.Pickups[k].Dim); }
+            for (int k = 0; k < sim.PickupCount; k++)
+            {
+                w.U16(QPos(sim.Pickups[k].Pos.X, rules.ArenaSize)); w.U16(QPos(sim.Pickups[k].Pos.Z, rules.ArenaSize)); w.U8(sim.Pickups[k].Dim);
+                // v39：素材带这一堆的份数，装备带清单里的序号
+                if (sim.Pickups[k].Dim == Pickup.Gear) w.U16(sim.Pickups[k].Item);
+                else if (sim.Pickups[k].IsMaterial) w.U8(sim.Pickups[k].Count);
+            }
             // 敌方隐形、还没被自己一方的真眼发现过的实体不下发（GDD-03-R012.2）
             // 例外：正在拉着这名玩家的引力雷，即使他看不见也下发（标上 Unseen，客户端不画）——他的移动预测要用它，否则被拉动只能靠校正，画面一顿一顿（用户 2026-12-10：引力是持续牵引）
             int vf = viewer >= 0 ? sim.E[viewer].Faction : -1, shown = 0;
@@ -389,8 +395,32 @@ namespace StarStaker.Sim.Net
                 // 放它的那个人用的机体：残影照着这个模型画（ROG-07）。主人不在了记 255
                 w.U8(o.Owner >= 0 && o.Owner < sim.Count ? sim.E[o.Owner].Unit : 255);
             }
-            w.U8(sim.MaterialTally.Length);
-            for (int k = 0; k < sim.MaterialTally.Length; k++) w.U16(Math.Min(65535, sim.MaterialTally[k]));
+            // v40：自己背包里的素材（谁捡归谁，没有全队合计，EQP-65）；观战的没有背包，全是 0
+            int vq = viewer >= 0 ? sim.SlotOf[viewer] : -1;
+            w.U8(sim.Rules.Materials.Length);
+            for (int k = 0; k < sim.Rules.Materials.Length; k++) w.U16(vq >= 0 ? Math.Min(65535, sim.MaterialsOf[vq][k]) : 0);
+            // v43：自己还剩几个肉鸽升级道具；战术小队的目标（每方的船、占旗的累计、离决战还有多久）
+            w.U8(vq >= 0 && sim.UpgradeItems != null ? Math.Min(255, sim.UpgradeItems[vq]) : 0);
+            bool squad = rules.Squad.Active;
+            w.U8(squad ? 1 : 0);
+            if (squad)
+            {
+                int hz = rules.TickHz;
+                w.U8(sim.ShipEntity.Length);
+                for (int f = 0; f < sim.ShipEntity.Length; f++)
+                {
+                    int ship = sim.ShipEntity[f];
+                    w.U16(ship >= 0 ? ship : NoEntity);
+                    w.U8(ship >= 0 && sim.E[ship].Alive ? (int)Math.Ceiling(255f * sim.E[ship].Shield / sim.MaxShieldOf(ship)) : 0);
+                    w.U16(Math.Min(65535, sim.FlagHeldTicks[f] / hz));
+                }
+                w.U8(sim.FlagHolder >= 0 ? sim.FlagHolder : 255);
+                w.U16(QPos(sim.FlagPos.X, rules.ArenaSize)); w.U16(QPos(sim.FlagPos.Z, rules.ArenaSize));
+                w.U8(sim.Showdown ? 1 : 0);
+                w.U16(Math.Min(65535, (sim.TicksToShowdown + hz - 1) / hz));
+                // v45：分出胜负了没有、谁赢、怎么赢的（结算画面用；中途进来的人也看得到）
+                w.U8(sim.Ended && sim.Winner >= 0 ? sim.Winner : 255); w.U8((int)sim.WonBy);
+            }
         }
 
         /// <summary>读局内成长段（紧跟在带内容的 PvE 对局状态段后面，只有开了成长的规则集有）。</summary>
@@ -413,8 +443,12 @@ namespace StarStaker.Sim.Net
                 for (int k = 0; k < (int)StatusKind.Count; k++) v.StatusTicks[k] = r.U16();
             }
             v.Pickups = r.U8();
-            if (v.PickupPos == null || v.PickupPos.Length < v.Pickups) { v.PickupPos = new Vec2[Math.Max(16, v.Pickups)]; v.PickupDim = new byte[v.PickupPos.Length]; }
-            for (int k = 0; k < v.Pickups; k++) { v.PickupPos[k] = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize)); v.PickupDim[k] = (byte)r.U8(); }
+            if (v.PickupPos == null || v.PickupPos.Length < v.Pickups) { v.PickupPos = new Vec2[Math.Max(16, v.Pickups)]; v.PickupDim = new byte[v.PickupPos.Length]; v.PickupExtra = new ushort[v.PickupPos.Length]; }
+            for (int k = 0; k < v.Pickups; k++)
+            {
+                v.PickupPos[k] = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize)); v.PickupDim[k] = (byte)r.U8();
+                v.PickupExtra[k] = v.PickupDim[k] == Pickup.Gear ? (ushort)r.U16() : v.PickupDim[k] >= Pickup.MaterialBase ? (ushort)r.U8() : (ushort)1;
+            }
             v.Objects = r.U8();
             if (v.Obj == null || v.Obj.Length < v.Objects) v.Obj = new ObjectView[Math.Max(16, v.Objects)];
             for (int k = 0; k < v.Objects; k++)
@@ -434,6 +468,18 @@ namespace StarStaker.Sim.Net
             int mats = r.U8();
             if (v.Materials == null || v.Materials.Length != mats) v.Materials = new int[mats];
             for (int k = 0; k < mats; k++) v.Materials[k] = r.U16();
+            v.UpgradeItems = r.U8();
+            v.Squad = r.U8() != 0;
+            if (v.Squad)
+            {
+                int factions = r.U8();
+                if (v.Ship == null || v.Ship.Length != factions) { v.Ship = new int[factions]; v.Ship01 = new float[factions]; v.FlagHeldSec = new int[factions]; }
+                for (int f = 0; f < factions; f++) { int ship = r.U16(); v.Ship[f] = ship == NoEntity ? -1 : ship; v.Ship01[f] = r.U8() / 255f; v.FlagHeldSec[f] = r.U16(); }
+                int holder = r.U8(); v.FlagHolder = holder == 255 ? -1 : holder;
+                v.FlagPos = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
+                v.Showdown = r.U8() != 0; v.ShowdownInSec = r.U16();
+                int winner = r.U8(); v.SquadWinner = winner == 255 ? -1 : winner; v.SquadWonBy = (WinReason)r.U8();
+            }
             v.Seen = true;
         }
 
@@ -614,9 +660,14 @@ namespace StarStaker.Sim.Net
         public int SecKind, Charges, ReadyTicks, BuffTicks;   // SecKind：-1 为没带副武器
         public int[] Main, Sec; public bool[] Carry;          // 按维度（Rog.Range、Speed、Track）
         public int Pickups; public Vec2[] PickupPos; public byte[] PickupDim;
+        public ushort[] PickupExtra;                          // 素材：这一堆的份数；装备：装备清单里的序号；其余为 1
         public int Objects; public ObjectView[] Obj;
-        public int[] Materials;           // 按 MatchRuleSet.Materials 的序号
+        public int[] Materials;           // 自己背包里的素材，按 MatchRuleSet.Materials 的序号
         public int[] Attrs;               // 自己的五种装备属性各几级（按 Attr 的次序）
+        public int UpgradeItems;          // 自己还剩几个肉鸽升级道具（战术小队开局发 15 个，SQD-02）
+        // 战术小队的目标（SQD-03 至 05）：每方的船是哪个实体、还剩多少；每方占旗累计了几秒、此刻谁在占；是否已进入决战、还有几秒
+        public bool Squad; public int[] Ship; public float[] Ship01; public int[] FlagHeldSec; public int FlagHolder; public Vec2 FlagPos; public bool Showdown; public int ShowdownInSec;
+        public int SquadWinner; public WinReason SquadWonBy; // 战术小队分出胜负之后：哪一方赢、怎么赢的；还没结束时 SquadWinner 为 -1（要在读到 Squad 之后才有意义）
         public bool CanSwitch; public int SwitchTicks; // 站的地方能不能换装；换装冷却还剩多少 tick
         public int[] StatusTicks;         // 自己身上的状态各还剩多少 tick（按 StatusKind 的次序；0 为没有）
     }

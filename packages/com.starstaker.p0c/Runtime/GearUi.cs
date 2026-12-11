@@ -239,23 +239,45 @@ namespace StarStaker.P0c
                 Cell(r, RogTitle(d), T("key ", "键 ") + (d + 1), Color.Lerp(Color.white, RogColors[d], 0.5f), out hover);
                 if (hover) detail = Cn ? "肉鸽元素（" + RogTitle(d) + "）：按 " + (d + 1) + " 用在主武器上，" + (d + 4) + " 用在副武器上，" + (d + 7) + " 丢在脚下给队友" : "roguelike element (" + Rog.Names[d] + "): key " + (d + 1) + " uses it on the main weapon, " + (d + 4) + " on the secondary, " + (d + 7) + " drops it for a teammate";
             }
-            // 这一局捡到的材料
+            // 背包里的材料：谁捡归谁，每种占一格（EQP-65）。右键：整堆扔在脚下
             if (g.Materials != null)
-                for (int k = 0; k < g.Materials.Length && k < rules.Materials.Length; k++)
+                for (int k = 0; k < g.Materials.Length && k < rules.Materials.Length && cellIndex < 28; k++)
                 {
                     if (g.Materials[k] <= 0) continue;
                     var r = bagCell(cellIndex++);
-                    Cell(r, "x" + g.Materials[k], T("mat", "材料"), new Color(0.9f, 0.86f, 0.78f), out hover);
-                    if (hover) detail = T("material: ", "材料：") + rules.Materials[k] + " x" + g.Materials[k] + T(" (picked up this match)", "（本局捡到）");
+                    if (Event.current.type == EventType.MouseDown && Event.current.button == 1 && r.Contains(Event.current.mousePosition))
+                    {
+                        int nb = core.WriteDropMaterial(gearBuf, k); sock.Send(gearBuf, nb);
+                        Event.current.Use();
+                    }
+                    Cell(r, "x" + g.Materials[k], T("mat", "材料"), Color.Lerp(Color.white, P0cApp.LootColor(rules.MaterialRarity[k]), 0.45f), out hover);
+                    if (hover) detail = T("material: ", "材料：") + rules.Materials[k] + " x" + g.Materials[k] + T(" (right-click to drop the pile)", "（右键整堆扔在地上）");
                 }
+            // 这一局捡到的装备：每件占一格；它们也列在右边的清单里可以穿。右键：扔在脚下
+            for (int k = 0; k < core.PackGear.Length && cellIndex < 28; k++)
+            {
+                int item = core.PackGear[k];
+                if (item >= rules.Equip.Catalogue.Length) continue;
+                var r = bagCell(cellIndex++);
+                var it = OnlyItem(rules.Equip.Catalogue[item]);
+                string top, bottom;
+                ItemLabel(rules, it, out top, out bottom);
+                if (Event.current.type == EventType.MouseDown && Event.current.button == 1 && r.Contains(Event.current.mousePosition))
+                {
+                    int nb = core.WriteDropGear(gearBuf, item); sock.Send(gearBuf, nb);
+                    Event.current.Use();
+                }
+                Cell(r, top, bottom, Color.Lerp(Color.white, P0cApp.LootColor(rules.Equip.GearRarity(item)), 0.45f), out hover);
+                if (hover) detail = ItemDetail(rules, it) + T("   (picked up this match; right-click to drop)", "   （本局捡到；右键扔在地上）");
+            }
             for (; cellIndex < 28; cellIndex++) Panel(bagCell(cellIndex), new Color(0.9f, 0.9f, 0.9f)); // 空格子：以后的可使用道具放这里
-            GUI.Label(new Rect(bag.x + 14f, bag.y + 456f, 222f, 60f), T("Elements and materials you carry.\nItems to use in the field will go here.", "带着的元素与材料。\n以后可在战场上使用的道具放在这里。"), ink);
+            GUI.Label(new Rect(bag.x + 14f, bag.y + 456f, 222f, 60f), (core.PackSlots > 0 ? T("used ", "已用 ") + core.PackUsed + " / " + core.PackSlots + T(" slots\n", " 格\n") : "") + T("Full: nothing more can be picked up.", "满了就捡不起来。右键扔在地上。"), ink);
 
             // ---------------- 右：仓库（怪物猎人式的道具箱：类别页签 + 分页的格子）----------------
             var box = new Rect(x0 + 570f, y0, 410f, 530f);
             Panel(box);
             GUI.Label(new Rect(box.x + 14f, box.y + 8f, 200f, 24f), T("ITEM BOX", "仓库"), inkBig);
-            GUI.Label(new Rect(box.x + 200f, box.y + 12f, 200f, 20f), g.CanSwitch ? T("in the fortress", "在堡垒里") : T("look only: not in the fortress", "只能看：不在堡垒里"), ink);
+            GUI.Label(new Rect(box.x + 200f, box.y + 12f, 200f, 20f), g.CanSwitch ? T("in the fortress", "在堡垒里") : T("not activated out here: equip inside the fortress", "野外未充能激活：回堡垒才能装备"), ink);
             int[] tabs = { (int)GearSlot.Weapon, (int)GearSlot.Helmet, (int)GearSlot.Necklace, (int)GearSlot.Armor, (int)GearSlot.Gloves, (int)GearSlot.Legs, (int)GearSlot.Shoes };
             for (int t = 0; t < tabs.Length; t++)
             {
@@ -280,8 +302,15 @@ namespace StarStaker.P0c
                 string top, bottom;
                 ItemLabel(rules, it, out top, out bottom);
                 bool on = invSource[shown[n]] == wornText;
+                // 右键：把这一件扔在脚下（EQP-60，像暗黑那样直接丢在地上；触屏的操作以后统一设置）。穿着的那一件要先脱下
+                if (Event.current.type == EventType.MouseDown && Event.current.button == 1 && r.Contains(Event.current.mousePosition))
+                {
+                    int drop = rules.Equip.CatalogueIndex(invSource[shown[n]]);
+                    if (drop >= 0 && !on) { int nb = core.WriteDropGear(gearBuf, drop); sock.Send(gearBuf, nb); }
+                    Event.current.Use();
+                }
                 if (Cell(r, top, bottom, on ? new Color(0.75f, 0.95f, 0.78f) : Color.white, out hover)) pending.Items[gearTab] = on ? null : it; // 点一下穿上（已经穿着的再点是脱下）
-                if (hover) detail = ItemDetail(rules, it) + (on ? T("   (on you)", "   （已穿上）") : T("   (click to put on)", "   （点一下穿上）"));
+                if (hover) detail = ItemDetail(rules, it) + (on ? T("   (on you)", "   （已穿上）") : T("   (click to put on; right-click to drop it on the ground)", "   （点一下穿上；右键扔在地上）"));
             }
             var pr = new Rect(box.x + 12f, box.y + 428f, 60f, 26f); var nr = new Rect(box.x + 338f, box.y + 428f, 60f, 26f);
             Panel(pr); GUI.Label(pr, "<", inkCentre); if (GUI.Button(pr, GUIContent.none, GUIStyle.none)) gearPage--;
@@ -291,7 +320,7 @@ namespace StarStaker.P0c
             // 底部一条：鼠标指着的那一件的说明
             var dr = new Rect(x0, y0 + 538f, 980f, 30f);
             Panel(dr);
-            GUI.Label(new Rect(dr.x + 12f, dr.y + 5f, dr.width - 24f, 20f), detail.Length > 0 ? detail : T("I closes this.  Click an item in the box to put it on, click a slot to take it off, then APPLY (inside the fortress, once every 60 s).", "按 I 关闭。点仓库里的一件穿上，点身上的一件脱下，然后按“换上”（要在堡垒里，每 60 秒一次）。"), ink);
+            GUI.Label(new Rect(dr.x + 12f, dr.y + 5f, dr.width - 24f, 20f), detail.Length > 0 ? detail : T("I closes this.  Click an item in the box to put it on, click a slot to take it off, then APPLY (inside the fortress only). Right-click drops an item on the ground.", "按 I 关闭。点仓库里的一件穿上，点身上的一件脱下，然后按“换上”（要在堡垒里）。右键把东西扔在地上，别人可以捡。"), ink);
         }
 
         /// <summary>一件装备单独的文本（与仓库清单里的写法相同）。</summary>

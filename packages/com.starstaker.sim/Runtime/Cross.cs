@@ -90,15 +90,6 @@ namespace StarStaker.Sim
             E[player].DodgeBuffUntil = 0; rampTarget[q] = -1; rampStacks[q] = 0; focusMaxed[q] = false;
         }
 
-        /// <summary>测试与工具用：给这名玩家手上的主武器移植 donor 的特性（等于戴上对应的特性项链；donor 就是手上这种或 None 则摘掉）。</summary>
-        public void GiveCross(int player, MainWeapon donor)
-        {
-            var host = CrossRules.OfUnit(E[player].Unit);
-            if (RogMain == null || SlotOf[player] < 0) throw new InvalidOperationException("GiveCross needs a player in a match with the growth line on");
-            if (host == MainWeapon.None || donor == MainWeapon.None || donor == host) { SetCross(player, -1); return; }
-            SetCross(player, (int)host * 4 + ((int)donor > (int)host ? (int)donor - 1 : (int)donor));
-        }
-
         /// <summary>这名玩家闪避后的增伤按哪把武器的数算：手上的武器自己有（电磁步枪）就是它；移植了步枪的特性就是电磁步枪；都不是返回 null。</summary>
         WeaponDef DodgeBuffSource(int i, WeaponDef w)
         {

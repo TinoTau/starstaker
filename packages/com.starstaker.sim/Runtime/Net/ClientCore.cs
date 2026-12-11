@@ -62,6 +62,9 @@ namespace StarStaker.Sim.Net
         public int EntityCount;
         public int RemovedReason;        // 非 0：刚被移出（ARE-21）
         // ---- 装备（SGear）----
+        public int BagSeq;                         // 每收到一次“背包变了”加一
+        public int PackUsed, PackSlots;            // 背包用了几格、一共几格（EQP-65）
+        public int[] PackGear = new int[0];        // 这一局捡到、放在背包里的装备：装备清单里的序号，每件一项
         public string[] Inventory = new string[0]; // 仓库里的装备，每件一段文本（Loadout.cs 的写法）
         public string Worn = "";          // 此刻穿着的整身装备的文本；空：没有穿过具体的装备
         public WearResult GearResult; public string GearReason = ""; // 最近一次换装的结果与原因
@@ -81,8 +84,8 @@ namespace StarStaker.Sim.Net
         /// <summary>PvE 对局的状态（时钟、阶段、象限、首领部位、地貌事件、能源动物）。只有开了 PvE 对局的规则集里有内容（Pve.Seen）。</summary>
         public PveView Pve;
         public GrowthView Growth;
-        /// <summary>自己的护盾上限：机体的、组队的倍率、护盾属性等级（随快照下发；还没收到时按这一局的起始值）。与 Simulation.MaxShieldOf 同一个算法。</summary>
-        public float OwnMaxShield { get { return Rules.Units[Unit].MaxShield * Rules.Pve.PartyShield(Unit) * Rules.Equip.ShieldMul(Growth.Seen && Growth.Own && Growth.Attrs != null ? Growth.Attrs[Attr.Shield] : Rules.Equip.StartShield); } }
+        /// <summary>自己的护盾上限：机体的、组队的倍率、护盾属性等级（随快照下发；还没收到时按没穿装备算）。与 Simulation.MaxShieldOf 同一个算法。</summary>
+        public float OwnMaxShield { get { return Rules.Units[Unit].MaxShield * Rules.Pve.PartyShield(Unit) * Rules.Equip.ShieldMul(Growth.Seen && Growth.Own && Growth.Attrs != null ? Growth.Attrs[Attr.Shield] : 0); } }
         public readonly List<ClientEvent> Events = new List<ClientEvent>(); // 由使用者读取后清空
 
         // ---- 预测历史 ----
@@ -122,13 +125,14 @@ namespace StarStaker.Sim.Net
         const float ProjTrackKeepSec = 1.5f; // 服务器不再报告的弹道，记录再留这么久（用来比对闪避判定），然后丢弃
 
         // ------------------------------------------------------------------ 发送
-        public int WriteHello(byte[] dst, int side, int unit, int tier, string name) { return WriteHello(dst, side, unit, tier, name, 0); }
-
-        public int WriteHello(byte[] dst, int side, int unit, int tier, string name, int flight)
+        /// <summary>
+        /// 入场。带什么主武器、副武器、防具不在这条消息里：服务器按玩家存着他上一次对局结束时身上的那一身，进场就穿上（EQP-69）；第一次来是一把单手剑。
+        /// </summary>
+        public int WriteHello(byte[] dst, int side, int tier, string name)
         {
             if (name.Length > Proto.MaxNameChars) name = name.Substring(0, Proto.MaxNameChars); // 名字只用来显示：取前面这么多个字符
             var w = new W(dst);
-            w.U8(Proto.CHello); w.U8(Proto.Version); w.U8(side); w.U8(unit); w.U8(tier); w.Str(name); w.U8(flight);
+            w.U8(Proto.CHello); w.U8(Proto.Version); w.U8(side); w.U8(tier); w.Str(name);
             return w.N;
         }
 
@@ -180,6 +184,30 @@ namespace StarStaker.Sim.Net
             return w.N;
         }
 
+        /// <summary>把背包里的一件装备扔在脚下（EQP-60）：item 是装备清单里的序号（Rules.Equip.CatalogueIndex）。</summary>
+        public int WriteDropGear(byte[] dst, int item)
+        {
+            var w = new W(dst); w.U8(Proto.CDropGear); w.U8(0); w.U16(item);
+            return w.N;
+        }
+
+        /// <summary>把背包里的一种素材整堆扔在脚下。</summary>
+        public int WriteDropMaterial(byte[] dst, int material)
+        {
+            var w = new W(dst); w.U8(Proto.CDropGear); w.U8(1); w.U16(material);
+            return w.N;
+        }
+
+        void ReadBag(ref R r)
+        {
+            int n = r.U16(); var items = new string[n];
+            for (int k = 0; k < n; k++) items[k] = r.Str();
+            PackUsed = r.U8(); PackSlots = r.U8();
+            var held = new int[r.U8()];
+            for (int k = 0; k < held.Length; k++) held[k] = r.U16();
+            Inventory = items; PackGear = held;
+        }
+
         /// <summary>把带着的一个肉鸽元素扔在脚下给别人。</summary>
         public int WriteDropElement(byte[] dst, int dim)
         {
@@ -187,12 +215,10 @@ namespace StarStaker.Sim.Net
             return w.N;
         }
 
-        public int WriteJoin(byte[] dst, int side, int unit) { return WriteJoin(dst, side, unit, 0); }
-
-        /// <summary>flight：测试用的飞行等级 0..3（没有装备系统之前的开关）。</summary>
-        public int WriteJoin(byte[] dst, int side, int unit, int flight)
+        /// <summary>观战中入场（或被请出场后再进）。身上的装备同 WriteHello：服务器存着的那一身。</summary>
+        public int WriteJoin(byte[] dst, int side)
         {
-            var w = new W(dst); w.U8(Proto.CJoin); w.U8(side); w.U8(unit); w.U8(flight);
+            var w = new W(dst); w.U8(Proto.CJoin); w.U8(side);
             RemovedReason = 0;
             return w.N;
         }
@@ -288,8 +314,14 @@ namespace StarStaker.Sim.Net
                 case Proto.SGear:
                 {
                     GearResult = (WearResult)r.U8(); GearReason = r.Text(); Worn = r.Text();
-                    if (r.U8() != 0) { int n = r.U16(); var items = new string[n]; for (int k = 0; k < n; k++) items[k] = r.Str(); Inventory = items; }
+                    if (r.U8() != 0) ReadBag(ref r);
                     r.Done(); GearSeq++;
+                    break;
+                }
+                case Proto.SBag:
+                {
+                    ReadBag(ref r);
+                    r.Done(); BagSeq++;
                     break;
                 }
                 case Proto.SFull: r.Done(); Full = true; break;
@@ -299,7 +331,6 @@ namespace StarStaker.Sim.Net
                 {
                     Rejected = r.U8(); int serverVersion = r.U8();
                     RejectText = Rejected == Proto.RejectVersion ? "server speaks protocol " + serverVersion + ", this client speaks " + Proto.Version + ": update the client build"
-                               : Rejected == Proto.RejectUnit ? "the server refused the chosen weapon (not a player unit)"
                                : Rejected == Proto.RejectSide ? "the server refused the chosen side (no such team in this match)"
                                : Rejected == Proto.RejectInProgress ? "this PvE match has already started; nobody can join after the start"
                                : Rejected == Proto.RejectMalformed ? "the server could not read our request (protocol " + serverVersion + " on the server, " + Proto.Version + " here)"

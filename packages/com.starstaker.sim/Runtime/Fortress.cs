@@ -167,6 +167,31 @@ namespace StarStaker.Sim
             return -1;
         }
 
+        /// <summary>
+        /// 在 p、高度 y 炸开、半径 radius 的一次爆炸碰到了哪些象限的墙（EQP-70）：返回象限的位掩码。
+        /// 一个墙格的一层是一个方柱（水平 1 米见方，竖直是那一层的上下沿）；爆炸中心到方柱最近的一点不超过 radius 就算碰到。
+        /// </summary>
+        public int OctantsInBlast(Vec2 p, float y, float radius)
+        {
+            if (!HasFort || OctantMask == 0) return 0;
+            float reach = FortHalf + radius + 1f;
+            if (Math.Abs(p.X - FortCentre.X) > reach || Math.Abs(p.Z - FortCentre.Z) > reach) return 0;
+            int mask = 0; float r2 = radius * radius;
+            for (int k = 0; k < fortCells.Length; k++)
+            {
+                int c = fortCells[k]; byte kind = solid[c];
+                if (kind != KindWall && kind != KindWallLower && kind != KindWallUpper) continue;
+                int cx = c % N, cz = c / N;
+                float dx = Math.Max(0f, Math.Max(cx - p.X, p.X - (cx + 1))), dz = Math.Max(0f, Math.Max(cz - p.Z, p.Z - (cz + 1)));
+                float flat = dx * dx + dz * dz;
+                if (flat > r2) continue;
+                bool east = cx >= (int)FortCentre.X, north = cz >= (int)FortCentre.Z;
+                if (kind != KindWallUpper) { float dy = Math.Max(0f, Math.Max(FortBase - y, y - StructMid)); if (flat + dy * dy <= r2) mask |= 1 << Octant(east, false, north); }
+                if (kind != KindWallLower) { float dy = Math.Max(0f, Math.Max(StructMid - y, y - StructTop)); if (flat + dy * dy <= r2) mask |= 1 << Octant(east, true, north); }
+            }
+            return mask;
+        }
+
         /// <summary>p 周围 dist 以内有没有墙（堡垒的墙、残墙、石桥、掩体都算）：飓风来时“躲好了”的判断（PVE-09）。</summary>
         public bool NearWall(Vec2 p, float dist)
         {

@@ -534,14 +534,21 @@ namespace StarStaker.Sim
             while (guard-- > 0)
             {
                 if (x == x1 && z == z1) return true;
-                if (tmx < tmz) { tmx += tdx; x += sx; } else { tmz += tdz; z += sz; }
+                float tin;
+                if (tmx < tmz) { tin = tmx; tmx += tdx; x += sx; } else { tin = tmz; tmz += tdz; z += sz; }
+                // 已经走过终点（与带高度的那一版同一条）：终点正好落在格子的边、角上时（例如整数坐标），这一步可能从另一侧迈过去，
+                // 之后永远碰不到终点那一格，一直查到场地边的墙上——明明面对面站着却“看不见”
+                if (tin >= 1f) return true;
                 if (Solid(x, z)) return false;
             }
             return true;
         }
 
-        /// <summary>随机生成墙段。出生点和 keepClear 周围留空。</summary>
-        public static Terrain Generate(float size, float density, Rng rng, Vec2[] keepClear, float clearRadius)
+        /// <summary>
+        /// 随机生成墙段。出生点和 keepClear 周围留空。mirror：只留下半张图（X 较小的一半）生成的墙，另一半是它绕场地中心转半圈的样子，
+        /// 两边完全对称（出生点本身关于中心对称时，留空的范围也对称）。
+        /// </summary>
+        public static Terrain Generate(float size, float density, Rng rng, Vec2[] keepClear, float clearRadius, bool mirror)
         {
             var t = new Terrain(size);
             int n = t.N;
@@ -562,6 +569,10 @@ namespace StarStaker.Sim
                     if (!clear) t.solid[cz * n + cx] = 1;
                 }
             }
+            if (mirror)
+                for (int z = 0; z < n; z++)
+                    for (int x = (n + 1) / 2; x < n; x++)
+                        t.solid[z * n + x] = t.solid[(n - 1 - z) * n + (n - 1 - x)];
             t.Version = 1;
             return t;
         }

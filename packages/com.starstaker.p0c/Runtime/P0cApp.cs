@@ -21,20 +21,21 @@ namespace StarStaker.P0c
 
         // 菜单选项
         string url = "ws://localhost:8080/ws";
-        int side = Proto.SideAuto, unit = 0, tier = Proto.TierNone;
+        int side = Proto.SideAuto, tier = Proto.TierNone;
         // 玩法选择（服务器带 --rooms 启动时）：0 = 服务器启动时指定的那一个；其余由客户端在连接地址的查询串里选，换玩法不用重启服务器
         int mode = 0, pveLandform = 0, pveCiv = 1, pveCase = 0, pveMates = 0;
         Vector2 menuScroll;
-        readonly int[] attrLevel = new int[Attr.Count]; // 测试用：六种装备属性里的五种各几级（滞空是下面的 flight level），装备库做出来之前由这里指定
-        static readonly string[] AttrSet = { "Equip.StartSpeed", "Equip.StartShield", "Equip.StartRegen", "Equip.StartChargeSpeed", "Equip.StartChargeCount" };
-        int setA = 0, setB = 0; // 测试用：当前副武器的 A 套、B 套各穿几件（0 / 2 / 4，合计不超过 6）
+        // 装备的属性、套装、副武器、滞空不再在大厅里用开关指定（EQP-60，用户 2026-12-10：“不要再用测试菜单来设定装备了，改成在装备栏里真正穿上装备”）：进了对局按 I 打开装备界面穿
         bool pvpGrowth;         // 测试用：PvP 玩法里开不开局内成长（房间选项 Growth.Enabled=true）
-        int pveSecondary = -1, pveRogue = 0; // 测试用：这一局带哪种副武器（-1 不带）、开局的肉鸽等级（装备系统做出来之前由这里指定）
+        int pveRogue = 0; // 测试用：开局的肉鸽等级（肉鸽等级是局内成长，不是装备）
         static readonly string[] SecondaryNames = { "tri-mine", "smoke", "true eye", "barrier", "energy station" };
         static readonly Color[] RogColors = { new Color(1f, 0.55f, 0.2f), new Color(0.3f, 0.9f, 1f), new Color(0.75f, 0.45f, 1f) }; // 范围、速度、追踪
-        static readonly string[] ModeNames = { "server default", "octagon", "shell arena", "mini planet", "PvE match" }, ModeKeys = { "", "octagon", "shell", "planet", "pve" };
+        // 地上素材与装备的光柱，按稀有程度 0 到 3（占位配色：白、蓝、紫、橙，暗黑系列的惯例；正式的等美术定）
+        static readonly Color[] LootColors = { new Color(0.95f, 0.95f, 0.95f), new Color(0.35f, 0.6f, 1f), new Color(0.72f, 0.4f, 1f), new Color(1f, 0.6f, 0.15f) };
+        /// <summary>稀有程度（0 到 3）的颜色：地上的光柱与背包里的格子用同一份。</summary>
+        public static Color LootColor(int rarity) { return LootColors[Mathf.Clamp(rarity, 0, LootColors.Length - 1)]; }
+        static readonly string[] ModeNames = { "server default", "octagon", "shell arena", "mini planet", "PvE match", "tactical squad" }, ModeKeys = { "", "octagon", "shell", "planet", "pve", "squad" };
         static readonly string[] LandformKeys = { "plain", "desert", "canyon", "archipelago", "ruins" };
-        int flight;                 // 测试用飞行等级 0..3（没有装备系统之前的开关）
         bool wantRtc = NetSocket.RtcSupported; // 网页版默认同时开不可靠通道；编辑器里没有
         int rtcPhase;   // 0 未开始 1 已启动，等 offer 2 offer 已发出
         readonly byte[] sdpBuf = new byte[16384];
@@ -217,7 +218,6 @@ namespace StarStaker.P0c
                 string k = p[0], v = Uri.UnescapeDataString(p[1]);
                 if (k == "server") url = v;
                 else if (k == "side") side = v == "red" ? 0 : v == "blue" ? 1 : v == "yellow" ? 2 : v == "green" ? 3 : v == "watch" ? Proto.SideSpectator : Proto.SideAuto;
-                else if (k == "weapon") unit = v == "sword" ? MatchRuleSet.UnitSword : v == "laser" ? MatchRuleSet.UnitLaser : v == "grenade" ? MatchRuleSet.UnitGrenade : v == "hammer" ? MatchRuleSet.UnitHammer : MatchRuleSet.UnitRifle;
                 else if (k == "tier") { int t; if (int.TryParse(v, out t) && t >= 1 && t <= 5) tier = t - 1; }
                 else if (k == "touch") touchUi = v == "1";
                 else if (k == "rtc") wantRtc = v == "1" && NetSocket.RtcSupported;
@@ -250,12 +250,60 @@ namespace StarStaker.P0c
             RenderSettings.ambientLight = new Color(0.45f, 0.47f, 0.52f);
         }
 
+        /// <summary>战术小队的目标（SQD-03 至 05）：每方运输船的耐久、占旗累计的时间、离决战还有多久；自己还剩几个升级道具。画在屏幕上方正中。</summary>
+        void SquadHud(float w, float h)
+        {
+            var g = core.Growth;
+            if (!g.Seen || !g.Squad || g.Ship == null) return;
+            int need = Mathf.RoundToInt(core.Rules.Squad.FlagHoldSec);
+            float pw = 150f * g.Ship.Length + 190f, x = w * 0.5f - pw * 0.5f;
+            Panel(new Rect(x, 12f, pw, 74f));
+            for (int f = 0; f < g.Ship.Length; f++)
+            {
+                float fx = x + 12f + f * 150f;
+                Color fc = ArenaView.FactionColor(f);
+                GUI.Label(new Rect(fx, 16f, 140f, 18f), (f == core.Faction ? T("our ship", "我方运输船") : T("enemy ship", "敌方运输船")), inkBold);
+                Fill(new Rect(fx, 36f, 130f, 9f), ClayGrey);
+                Fill(new Rect(fx, 36f, 130f * Mathf.Clamp01(g.Ship01[f]), 9f), fc);
+                GUI.Label(new Rect(fx, 48f, 140f, 18f), T("flag ", "占旗 ") + (g.FlagHeldSec[f] / 60) + ":" + (g.FlagHeldSec[f] % 60).ToString("00") + " / " + (need / 60) + ":" + (need % 60).ToString("00") + (g.FlagHolder == f ? "  ●" : ""), ink);
+            }
+            float rx = x + 12f + g.Ship.Length * 150f;
+            GUI.Label(new Rect(rx, 16f, 180f, 18f), g.Showdown ? T("SHOWDOWN: no respawn", "决战：不再复活") : T("showdown in ", "距离决战 ") + (g.ShowdownInSec / 60) + ":" + (g.ShowdownInSec % 60).ToString("00"), inkBold);
+            if (g.Own) GUI.Label(new Rect(rx, 40f, 180f, 36f), T("upgrade items: ", "升级道具：") + g.UpgradeItems + T("\n1-3 main weapon, 4-6 secondary", "\n1-3 升主武器，4-6 升副武器"), ink);            // ---- 结算（占位的版式）：胜负、怎么赢的、双方的船与占旗、下一局 ----
+            if (g.SquadWinner < 0) { squadEndedAt = -1f; return; }
+            if (squadEndedAt < 0f) squadEndedAt = Time.unscaledTime;
+            bool spectator = core.Faction < 0, won = g.SquadWinner == core.Faction;
+            string why = g.SquadWonBy == WinReason.ShipDestroyed ? T("a transport ship was destroyed", "运输船被摧毁") : g.SquadWonBy == WinReason.FlagHeld ? T("the flag was held for 10 minutes", "占旗满 10 分钟") : T("the other side was wiped out in the showdown", "决战中对方全灭");
+            string head = spectator ? T("side ", "第 ") + (g.SquadWinner + 1) + T(" wins: ", " 方获胜：") + why : (won ? T("VICTORY: ", "胜利：") : T("DEFEAT: ", "失败：")) + why;
+            float ph = 70f + 22f * g.Ship.Length;
+            Panel(new Rect(w * 0.5f - 300f, h * 0.3f, 600f, ph));
+            var a0 = inkBig.alignment; inkBig.alignment = TextAnchor.MiddleCenter;
+            GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 10f, 580f, 30f), head, inkBig);
+            inkBig.alignment = a0;
+            for (int f = 0; f < g.Ship.Length; f++)
+                GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 44f + 22f * f, 580f, 20f),
+                    (f == core.Faction ? T("our side", "我方") : spectator ? T("side ", "第 ") + (f + 1) + T("", " 方") : T("enemy", "敌方")) + T("    ship ", "    运输船 ") + Mathf.RoundToInt(g.Ship01[f] * 100f) + "%" + T("    flag ", "    占旗 ") + (g.FlagHeldSec[f] / 60) + ":" + (g.FlagHeldSec[f] % 60).ToString("00"), inkCentre);
+            float after = core.Rules.Squad.RematchAfterSec;
+            if (after > 0f) GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 44f + 22f * g.Ship.Length, 580f, 20f), T("next match in about ", "下一局约 ") + Mathf.Max(0, Mathf.CeilToInt(after - (Time.unscaledTime - squadEndedAt))) + T(" s", " 秒后开始"), inkCentre);
+        }
+        float squadEndedAt = -1f; // 看到这一局分出胜负的时刻（画“下一局还有几秒”用）；-1：还没结束
+
+
+        static string PlayerKey()
+        {
+            string key = PlayerPrefs.GetString("starstaker_player", "");
+            if (key.Length == 0) { key = System.Guid.NewGuid().ToString("N"); PlayerPrefs.SetString("starstaker_player", key); PlayerPrefs.Save(); }
+            return key;
+        }
+
         void Connect()
         {
             core = new ClientCore();
             terrainSeen = -1;
             feed.Clear();
-            string target = url + RoomQuery();
+            // 告诉服务器“我是谁”，它按这个存着我上一次对局结束时身上的装备（EQP-69）。占位：还没有登录界面，用本机记住的一串随机标识；接上登录之后换成令牌
+            string query = RoomQuery();
+            string target = url + query + (query.Length > 0 ? "&" : "?") + "player=" + PlayerKey();
             sock.Connect(target);
             phase = Phase.Connecting;
             status = "connecting " + target;
@@ -280,7 +328,7 @@ namespace StarStaker.P0c
             }
             if (st == NetSocket.State.Open && !helloSent)
             {
-                int n = core.WriteHello(sendBuf, side, unit, tier, SystemInfo.deviceName ?? "player", flight);
+                int n = core.WriteHello(sendBuf, side, tier, SystemInfo.deviceName ?? "player");
                 sock.Send(sendBuf, n);
                 helloSent = true;
             }
@@ -824,7 +872,25 @@ namespace StarStaker.P0c
                         break;
                     case MatchEventType.PartBroken: Feed("chief part BROKEN: " + PartName(e.B, e.C)); break;
                     case MatchEventType.PartSevered: Feed("chief part SEVERED: " + PartName(e.B, e.C)); break;
-                    case MatchEventType.MaterialDrop: if (e.D != 255) Feed(Name(e.A) + " got " + ((int)e.C < core.Rules.Materials.Length ? core.Rules.Materials[(int)e.C] : "material")); break; // 只报首领部位掉的；小怪掉的太多，只进局末的清单
+                    case MatchEventType.MaterialDrop: if (e.D != 255) Feed(T("the chief dropped ", "首领掉了 ") + ((int)e.C < core.Rules.Materials.Length ? core.Rules.Materials[(int)e.C] : "material")); break; // 只报首领部位掉的（落在地上，谁捡归谁）；小怪掉的太多
+                    case MatchEventType.LootRefused:
+                        if (e.A != core.Entity) break;
+                        Feed((int)e.C == (int)LootRefusal.PackFull ? T("backpack is full: drop something (I, right-click)", "背包满了，捡不起来：按 I 打开背包，右键扔掉一些") : T("the ground here is full: cannot drop", "地上放满了，扔不下去"));
+                        break;
+                    case MatchEventType.Showdown: Feed(T("SHOWDOWN: nobody respawns now. Wipe them out.", "决战开始：不再复活，先全灭对方的一方获胜")); break;
+                    case MatchEventType.MatchEnd:
+                        if (!core.Rules.Squad.Active) break;
+                        Feed((e.A == core.Faction ? T("VICTORY: ", "胜利：") : T("DEFEAT: ", "失败：")) + (e.B == (int)WinReason.ShipDestroyed ? T("a transport ship was destroyed", "运输船被摧毁") : e.B == (int)WinReason.FlagHeld ? T("the flag was held for the full time", "占旗时间满了") : T("one side was wiped out", "一方被全灭")));
+                        break;
+                    case MatchEventType.LootSettled:
+                        if ((int)e.B + (int)e.C == 0) break;
+                        Feed((e.A != 0 ? T("left on the ground, sent to the landlord's warehouse: ", "地上没捡的已送进地主的仓库：") : T("left on the ground and lost: ", "没有打下产区，地上没捡的都消失了：")) + T("gear ", "装备 ") + (int)e.B + T(", materials ", "，素材 ") + (int)e.C);
+                        break;
+                    case MatchEventType.LootTaken:
+                        if (e.A != core.Entity) break;
+                        if (e.B == Pickup.Gear) Feed(T("picked up gear: ", "捡到装备：") + ((int)e.C < core.Rules.Equip.Catalogue.Length ? core.Rules.Equip.Catalogue[(int)e.C] : "?"));
+                        else Feed(T("picked up ", "捡到 ") + (e.B - Pickup.MaterialBase < core.Rules.Materials.Length ? core.Rules.Materials[e.B - Pickup.MaterialBase] : "?") + " x" + (int)e.C);
+                        break;
                     case MatchEventType.ElementTaken: if (e.A == core.Entity && e.B == Pickup.FlaskCharge) Feed(T("picked up a flask charge", "捡到一次血瓶充能")); else if (e.A == core.Entity) Feed("picked up a " + Rog.Names[e.B % Rog.Dims] + " element: " + (e.B % Rog.Dims + 1) + " = main weapon, " + (e.B % Rog.Dims + 4) + " = secondary"); break;
                     case MatchEventType.RogueLevel: if (e.A == core.Entity) Feed((e.D == 1 ? "secondary " : "main weapon ") + Rog.Names[e.B % Rog.Dims] + " is now level " + e.C); break;
                     case MatchEventType.StationBuff: if (e.A == core.Entity) Feed(T("energy station: every roguelike level +1 for a while", "能量站：一段时间内肉鸽等级全部 +1")); break;
@@ -837,7 +903,7 @@ namespace StarStaker.P0c
                     {
                         if (e.A == core.Entity) Feed(e.B == (int)ZoneEvent.Hurricane ? "swept away by the hurricane (no damage)" : "swept away by the water (no damage)");
                         RemoteEntity ce;
-                        if (e.A == core.Entity) carried.Add(new Carried { From = new Vector3(core.Predicted.Pos.X, core.Predicted.Y, core.Predicted.Pos.Z), To = new Vector3(e.X, 0f, e.Z), StartMs = clockMs, Cause = (ZoneEvent)e.B, Unit = unit, Faction = core.Faction, Self = true, Angle = (float)(clockMs * 0.001 % 6.28) });
+                        if (e.A == core.Entity) carried.Add(new Carried { From = new Vector3(core.Predicted.Pos.X, core.Predicted.Y, core.Predicted.Pos.Z), To = new Vector3(e.X, 0f, e.Z), StartMs = clockMs, Cause = (ZoneEvent)e.B, Unit = core.Unit, Faction = core.Faction, Self = true, Angle = (float)(clockMs * 0.001 % 6.28) });
                         else if (core.GetRemote(e.A, clockMs, out ce) && ce.Kind == EntityKind.Player) carried.Add(new Carried { From = new Vector3(ce.Pos.X, ce.Y, ce.Pos.Z), To = new Vector3(e.X, 0f, e.Z), StartMs = clockMs, Cause = (ZoneEvent)e.B, Unit = ce.Unit, Faction = ce.Faction, Angle = e.A * 1.7f });
                         break;
                     }
@@ -920,7 +986,32 @@ namespace StarStaker.P0c
             for (int k = 0; k < g.Pickups; k++)
             {
                 Vec2 p = g.PickupPos[k];
-                view.DrawMarker(new Vector3(p.X, GroundY(p.X, p.Z) + 0.4f + 0.15f * Mathf.Sin((float)clockMs * 0.005f + k), p.Z), g.PickupDim[k] == Pickup.FlaskCharge ? new Color(1f, 0.35f, 0.4f) : RogColors[g.PickupDim[k] % 3], 0.7f);
+                byte dim = g.PickupDim[k];
+                var at = new Vector3(p.X, GroundY(p.X, p.Z) + 0.4f + 0.15f * Mathf.Sin((float)clockMs * 0.005f + k), p.Z);
+                if (dim == Pickup.Gear || dim >= Pickup.MaterialBase)
+                {
+                    // 素材与装备：一道光柱，颜色与高度按稀有程度（PVE-128、EQP-60；颜色是占位，等美术定）。素材的一堆越多，底下的标记越大
+                    int extra = g.PickupExtra[k];
+                    int rarity = dim == Pickup.Gear ? (extra < core.Rules.Equip.Catalogue.Length ? core.Rules.Equip.GearRarity(extra) : 0) : core.Rules.MaterialRarity[Mathf.Min(dim - Pickup.MaterialBase, core.Rules.MaterialRarity.Length - 1)];
+                    Color c = LootColor(rarity);
+                    Vector3 foot = new Vector3(p.X, GroundY(p.X, p.Z), p.Z);
+                    view.DrawBeam(foot, foot + Vector3.up * (5f + 2.5f * rarity), c, dim == Pickup.Gear ? 0.35f : 0.2f);
+                    view.DrawMarker(at, c, dim == Pickup.Gear ? 0.9f : Mathf.Min(1.2f, 0.5f + 0.05f * extra));
+                    continue;
+                }
+                view.DrawMarker(at, dim == Pickup.FlaskCharge ? new Color(1f, 0.35f, 0.4f) : RogColors[dim % 3], 0.7f);
+            }
+            if (g.Squad)
+            {
+                // 中场的旗（SQD-04）：一根柱子和一个标记，谁在占就是谁的颜色，没人占或双方都在是白的。占位的画法
+                Color fc = g.FlagHolder >= 0 ? ArenaView.FactionColor(g.FlagHolder) : Color.white;
+                Vector3 foot = new Vector3(g.FlagPos.X, GroundY(g.FlagPos.X, g.FlagPos.Z), g.FlagPos.Z);
+                view.DrawBeam(foot, foot + Vector3.up * 9f, fc, 0.3f);
+                for (int k = 0; k < 12; k++)
+                {
+                    float ang = k * Mathf.PI / 6f, rr = core.Rules.Squad.FlagRadius;
+                    view.DrawMarker(foot + new Vector3(Mathf.Cos(ang) * rr, 0.2f, Mathf.Sin(ang) * rr), fc, 0.35f);
+                }
             }
             var bar = core.Rules.Growth.Barrier;
             for (int k = 0; k < g.Objects; k++)
@@ -1070,7 +1161,7 @@ namespace StarStaker.P0c
                 Panel(new Rect(bx, h - 126f, 600f, 30f));
                 GUI.Label(new Rect(bx + 12f, h - 121f, 60f, 20f), T("shield", "护盾"), inkBold);
                 Fill(new Rect(bx + 66f, h - 117f, 440f, 12f), ClayGrey);
-                float maxShield = core.OwnMaxShield; // 自己的属性等级随快照下发；别人的还没有，按这一局的测试值
+                float maxShield = core.OwnMaxShield; // 自己的属性等级随快照下发；别人头顶的护盾条用服务器算好的比例（Shield01 = 护盾 ÷ 那个人的上限）
                 Fill(new Rect(bx + 66f, h - 117f, 440f * Mathf.Clamp01(core.Shield / maxShield), 12f), ClayBlue);
                 GUI.Label(new Rect(bx + 512f, h - 121f, 84f, 20f), Mathf.CeilToInt(core.Shield) + " / " + Mathf.RoundToInt(maxShield), inkBold);
 
@@ -1081,7 +1172,7 @@ namespace StarStaker.P0c
                 sx += sw + gap;
                 if (g.Seen && g.Own)
                 {
-                    string sec = g.SecKind < 0 ? T("none", "无") : g.Charges + " / " + rules.Equip.Capacity(rules.Growth.Capacity((SecondaryKind)g.SecKind), g.Attrs != null ? g.Attrs[Attr.ChargeCount] : rules.Equip.StartChargeCount);
+                    string sec = g.SecKind < 0 ? T("none", "无") : g.Charges + " / " + rules.Equip.Capacity(rules.Growth.Capacity((SecondaryKind)g.SecKind), g.Attrs != null ? g.Attrs[Attr.ChargeCount] : 0);
                     if (g.SecKind >= 0 && g.Charges == 0 && g.ReadyTicks > 0) sec = Mathf.CeilToInt(g.ReadyTicks / (float)hz) + " s";
                     Slot(new Rect(sx, sy, sw, sw), g.SecKind < 0 ? T("secondary", "副武器") : SecondaryTitle(g.SecKind), sec, "F", g.SecKind >= 0 && g.Charges > 0 ? new Color(1f, 0.93f, 0.75f) : Color.white);
                     sx += sw + gap + 10f;
@@ -1370,8 +1461,8 @@ namespace StarStaker.P0c
         {
             if (mode == 0) return "";
             string q = "?mode=" + ModeKeys[mode];
-            for (int a = 0; a < Attr.Count; a++) if (attrLevel[a] > 0) q += "&set=" + System.Uri.EscapeDataString(AttrSet[a] + "=" + attrLevel[a]);
             bool pveMode = ModeKeys[mode] == "pve";
+            if (ModeKeys[mode] == "squad") return q;   // 战术小队：成长线与 15 个升级道具是这个玩法自带的，没有别的选项
             if (!pveMode && !pvpGrowth) return q;
             if (pveMode)
             {
@@ -1379,9 +1470,6 @@ namespace StarStaker.P0c
                 foreach (string s in PveTestCases.Sets[pveCase].Split(' ')) if (s.Length > 0) q += "&set=" + System.Uri.EscapeDataString(s);
             }
             else q += "&set=" + System.Uri.EscapeDataString("Growth.Enabled=true");   // PvP 里开局内成长（副武器、套装、肉鸽、血瓶、装备界面）
-            q += "&set=" + System.Uri.EscapeDataString("Growth.DefaultSecondary=" + pveSecondary);
-            if (setA > 0) q += "&set=" + System.Uri.EscapeDataString("Growth.SetA=" + setA);
-            if (setB > 0) q += "&set=" + System.Uri.EscapeDataString("Growth.SetB=" + setB);
             if (pveRogue > 0) q += "&set=" + System.Uri.EscapeDataString("Growth.StartMainLevel=" + pveRogue) + "&set=" + System.Uri.EscapeDataString("Growth.StartSecLevel=" + Mathf.Min(pveRogue, 5));
             return q;
         }
@@ -1400,7 +1488,7 @@ namespace StarStaker.P0c
             side = Choice(new[] { "yellow (4 teams)", "green (4 teams)" }, new[] { 2, 3 }, side); // 壳中斗和迷你星球有四支队伍；八角笼里选了也会自动分队
             GUILayout.Label("mode (needs the test server: Unity menu StarStaker/P0c/00 Start test server, all modes)");
             mode = Choice(new[] { ModeNames[0], ModeNames[1], ModeNames[2] }, new[] { 0, 1, 2 }, mode);
-            mode = Choice(new[] { ModeNames[3], ModeNames[4] }, new[] { 3, 4 }, mode);
+            mode = Choice(new[] { ModeNames[3], ModeNames[4], ModeNames[5] }, new[] { 3, 4, 5 }, mode);
             if (ModeKeys[mode] == "pve")
             {
                 GUILayout.Label("PvE: landform, civilisation level, bot teammates, test case", small);
@@ -1410,32 +1498,16 @@ namespace StarStaker.P0c
                 for (int c = 0; c < PveTestCases.Names.Length; c += 2)
                     pveCase = c + 1 < PveTestCases.Names.Length ? Choice(new[] { PveTestCases.Names[c], PveTestCases.Names[c + 1] }, new[] { c, c + 1 }, pveCase) : Choice(new[] { PveTestCases.Names[c] }, new[] { c }, pveCase);
             }
-            if (mode != 0 && ModeKeys[mode] != "pve")
+            if (ModeKeys[mode] == "squad") GUILayout.Label("tactical squad: no robots, 15 upgrade items each (keys 1-6 spend them). Win: destroy the enemy ship, hold the flag 10 min in total, or wipe them after minute 20.", small);
+            if (mode != 0 && ModeKeys[mode] != "pve" && ModeKeys[mode] != "squad")
                 pvpGrowth = Choice(new[] { "PvP: no growth", "PvP: with growth (secondary, sets, roguelike, flask)" }, new[] { 0, 1 }, pvpGrowth ? 1 : 0) == 1;
             if (ModeKeys[mode] == "pve" || (mode != 0 && pvpGrowth))
             {
-                GUILayout.Label("secondary weapon (F), starting roguelike level (test switches)", small);
-                pveSecondary = Choice(new[] { "none", SecondaryNames[0], SecondaryNames[1] }, new[] { -1, 0, 1 }, pveSecondary);
-                pveSecondary = Choice(new[] { SecondaryNames[2], SecondaryNames[3], SecondaryNames[4] }, new[] { 2, 3, 4 }, pveSecondary);
-                GUILayout.Label("set pieces for this secondary (A and B, 0 / 2 / 4 each, at most 6 together)", small);
-                GUILayout.BeginHorizontal(); GUILayout.Label("set A", small, GUILayout.Width(110)); setA = Choice(new[] { "0", "2", "4" }, new[] { 0, 2, 4 }, setA); GUILayout.EndHorizontal();
-                GUILayout.BeginHorizontal(); GUILayout.Label("set B", small, GUILayout.Width(110)); setB = Choice(new[] { "0", "2", "4" }, new[] { 0, 2, 4 }, setB); GUILayout.EndHorizontal();
-                if (setA + setB > 6) setB = 2; // 一共六件：4+4 不存在
+                GUILayout.Label("starting roguelike level (test switch). Armour, necklace and sets: wear them in the match (I opens the gear screen)", small);
                 pveRogue = Choice(new[] { "level 0", "3", "5", "6" }, new[] { 0, 3, 5, 6 }, pveRogue);
             }
             if (GUILayout.Button("JOIN  " + ModeNames[mode], GUILayout.Height(40))) Connect(); // 放在玩法选择下面：选项多的时候不会被挤出屏幕
-            GUILayout.Label("weapon");
-            unit = Choice(new[] { "rifle", "sword", "laser", "grenade", "hammer" }, new[] { MatchRuleSet.UnitRifle, MatchRuleSet.UnitSword, MatchRuleSet.UnitLaser, MatchRuleSet.UnitGrenade, MatchRuleSet.UnitHammer }, unit);
-            GUILayout.Label("equipment attributes, level 0 to 10 (test switches; need a mode other than server default)", small);
-            for (int a = 0; a < Attr.Count; a++)
-            {
-                GUILayout.BeginHorizontal();
-                GUILayout.Label(Attr.Names[a], small, GUILayout.Width(110));
-                attrLevel[a] = Choice(new[] { "0", "2", "4", "7", "10" }, new[] { 0, 2, 4, 7, 10 }, attrLevel[a]);
-                GUILayout.EndHorizontal();
-            }
-            GUILayout.Label("flight level (test switch)");
-            flight = Choice(new[] { "0", "1", "2", "3", "5", "10" }, new[] { 0, 1, 2, 3, 5, 10 }, flight);
+            GUILayout.Label("You enter wearing what you wore at the end of your last match (first time: a one-handed sword). Change it inside the fortress or your safe zone: I opens the gear screen.", small);
             GUILayout.Label("simulated network (server side)");
             tier = Choice(new[] { "none", "T1 20ms", "T2 80ms 0.5%", "T3 150ms 1%" }, new[] { (int)Proto.TierNone, 0, 1, 2 }, tier);
             tier = Choice(new[] { "T4 250ms 3%", "T5 400ms 5%" }, new[] { 3, 4 }, tier);
@@ -1491,7 +1563,7 @@ namespace StarStaker.P0c
             bool clayBar = pve || (c.Rules != null && c.Rules.Growth.Enabled);   // 底部那排格子已经有护盾、闪避、过热：八角笼原来左下角的三条就不再画
             if (pve) HudPve(w, h);
             else if (c.Rules != null && c.Rules.Growth.Enabled) { ClayStyles(); HudBar(w, h); }   // 开了成长的 PvP：没有 PvE 的那套面板，但底部的格子照样要有
-            if (c.Rules != null && c.Rules.Growth.Enabled) { ClayStyles(); StatusRow(w, h); GearUi(w, h); }
+            if (c.Rules != null && c.Rules.Growth.Enabled) { ClayStyles(); StatusRow(w, h); SquadHud(w, h); GearUi(w, h); }
             if (c.Entity >= 0 && c.Alive)
             {
                 var hw = c.Rules.Weapons[c.Rules.Units[Mathf.Clamp(c.Unit, 0, c.Rules.Units.Length - 1)].Weapon];
@@ -1537,7 +1609,7 @@ namespace StarStaker.P0c
                 bool sweptNow = false;
                 for (int k = 0; k < carried.Count; k++) sweptNow |= carried[k].Self;
                 if (!c.Alive) GUI.Label(new Rect(w * 0.5f - 160, h * 0.4f, 320, 30), sweptNow ? T("swept away...", "被卷走了……") : "respawn in " + (c.RespawnTicks / hz + 1) + " s", big);
-                if (!clayBar) Bar(new Rect(14, y, 260, 18), c.Shield / (def.MaxShield * c.Rules.Equip.ShieldMul(c.Rules.Equip.StartShield)), new Color(0.35f, 0.9f, 1f), "shield " + Mathf.CeilToInt(c.Shield));
+                if (!clayBar) Bar(new Rect(14, y, 260, 18), c.Shield / c.OwnMaxShield, new Color(0.35f, 0.9f, 1f), "shield " + Mathf.CeilToInt(c.Shield));
                 float cd = c.Predicted.DodgeCd / (float)(c.Rules.DodgeCooldownSec * hz);
                 if (!clayBar) Bar(new Rect(14, y + 24, 260, 14), 1f - cd, cd > 0 ? new Color(0.6f, 0.6f, 0.6f) : new Color(0.5f, 1f, 0.5f), cd > 0 ? "dodge " + (c.Predicted.DodgeCd / hz + 1) + " s" : "dodge ready");
                 if (wpn.HeatMax > 0 && !clayBar) Bar(new Rect(14, y + 44, 260, 14), c.Predicted.Heat / (float)wpn.HeatMax, c.Predicted.Heat >= wpn.HeatMax ? new Color(1f, 0.4f, 0.2f) : new Color(1f, 0.8f, 0.3f), c.Predicted.Heat >= wpn.HeatMax ? "OVERHEATED: heavy x2" : "heat");
@@ -1553,7 +1625,7 @@ namespace StarStaker.P0c
             else
             {
                 GUI.Label(new Rect(14, h - 70, 500, 26), c.RemovedReason != 0 ? "You held the gold edge two rounds in a row and were sent out." : c.Rejected != 0 ? c.RejectText : (c.Full ? "Arena is full: watching." : "Watching."), big);
-                if (GUI.Button(new Rect(14, h - 40, 160, 32), "enter arena")) { int n = c.WriteJoin(sendBuf, side == Proto.SideSpectator ? Proto.SideAuto : side, unit, flight); sock.Send(sendBuf, n); }
+                if (GUI.Button(new Rect(14, h - 40, 160, 32), "enter arena")) { int n = c.WriteJoin(sendBuf, side == Proto.SideSpectator ? Proto.SideAuto : side); sock.Send(sendBuf, n); }
             }
 
             if (noteTimer > 0f) GUI.Label(new Rect(w * 0.5f - 150, h * 0.5f - 90, 300, 30), note, big);

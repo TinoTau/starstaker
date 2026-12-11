@@ -10,8 +10,7 @@ namespace StarStaker.Sim.Tests
     {
         static MatchRuleSet WithSet(SecondaryKind kind, int a, int b, int party = 1, string extra = "")
         {
-            var r = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Plain, TerrainSeed = 1, CivLevel = 1, Party = party, DynamicJoin = true, LagCompMaxMs = 350f,
-                Tuning = ("Growth.DefaultSecondary=" + (int)kind + " Growth.SetA=" + a + " Growth.SetB=" + b + " " + extra).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries) });
+            var r = Outfitted("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Plain, TerrainSeed = 1, CivLevel = 1, Party = party, DynamicJoin = true, LagCompMaxMs = 350f }, extra, (int)kind, a, b);
             r.Pve.SpawnBasePerSec = 0f; r.Pve.SpawnRampPerMin = 0f; r.Pve.Animals.FirstSec = 1e6f; r.Pods.ProduceEverySec = 1e6f;
             r.Pve.MatchSec = 1e5f; r.Pve.EliteEverySec = 5e4f; r.Pve.BossLastSec = 10f; r.Pve.HurricaneEverySec = 1e6f;
             r.Weapons[MatchRuleSet.WeaponFortTurret].Damage = 0f;
@@ -166,7 +165,7 @@ namespace StarStaker.Sim.Tests
             // A4：两名玩家
             r = WithSet(SecondaryKind.Barrier, 4, 0, 2);
             var s2 = new Simulation(r);
-            int a = s2.JoinPlayer(0, Rifle), b = s2.JoinPlayer(0, Rifle);
+            int a = Join(s2, 0, Rifle), b = Join(s2, 0, Rifle);
             s2.Step();
             var c = s2.Terrain.FortCentre;
             Put(s2, a, c.X - 10f, c.Z); Put(s2, b, c.X + 10f, c.Z); s2.E[a].M.SafeLeft = 0;
@@ -310,7 +309,7 @@ namespace StarStaker.Sim.Tests
             // 屏障阻挡烟雾扩散（R016.3）：烟在屏障这一边，屏障另一边不在烟里
             var r2 = WithSet(SecondaryKind.Smoke, 0, 0, 2);
             var s2 = new Simulation(r2);
-            int smoker = s2.JoinPlayer(0, Rifle), waller = s2.JoinPlayer(0, Rifle);
+            int smoker = Join(s2, 0, Rifle), waller = Join(s2, 0, Rifle);
             s2.Step();
             var fc = s2.Terrain.FortCentre;
             Put(s2, smoker, fc.X - 40f, fc.Z); Put(s2, waller, fc.X - 40f + r2.Growth.Smoke.ThrowDist + 1f, fc.Z); s2.E[smoker].M.SafeLeft = 0; s2.E[waller].M.SafeLeft = 0;
@@ -325,6 +324,111 @@ namespace StarStaker.Sim.Tests
             Assert.True(s2.InSmoke(in cloud, cloud.Pos + new Vec2(0f, cloud.Radius - 0.5f)));          // 绕不到屏障的侧面还是有烟
         }
 
+        sealed class TimedPipe : StarStaker.Sim.Net.IOutbox
+        {
+            public StarStaker.Sim.Net.ClientCore Core = new StarStaker.Sim.Net.ClientCore();
+            public double Now;
+            public void Send(byte[] data, int len) { Core.OnMessage(data, len, Now); }
+        }
+
+        [Fact]
+        public void AClientPredictsBeingStoppedByAnEnemyBarrierWalkingThroughAFriendlyB4BarrierAndBeingPulledByAGravityMine()
+        {
+            // 第三批（EQP-59、GDD-03-R006.2、R018）：物理掩体挡玩家走路、屏障 B 四件对己方放行、引力雷拉玩家——经过真实的宿主与真实的客户端，
+            // 客户端的移动预测和服务器走的是同一段代码（MotorField.Apply），所以不该被服务器拉回来
+            var rules = MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } });
+            var host = new StarStaker.Sim.Net.ArenaHost(rules, 0);
+            var sim = host.Sim;
+            var buf = new byte[1024];
+            // 三名玩家：红方的 owner 放屏障（B 套 4 件：对己方放行）与引力雷（B 套：引力），红方的 friend，蓝方的 enemy
+            string barrierB4 = rules.Equip.BotOutfit(Rifle, (int)SecondaryKind.Barrier, 1, 0, 0).ToString();
+            string mineB = rules.Equip.BotOutfit(Rifle, (int)SecondaryKind.Mine, 1, 0, 0).ToString();
+            var pipes = new[] { new TimedPipe(), new TimedPipe(), new TimedPipe() };
+            var ids = new int[3]; var ent = new int[3];
+            int[] sides = { 0, 0, 1 };
+            for (int k = 0; k < 3; k++)
+            {
+                ids[k] = host.Connect(pipes[k]);
+                host.SetSavedLoadout(ids[k], k == 0 ? barrierB4 : rules.Equip.WeaponItem(Rifle));
+                host.Receive(ids[k], buf, pipes[k].Core.WriteHello(buf, sides[k], StarStaker.Sim.Net.Proto.TierNone, "p" + k), 0);
+                ent[k] = host.GetSession(ids[k]).Entity;
+                Assert.True(ent[k] >= 0);
+            }
+            int owner = ent[0], friend = ent[1], enemy = ent[2];
+            double now = 0;
+            var move = new Vec2[3]; var aim = new float[3]; var keys = new byte[3];
+            Action<int> run = ticks =>
+            {
+                for (int t = 0; t < ticks; t++)
+                {
+                    now += 1000.0 / rules.TickHz;
+                    for (int k = 0; k < 3; k++)
+                    {
+                        pipes[k].Now = now;
+                        int n = pipes[k].Core.Tick(now, move[k], aim[k], keys[k], buf);
+                        if (n > 0) host.Receive(ids[k], buf, n, now);
+                    }
+                    host.Tick(now);
+                }
+            };
+            // 一排从 x = 10 到 34 都没有东西挡着的
+            float row = -1f;
+            for (float z = 12f; z <= 36f && row < 0f; z += 1f)
+            {
+                bool free = true;
+                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !sim.Terrain.CircleBlocked(x, z, 0.8f);
+                if (free) row = z;
+            }
+            Assert.True(row > 0f, "no clear lane in the arena");
+            Action<int, float> place = (e, x) => { Put(sim, e, x, row); sim.E[e].M.SafeLeft = 0; };
+            Func<int, float> gap = k => (pipes[k].Core.Predicted.Pos - sim.E[ent[k]].M.Pos).Len;
+            run(5);
+            // ---- 屏障（B 套 4 件）：owner 朝东放一面
+            place(owner, 14f); place(friend, 12f); place(enemy, 30f);
+            run(10);
+            keys[0] = InputCmd.Secondary; run(1); keys[0] = 0; run(5);
+            int wall = -1;
+            for (int k = 0; k < sim.ObjectCount; k++) if (sim.Objects[k].Kind == SecondaryKind.Barrier) wall = k;
+            Assert.True(wall >= 0, "the barrier was not placed");
+            Assert.True((sim.Objects[wall].Flags & ObjFlags.Solid) != 0 && (sim.Objects[wall].Flags & ObjFlags.FriendPass) != 0);
+            float wallX = sim.Objects[wall].Pos.X;
+            // 敌人从东边朝它走 3 秒：被挡在东边；他的客户端自己就预测到了，没有被大幅拉回
+            place(enemy, wallX + 4f); place(friend, wallX - 4f);
+            run(20);
+            int eLarge = pipes[2].Core.M.LargeCorrections, fLarge = pipes[1].Core.M.LargeCorrections;
+            move[2] = new Vec2(-1, 0); aim[2] = 3.14159265f;
+            move[1] = new Vec2(1, 0);
+            run(90);
+            Assert.True(sim.E[enemy].M.Pos.X > wallX, "the enemy walked through the barrier: x " + sim.E[enemy].M.Pos.X + ", barrier at " + wallX);
+            Assert.True(sim.E[enemy].M.Pos.X < wallX + 2.5f, "the enemy never reached the barrier");
+            Assert.Equal(eLarge, pipes[2].Core.M.LargeCorrections); Assert.InRange(gap(2), 0f, 0.05f);
+            // 同一方的 friend 从西边走过去：屏障对己方放行，走到了东边；同样没有被拉回
+            Assert.True(sim.E[friend].M.Pos.X > wallX + 1f, "the friend was stopped by a barrier that lets its own side through: x " + sim.E[friend].M.Pos.X + ", barrier at " + wallX);
+            Assert.Equal(fLarge, pipes[1].Core.M.LargeCorrections); Assert.InRange(gap(1), 0f, 0.05f);
+            move[1] = new Vec2(0, 0); move[2] = new Vec2(0, 0);
+
+            // ---- 引力雷（B 套）：owner 换成三角雷的 B 套，朝东扔一颗；站在引力范围里的敌人被持续拉过去，己方不被拉
+            sim.Wear(owner, Loadout.Parse(mineB));                    // 换副武器：之前的屏障随之消失（EQP-58）
+            Assert.Equal(0, sim.ObjectCount);
+            place(owner, 14f); place(enemy, 30f); place(friend, 10f);
+            run(10);
+            keys[0] = InputCmd.Secondary; run(1); keys[0] = 0;
+            run(sim.Ticks(rules.Growth.Mine.FlightSec) + 3);
+            int mine = -1;
+            for (int k = 0; k < sim.ObjectCount; k++) if (sim.Objects[k].Kind == SecondaryKind.Mine && sim.Objects[k].Gravity > 0f) mine = k;
+            Assert.True(mine >= 0, "no gravity mine on the field");
+            Vec2 at = sim.Objects[mine].Pos; float reach = sim.Objects[mine].Gravity;
+            place(enemy, at.X + reach * 0.7f); place(friend, at.X - reach * 0.7f);
+            run(8);
+            eLarge = pipes[2].Core.M.LargeCorrections; fLarge = pipes[1].Core.M.LargeCorrections;
+            float e0 = sim.E[enemy].M.Pos.X, f0 = sim.E[friend].M.Pos.X;
+            run(20);
+            Assert.True(sim.E[enemy].M.Pos.X < e0 - 0.3f, "the enemy standing in the gravity field was not pulled: moved " + (e0 - sim.E[enemy].M.Pos.X));
+            Assert.Equal(f0, sim.E[friend].M.Pos.X, 2);               // 己方不被拉
+            Assert.Equal(eLarge, pipes[2].Core.M.LargeCorrections); Assert.InRange(gap(2), 0f, 0.05f); // 被拉动是预测出来的，不是靠校正一顿一顿
+            Assert.Equal(fLarge, pipes[1].Core.M.LargeCorrections);
+        }
+
         [Fact]
         public void TheOverheadEyeIsABodyInTheAirAndCoversAndGravityActOnPlayers()
         {
@@ -332,7 +436,7 @@ namespace StarStaker.Sim.Tests
             Func<Simulation> arena = () => new Simulation(MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
             var s = arena();
             var r = s.Rules;
-            int a = s.JoinPlayer(0, Rifle), b = s.JoinPlayer(1, Rifle);
+            int a = Join(s, 0, Rifle), b = Join(s, 1, Rifle);
             s.Step();
             uint n = 1;
             Action<InputCmd, InputCmd, int> both = (ca, cb, ticks) => { for (int k = 0; k < ticks; k++) { s.SubmitInput(a, ca, n, 0, -1f); s.SubmitInput(b, cb, n, 0, -1f); n++; s.Step(); } };
@@ -380,7 +484,7 @@ namespace StarStaker.Sim.Tests
 
             // 物理掩体挡玩家走路（敌我都挡）；玩家的移动与客户端预测走同一段代码
             s = arena(); r = s.Rules; n = 1;
-            a = s.JoinPlayer(0, Rifle); b = s.JoinPlayer(1, Rifle);
+            a = Join(s, 0, Rifle); b = Join(s, 1, Rifle);
             s.Step();
             Put(s, a, 14f, row); s.E[a].M.SafeLeft = 0;
             s.Equip(a, (int)SecondaryKind.Mine, 2, 0);                                                  // 巨大化：打不坏的掩体
@@ -400,7 +504,7 @@ namespace StarStaker.Sim.Tests
 
             // 引力：敌方的隐形雷把玩家往它那边拉，自己一方不受影响
             s = arena(); r = s.Rules; n = 1;
-            a = s.JoinPlayer(0, Rifle); b = s.JoinPlayer(1, Rifle);
+            a = Join(s, 0, Rifle); b = Join(s, 1, Rifle);
             s.Step();
             Put(s, a, 14f, row); s.E[a].M.SafeLeft = 0;
             s.Equip(a, (int)SecondaryKind.Mine, 0, 4);                                                  // 隐形、引力、等遥控（不会自己马上炸）
@@ -429,7 +533,7 @@ namespace StarStaker.Sim.Tests
             // 代打的机器人会打高处的东西（EQP-32）：近战走到眼底下起跳、升到够得着再挥；远程自己抬枪。红方站着不动，头顶一只真眼
             var s = new Simulation(MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
             var r = s.Rules;
-            int a = s.JoinPlayer(0, Rifle), b = s.JoinPlayer(1, unit);
+            int a = Join(s, 0, Rifle), b = Join(s, 1, unit);
             s.Step();
             float row = -1f;
             for (float z = 12f; z <= 36f && row < 0f; z += 1f)
@@ -628,7 +732,7 @@ namespace StarStaker.Sim.Tests
             // 烟雾清除附着的眼（R014.2）：换上烟雾弹会销毁自己的眼（GDD-04-R015.3），所以由另一名玩家来扔
             var r2 = WithSet(SecondaryKind.Eye, 0, 2, 2);
             var s2 = new Simulation(r2);
-            int a = s2.JoinPlayer(0, Rifle), b = s2.JoinPlayer(0, Rifle);
+            int a = Join(s2, 0, Rifle), b = Join(s2, 0, Rifle);
             s2.Step();
             var c = s2.Terrain.FortCentre;
             Put(s2, a, c.X - 10f, c.Z); Put(s2, b, c.X - 10f, c.Z + 2f); s2.E[a].M.SafeLeft = 0; s2.E[b].M.SafeLeft = 0;

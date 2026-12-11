@@ -50,7 +50,8 @@ namespace StarStaker.Telemetry.Tests
                 double now = 0;
                 var buf = new byte[64];
                 int id = host.Connect(new Sink());
-                host.Receive(id, buf, new ClientCore().WriteHello(buf, rules.Pve.Defenders, MatchRuleSet.UnitRifle, Proto.TierNone, "p", 0), now);
+                host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
+                host.Receive(id, buf, new ClientCore().WriteHello(buf, rules.Pve.Defenders, Proto.TierNone, "p"), now);
                 Assert.True(host.GetSession(id).Entity >= 0);
                 for (int k = 0; k < 45 * rules.TickHz && !host.Sim.Ended; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
                 Assert.True(host.Sim.Ended);
@@ -97,7 +98,8 @@ namespace StarStaker.Telemetry.Tests
                 var buf = new byte[64];
                 var client = new ClientCore();
                 int id = host.Connect(new Sink());
-                host.Receive(id, buf, client.WriteHello(buf, rules.Pve.Defenders, MatchRuleSet.UnitRifle, Proto.TierNone, "p", 0), now);
+                host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
+                host.Receive(id, buf, client.WriteHello(buf, rules.Pve.Defenders, Proto.TierNone, "p"), now);
                 int me = host.GetSession(id).Entity;
                 host.Sim.Wear(me, Loadout.Parse(worn));
                 host.Sim.SubmitInput(me, InputCmd.From(new Vec2(0, 0), 0f, InputCmd.Secondary), 1, 0, -1f);
@@ -115,8 +117,97 @@ namespace StarStaker.Telemetry.Tests
                 Assert.Equal(3L, Count(store, "kind='match.set_effect' AND account=" + (1000 + me)));
                 Assert.Equal(1L, Count(store, "kind='match.set_effect' AND json_extract(data,'$.effect')='mine-A4' AND json_extract(data,'$.uses')>=1 AND json_extract(data,'$.special')>=6 AND json_extract(data,'$.measure')='child mines spawned'"));
                 Assert.Equal(1L, Count(store, "kind='match.set_effect' AND json_extract(data,'$.effect')='mine-A2'")); Assert.Equal(1L, Count(store, "kind='match.set_effect' AND json_extract(data,'$.effect')='mine-B2'"));
-                // 没有穿具体装备的玩家（补进来的机器人队友）也有一条，loadout 为空
-                Assert.True(Count(store, "kind='match.loadout' AND json_extract(data,'$.loadout')=''") >= 1);
+                // 补进来的代打队友也有一条：身上是它那种副武器的一套 4 件（EQP-67）
+                Assert.True(Count(store, "kind='match.loadout' AND account<>" + (1000 + me) + " AND json_extract(data,'$.loadout')<>'' AND json_extract(data,'$.set_a')+json_extract(data,'$.set_b')=4") >= 1);
+            }
+        }
+
+        [Fact]
+        public void DropsPickupsWhatEachPlayerHoldsAndTheSettlementOfWhatWasLeftAreRecorded()
+        {
+            // 掉落与拾取进数据收集（EQP-66）：玩家扔一件装备、捡一堆素材；地上还留着一堆没人捡的，守到时间到（守方胜）送进地主的仓库（EQP-65）
+            var p = MatchRuleSet.Create("pve-zone").Params;
+            p.Landform = Landform.Plain; p.CivLevel = 1; p.Party = 1; p.Seed = 3;
+            p.Tuning = new[] { "Pve.MatchSec=40", "Pve.BossLastSec=10", "Pve.Animals.FirstSec=1000", "Pve.SpawnBasePerSec=0", "Pve.SpawnRampPerMin=0", "Pve.EliteEverySec=1000", "Pve.HurricaneEverySec=1000" };
+            var rules = MatchRuleSet.Create("pve-zone", p);
+            using (var store = new SqliteRecordStore(TempFile("loot.db")))
+            using (var rec = new Recorder(store))
+            {
+                var host = new ArenaHost(rules, 0);
+                var mr = new MatchRecorder(host, rec, "test-build", "group-a", entity => 1000 + entity);
+                host.Tap = mr;
+                double now = 0;
+                var buf = new byte[64];
+                var client = new ClientCore();
+                int id = host.Connect(new Sink());
+                host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
+                host.Receive(id, buf, client.WriteHello(buf, rules.Pve.Defenders, Proto.TierNone, "p"), now);
+                int me = host.GetSession(id).Entity;
+                var sim = host.Sim;
+                for (int k = 0; k < 5; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
+                Vec2 at = sim.E[me].M.Pos;
+                sim.Pickups[sim.PickupCount++] = new Pickup { Pos = at, Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatHide), Count = 3, DieTick = int.MaxValue };
+                sim.Pickups[sim.PickupCount++] = new Pickup { Pos = new Vec2(at.X + 25f, at.Z), Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatCore), Count = 5, DieTick = int.MaxValue };
+                sim.SubmitDropGear(me, 2);
+                for (int k = 0; k < 45 * rules.TickHz && !sim.Ended; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
+                Assert.True(sim.Ended); Assert.Equal(PvePhase.TimeUp, sim.Phase);
+                rec.Flush();
+                Assert.Equal(0, rec.Failed);
+                string mine = " AND account=" + (1000 + me);
+                string gear = rules.Equip.Catalogue[2];
+                Assert.Equal(1L, Count(store, "kind='loot.drop'" + mine + " AND json_extract(data,'$.kind')='gear' AND json_extract(data,'$.source')='player' AND json_extract(data,'$.count')=1 AND json_extract(data,'$.rarity')=" + rules.Equip.GearRarity(2)));
+                Assert.Equal(gear, (string)store.Scalar("SELECT json_extract(data,'$.item') FROM records WHERE kind='loot.drop'" + mine));
+                Assert.Equal(1L, Count(store, "kind='loot.pickup'" + mine + " AND json_extract(data,'$.kind')='material' AND json_extract(data,'$.item')='" + rules.Materials[MatchRuleSet.MatHide] + "' AND json_extract(data,'$.count')=3 AND json_extract(data,'$.rarity')=0"));
+                Assert.Equal(1L, Count(store, "kind='loot.held'" + mine + " AND json_extract(data,'$.kind')='material' AND json_extract(data,'$.count')=3 AND json_extract(data,'$.mode')='pve'"));
+                // 扔下的那一件（他站着没动，不会又捡回去）和远处那堆没人捡的：守方胜，送进地主的仓库
+                Assert.Equal(1L, Count(store, "kind='loot.settled' AND json_extract(data,'$.result')='landlord' AND json_extract(data,'$.gear')=1 AND json_extract(data,'$.materials')=5 AND json_extract(data,'$.materials_lost')=0"));
+                Assert.Equal(1, sim.LandlordGear[2]); Assert.Equal(5, sim.LandlordMaterials[MatchRuleSet.MatCore]);
+            }
+        }
+
+        [Fact]
+        public void WhatAPlayerWearsIsStoredAndTheyEnterTheNextMatchWearingIt()
+        {
+            // EQP-69：“每次用户对局结束以后，包括PVE和PVP，都应该记录用户装备的信息，下次对局就直接使用，直到用户手动切换。用户第一次进游戏默认给实物单手剑作为占位武器”
+            string file = TempFile("loadouts.db");
+            const string who = "guest:0123456789abcdef";
+            Assert.True(LoadoutStore.GuestKeyOk("0123456789abcdef")); Assert.False(LoadoutStore.GuestKeyOk("short")); Assert.False(LoadoutStore.GuestKeyOk("has space in it"));
+            const string worn = "helmet:A:speed2+shield3:mine-A;weapon:laser:0-1-0;sec:mine";
+            var pve = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Plain, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, LagCompMaxMs = 350f });
+            var buf = new byte[1024];
+            using (var store = new LoadoutStore(file))
+            {
+                Assert.Null(store.Load(who));                                         // 第一次来：没存过
+                var host = new ArenaHost(pve, 0);
+                host.LoadoutChanged = (session, text) => store.Save(who, text);
+                var client = new ClientCore();
+                int id = host.Connect(new Sink());
+                host.Receive(id, buf, client.WriteHello(buf, pve.Pve.Defenders, Proto.TierNone, "p"), 0);
+                int me = host.GetSession(id).Entity;
+                Assert.Equal(MatchRuleSet.UnitSword, host.Sim.E[me].Unit);            // 一把实物单手剑
+                Assert.Equal(pve.Equip.FirstLoadout + ";sec:none", host.Sim.Worn[host.Sim.SlotOf[me]].ToString());
+                Assert.True(host.Sim.Owns(me, pve.Equip.FirstLoadout));
+                host.Receive(id, buf, client.WriteWear(buf, worn), 0);                // 出生在堡垒里：换成激光枪加一件头盔、带三角雷
+                Assert.Equal(MatchRuleSet.UnitLaser, host.Sim.E[me].Unit);
+                Assert.Equal(worn, store.Load(who));
+            }
+            // 服务器重启之后，下一局是 PvP（八角笼，没有成长线）：进场用的就是存着的那把激光枪
+            using (var store = new LoadoutStore(file))
+            {
+                var arena = MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f });
+                var host = new ArenaHost(arena, 0);
+                int id = host.Connect(new Sink());
+                host.SetSavedLoadout(id, store.Load(who));
+                host.Receive(id, buf, new ClientCore().WriteHello(buf, 0, Proto.TierNone, "p"), 0);
+                Assert.Equal(MatchRuleSet.UnitLaser, host.Sim.E[host.GetSession(id).Entity].Unit);
+                // 再下一局是 PvE：整身都在
+                var host2 = new ArenaHost(pve, 0);
+                int id2 = host2.Connect(new Sink());
+                host2.SetSavedLoadout(id2, store.Load(who));
+                host2.Receive(id2, buf, new ClientCore().WriteHello(buf, pve.Pve.Defenders, Proto.TierNone, "p"), 0);
+                int me2 = host2.GetSession(id2).Entity;
+                Assert.Equal(worn, host2.Sim.Worn[host2.Sim.SlotOf[me2]].ToString());
+                Assert.Equal((int)SecondaryKind.Mine, host2.Sim.SecKind[host2.Sim.SlotOf[me2]]);
             }
         }
 
@@ -151,6 +242,37 @@ namespace StarStaker.Telemetry.Tests
                 Assert.Equal(1L, Count(store, "kind='match.player' AND json_extract(data,'$.left')=1 AND json_extract(data,'$.kills')=" + kills + " AND json_extract(data,'$.unit')='" + unit + "' AND json_extract(data,'$.seconds')<13"));
                 // 回合结束时在场的人照常各一条，不标 left
                 Assert.True(Count(store, "kind='match.player' AND json_extract(data,'$.left')=0") >= 3);
+            }
+        }
+
+        [Fact]
+        public void ASquadMatchLeavesItsOutcomeTheShipCurvesAndARecordPerPlayerAndTheNextMatchIsRecordedSeparately()
+        {
+            // 船很脆、结束后 3 秒再来一局：几十秒里打完不止一局
+            var rules = MatchRuleSet.Create("squad-4v4", new MatchParams { Seed = 3, DynamicJoin = true, LagCompMaxMs = 350f,
+                Tuning = new[] { "Units.transport-ship.MaxShield=1500", "Squad.RematchAfterSec=3" } });
+            using (var store = new SqliteRecordStore(TempFile("t.db")))
+            using (var rec = new Recorder(store))
+            {
+                var host = new ArenaHost(rules, 8);
+                var mr = new MatchRecorder(host, rec, "test-build", "default", entity => 0) { ShipSampleSec = 5f };
+                host.Tap = mr;
+                double now = 0;
+                for (int k = 0; k < 600 * rules.TickHz && host.Rematches < 2; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
+                Assert.True(host.Rematches >= 2, "two squad matches did not finish in ten minutes");
+                rec.Flush();
+                Assert.Equal(0, rec.Failed);
+                Assert.Equal(2L, Count(store, "kind='squad.match'"));
+                Assert.Equal(2L, Count(store, "kind='squad.match' AND json_extract(data,'$.reason')='ShipDestroyed' AND json_extract(data,'$.seconds')>0 AND json_extract(data,'$.winner') IN (0,1)"));
+                // 输的一方的船是 0，赢的一方的船还在
+                Assert.Equal(2L, Count(store, "kind='squad.match' AND ((json_extract(data,'$.winner')=0 AND json_extract(data,'$.ship_left_01_1')=0 AND json_extract(data,'$.ship_left_01_0')>0) OR (json_extract(data,'$.winner')=1 AND json_extract(data,'$.ship_left_01_0')=0 AND json_extract(data,'$.ship_left_01_1')>0))"));
+                Assert.True(Count(store, "kind='squad.ship_health' AND json_extract(data,'$.side')=0") >= 2);
+                Assert.Equal(Count(store, "kind='squad.ship_health' AND json_extract(data,'$.side')=0"), Count(store, "kind='squad.ship_health' AND json_extract(data,'$.side')=1"));
+                // 每局 8 名玩家各一条，赢的 4 条
+                Assert.Equal(16L, Count(store, "kind='match.player' AND json_extract(data,'$.mode')='squad'"));
+                Assert.Equal(8L, Count(store, "kind='match.player' AND json_extract(data,'$.mode')='squad' AND json_extract(data,'$.won')=1"));
+                // 两局是两个对局编号
+                Assert.Equal(2L, (long)store.Scalar("SELECT COUNT(DISTINCT match_id) FROM records WHERE kind='squad.match'"));
             }
         }
 

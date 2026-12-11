@@ -35,12 +35,20 @@ namespace StarStaker.Sim
         public byte LvRange, LvSpeed, LvTrack; // 放出时主人这把副武器的三个等级
     }
 
-    /// <summary>地上的一个肉鸽元素。</summary>
+    /// <summary>
+    /// 地上的一件东西：肉鸽元素、血瓶的充能、素材、装备（EQP-60、PVE-128：道具和装备都能直接扔在地上，怪物素材也是掉在地上的实物）。走到跟前就捡起来。
+    /// </summary>
     public struct Pickup
     {
-        public const byte FlaskCharge = 3; // Dim 的第四种取值：不是肉鸽元素，是血瓶的一次充能
+        public const byte FlaskCharge = 3;   // Dim 的取值：0 到 2 是肉鸽元素的三种，3 是血瓶的一次充能
+        public const byte MaterialBase = 16; // Dim = MaterialBase + 素材序号（MatchRuleSet.Materials）
+        public const byte Gear = 255;        // 一件装备：哪一件看 Item（装备清单里的序号）
         public Vec2 Pos; public byte Dim; public int DieTick;
         public byte HolderPlus1; // 玩家扔下的：扔它的那个席位（编号加 1）在走开之前不会把它又捡回去；0 为怪物掉的
+        public byte Count;       // 同一种素材掉在近处叠成一堆：这一堆有几份（其余种类恒为 1）
+        public ushort Item;      // 装备：装备清单里的序号
+        public bool IsMaterial { get { return Dim >= MaterialBase && Dim != Gear; } }
+        public int Material { get { return Dim - MaterialBase; } }
     }
 
     /// <summary>屏障的形状（唯一的一处）：服务器判定“这一击有没有穿过屏障”与客户端画它，用的是同一组线段。</summary>
@@ -115,8 +123,37 @@ namespace StarStaker.Sim
         public FieldObject[] Objects; public int ObjectCount; // 按放出的先后排列
         public Pickup[] Pickups; public int PickupCount;
         public int ElementsDropped;          // 这一局已经掉了多少个元素（上限见 GrowthRules.MaxElements，PVE-83）
-        /// <summary>这一局掉了多少份素材，按 MatchRuleSet.Materials 的序号（PVE-75：只结算并显示，不入库）。</summary>
-        public int[] MaterialTally;
+        /// <summary>每名玩家（席位）背包里的素材，按素材序号：谁捡归谁，没有全队的合计（EQP-65）。</summary>
+        public int[][] MaterialsOf;
+        /// <summary>地上放满了、连同种的堆都没有时丢掉的素材份数（不悄悄吞掉：数据收集读它）。</summary>
+        public int MaterialsLost;
+        /// <summary>
+        /// 每名玩家（席位）的装备，按装备清单（Rules.Equip.Catalogue）里的序号各有几件，穿在身上的也算在内。Bag 是带进对局的（仓库做出来之前是测试清单里每件各一件），
+        /// Pack 是这一局在地上捡到的、放在背包里的（占背包的格子，EQP-65）。BagSerial 每变一次加 1（服务器据此重发）。
+        /// </summary>
+        public int[][] Bag, Pack; public int[] BagSerial;
+        /// <summary>对局结束、守方胜时，地上没捡的素材与装备直接送进地主的仓库（EQP-65）：这里是送去了多少。仓库本身和堡垒一起做。</summary>
+        public int[] LandlordMaterials, LandlordGear;
+        /// <summary>对局结束、守方没赢时，地上没捡的素材份数与装备件数：都消失了（EQP-65）。</summary>
+        public int LootVanished;
+
+        /// <summary>这名玩家的背包用了几格（EQP-67）：这一局捡到的每件装备一格，每种素材每 MaterialStack（99）份一格，带着的每个肉鸽元素一格。</summary>
+        public int PackUsed(int q)
+        {
+            int n = 0, stack = Rules.Equip.MaterialStack;
+            for (int k = 0; k < Pack[q].Length; k++) n += Pack[q][k];
+            for (int k = 0; k < MaterialsOf[q].Length; k++) n += (MaterialsOf[q][k] + stack - 1) / stack;
+            for (int d = 0; d < Rog.Dims; d++) if (Carry[q][d]) n++;
+            return n;
+        }
+
+        /// <summary>这名玩家的背包还放得下多少份这种素材：没叠满的那一格里剩的，加上空格子能放的。</summary>
+        public int MaterialRoom(int q, int material)
+        {
+            int stack = Rules.Equip.MaterialStack, have = MaterialsOf[q][material];
+            int open = ((have + stack - 1) / stack) * stack - have;
+            return open + Math.Max(0, Rules.Equip.PackSlots - PackUsed(q)) * stack;
+        }
         int smokeCount, barrierCount, eyeCount, nextObjectId, blockerCount, solidCount;
         int[] markUntil; bool anyMarks;      // 真眼的标记（GDD-03-R012.3）：实体到哪个 tick 为止仍对守方可见
         Rng growthRng;                       // 掉落用自己的随机数：不打乱对局别处的随机序列
@@ -125,7 +162,6 @@ namespace StarStaker.Sim
         {
             var g = Rules.Growth;
             int slots = SlotEntity.Length;
-            if (g.DefaultSecondary < -1 || g.DefaultSecondary > (int)SecondaryKind.Station) throw new ArgumentException("Growth.DefaultSecondary " + g.DefaultSecondary + " is not -1 (none) or one of 0 to " + (int)SecondaryKind.Station);
             if (g.StartMainLevel < 0 || g.StartMainLevel > g.MainMax || g.StartSecLevel < 0 || g.StartSecLevel > g.SecMax) throw new ArgumentException("Growth start levels " + g.StartMainLevel + "/" + g.StartSecLevel + " are outside 0 to " + g.MainMax + "/" + g.SecMax);
             RogMain = new byte[slots][]; RogSec = new byte[slots][]; Carry = new bool[slots][];
             InitCross(slots);
@@ -143,17 +179,26 @@ namespace StarStaker.Sim
                     if (one < 0 || one > g.MainMax) throw new ArgumentException("Growth start level " + one + " for " + Rog.Names[d] + " is outside 0 to " + g.MainMax);
                     RogMain[q][d] = (byte)Math.Max(g.StartMainLevel, one); RogSec[q][d] = (byte)g.StartSecLevel;
                 }
-                SecKind[q] = g.DefaultSecondary;
-                SecTraits[q] = g.DefaultSecondary >= 0 ? g.TraitsFor((SecondaryKind)g.DefaultSecondary, g.SetA, g.SetB) : Trait.None;
-                RequireImplemented(SecTraits[q]);
+                SecKind[q] = -1; SecTraits[q] = Trait.None; // 开局什么都没穿：副武器、套装、属性都来自穿上的装备（Wear；EQP-60）
             }
             for (int q = 0; q < slots; q++) SecCharges[q] = SecKind[q] >= 0 ? SecCapacity(q) : 0;
             Objects = new FieldObject[g.MaxObjects];
             Pickups = new Pickup[g.MaxPickups];
-            MaterialTally = new int[Rules.Materials.Length];
+            MaterialsOf = new int[slots][];
+            Bag = new int[slots][]; Pack = new int[slots][]; BagSerial = new int[slots]; packFullTick = new int[slots];
+            LandlordMaterials = new int[Rules.Materials.Length]; LandlordGear = new int[Rules.Equip.Catalogue.Length];
+            for (int q = 0; q < slots; q++)
+            {
+                MaterialsOf[q] = new int[Rules.Materials.Length];
+                Pack[q] = new int[Rules.Equip.Catalogue.Length];
+                // 仓库与制造做出来之前：每人的背包里清单上的每件各有这么多（EQP-27 的测试清单）
+                Bag[q] = new int[Rules.Equip.Catalogue.Length];
+                for (int k = 0; k < Bag[q].Length; k++) Bag[q][k] = Rules.Equip.StartBagCount;
+            }
             markUntil = new int[Count];
             InitStatus();
             Worn = new Loadout[slots]; SwitchReadyTick = new int[slots];
+            if (Rules.Squad.Active) { UpgradeItems = new int[slots]; for (int q = 0; q < slots; q++) UpgradeItems[q] = Rules.Squad.UpgradeItems; }
             InitPerf(slots);
             growthRng = new Rng(Rules.Seed ^ 0x47524F57);
         }
@@ -182,10 +227,14 @@ namespace StarStaker.Sim
         {
             if (RogMain == null || (uint)entity >= (uint)Count || (uint)dim >= Rog.Dims) return;
             int q = SlotOf[entity];
-            if (q < 0 || !E[entity].Deployed || !Carry[q][dim]) return;
+            if (q < 0 || !E[entity].Deployed) return;
+            bool carried = Carry[q][dim];
+            if (!carried && (UpgradeItems == null || UpgradeItems[q] <= 0)) return;
             byte[] lv = onSecondary ? RogSec[q] : RogMain[q];
-            if (lv[dim] >= (onSecondary ? Rules.Growth.SecMax : Rules.Growth.MainMax)) return; // 已经满级：元素留着
-            lv[dim]++; Carry[q][dim] = false;
+            if (lv[dim] >= (onSecondary ? Rules.Growth.SecMax : Rules.Growth.MainMax)) return; // 已经满级：元素、道具都留着
+            // 手上有这一种元素就用它；没有就用一个升级道具（战术小队开局发的，不分种类，SQD-02）
+            if (carried) { Carry[q][dim] = false; BagSerial[q]++; } else SpendUpgradeItem(q);
+            lv[dim]++;
             if (Events != null) { var e = new MatchEvent { Tick = Tick, Type = MatchEventType.RogueLevel, A = entity, B = dim, C = lv[dim], D = onSecondary ? 1 : 0, X = E[entity].M.Pos.X, Z = E[entity].M.Pos.Z }; Events.OnEvent(in e); }
         }
 
@@ -195,16 +244,121 @@ namespace StarStaker.Sim
             if (RogMain == null || (uint)entity >= (uint)Count || (uint)dim >= Rog.Dims) return;
             int q = SlotOf[entity];
             if (q < 0 || !E[entity].Deployed || !E[entity].Alive || !Carry[q][dim] || PickupCount == Pickups.Length) return;
-            Carry[q][dim] = false;
-            Pickups[PickupCount++] = new Pickup { Pos = E[entity].M.Pos, Dim = (byte)dim, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec), HolderPlus1 = (byte)(q + 1) };
+            Carry[q][dim] = false; BagSerial[q]++;
+            Pickups[PickupCount++] = new Pickup { Pos = E[entity].M.Pos, Dim = (byte)dim, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec), HolderPlus1 = (byte)(q + 1), Count = 1 };
             Emit(MatchEventType.ElementDropped, dim, entity, E[entity].M.Pos);
+        }
+
+        /// <summary>
+        /// 把背包里的一件装备扔在脚下（EQP-60：“道具和装备都允许直接扔在地上，和暗黑系列一样”）。item 是装备清单里的序号。
+        /// 背包里没有、正穿在身上的那一件是唯一的一件、地上放满了：不扔。
+        /// </summary>
+        void DiscardGear(int entity, int item)
+        {
+            if (Bag == null || (uint)entity >= (uint)Count || (uint)item >= (uint)Rules.Equip.Catalogue.Length) return;
+            int q = SlotOf[entity];
+            if (q < 0 || !E[entity].Deployed || !E[entity].Alive) return;
+            if (Bag[q][item] + Pack[q][item] - (Wearing(q, item) ? 1 : 0) <= 0) return;
+            if (PickupCount == Pickups.Length) { Emit(MatchEventType.LootRefused, entity, Pickup.Gear, E[entity].M.Pos, (int)LootRefusal.GroundFull); return; } // 地上放满了：不扔，告诉他
+            if (Pack[q][item] > 0) Pack[q][item]--; else Bag[q][item]--; // 先扔这一局捡到的那一件（腾出背包的格子）
+            BagSerial[q]++;
+            Pickups[PickupCount++] = new Pickup { Pos = E[entity].M.Pos, Dim = Pickup.Gear, Item = (ushort)item, Count = 1, DieTick = int.MaxValue, HolderPlus1 = (byte)(q + 1) };
+            Emit(MatchEventType.LootDropped, entity, Pickup.Gear, E[entity].M.Pos, item);
+        }
+
+        /// <summary>把背包里的一种素材整堆扔在脚下（EQP-60：“道具和装备都允许直接扔在地上”；背包满了要腾格子也靠它）。</summary>
+        void DiscardMaterial(int entity, int material)
+        {
+            if (Bag == null || (uint)entity >= (uint)Count || (uint)material >= (uint)Rules.Materials.Length) return;
+            int q = SlotOf[entity];
+            if (q < 0 || !E[entity].Deployed || !E[entity].Alive || MaterialsOf[q][material] <= 0) return;
+            if (PickupCount == Pickups.Length) { Emit(MatchEventType.LootRefused, entity, Pickup.MaterialBase + material, E[entity].M.Pos, (int)LootRefusal.GroundFull); return; }
+            int left = MaterialsOf[q][material];
+            MaterialsOf[q][material] = 0; BagSerial[q]++;
+            // 一堆最多 255 份；多出来的另起一堆（放不下的留在背包里）
+            while (left > 0 && PickupCount < Pickups.Length)
+            {
+                int n = Math.Min(left, byte.MaxValue);
+                Pickups[PickupCount++] = new Pickup { Pos = E[entity].M.Pos, Dim = (byte)(Pickup.MaterialBase + material), Count = (byte)n, DieTick = int.MaxValue, HolderPlus1 = (byte)(q + 1) };
+                left -= n;
+            }
+            MaterialsOf[q][material] = left;
+            Emit(MatchEventType.LootDropped, entity, Pickup.MaterialBase + material, E[entity].M.Pos, material);
+        }
+
+        /// <summary>这名玩家现在身上穿着清单里的第 item 件吗。</summary>
+        bool Wearing(int q, int item)
+        {
+            if (Worn[q] == null) return false;
+            string text = Rules.Equip.Catalogue[item];
+            foreach (string worn in Worn[q].ItemTexts()) if (worn == text) return true;
+            return false;
+        }
+
+        /// <summary>这名玩家的背包里有没有这件装备（按装备的文本写法）。</summary>
+        public bool Owns(int player, string itemText)
+        {
+            int q = player >= 0 && player < SlotOf.Length ? SlotOf[player] : -1;
+            int item = Rules.Equip.CatalogueIndex(itemText);
+            return Bag != null && q >= 0 && item >= 0 && Bag[q][item] + Pack[q][item] > 0;
+        }
+
+        /// <summary>
+        /// 一份素材掉在地上（PVE-128）。近处已经有一堆同一种的就叠上去（地上不会铺满一片），否则另起一堆；地上放满了就叠到最近的同种那一堆上，
+        /// 连同种的都没有才算丢了（记在 MaterialsLost 里，不悄悄吞掉）。
+        /// </summary>
+        void DropMaterialAt(Vec2 at, int material)
+        {
+            var g = Rules.Growth;
+            int near = -1, any = -1; float best = g.MaterialStackRadius * g.MaterialStackRadius, bestAny = float.MaxValue;
+            for (int k = 0; k < PickupCount; k++)
+            {
+                if (Pickups[k].Dim != Pickup.MaterialBase + material || Pickups[k].Count == byte.MaxValue || Pickups[k].HolderPlus1 != 0) continue; // 玩家刚扔下的那一堆不往上叠
+                float d = Vec2.DistSq(Pickups[k].Pos, at);
+                if (d <= best) { best = d; near = k; }
+                if (d < bestAny) { bestAny = d; any = k; }
+            }
+            if (near < 0 && PickupCount == Pickups.Length) near = any;
+            if (near >= 0) { Pickups[near].Count++; return; }
+            if (PickupCount == Pickups.Length) { MaterialsLost++; return; }
+            Pickups[PickupCount++] = new Pickup { Pos = at, Dim = (byte)(Pickup.MaterialBase + material), Count = 1, DieTick = int.MaxValue };
+            Emit(MatchEventType.LootDropped, -1, Pickup.MaterialBase + material, at, material);
+        }
+
+        /// <summary>背包满了、站在一堆捡不起来的东西上：告诉他一次（每秒最多一次，不刷屏）。</summary>
+        void RefusePickup(int q, int player, int dim)
+        {
+            if (Tick < packFullTick[q]) return;
+            packFullTick[q] = Tick + Rules.TickHz;
+            Emit(MatchEventType.LootRefused, player, dim, E[player].M.Pos, (int)LootRefusal.PackFull);
+        }
+        int[] packFullTick;
+
+        /// <summary>
+        /// 对局结束时地上没捡的素材与装备（EQP-65）：守方胜（打死首领，或守到时间到——PVE-58 也算守方胜）就直接送进地主的仓库，多人时也一样；
+        /// 守方没赢（“没有打下产区”）就都消失。元素与血瓶充能不在此列。
+        /// </summary>
+        void SettleLoot(bool defendersWon)
+        {
+            if (Pickups == null) return;
+            int materials = 0, gear = 0;
+            for (int k = PickupCount - 1; k >= 0; k--)
+            {
+                bool material = Pickups[k].IsMaterial;
+                if (!material && Pickups[k].Dim != Pickup.Gear) continue;
+                if (material) { materials += Pickups[k].Count; if (defendersWon) LandlordMaterials[Pickups[k].Material] += Pickups[k].Count; }
+                else { gear++; if (defendersWon) LandlordGear[Pickups[k].Item]++; }
+                Pickups[k] = Pickups[--PickupCount];
+            }
+            if (!defendersWon) LootVanished += materials + gear;
+            if (Events != null) { var e = new MatchEvent { Tick = Tick, Type = MatchEventType.LootSettled, A = defendersWon ? 1 : 0, B = gear, C = materials }; Events.OnEvent(in e); }
         }
 
         /// <summary>地上掉一个血瓶的充能（小怪有概率掉，EQP-33）。不占肉鸽元素的掉落上限。</summary>
         void DropFlaskCharge(Vec2 at)
         {
             if (PickupCount == Pickups.Length) return;
-            Pickups[PickupCount++] = new Pickup { Pos = at, Dim = Pickup.FlaskCharge, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec) };
+            Pickups[PickupCount++] = new Pickup { Pos = at, Dim = Pickup.FlaskCharge, Count = 1, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec) };
         }
 
         /// <summary>
@@ -234,13 +388,14 @@ namespace StarStaker.Sim
             if (PickupCount == Pickups.Length) return;
             ElementsDropped++;
             byte dim = (byte)growthRng.Range(0, Rog.Dims);
-            Pickups[PickupCount++] = new Pickup { Pos = at, Dim = dim, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec) };
+            Pickups[PickupCount++] = new Pickup { Pos = at, Dim = dim, Count = 1, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec) };
             Emit(MatchEventType.ElementDropped, dim, 0, at);
         }
 
+        /// <summary>被打死的单位掉一份素材：落在它倒下的地方，谁走过去谁捡，谁捡归谁（PVE-128、EQP-65）。</summary>
         void DropMaterial(int source, int target, int material)
         {
-            MaterialTally[material]++;
+            DropMaterialAt(E[target].M.Pos, material);
             if (Events == null) return;
             var e = new MatchEvent { Tick = Tick, Type = MatchEventType.MaterialDrop, A = source >= 0 && E[source].Kind == EntityKind.Player ? source : -1, B = target, C = material, D = 255, X = E[target].M.Pos.X, Z = E[target].M.Pos.Z };
             Events.OnEvent(in e);
@@ -281,9 +436,22 @@ namespace StarStaker.Sim
         /// <summary>土著此刻的肉鸽等级（三个维度相同；不是土著、或 1、2 级文明为 0）。玩家的见 MainLevel。</summary>
         int NativeRog(int i) { return RogMain != null && E[i].Kind == EntityKind.Monster && E[i].Faction == Rules.WildFaction ? Rules.Pve.NativeRog : 0; }
 
+        /// <summary>
+        /// 非玩家单位的武器在某个肉鸽维度上的等级：土著三个维度相同（NativeRog）；机器人随机一个维度 3 级，其余 0
+        /// （GDD-06-R002.3“机器人随机获得3级肉鸽”；用户 2026-12-11：“是随机一个维度3级”）。
+        /// </summary>
+        /// <summary>这台机器人带 3 级肉鸽的是哪个维度（Rog.Range、Speed、Track）；还没投放过、或不是机器人返回 -1。</summary>
+        public int RobotRogDim(int e) { return robotRog != null && E[e].Kind == EntityKind.Robot ? robotRog[e] - 1 : -1; }
+
+        int NpcRog(int i, int dim)
+        {
+            if (E[i].Kind == EntityKind.Robot) return robotRog != null && robotRog[i] == dim + 1 ? Rules.RobotRogLevel : 0;
+            return NativeRog(i);
+        }
+
         void Lifesteal(int source, float dealt)
         {
-            int lv = E[source].Kind == EntityKind.Player ? MainLevel(source, Rog.Track) : NativeRog(source);
+            int lv = E[source].Kind == EntityKind.Player ? MainLevel(source, Rog.Track) : NpcRog(source, Rog.Track);
             if (lv <= 0 || !E[source].Alive) return;
             float max = MaxShieldOf(source);
             E[source].Shield = Math.Min(max, E[source].Shield + dealt * Rules.Growth.LifestealPerLevel * lv);
@@ -479,6 +647,26 @@ namespace StarStaker.Sim
                     int p = SlotEntity[q];
                     if (q == Pickups[k].HolderPlus1 - 1) continue;
                     if (!E[p].Alive || !E[p].Deployed || Vec2.DistSq(E[p].M.Pos, Pickups[k].Pos) > pr2) continue;
+                    if (Pickups[k].IsMaterial)
+                    {
+                        // 素材：归捡的人（EQP-65）；背包放不下的留在地上
+                        // 每种每 99 份占一格（EQP-67）：放得下多少捡多少，剩下的留在地上
+                        int m = Pickups[k].Material;
+                        int take = Math.Min(Pickups[k].Count, MaterialRoom(q, m));
+                        if (take <= 0) { RefusePickup(q, p, Pickups[k].Dim); continue; }
+                        MaterialsOf[q][m] += take; BagSerial[q]++;
+                        Emit(MatchEventType.LootTaken, p, Pickups[k].Dim, Pickups[k].Pos, take);
+                        if (take < Pickups[k].Count) { Pickups[k].Count -= (byte)take; RefusePickup(q, p, Pickups[k].Dim); continue; }
+                        gone = true;
+                        break;
+                    }
+                    if (Pickups[k].Dim == Pickup.Gear)
+                    {
+                        if (PackUsed(q) >= Rules.Equip.PackSlots) { RefusePickup(q, p, Pickup.Gear); continue; }
+                        Pack[q][Pickups[k].Item]++; BagSerial[q]++; gone = true;
+                        Emit(MatchEventType.LootTaken, p, Pickup.Gear, Pickups[k].Pos, Pickups[k].Item);
+                        break;
+                    }
                     if (Pickups[k].Dim == Pickup.FlaskCharge)
                     {
                         // 血瓶的充能：走过去就加一次；满了的人捡不起来，留给别人
@@ -488,7 +676,8 @@ namespace StarStaker.Sim
                         continue;
                     }
                     if (Carry[q][Pickups[k].Dim]) continue;
-                    Carry[q][Pickups[k].Dim] = true; gone = true;
+                    if (PackUsed(q) >= Rules.Equip.PackSlots) { RefusePickup(q, p, Pickups[k].Dim); continue; } // 元素也占背包的一格（EQP-67）
+                    Carry[q][Pickups[k].Dim] = true; BagSerial[q]++; gone = true;
                     Emit(MatchEventType.ElementTaken, p, Pickups[k].Dim, Pickups[k].Pos);
                 }
                 if (gone) Pickups[k] = Pickups[--PickupCount];

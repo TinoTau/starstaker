@@ -80,7 +80,14 @@ namespace StarStaker.Sim
         void SubmitUseElement(int entity, int dim, bool onSecondary);
         /// <summary>把带着的一个肉鸽元素扔在脚下，给别人捡（GDD-04-R010.3、PVE-88）。没带着时什么也不发生。</summary>
         void SubmitDropElement(int entity, int dim);
+        /// <summary>把背包里的一件装备扔在脚下：item 是装备清单里的序号。</summary>
+        void SubmitDropGear(int entity, int item);
+        /// <summary>把背包里的一种素材整堆扔在脚下：material 是素材序号。</summary>
+        void SubmitDropMaterial(int entity, int material);
     }
+
+    /// <summary>东西捡不起来、扔不下去的原因（MatchEventType.LootRefused 的 C）。</summary>
+    public enum LootRefusal { PackFull = 0, GroundFull = 1 }
 
     public enum MatchEventType : byte
     {
@@ -103,6 +110,13 @@ namespace StarStaker.Sim
         RogueLevel = 28,     // 用元素升了一级：A=玩家 B=维度 C=升到几级 D=1 为副武器
         SecondaryUsed = 29,  // 用了副武器：A=玩家 B=SecondaryKind X、Z=落点
         StationBuff = 30,    // 从能量站领到增益：A=玩家
+        LootDropped = 31,    // 地上多了一堆素材或一件装备：A=扔它的玩家（怪物掉的为 -1） B=Pickup.Dim C=素材序号或装备清单里的序号 X、Z=位置
+        LootTaken = 32,      // 素材或装备被捡走：A=玩家 B=Pickup.Dim C=素材的份数，或装备清单里的序号
+        LootRefused = 33,    // 捡不起来或扔不下去：A=玩家 B=Pickup.Dim C=原因（LootRefusal）
+        LootSettled = 34,    // 对局结束，地上没捡的素材与装备结算了（EQP-65）：A=1 送进地主的仓库、0 消失 B=装备件数 C=素材份数
+        Showdown = 35,       // 战术小队进入 20 分钟决战：之后玩家不能复活（SQD-05）
+        RobotJumpTooFar = 37, // 玩家指挥机器人过水、一跳够不着对岸：机器人原地跳一下、落回原处（PVE-137；不给玩家文字提醒）：A=机器人 B=它的滞空等级 X、Z=位置
+        RobotJumped = 36,    // 机器人起跳过水（PVE-132）：A=机器人 B=它的滞空等级 X、Z=起跳的位置
     } // Stagger：A=来源 B=目标 V=硬直秒数（0 表示目标免疫或已在硬直中）； // Explode：A=出手者 X、Z=位置 P=高度（厘米） V=半径
 
     /// <summary>一次伤害结算的结果。</summary>
@@ -235,12 +249,30 @@ namespace StarStaker.Sim
 
     public static class WinEvaluators
     {
+        /// <summary>战术小队：规则里写的几种胜利方式（SquadRules.WinConditions），按次序合在一起。</summary>
+        public static IWinEvaluator Squad(string conditions)
+        {
+            var names = conditions.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+            if (names.Length == 0) throw new ArgumentException("Squad.WinConditions names no win condition");
+            var parts = new IWinEvaluator[names.Length];
+            for (int k = 0; k < names.Length; k++)
+            {
+                string n = names[k].Trim();
+                if (n != "ship" && n != "flag" && n != "showdown") throw new ArgumentException("Squad.WinConditions: '" + n + "' is not ship, flag or showdown");
+                parts[k] = Create(n);
+            }
+            return new AnyWinner(parts);
+        }
+
         public static IWinEvaluator Create(string name)
         {
             switch (name)
             {
                 case "none": return new NoWinner();
                 case "kills": return new KillTargetWinner();
+                case "ship": return new ShipWinner();
+                case "flag": return new FlagWinner();
+                case "showdown": return new LastStandingWinner();
                 default: throw new ArgumentException("unknown win evaluator: " + name);
             }
         }

@@ -52,7 +52,8 @@ namespace StarStaker.Sim
 
         static ArgumentException Bad(string part, string why) { return new ArgumentException("loadout entry '" + part + "': " + why); }
 
-        static Affix[] ParseAffixes(string text, string part)
+        /// <summary>“speed4+shield6”这种写法的属性等级表（装备的词条、机器人的强化都用它）。part 只用在报错里。</summary>
+        public static Affix[] ParseAffixes(string text, string part)
         {
             if (text == "" || text == "-") return new Affix[0];
             var list = new List<Affix>();
@@ -178,7 +179,7 @@ namespace StarStaker.Sim
         }
 
         /// <summary>
-        /// 对局里的换装（玩家的操作走这里）：只能在堡垒或安全区里换（R008.1；后期改成在指挥室里换），PvP 里主副武器与全部装备共享 60 秒冷却（R008.2），
+        /// 对局里的换装（玩家的操作走这里）：主武器、副武器、防具、项链都只能在堡垒或安全区里换（R008.1；后期改成在指挥室里换。EQP-68：带出堡垒的武器和防具“未充能激活”，在野外只能放在背包里、扔在地上给别人，“必须回堡垒才能装备”），PvP 里主副武器与全部装备共享 60 秒冷却（R008.2），
         /// PvE 里没有冷却（EQP-58：“在PVE中是随时切换，PVP中是60秒冷却”），其余同 Wear。
         /// 不成时什么都不变，why 说明原因。
         /// </summary>
@@ -189,6 +190,7 @@ namespace StarStaker.Sim
             if (RogMain == null || q < 0) { why = "not in a match with equipment"; return WearResult.NotInMatch; }
             if (!CanSwitchHere(player)) { why = "equipment can only be changed inside your fortress"; return WearResult.NotInFort; }
             if (Tick < SwitchReadyTick[q]) { why = "equipment was changed a moment ago; wait " + ((SwitchReadyTick[q] - Tick + Rules.TickHz - 1) / Rules.TickHz) + " s"; return WearResult.Cooldown; }
+            if (lo.Items[(int)Slot.Weapon] == null) { why = "you need a main weapon: pick one before taking this one off"; return WearResult.Invalid; } // 手上的主武器就是武器格里的那一件实物（EQP-69）
             why = Rules.Equip.Check(lo, Rules.Growth);
             if (why != null) return WearResult.Invalid;
             why = "";
@@ -222,7 +224,11 @@ namespace StarStaker.Sim
                     m.Heat = 0; m.Ammo = 0; m.AttackCd = 0; m.StallLeft = 0; m.WindLeft = 0; m.WindHeavy = false; m.WindLunge = 0; m.BurstLeft = 0; m.Bursting = false;
                     m.Momentum = 0; m.LastAct = 0; m.ChainLeft = 0; m.ChargeTicks = 0;
                 }
-                RogMain[q][Rog.Range] = (byte)weapon.RogRange; RogMain[q][Rog.Speed] = (byte)weapon.RogSpeed; RogMain[q][Rog.Track] = (byte)weapon.RogTrack;
+                // 这把武器自带的肉鸽等级（R005）；测试用的开局等级（Growth.Start…）比它高时取高的，和开局时一样
+                var g = Rules.Growth;
+                RogMain[q][Rog.Range] = (byte)Math.Max(weapon.RogRange, Math.Max(g.StartMainLevel, g.StartRange));
+                RogMain[q][Rog.Speed] = (byte)Math.Max(weapon.RogSpeed, Math.Max(g.StartMainLevel, g.StartSpeed));
+                RogMain[q][Rog.Track] = (byte)Math.Max(weapon.RogTrack, Math.Max(g.StartMainLevel, g.StartTrack));
             }
             var necklace = lo.Items[(int)Slot.Necklace];
             SetCross(player, necklace != null && !necklace.SetNecklace ? necklace.CrossTrait : -1); // 特性项链的交叉特性：手上的主武器正是它指定的那种才生效

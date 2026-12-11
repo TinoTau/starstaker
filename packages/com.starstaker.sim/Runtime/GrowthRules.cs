@@ -105,8 +105,6 @@ namespace StarStaker.Sim
         /// <summary>这份规则集有没有局内成长（pve-zone 有）。没有的规则集里下面全部不起作用，八角笼的手感基线不变（PVE-32）。</summary>
         public bool Enabled;
         public int MainMax = 6, SecMax = 5;      // GDD-04-R001.2
-        /// <summary>这一局所有玩家带的副武器（SecondaryKind 的数值；-1 为不带）。占位：装备系统（GDD-05）做出来之前，由开局的数值覆盖指定。</summary>
-        public int DefaultSecondary = -1;
         /// <summary>测试用：开局时主武器、副武器三个维度各有这么多级。0 为正常。</summary>
         public int StartMainLevel = 0, StartSecLevel = 0;
         /// <summary>测试用：开局时主武器某一个维度单独有这么多级（与 StartMainLevel 取大的）。用来量“只有一个、两个肉鸽效果时”的战果（PVE-80）。</summary>
@@ -124,7 +122,9 @@ namespace StarStaker.Sim
         public int MaxElements(int party) { return (int)Math.Ceiling(MaxElementsSolo * (1f + MaxElementsPerExtraPlayer * Math.Max(0, party - 1)) - 1e-4f); }
         public float ElementLifeSec = 45f;       // 占位：没人捡，过这么久消失
         public float PickupRadius = 1.6f;        // 占位：走到这么近就捡起来（那一种还没带着的话，GDD-04-R010.1）
-        public int MaxPickups = 48;              // 地上同时最多这么多个；满了就不再掉
+        public int MaxPickups = 240;             // 地上同时最多这么多个（素材按堆算；协议里个数是一个字节）。满了：元素不再掉，素材叠到最近的同种那一堆上，装备扔不下去（告诉玩家）
+        public float MaterialStackRadius = 4f;   // 占位：同一种素材掉在这么近以内就叠成一堆
+        // 素材与装备掉在地上不会消失（EQP-65：“其他占位数值是都不消失”）；对局结束时没捡的按胜负处理（Simulation.SettleLoot）
         public float DropSpread = 1.2f;          // 精英一次掉几个时散开这么大的范围
 
         // ---- 主武器每一级的效果（数值全部占位；GDD-04-R002.3 是待测项）----
@@ -150,8 +150,6 @@ namespace StarStaker.Sim
         public int EliteRareDrops = 1;           // 每只精英掉这么多份稀有素材
 
         // ---- 套装（GDD-03 各副武器的 A、B 两套；GDD-05-R010）----
-        /// <summary>测试用：这一局每名玩家当前副武器的 A 套、B 套各穿了几件（0 到 4；合计不超过 6：五件防具加一条套装项链，GDD-05-R004.3 的 4+2）。装备库做出来之前由开局的数值覆盖指定。</summary>
-        public int SetA = 0, SetB = 0;
         public SetRules SetNumbers = new SetRules();
         /// <summary>角色身上的状态，按 StatusKind 的次序（Status.cs）。时长：GDD-03-R010.1、R014.1 与 GDD-04-R014（机器人为玩家的 1/4；怪物按机器人算，假设）。</summary>
         public StatusDef[] Statuses =

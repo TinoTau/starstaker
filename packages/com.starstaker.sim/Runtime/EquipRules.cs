@@ -1,5 +1,5 @@
 // 装备属性的规则数值（V0.27.2，GDD-05-R002、R006、R007）。六种属性各 0 到 10 级；逻辑在 Simulation（MaxShieldOf、Regen、充能）与 PlayerMotor（移动速度）。
-// 装备库与制造做出来之前，每名玩家的属性等级由开局的数值覆盖指定（Start* 这几项，测试菜单里选），同一局的玩家相同。
+// 属性等级只来自穿在身上的装备（Simulation.Wear；EQP-60：不再有开局的数值覆盖）。
 using System;
 
 namespace StarStaker.Sim
@@ -23,21 +23,6 @@ namespace StarStaker.Sim
         public float ChargeSpeedPerLevel = 0.05f;   // 充能速度每级 +5%（GDD-03-R002.2 的“速度等级”）
         public float ChargeCountPerLevel = 0.10f;   // 充能次数每级 +10% 基础容量（同上的“次数等级”）
         public float ChargeFractionBonus = 0.25f;   // 容量的小数部分折成充能速度：T = T0 ÷ (1 + 0.05 × 速度等级 + 0.25 × 小数部分)
-        /// <summary>测试用：这一局每名玩家各项属性的等级（0 到 AttrMax）。</summary>
-        public int StartSpeed = 0, StartShield = 0, StartRegen = 0, StartChargeSpeed = 0, StartChargeCount = 0;
-
-        public int Start(int attr)
-        {
-            switch (attr)
-            {
-                case Attr.Speed: return StartSpeed;
-                case Attr.Shield: return StartShield;
-                case Attr.Regen: return StartRegen;
-                case Attr.ChargeSpeed: return StartChargeSpeed;
-                default: return StartChargeCount;
-            }
-        }
-
         // ---- 装备与词条（GDD-05-R002 至 R005；数据结构在 Loadout.cs）----
         public int[] GradePoints = { 5, 4, 3 };     // 五件防具按 A、B、C 三档各有 5、4、3 点（R002.1）
         public int AffixMax = 4;                    // 单个词条最高 4 级（R002.2）
@@ -45,6 +30,82 @@ namespace StarStaker.Sim
         public int WeaponRogMin = 1, WeaponRogMax = 3; // 主武器制造时自带的肉鸽等级合计 1 到 3（R005；“合计”是 Claude 的读法）
         public float SwitchCooldownSec = 60f;       // PvP：主副武器及全部装备共享 60 秒切换冷却（GDD-05-R008.2）
         public float SwitchCooldownPveSec = 0f;     // PvE：在堡垒里随时切换（EQP-58）
+        /// <summary>装备清单：对局里存在的每一件装备（文本写法见 Loadout.cs）。背包、地上的装备都用它里面的序号指代。仓库与制造做出来之前是测试清单（EQP-27）。</summary>
+        public string[] Catalogue = TestCatalogue();
+        /// <summary>
+        /// 背包固定这么多格（EQP-65：“每个人背包固定大小，拿不下了就捡不起来”）。占位：28 格（装备界面的背包是 4×7）。
+        /// 占格子的（EQP-67：“每种素材最大堆叠数量99，超过了就另占一格，肉鸽元素和放在包里的装备也占用格子”）：这一局捡到、放在包里的每件装备一格；
+        /// 每种素材每 MaterialStack 份一格；带着的每个肉鸽元素一格。
+        /// </summary>
+        public int PackSlots = 28;
+        public int MaterialStack = 99;
+        /// <summary>
+        /// 第一次进游戏的玩家身上的装备（EQP-69：“用户第一次进游戏默认给实物单手剑作为占位武器”）：一把实物单手剑，别的什么都没有。
+        /// 之后每名玩家用的是他上一次对局结束时身上的那一身（服务器按玩家存着），直到他自己回堡垒换。
+        /// </summary>
+        public string FirstLoadout = "weapon:sword:1-0-0";
+        /// <summary>装备清单里第一把这种主武器的文本写法（自动对局、测试给玩家指定主武器时用：指定的也是一件实物）。清单里没有这种武器就报错。</summary>
+        public string WeaponItem(int unit)
+        {
+            foreach (string text in Catalogue)
+            {
+                var it = Loadout.Parse(text).Items[(int)Slot.Weapon];
+                if (it != null && it.Unit == unit) return text;
+            }
+            throw new ArgumentException("the equipment catalogue has no main weapon for unit " + unit);
+        }
+        public int StartBagCount = 1;               // 占位：开局时背包里清单上的每件各有这么多（仓库做出来之后改成从仓库带进来的）
+        System.Collections.Generic.Dictionary<string, int> catalogueIndex;
+        /// <summary>这段装备文本在清单里的序号；不在清单里返回 -1。</summary>
+        public int CatalogueIndex(string itemText)
+        {
+            if (catalogueIndex == null)
+            {
+                catalogueIndex = new System.Collections.Generic.Dictionary<string, int>();
+                for (int k = 0; k < Catalogue.Length; k++) catalogueIndex[Catalogue[k]] = k;
+            }
+            int at;
+            return catalogueIndex.TryGetValue(itemText, out at) ? at : -1;
+        }
+        /// <summary>
+        /// 一件装备的稀有程度（0 到 3，地上的光柱按它分颜色；占位）：C、B、A 档防具是 0、1、2；属于套装的再加 1；主武器按自带的肉鸽等级之和（1 到 3）减 1；项链 2。
+        /// </summary>
+        public int GearRarity(int item)
+        {
+            Item it = null;
+            foreach (var one in Loadout.Parse(Catalogue[item]).Items) if (one != null) it = one;
+            if (it.Slot == Slot.Weapon) return Math.Max(0, Math.Min(3, it.RogRange + it.RogSpeed + it.RogTrack - 1));
+            if (it.Slot == Slot.Necklace) return 2;
+            return Math.Min(3, (2 - it.Grade) + (it.SetSecondary >= 0 ? 1 : 0));
+        }
+        /// <summary>
+        /// 代打队友的一身（EQP-67、EQP-68：“代打队友随机穿一套与主武器和副武器相符的套装”，“与主武器相符是指特性项链，其他防具只有与副武器相符”）：
+        /// 防具是他那种副武器的一套（side：A 套 0、B 套 1）里的 SetPiecesMax 件，从这一套的第 first 件起转着取；
+        /// 项链是一条指定他这种主武器的特性项链（清单里合适的那些里的第 trait 条，转着取；没有合适的就不戴）。全部取自装备清单，随机数由调用的一方给。
+        /// </summary>
+        public Loadout BotOutfit(int unit, int secondary, int side, int first, int trait)
+        {
+            var pieces = new System.Collections.Generic.List<Item>(); var necklaces = new System.Collections.Generic.List<Item>();
+            MainWeapon mine = CrossRules.OfUnit(unit);
+            foreach (string text in Catalogue)
+            {
+                Item it = null;
+                foreach (var one in Loadout.Parse(text).Items) if (one != null) it = one;
+                if (it.Slot == Slot.Necklace)
+                {
+                    MainWeapon host, donor;
+                    if (it.SetNecklace || it.CrossTrait < 0) continue;
+                    CrossRules.Decode(it.CrossTrait, out host, out donor);
+                    if (host == mine) necklaces.Add(it);
+                }
+                else if (it.Slot != Slot.Weapon && it.SetSecondary == secondary && it.SetSide == side) pieces.Add(it);
+            }
+            var lo = new Loadout { Secondary = secondary };
+            lo.Items[(int)Slot.Weapon] = Loadout.Parse(WeaponItem(unit)).Items[(int)Slot.Weapon]; // 手上的主武器也是清单里的一件实物
+            for (int k = 0; k < pieces.Count && k < SetPiecesMax; k++) { var it = pieces[(first + k) % pieces.Count]; lo.Items[(int)it.Slot] = it; }
+            if (necklaces.Count > 0) lo.Items[(int)Slot.Necklace] = necklaces[trait % necklaces.Count];
+            return lo;
+        }
         public int SetPiecesMax = 4;                // 一套最多算 4 件（最高的效果是 4 件；第 5 件不再有别的效果）
 
         /// <summary>这身装备合不合规则。合规返回 null，否则返回原因。主武器那一件决定玩家用哪种主武器，必须是玩家能用的一种。</summary>
@@ -108,6 +169,7 @@ namespace StarStaker.Sim
         public static string[] TestCatalogue()
         {
             var items = new System.Collections.Generic.List<string>();
+            // 主武器是实物装备（EQP-68：“把主武器变为实体，能放进背包，能扔在地上，但是不能在野外切换”）
             string[] units = { "rifle", "sword", "laser", "grenade", "hammer" }, rogs = { "1-0-0", "0-1-0", "1-1-1" };
             foreach (string u in units) foreach (string r in rogs) items.Add("weapon:" + u + ":" + r);
             string[] secs = { "mine", "smoke", "eye", "barrier", "station" }, slots = { "helmet", "armor", "gloves", "legs", "shoes" };

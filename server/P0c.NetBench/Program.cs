@@ -100,7 +100,7 @@ static class Program
             var clock = Stopwatch.StartNew();
             var gate = new object();
             var buf = new byte[256];
-            int n = core.WriteHello(buf, Proto.SideAuto, 0, tier < 0 ? Proto.TierNone : tier, "headless");
+            int n = core.WriteHello(buf, Proto.SideAuto, tier < 0 ? Proto.TierNone : tier, "headless");
             await ws.SendAsync(new ArraySegment<byte>(buf, 0, n), WebSocketMessageType.Binary, true, CancellationToken.None);
             var recv = Task.Run(async () =>
             {

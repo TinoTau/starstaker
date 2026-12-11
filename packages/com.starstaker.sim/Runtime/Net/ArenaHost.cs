@@ -25,7 +25,7 @@ namespace StarStaker.Sim.Net
         public int Entity = -1;      // -1：观战或尚未入场
         public int Faction = -1;
         public bool Hello;
-        public int Flight;           // 测试用飞行等级
+        public Loadout Saved;        // 这名玩家存着的那一身装备（上一次对局结束时身上的；第一次来是 Equip.FirstLoadout）：进场就穿上。Unit 是它的主武器
         public string Name = "";
         public int Unit;
         public readonly LinkEmulator Up, Down; // 可靠通道的上行（客户端到服务器）、下行
@@ -33,8 +33,7 @@ namespace StarStaker.Sim.Net
         public uint LastInSeq;       // 已收下的最新输入序号（不可靠通道上每个包带多条输入，靠它去重）
         public long BytesDown, BytesUp;
         public int Snapshots;
-        /// <summary>这名玩家仓库里的装备（每件一段文本，写法见 Loadout.cs）。装备库做出来之前是规则里的测试清单（EQP-27）。</summary>
-        public string[] Inventory = EquipRules.TestCatalogue();
+        public int BagSerialSent = -1; // 背包上一次发给他时的序号（Simulation.BagSerial）；不同了就重发。背包本身在模拟里（Simulation.Bag）
         public int Epoch;            // 每次入场加一。客户端在输入里带回，用来丢弃上一次入场时还在路上的输入
         public Session(int id)
         {
@@ -89,7 +88,7 @@ namespace StarStaker.Sim.Net
                 throw new InvalidOperationException("rule set '" + rules.Name + "' has more units, weapons, factions or terrain templates than one byte on the wire can name");
             WantedBots = bots;
             // 产区（生成出来的地形）里的陪练机器人绕开墙、深水与崖壁走；守堡垒的对局里它们绕着堡垒巡逻
-            botDiff.Pathfind = rules.LandformTerrain;
+            botDiff.Pathfind = rules.LandformTerrain || rules.Squad.Active; // 战术小队：目标（旗、对方的船）在随机墙的另一头，直走会顶在墙上
             if (rules.Pve.Active) { botDiff.RoamSpread = rules.Pve.Fort.HalfSize + SparringPatrolOutside; botDiff.EvadeWindupRange = SparringEvadeRange; botDiff.LeashRange = botDiff.RoamSpread + SparringLeashOutside; botDiff.UseGrowth = true; }
             StartSimulation();
         }
@@ -109,7 +108,7 @@ namespace StarStaker.Sim.Net
                 if (Rules.Factions[f].HasPods || (Rules.Pve.Active && f == Rules.Pve.Defenders)) AddController(new RobotCommander(), f);
         }
 
-        double endedAtMs = -1;       // 这一局 PvE 结束时的时刻；-1：还没结束
+        double endedAtMs = -1;       // 这一局（主动 PvE、战术小队）结束时的时刻；-1：还没结束
         /// <summary>再来了几局（从 0 起）。</summary>
         public int Rematches;
 
@@ -165,8 +164,28 @@ namespace StarStaker.Sim.Net
         {
             var s = new Session(nextSession++) { Out = outbox };
             sessions[s.Id] = s; sessionList.Add(s);
+            SetSavedLoadout(s.Id, Rules.Equip.FirstLoadout);
             return s.Id;
         }
+
+        /// <summary>
+        /// 这名玩家存着的那一身装备（EQP-69：“每次用户对局结束以后，包括PVE和PVP，都应该记录用户装备的信息，下次对局就直接使用，直到用户手动切换”）。
+        /// 服务器在连接建立后、玩家入场前，把按玩家存着的那一身交进来；没交就是第一次来的那一身（一把单手剑）。自动对局与测试给玩家指定装备也走这里。
+        /// 必须合规、必须有主武器（主武器决定他用哪种机体）；不是则报错。
+        /// </summary>
+        public void SetSavedLoadout(int id, string text)
+        {
+            var s = sessions[id];
+            if (s.Entity >= 0) throw new InvalidOperationException("the saved loadout is set before the player enters, not while in the match");
+            var lo = Loadout.Parse(text);
+            string problem = Rules.Equip.Check(lo, Rules.Growth);
+            if (problem != null) throw new ArgumentException("saved loadout '" + text + "' is not allowed: " + problem);
+            if (lo.Items[(int)Slot.Weapon] == null) throw new ArgumentException("saved loadout '" + text + "' has no main weapon");
+            s.Saved = lo; s.Unit = lo.Items[(int)Slot.Weapon].Unit;
+        }
+
+        /// <summary>玩家身上的装备变了（在堡垒里换装成功）：服务器接上它，把这一身按玩家存起来，下一次对局直接用。参数：连接编号、整身装备的文本。</summary>
+        public Action<int, string> LoadoutChanged;
 
         public void Disconnect(int id)
         {
@@ -215,11 +234,10 @@ namespace StarStaker.Sim.Net
         }
 
         /// <summary>入场请求里的阵营与单位是否有效；无效时回 SReject 并返回 false。不替客户端改成别的值。</summary>
-        bool ValidSeat(Session s, int side, int unit, bool spectatorAllowed, double nowMs)
+        bool ValidSeat(Session s, int side, bool spectatorAllowed, double nowMs)
         {
             bool sideOk = side == Proto.SideAuto || side < Rules.Factions.Length || (spectatorAllowed && side == Proto.SideSpectator);
             if (!sideOk) { Reject(s, Proto.RejectSide, nowMs); return false; }
-            if (!MatchRuleSet.IsPlayerUnit(unit)) { Reject(s, Proto.RejectUnit, nowMs); return false; }
             return true;
         }
 
@@ -234,16 +252,15 @@ namespace StarStaker.Sim.Net
                     // 开头两个字节（类型、版本）的位置不随版本变：版本不符时不往下读，直接告诉对方
                     int ver = r.U8();
                     if (ver != Proto.Version) { Reject(s, Proto.RejectVersion, nowMs); return; }
-                    int side = r.U8(), unit = r.U8(), tier = r.U8();
+                    // v42：消息里不带机体与副武器——身上的装备是服务器按玩家存着的那一身（SetSavedLoadout）
+                    int side = r.U8(), tier = r.U8();
                     string name = r.Str();
-                    int flight = r.U8(); // 测试用飞行等级：没有装备系统之前由客户端指定
                     r.Done();
                     if (s.Hello) throw new ProtocolException("second hello on one connection");
                     if (tier != Proto.TierNone && tier >= NetTier.All.Length) throw new ProtocolException("hello names network tier " + tier + "; there are " + NetTier.All.Length);
-                    if (flight > MatchRuleSet.MaxFlight) throw new ProtocolException("hello asks for flight level " + flight + "; the highest is " + MatchRuleSet.MaxFlight);
-                    if (!ValidSeat(s, side, unit, true, nowMs)) return;
+                    if (!ValidSeat(s, side, true, nowMs)) return;
                     if (side != Proto.SideSpectator && Sim.JoinClosed) { Reject(s, Proto.RejectInProgress, nowMs); return; }
-                    s.Name = name; s.Flight = flight; s.Unit = unit;
+                    s.Name = name;
                     if (tier != Proto.TierNone) { s.Up.Configure(NetTier.All[tier]); s.Down.Configure(NetTier.All[tier]); s.UpD.Configure(NetTier.All[tier]); s.DownD.Configure(NetTier.All[tier]); }
                     s.Hello = true;
                     if (side != Proto.SideSpectator) Join(s, side == Proto.SideAuto ? -1 : side);
@@ -288,14 +305,12 @@ namespace StarStaker.Sim.Net
                     break;
                 case Proto.CJoin:
                 {
-                    int side = r.U8(), unit = r.U8(), flight = r.U8();
+                    int side = r.U8();
                     r.Done();
                     if (!s.Hello) throw new ProtocolException("join before hello");
-                    if (flight > MatchRuleSet.MaxFlight) throw new ProtocolException("join asks for flight level " + flight + "; the highest is " + MatchRuleSet.MaxFlight);
                     if (s.Entity >= 0) return; // 已经在场（例如连点了两次）
-                    if (!ValidSeat(s, side, unit, false, nowMs)) return;
+                    if (!ValidSeat(s, side, false, nowMs)) return;
                     if (Sim.JoinClosed) { Reject(s, Proto.RejectInProgress, nowMs); return; }
-                    s.Unit = unit; s.Flight = flight;
                     Join(s, side == Proto.SideAuto ? -1 : side);
                     SendWelcome(s, nowMs);
                     break;
@@ -336,11 +351,16 @@ namespace StarStaker.Sim.Net
                     try { lo = Loadout.Parse(text); }
                     catch (ArgumentException ex) { SendGear(s, WearResult.Invalid, ex.Message, false, nowMs); return; }
                     string missing = null;
-                    foreach (string item in lo.ItemTexts()) if (Array.IndexOf(s.Inventory, item) < 0) { missing = item; break; }
+                    foreach (string item in lo.ItemTexts()) if (!Sim.Owns(s.Entity, item)) { missing = item; break; }
                     if (missing != null) { SendGear(s, WearResult.NotOwned, "you do not own " + missing, false, nowMs); return; }
                     string why;
                     var result = Sim.TryWear(s.Entity, lo, out why);
-                    if (result == WearResult.Ok) s.Unit = Sim.E[s.Entity].Unit;
+                    if (result == WearResult.Ok)
+                    {
+                        // 换成了：这一身就是他存着的那一身，下一次对局直接用（EQP-69）
+                        s.Saved = Sim.Worn[Sim.SlotOf[s.Entity]]; s.Unit = Sim.E[s.Entity].Unit;
+                        if (LoadoutChanged != null) LoadoutChanged(s.Id, s.Saved.ToString());
+                    }
                     SendGear(s, result, why, false, nowMs);
                     break;
                 }
@@ -351,6 +371,17 @@ namespace StarStaker.Sim.Net
                     if (dim >= Rog.Dims) throw new ProtocolException("drop-element message names dimension " + dim + "; allowed 0 to " + (Rog.Dims - 1));
                     if (s.Entity < 0) return;
                     Sim.SubmitDropElement(s.Entity, dim);
+                    break;
+                }
+                case Proto.CDropGear:
+                {
+                    int what = r.U8(), item = r.U16();
+                    r.Done();
+                    if (what > 1) throw new ProtocolException("drop message names kind " + what + "; allowed 0 (gear) or 1 (material)");
+                    if (s.Entity < 0 || !Sim.GrowthOn) return;
+                    int limit = what == 0 ? Sim.Rules.Equip.Catalogue.Length : Sim.Rules.Materials.Length;
+                    if (item >= limit) throw new ProtocolException("drop message names " + (what == 0 ? "item " : "material ") + item + "; there are " + limit);
+                    if (what == 0) Sim.SubmitDropGear(s.Entity, item); else Sim.SubmitDropMaterial(s.Entity, item);
                     break;
                 }
                 case Proto.CUseElement:
@@ -379,7 +410,7 @@ namespace StarStaker.Sim.Net
             }
             if (e < 0) { var w = new W(buf); w.U8(Proto.SFull); SendTo(s, w.N, 0); return; }
             s.Entity = e; s.Faction = Sim.E[e].Faction; s.Epoch++; s.LastInSeq = 0;
-            Sim.E[e].M.Flight = (byte)s.Flight;
+            if (Sim.GrowthOn) Sim.Wear(e, s.Saved); // 进场就穿上存着的那一身（没有成长线的规则集里只用得上它的主武器：Unit）
         }
 
         /// <summary>
@@ -397,7 +428,37 @@ namespace StarStaker.Sim.Net
             var worn = Sim.Worn[Sim.SlotOf[s.Entity]];
             w.Text(worn != null ? worn.ToString() : "");
             w.U8(withInventory ? 1 : 0);
-            if (withInventory) { w.U16(s.Inventory.Length); foreach (string item in s.Inventory) w.Str(item); }
+            if (withInventory) { WriteBag(ref w, s); s.BagSerialSent = Sim.BagSerial[Sim.SlotOf[s.Entity]]; }
+            SendTo(s, w.N, nowMs);
+        }
+
+        /// <summary>这名玩家背包里的装备：件数与各一段装备文本（有几件写几遍）。背包在模拟里（Simulation.Bag），这里只是把它写出去。</summary>
+        void WriteBag(ref W w, Session s)
+        {
+            int q = Sim.SlotOf[s.Entity];
+            int[] bag = Sim.Bag[q], pack = Sim.Pack[q];
+            string[] catalogue = Sim.Rules.Equip.Catalogue;
+            int n = 0;
+            for (int k = 0; k < bag.Length; k++) n += bag[k] + pack[k];
+            w.U16(n);
+            for (int k = 0; k < bag.Length; k++) for (int c = 0; c < bag[k] + pack[k]; c++) w.Str(catalogue[k]);
+            // v40：背包用了几格、一共几格；这一局捡到、放在背包里的装备（清单里的序号，有几件写几遍）
+            w.U8(Sim.PackUsed(q)); w.U8(Sim.Rules.Equip.PackSlots);
+            int held = 0;
+            for (int k = 0; k < pack.Length; k++) held += pack[k];
+            w.U8(held);
+            for (int k = 0; k < pack.Length; k++) for (int c = 0; c < pack[k]; c++) w.U16(k);
+        }
+
+        /// <summary>背包变了（扔了一件、捡了一件）：把新的背包发给他，走可靠通道。</summary>
+        void SendBagIfChanged(Session s, double nowMs)
+        {
+            if (s.Entity < 0 || !Sim.GrowthOn) return;
+            int serial = Sim.BagSerial[Sim.SlotOf[s.Entity]];
+            if (serial == s.BagSerialSent) return;
+            s.BagSerialSent = serial;
+            var w = new W(buf);
+            w.U8(Proto.SBag); WriteBag(ref w, s);
             SendTo(s, w.N, nowMs);
         }
 
@@ -471,10 +532,10 @@ namespace StarStaker.Sim.Net
         {
             long t0 = Stopwatch.GetTimestamp();
             Pump(nowMs);
-            if (Rules.Pve.Active && Sim.Ended)
+            if (Rules.RematchAfterSec > 0f && Sim.Ended)
             {
                 if (endedAtMs < 0) endedAtMs = nowMs;
-                else if (Rules.Pve.RematchAfterSec > 0f && nowMs - endedAtMs >= Rules.Pve.RematchAfterSec * 1000.0) Rematch(nowMs);
+                else if (nowMs - endedAtMs >= Rules.RematchAfterSec * 1000.0) Rematch(nowMs);
             }
             MaintainBots();
             long t1 = Stopwatch.GetTimestamp();
@@ -507,6 +568,7 @@ namespace StarStaker.Sim.Net
                 var s = sessionList[i];
                 if (!s.Hello) continue;
                 if (terrainChanged) SendTerrain(s, nowMs);
+                SendBagIfChanged(s, nowMs);
                 if (Sim.Tick % Rules.SnapshotEveryTicks == 0)
                 {
                     if (HasUnreliable(s))
@@ -541,6 +603,13 @@ namespace StarStaker.Sim.Net
                 int unit = BotUnits[sparring % BotUnits.Length];
                 int e = Sim.JoinPlayer(-1, unit);
                 if (e < 0) break;
+                if (Sim.GrowthOn)
+                {
+                    // 代打队友：随机带一种副武器，防具穿它的一套（A 或 B 随机，4 件），项链是一条与主武器相符的特性项链（EQP-67、EQP-68）
+                    var pick = new Rng(Rules.Seed * 31 + e * 7919 + 17);
+                    int sec = pick.Range(0, (int)SecondaryKind.Station + 1);
+                    Sim.Wear(e, Rules.Equip.BotOutfit(unit, sec, pick.Range(0, 2), pick.Range(0, 5), pick.Range(0, 20)));
+                }
                 controllers.Add(new Ctl { Seat = e, Brain = new BotIndividual(e, botDiff, 7919 * (e + 1) + Sim.Tick), View = new WorldView(Sim, Sim.E[e].Faction) });
                 sparring++;
             }

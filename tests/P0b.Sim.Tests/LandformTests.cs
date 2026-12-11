@@ -231,7 +231,8 @@ namespace StarStaker.Sim.Tests
                     var pipe = new Pipe();
                     int id = host.Connect(pipe);
                     var buf = new byte[64];
-                    host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, MatchRuleSet.UnitRifle, Proto.TierNone, "p"), 0);
+                    host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
+                    host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, Proto.TierNone, "p"), 0);
                     string what = lf + " seed " + seed;
                     Assert.True(pipe.Core.Welcomed && pipe.Core.Entity >= 0, what);
                     Assert.Null(MatchRuleSet.FirstDifference(host.Rules, pipe.Core.Rules));
@@ -251,7 +252,8 @@ namespace StarStaker.Sim.Tests
             var pipe = new Pipe();
             int id = host.Connect(pipe);
             var buf = new byte[64];
-            host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, MatchRuleSet.UnitRifle, Proto.TierNone, "p"), 0);
+            host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
+            host.Receive(id, buf, pipe.Core.WriteHello(buf, 0, Proto.TierNone, "p"), 0);
             var before = pipe.Core.Terrain; int seen = pipe.Core.TerrainVersionSeen;
             host.Tick(33); pipe.Now = 33;
             Assert.Equal(seen, pipe.Core.TerrainVersionSeen);            // 水位没变就不重发

@@ -59,7 +59,7 @@ namespace StarStaker.Telemetry
             { "match.player", Server("mode", "unit", "seconds", "kills", "deaths", "damage_dealt", "damage_taken", "hits", "staggers_taken", "won", "left") }, // left：中途离开（自己退出，或连续金边被请出场），记录写在离开的那一刻
             // ---- 装备词条与套装效果的表现（EQP-26；只在开了成长线的对局里有）----
             // 每名玩家一条：穿了什么（六种属性各几级、副武器、A 套 B 套各几件、整身装备的文本写法）与这一局的战果。按属性等级、按套装件数分组比较战果用它。
-            // loadout 为空表示没有穿具体的装备、属性取的是这一局的测试值。regenerated：自动恢复的护盾总量；secondary_uses：副武器用了几次。
+            // loadout 为空表示什么都没穿。regenerated：自动恢复的护盾总量；secondary_uses：副武器用了几次。
             // six_shrink、six_images、six_duel、six_mark：肉鸽 6 级的四个效果各触发了几次（缩小、残影、死斗、标靶的派生弹道）；headshots：爆头次数。
             // cross_trait：特性项链上的交叉特性编号（规则库编号减 9；-1 没有或没生效）；cross_uses：触发了几次；cross_dealt：因它多造成的伤害。
             // flask_uses、flask_healed、flask_left：血瓶喝了几口、一共回了多少护盾、结束时还剩几次（EQP-33）。
@@ -68,8 +68,23 @@ namespace StarStaker.Telemetry
             // 每名玩家身上生效的每个套装效果一条：effect 是套装表里的名字（如 mine-A4）。uses：带着它的实体放出了几个；damage_dealt、damage_blocked：这些实体造成、挡下的伤害；
             // special 每个效果含义不同，measure 写明它数的是什么（空：这个效果没有专门的量）。
             { "match.set_effect", Server("mode", "unit", "secondary", "set_a", "set_b", "effect", "uses", "damage_dealt", "damage_blocked", "special", "measure") },
+            // ---- 掉落与拾取（PVE-128、EQP-60、EQP-65；只在开了成长线的对局里有）----
+            // kind：material、gear；item：素材的名字，或装备的文本写法；rarity：稀有程度 0 到 3（光柱按它分）。
+            // loot.drop：地上多了一份。source：monster（打死怪物掉的）、part（首领的部位掉的）、player（玩家扔的，账号在公共字段里；count 素材整堆扔时不记）。
+            // loot.pickup：被谁捡走（账号在公共字段里），count 是这一堆的份数。loot.refused：捡不起来或扔不下去，reason：PackFull（背包满了）、GroundFull（地上放满了）。
+            // loot.held：对局结束（或中途离开）时这名玩家背包里的每一样各多少：素材，和这一局捡到的装备。
+            // loot.settled：对局结束时地上没捡的去了哪里。result：landlord（守方胜，送进地主的仓库）、vanished（守方没赢，消失）。
+            { "loot.drop", Server("kind", "item", "rarity", "count", "source", "second") },
+            { "loot.pickup", Server("kind", "item", "rarity", "count", "second") },
+            { "loot.refused", Server("kind", "reason", "second") },
+            { "loot.held", Server("mode", "kind", "item", "rarity", "count") },
+            { "loot.settled", Server("result", "gear", "materials", "materials_lost", "second") },
             // ---- PvP ----
             { "pvp.round", Server("round", "seconds", "players", "kills") },
+            // 战术小队（SQD）：一局一条；运输船的耐久曲线每 ShipSampleSec 每方一个点；进入决战的时刻
+            { "squad.match", Server("winner", "reason", "seconds", "showdown", "ship_left_01_0", "ship_left_01_1", "flag_s_0", "flag_s_1", "kills_0", "kills_1") },
+            { "squad.ship_health", Server("side", "second", "left_01") },
+            { "squad.showdown", Server("second") },
             // ---- 对局之外（客户端上报，TEL-10）----
             { "activity.zone", Client("landform", "seconds", "cells_visited", "blocked", "fell_in_water", "falls") },      // 游历产区；cells_visited：32×32 格里到过的格子，文本
             { "activity.flight", Client("from", "to", "distance", "seconds", "fast_travel", "interrupted", "map_opens") }, // 飞船的一段航程

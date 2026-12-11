@@ -34,7 +34,8 @@ namespace StarStaker.Sim
                 if (bossFirst < 0) return 0f;
                 if (!bossesOut) return 1f;
                 float left = 0f, max = 0f;
-                for (int k = 0; k < BossCount; k++) { max += MaxShieldOf(bossFirst + k); if (E[bossFirst + k].Alive) left += E[bossFirst + k].Shield; }
+                // 打死的护盾是 0；时间到了撤走的（PVE-58）不在场但护盾还留着，照样算进“剩下的”
+                for (int k = 0; k < BossCount; k++) { max += MaxShieldOf(bossFirst + k); left += Math.Max(0f, E[bossFirst + k].Shield); }
                 return max > 0f ? left / max : 0f;
             }
         }
@@ -328,6 +329,7 @@ namespace StarStaker.Sim
             for (int i = monFirst; i < octFirst; i++) E[i].Alive = false;
             MonstersAlive = 0;
             HurricaneOn = false;
+            SettleLoot(outcome != PvePhase.Lost);
             EmitPhase(0, 0);
             if (Events != null) { var e = new MatchEvent { Tick = Tick, Type = MatchEventType.MatchEnd, A = Winner, B = (int)outcome }; Events.OnEvent(in e); }
         }

@@ -95,6 +95,7 @@ namespace StarStaker.Sim
         public float ArcLifeSec = 6f;             // 抛射弹最长飞行时间，到时在空中爆炸
         public float MaxShieldFraction;   // 大于 0：伤害不是固定数，而是目标最大护盾的这个比例（三角雷固定 33%，GDD-01-R009.3）
         public float HeavyShieldFraction; // 同上，但目标是精英、首领（UnitDef.Heavy）时用这个比例（EQP-07：三角雷对它们 10%，因为可以有好几名玩家同时扔）
+        public float StructureShieldFraction; // 同上，但目标是运输船、建筑时用这个比例（SQD-08，用户 2026-12-11：“三角雷百分比伤害对运输船和建筑伤害都降低为3%，不能让玩家依赖”）
         public bool Severs;               // 这把武器的伤害能否计入部位的“断裂”（PVE-18、19）：单手剑、步枪、激光器能；锤子、榴弹炮只能造成“破坏”
     }
 
@@ -112,6 +113,7 @@ namespace StarStaker.Sim
         public UnitBrain Brain;    // 机器人、怪物的个体行为：作战（默认），或能源动物（见到玩家就跑，被紧跟够久即被捕获，PVE-12）
         public bool Heavy;         // 精英、首领：按比例扣护盾的攻击对它们用较小的比例（WeaponDef.HeavyShieldFraction）
         public bool HuntsPlayers;  // 索敌的先后（PVE-91，精英）：视野里有玩家就打玩家；没有就去拆墙，不理会机器人；墙都没了才打机器人
+        public bool Structure;     // 建筑一类的目标（运输船）：按“目标最大护盾的比例”算伤害的武器对它用 WeaponDef.StructureShieldFraction（SQD-08）。堡垒的象限（EntityKind.Structure）同样对待
         public bool Immovable;     // 吹不动、挤不动（首领）：飓风不卷它；别的单位碰到它是自己被挡开，它不让路，谁也穿不过它（PVE-64）
         public float Height;       // 身体有多高（米），只用于判断“一个在天上一个在地上碰不碰得到”。0：用规则集的 BodyHeight
         /// <summary>可破坏部位（PVE-17 至 26）：有部位的单位，命中判定按部位的体积来（打中哪个部位由命中几何决定），没有的按身体。</summary>
@@ -121,7 +123,7 @@ namespace StarStaker.Sim
         public int SecondaryWeapon = -1;     // -1：没有
     }
 
-    public enum UnitBrain : byte { Fighter = 0, Animal = 1 }
+    public enum UnitBrain : byte { Fighter = 0, Animal = 1, Inert = 2 /* 不动、不索敌、不出手：运输船 */ }
 
     /// <summary>一个单位实例身上一个部位的状态（PVE-24 第 3 条）：累计的破坏伤害、破坏之后累计的可断裂伤害、处在哪一步。与总血量分开累计。</summary>
     public struct PartState
@@ -175,6 +177,13 @@ namespace StarStaker.Sim
         public float BeaconRobotDist = 20f;    // 占位：或者离某台己方机器人不超过这么远
         public float DefaultBeaconOutside = 12f; // 占位：默认落点在堡垒南墙外这么远
         public int[] PodUnitDefs = { MatchRuleSet.UnitRobotMelee }; // 每个运兵舱的兵种（GDD-06-R029）；按投放次序循环使用
+        /// <summary>
+        /// 每个运兵舱里机器人的强化（GDD-06-R003、R004：六项属性——移速、滞空、护盾上限、护盾恢复、充能速度、充能次数——合计最多 20 点、单项上限 10；
+        /// 强化不提高基础战斗力与肉鸽等级，R003.4）。写法同装备的词条：一个运兵舱一段，用分号分开，按投放次序循环，如 "speed4+shield6+regen10;regen5"；空为不强化。
+        /// 和 PodUnitDefs 一样，是“准备阶段的配置”在规则集里的占位：机器人资产与强化的制作做出来之后改成从那里来。
+        /// </summary>
+        public string PodEnhance = "";
+        public int EnhanceMaxPoints = 20;      // GDD-06-R003.2、R004.1
     }
 
     [Flags]
@@ -233,6 +242,9 @@ namespace StarStaker.Sim
         public int TickHz = 30;                    // P0-PLAN：30Hz 权威 tick
         public float ArenaSize = 200f;             // 占位
         public float WallDensity = 0.004f;         // 占位：每格生成墙段的概率
+        public bool MirrorWalls;                   // 随机墙段只生成半张图，另一半是它绕场地中心转半圈的样子：两边的地形完全对称（SQD-09，战术小队）
+        /// <summary>对局结束后过多久服务器自动再开一局（主动 PvE、战术小队各有自己的数值；其余玩法不自动开）。</summary>
+        public float RematchAfterSec { get { return Pve.Active ? Pve.RematchAfterSec : Squad.Active ? Squad.RematchAfterSec : 0f; } }
         public float SpawnWallClearance = 10f;     // 占位：随机墙段离各阵营出生点至少这么远（米）
         public FactionSetup[] Factions = new FactionSetup[0];
         /// <summary>阵营关系表（TDD-05 A1）。为空时默认“不同阵营即敌对”。野怪阵营编号 = Factions.Length。</summary>
@@ -257,6 +269,9 @@ namespace StarStaker.Sim
         // ---- 机器人与怪物的个体行为（数值均为占位）----
         public float UnitRetargetSec = 0.2f;       // 每隔这么久重新找一次目标
         public float RobotArriveDist = 1.5f;       // 移动指令：离目的地这么近就算到了（米）
+        public float RobotJumpProbe = 0.5f;      // 机器人找落脚点时沿前进方向每隔这么远看一次（米）
+        public int RobotRogLevel = 3;            // 机器人随机一个肉鸽维度有这么多级（GDD-06-R002.3）
+        public float RobotRegenFraction = 0.02f; // 机器人的基础护盾恢复：每秒最大护盾的 2%，可以靠“护盾恢复”强化提高（GDD-06-R005.1）
         public float RobotRepairPerSec = 0.04f; // 主动维修每秒恢复最大护盾的 4%（GDD-06“主动维修每秒恢复4%，期间不可移动或攻击，仍可被攻击”）
         public float RobotFollowDist = 3f;         // 跟随指令：离跟随对象超过这么远才动（米）
         public float PatrolTurnDist = 2f;          // 巡逻指令：离端点这么近就折返（米）
@@ -371,12 +386,20 @@ namespace StarStaker.Sim
         public float LungeHangSec = 0.5f;    // 空中突进命中后的滞留时间（ARN-19）
         /// <summary>飞行等级越高越不受重力影响（ARN-16）：0 级正常，10 级完全失重。</summary>
         public float GravityScale(int flight) { return flight >= MaxFlight ? 0f : 1f - flight / (float)MaxFlight; }
+        /// <summary>起跳的竖直速度：玩家的跳跃与机器人的跳跃（PVE-132）用同一个数。</summary>
+        public float JumpSpeed { get { return (float)Math.Sqrt(2f * Gravity * JumpHeight); } }
+        /// <summary>
+        /// 从平地起跳、落回同样高度要多久：2 × 起跳速度 ÷（重力 × 该滞空等级的重力系数）。滞空等级越高在空中越久，同样的移速就跳得越远。
+        /// 满级（10 级）重力系数是 0，玩家靠它保持飞行；机器人没有飞行的操作，满级按 RobotMaxFlightScale 这个很小的系数算一次很长的跳跃（占位）。
+        /// </summary>
+        public float JumpAirSec(int flight) { return 2f * JumpSpeed / (Gravity * Math.Max(RobotMaxFlightScale, GravityScale(flight))); }
+        public float RobotMaxFlightScale = 0.05f;
 
         // ---- 单位与武器的编号：唯一的定义处。数值表（DefaultUnits、DefaultWeapons）按这些名字填，别处一律用名字，不写数字 ----
         public const int WeaponSword = 0, WeaponRifle = 1, WeaponClaw = 2, WeaponBolter = 3, WeaponLaser = 4, WeaponGrenade = 5, WeaponHammer = 6,
                          WeaponNativeClaw = 7, WeaponNativeDart = 8, WeaponNativeSling = 9, WeaponEliteMaul = 10, WeaponBossFist = 11, WeaponNone = 12, WeaponEnvironment = 13, WeaponFortTurret = 14, WeaponTriMine = 15, WeaponMarkShot = 16, WeaponCount = 17;
         public const int UnitRifle = 0, UnitSword = 1, UnitMonster = 2, UnitRobotMelee = 3, UnitRobotRanged = 4, UnitLaser = 5, UnitGrenade = 6, UnitHammer = 7,
-                         UnitNativeGrunt = 8, UnitNativeFlyer = 9, UnitNativeShooter = 10, UnitNativeElite = 11, UnitNativeBoss = 12, UnitAnimalLow = 13, UnitAnimalHigh = 14, UnitOctant = 15, UnitCount = 16;
+                         UnitNativeGrunt = 8, UnitNativeFlyer = 9, UnitNativeShooter = 10, UnitNativeElite = 11, UnitNativeBoss = 12, UnitAnimalLow = 13, UnitAnimalHigh = 14, UnitOctant = 15, UnitShip = 16, UnitCount = 17;
         /// <summary>玩家入场时可选的单位：步枪、剑、激光枪、榴弹炮、双手锤（CMB-08：目前只在入场时选）。陪练机器人也按这个次序轮换。</summary>
         public static readonly int[] PlayerUnits = { UnitRifle, UnitSword, UnitLaser, UnitGrenade, UnitHammer };
         public static bool IsPlayerUnit(int u) { return Array.IndexOf(PlayerUnits, u) >= 0; }
@@ -413,11 +436,14 @@ namespace StarStaker.Sim
         public PveRules Pve = new PveRules();
         /// <summary>材料的名字（占位）：部位破坏、断裂时掉落的东西，事件里用序号指它。</summary>
         public string[] Materials = { "native-crest", "native-shell", "native-claw", "native-greave", "native-tail-scale", "native-tail", "native-hide", "native-core" };
+        /// <summary>各种素材的稀有程度（0 到 3，地上的光柱按它分颜色，PVE-128“素材也要根据稀有程度发出不同的光柱”；占位）：小怪的皮 0，核心 1，首领的部位 2，斩下的尾巴 3。</summary>
+        public byte[] MaterialRarity = { 2, 2, 2, 2, 2, 3, 0, 1 };
         public const int MatCrest = 0, MatShell = 1, MatClaw = 2, MatGreave = 3, MatTailScale = 4, MatTail = 5,
                          MatHide = 6,  // 普通素材：小怪按概率掉（占位，PVE-75）
                          MatCore = 7;  // 稀有素材：小怪小概率掉、精英必掉（占位，PVE-75；GDD-06-R004.1）
         /// <summary>局内成长：肉鸽、副武器、素材（GrowthRules.cs）。Enabled 为假的规则集里它不起任何作用。</summary>
         public GrowthRules Growth = new GrowthRules();
+        public SquadRules Squad = new SquadRules();
         public CrossRules Cross = new CrossRules();
         /// <summary>装备属性（EquipRules.cs）：六种属性每级的效果，所有规则集共用（GDD-05-R001.3：PvE 与 PvP 装备通用）。</summary>
         public EquipRules Equip = new EquipRules();
@@ -468,7 +494,7 @@ namespace StarStaker.Sim
             w[WeaponFortTurret]  = new WeaponDef { Name = "fort-turret",  Class = DamageClass.Ranged, Damage = 5f, Range = 20f, CooldownSec = 0.5f };
             // 三角雷（GDD-03-R004）：落地后过一小段引信爆炸。基础形态固定造成目标最大护盾 33% 的伤害（GDD-01-R009.3：是 33%，不是 1/3）；爆炸半径是占位
             w[WeaponMarkShot]    = new WeaponDef { Name = "mark-shot", Class = DamageClass.Ranged, Range = 30f, ProjectileSpeed = 40f, Tracer = true }; // 永久标靶的派生弹道（肉鸽远程追踪 6 级）：伤害是目标最大护盾的 1%（SixRules.MarkDamage）；射程、弹速占位
-            w[WeaponTriMine]     = new WeaponDef { Name = "tri-mine",     Class = DamageClass.Fixed, MaxShieldFraction = 0.33f, HeavyShieldFraction = 0.10f, BlastRadius = 5f };
+            w[WeaponTriMine]     = new WeaponDef { Name = "tri-mine",     Class = DamageClass.Fixed, MaxShieldFraction = 0.33f, HeavyShieldFraction = 0.10f, StructureShieldFraction = 0.03f, BlastRadius = 5f };
             w[WeaponEnvironment] = new WeaponDef { Name = "environment",  Class = DamageClass.Fixed, Flags = DamageFlags.BypassSingleHitCap };
             return w;
         }
@@ -495,6 +521,7 @@ namespace StarStaker.Sim
             u[UnitAnimalHigh]    = new UnitDef { Name = "energy-animal-high", MaxShield = 100f, Speed = 9f, Radius = 0.7f, SightRange = 25f, Weapon = WeaponNone, Brain = UnitBrain.Animal };
             // 堡垒的一个象限（PVE-07、08）：2000 耐久，按“20 只小怪（每秒 5）围攻 20 秒”算出；不恢复
             u[UnitOctant]        = new UnitDef { Name = "fortress-octant", MaxShield = 8000f /* PVE-70；PVE-08：约 20 只小怪围攻 20 秒拆掉一个象限 */, Radius = 1f, Weapon = WeaponNone };
+            u[UnitShip]          = new UnitDef { Name = "transport-ship", MaxShield = 30000f /* 占位（SQD-03）：归档没有给运输船的耐久；30000 是自动对局里两边胜率持平、平均 12 分钟一局的值（docs/reports/2026-12-11-02-squad-balance.md） */, Radius = 2.5f, Weapon = WeaponNone, Immovable = true, Brain = UnitBrain.Inert, Structure = true };
             return u;
         }
 
@@ -531,7 +558,7 @@ namespace StarStaker.Sim
         // ---------- 规则集的身份：名字 + MatchParams。按名字取规则集只有这一个入口 ----------
         public static readonly string[] Names =
         {
-            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots",
+            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots",
         };
 
         /// <summary>按名字取规则集（各量取默认值）。不认识的名字直接报错。</summary>
@@ -544,6 +571,7 @@ namespace StarStaker.Sim
                 case "mini-planet": return PlanetArena();
                 case "cylinder-arena": return ShellArena();
                 case "arena-4v4": return Arena();
+                case "squad-4v4": return Squad4v4();
                 case "arena-4v4v4v4": return ArenaFourWay();
                 case "raid-12v4": return Raid();
                 case "zone-4v4": return ZonePvp();
@@ -646,7 +674,7 @@ namespace StarStaker.Sim
                 {
                     throw new ArgumentException("tuning '" + item + "': '" + text + "' is not a valid " + t.Name + " for " + part);
                 }
-                if (!(t.IsPrimitive || t.IsEnum)) throw new ArgumentException("tuning '" + item + "': '" + part + "' is a " + t.Name + ", only numbers, true/false and named choices can be set");
+                if (!(t.IsPrimitive || t.IsEnum || t == typeof(string))) throw new ArgumentException("tuning '" + item + "': '" + part + "' is a " + t.Name + ", only numbers, true/false, named choices and text can be set");
                 field.SetValue(o, value);
             }
         }
@@ -771,6 +799,29 @@ namespace StarStaker.Sim
             r.Pods.DropDelaySec = 0.5f;
             r.PlayersRespawn = true;
             r.StressReviveSec = 3f;
+            return r;
+        }
+
+        /// <summary>
+        /// 战术小队 PvP（SQD-01 至 SQD-07）：没有机器人；开局每人 15 个肉鸽升级道具；胜利方式是摧毁对方运输船、中场占旗累计 10 分钟、20 分钟后决战全灭对方。
+        /// 占位：4 对 4（归档与用户都还没说人数）、80 米的空场地、复活时间 10 秒。
+        /// 按“最大护盾比例”算的伤害（三角雷）对运输船只有 3%（SQD-08，WeaponDef.StructureShieldFraction）：原来的 33% 三颗就炸掉一艘船，船有多少耐久都一样（自动对局实测）。
+        /// </summary>
+        public static MatchRuleSet Squad4v4()
+        {
+            var r = Base("squad-4v4", 80f);
+            // 场地（SQD-09，用户 2026-12-11：“小队专用地图待定……暂时还是用随机地图来测吧，大不了随机地貌随机地形生成半张地图，然后生成对称的另一半”）：
+            // 默认的随机墙段，生成半张、另一半对称
+            r.MirrorWalls = true;
+            r.Factions = new[]
+            {
+                new FactionSetup { Players = 4, Spawn = new Vec2(14, 40) },
+                new FactionSetup { Players = 4, Spawn = new Vec2(66, 40) },
+            };
+            r.Growth.Enabled = true;
+            r.PlayersRespawn = true; r.RespawnSec = 10f;
+            r.Squad.Active = true;
+            r.WinEvaluator = "squad";
             return r;
         }
 
