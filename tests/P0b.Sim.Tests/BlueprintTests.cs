@@ -68,15 +68,41 @@ namespace StarStaker.Sim.Tests
             Assert.Throws<FormatException>(() => Blueprint.Parse("blueprint x 1\npart wall -1 0 0\n"));
         }
 
+        // 用户 2026-12-12 06:57：现有 PvE 堡垒里放“一座能源设施 + 一座机器人车间”。外墙与只有方墙时一模一样；设施各自一栋（ARC-R39）
+        [Fact]
+        public void ThePlayedPveFortIsTheWallsPlusOneEnergyFacilityAndOneWorkshop()
+        {
+            var r = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 5, DynamicJoin = true, CivLevel = 1, Party = 1 });
+            var t = new Simulation(r).Terrain; var f = r.Pve.Fort;
+            var walls = Bake.Run(Blueprints.PveFort(f), new Vec3(t.FortCentre.X, t.FortBase, t.FortCentre.Z));
+            Assert.Equal(6, t.FortBuildings); Assert.Equal(10, t.Fort.Solids.Items.Length);
+            for (int b = 0; b < 4; b++)
+            {
+                Assert.Equal(PartClass.Wall, t.Fort.Units[b].Class); Assert.Equal(FacilityKind.None, t.Fort.Units[b].Kind);
+                Assert.Equal(walls.Units[b].Min.X, t.Fort.Units[b].Min.X); Assert.Equal(walls.Units[b].Max.Z, t.Fort.Units[b].Max.Z);
+            }
+            Assert.Equal(PartClass.Facility, t.Fort.Units[4].Class); Assert.Equal(FacilityKind.Energy, t.Fort.Units[4].Kind);
+            Assert.Equal(PartClass.Facility, t.Fort.Units[5].Class); Assert.Equal(FacilityKind.Workshop, t.Fort.Units[5].Kind);
+            // 能源设施在西南，车间在东北；都在墙里面，都不压着四个门到正中的直路
+            Assert.True(t.Fort.Units[4].Max.X < t.FortCentre.X - f.GateHalfWidth && t.Fort.Units[4].Max.Z < t.FortCentre.Z - f.GateHalfWidth);
+            Assert.True(t.Fort.Units[5].Min.X > t.FortCentre.X + f.GateHalfWidth && t.Fort.Units[5].Min.Z > t.FortCentre.Z + f.GateHalfWidth);
+            Assert.True(t.Fort.Units[5].Max.X < t.FortCentre.X + f.HalfSize - f.WallThickness);
+            // 种类存进蓝图的文本，读回来还在
+            var back = Blueprint.Parse(Blueprints.Fort(f).ToText());
+            Assert.Equal(FacilityKind.Energy, back.Parts[8].Kind); Assert.Equal(FacilityKind.Workshop, back.Parts[9].Kind); Assert.Equal(PartClass.Wall, back.Parts[0].Class);
+            Assert.Equal(Blueprints.Fort(f).ToText(), back.ToText());
+        }
+
         // ARC-R39（用户 2026-12-12 00:22）：“围墙只要连在一起就算一栋”——PvE 堡垒的围墙被四个门断成四个拐角，所以是四栋外墙。
         // 围墙现在就是这份蓝图定型出来的方块体（原来写在格子里的那条路已经删掉）：墙占的地方按 FortRules 的尺寸逐点核对
         [Fact]
         public void ThePveFortIsTheBuiltInBlueprintFourWallBuildingsWithAGateInEachSide()
         {
-            var r = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 5, DynamicJoin = true, CivLevel = 1, Party = 1 });
+            // 这里查的是那圈方墙本身（布局 walls）；现有玩法的堡垒在它里面多两座设施，见下一个测试
+            var r = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 5, DynamicJoin = true, CivLevel = 1, Party = 1, Tuning = new[] { "Pve.Fort.Layout=walls" } });
             var s = new Simulation(r); var t = s.Terrain; var f = r.Pve.Fort;
             Assert.True(t.HasFort);
-            Assert.Equal(4, t.FortWalls); Assert.Equal(8, t.Fort.Solids.Items.Length);
+            Assert.Equal(4, t.FortBuildings); Assert.Equal(8, t.Fort.Solids.Items.Length);
             foreach (var u in t.Fort.Units)
             {
                 Assert.Equal(PartClass.Wall, u.Class); Assert.Equal(2, u.Solids.Length);

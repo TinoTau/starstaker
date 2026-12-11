@@ -104,7 +104,7 @@ namespace StarStaker.NetBench
         public int KillsLaser, KillsGrenade, DeathsLaser, DeathsGrenade;
         // 产区：模拟玩家实际走过了什么地形（确认这一档真的检验了坡、水、坠落的预测，而不是在平地上站着）
         public float MinY = float.MaxValue, MaxY = float.MinValue; // 各客户端预测的脚底高度的范围
-        public PvePhase Outcome; public double MatchSeconds; public int NativeKills, OctantsLost, PartsBroken, PartsSevered; // PvE 对局（开了的话）到测试结束时的状态
+        public PvePhase Outcome; public double MatchSeconds; public int NativeKills, FortBuildingsLost, PartsBroken, PartsSevered; // PvE 对局（开了的话）到测试结束时的状态
         public int WadeTicks, AirTicks, Deaths;                    // 涉水、离地的客户端 tick 数；死亡次数（产区里没有怪物时就是摔死）
     }
 
@@ -271,7 +271,7 @@ namespace StarStaker.NetBench
                 r.IncomingUnseenPct = 100.0 * iun / r.Incoming; r.IncomingPhantomPct = 100.0 * iph / r.Incoming;
             }
             r.Outcome = host.Sim.Phase; r.MatchSeconds = host.Sim.MatchTick / (double)rules.TickHz;
-            r.NativeKills = host.Sim.NativeKills; r.OctantsLost = host.Sim.OctantsLost; r.PartsBroken = host.Sim.PartsBroken; r.PartsSevered = host.Sim.PartsSevered;
+            r.NativeKills = host.Sim.NativeKills; r.FortBuildingsLost = host.Sim.FortBuildingsLost; r.PartsBroken = host.Sim.PartsBroken; r.PartsSevered = host.Sim.PartsSevered;
             r.KbpsDown = down * 8.0 / seconds / 1000.0 / clients; r.KbpsUp = up * 8.0 / seconds / 1000.0 / clients;
             return r;
         }

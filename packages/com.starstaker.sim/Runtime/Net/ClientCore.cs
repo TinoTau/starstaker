@@ -384,7 +384,7 @@ namespace StarStaker.Sim.Net
                 Terrain.LoadZone(Rules);
             }
             Terrain.SetWaterLevel(h.WaterLevel);
-            if (Terrain.HasFort) Terrain.SetFortWalls(h.FortWalls); // 被毁的象限：墙格清掉，不再挡自己的预测
+            if (Terrain.HasFort) Terrain.SetFortBuildings(h.FortBuildings); // 被毁的象限：墙格清掉，不再挡自己的预测
             TerrainVersionSeen++;
         }
 

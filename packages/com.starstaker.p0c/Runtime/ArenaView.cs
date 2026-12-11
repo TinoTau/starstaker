@@ -627,7 +627,11 @@ namespace StarStaker.P0c
                     Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, t.FortBase + 0.1f, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, 0.2f, s.Half.Z * 2f)), new Color(0.22f, 0.20f, 0.19f));
                     continue;
                 }
-                Color col = Color.Lerp(new Color(0.55f, 0.62f, 0.68f), new Color(0.70f, 0.28f, 0.22f), stage / 3f);
+                // 占位的颜色：外墙蓝灰、能源设施黄、车间橙、没有功能的设施灰；受损越重越偏红
+                var unit = baked.Units[w];
+                Color whole = unit.Class == PartClass.Wall ? new Color(0.55f, 0.62f, 0.68f) : unit.Kind == FacilityKind.Energy ? new Color(0.85f, 0.75f, 0.30f)
+                    : unit.Kind == FacilityKind.Workshop ? new Color(0.80f, 0.52f, 0.28f) : new Color(0.60f, 0.60f, 0.60f);
+                Color col = Color.Lerp(whole, new Color(0.70f, 0.28f, 0.22f), stage / 3f);
                 Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), col);
             }
         }

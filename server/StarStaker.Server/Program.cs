@@ -278,7 +278,7 @@ static class Program
                         + ",\"protocol\":" + Proto.Version + ",\"dataChannels\":" + openChannels + ",\"badMessages\":" + host.BadMessages
                         + ",\"lagCompMaxMs\":" + host.Rules.LagCompMaxMs.ToString(CultureInfo.InvariantCulture)
                         + (host.Rules.Pve.Active ? ",\"civ\":" + host.Rules.Pve.CivLevel + ",\"pvePhase\":\"" + host.Sim.Phase + "\",\"pveSecondsLeft\":" + host.Sim.MatchTicksLeft / host.Rules.TickHz
-                            + ",\"monsters\":" + host.Sim.MonstersAlive + ",\"nativeKills\":" + host.Sim.NativeKills + ",\"octantsLost\":" + host.Sim.FortWallsLost : "") + "}";
+                            + ",\"monsters\":" + host.Sim.MonstersAlive + ",\"nativeKills\":" + host.Sim.NativeKills + ",\"octantsLost\":" + host.Sim.FortBuildingsLost : "") + "}";
                 }
                 await ctx.Response.WriteAsync(json);
                 return;

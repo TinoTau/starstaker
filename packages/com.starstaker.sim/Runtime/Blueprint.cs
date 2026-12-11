@@ -11,6 +11,12 @@ namespace StarStaker.Sim
     public enum PartClass { Wall = 0, Facility = 1 }
 
     /// <summary>
+    /// 功能设施是哪一种（统一架构 A3）。None：没有功能（外墙都是 None；功能设施类里的 None 只是一栋占地方的建筑，测试用）。
+    /// 零件目录还没有审定（BLD-21）：这里只有已经有玩法的两种，目录定了再加。
+    /// </summary>
+    public enum FacilityKind { None = 0, Energy = 1, Workshop = 2 }
+
+    /// <summary>
     /// 蓝图里的一个零件：一个长方体的位置（相对蓝图的原点）、半边长、三个转角（度；含义同 Solid.Turned）。
     /// 零件目录还没有审定（BLD-21），所以尺寸直接写在零件上，没有“种类编号”；目录定了之后这里换成种类加配置。
     /// Group：不小于 0 时，同一个编号的零件直接算一栋建筑（内置蓝图用）；-1 时按“连成一体”来分（玩家搭的，BLD-18）。
@@ -18,6 +24,7 @@ namespace StarStaker.Sim
     public struct BlueprintPart
     {
         public Vec3 Pos, Half; public float Yaw, Pitch, Roll; public PartClass Class; public int Group;
+        public FacilityKind Kind;   // 只对功能设施类有意义
     }
 
     public sealed class Blueprint
@@ -32,11 +39,23 @@ namespace StarStaker.Sim
             sb.Append("blueprint ").Append(Name).Append(' ').Append(Version.ToString(CultureInfo.InvariantCulture)).Append('\n');
             foreach (var p in Parts)
             {
-                sb.Append("part ").Append(p.Class == PartClass.Wall ? "wall" : "facility").Append(' ').Append(p.Group.ToString(CultureInfo.InvariantCulture));
+                sb.Append("part ").Append(KindWord(p)).Append(' ').Append(p.Group.ToString(CultureInfo.InvariantCulture));
                 foreach (float v in new[] { p.Pos.X, p.Pos.Y, p.Pos.Z, p.Half.X, p.Half.Y, p.Half.Z, p.Yaw, p.Pitch, p.Roll }) sb.Append(' ').Append(v.ToString("R", CultureInfo.InvariantCulture));
                 sb.Append('\n');
             }
             return sb.ToString();
+        }
+
+        // 存档里零件的种类写成一个词：wall（外墙）、facility（没有功能的设施）、energy（能源设施）、workshop（机器人车间）
+        static readonly string[] kindWords = { "facility", "energy", "workshop" };
+        static string KindWord(BlueprintPart p)
+        {
+            if (p.Class == PartClass.Wall)
+            {
+                if (p.Kind != FacilityKind.None) throw new InvalidOperationException("a wall part cannot be a " + p.Kind + " facility");
+                return "wall";
+            }
+            return kindWords[(int)p.Kind];
         }
 
         public static Blueprint Parse(string text)
@@ -58,10 +77,11 @@ namespace StarStaker.Sim
                 {
                     if (!head) throw new FormatException("line " + line + ": a part before the 'blueprint' line");
                     if (w.Length != 12) throw new FormatException("line " + line + ": a part needs class, group and 9 numbers, got " + (w.Length - 1) + " fields");
-                    if (w[1] != "wall" && w[1] != "facility") throw new FormatException("line " + line + ": part class '" + w[1] + "' is not wall or facility");
+                    int kind = Array.IndexOf(kindWords, w[1]);
+                    if (w[1] != "wall" && kind < 0) throw new FormatException("line " + line + ": part class '" + w[1] + "' is not wall, facility, energy or workshop");
                     var f = new float[9];
                     for (int k = 0; k < 9; k++) f[k] = float.Parse(w[3 + k], CultureInfo.InvariantCulture);
-                    parts.Add(new BlueprintPart { Class = w[1] == "wall" ? PartClass.Wall : PartClass.Facility, Group = int.Parse(w[2], CultureInfo.InvariantCulture),
+                    parts.Add(new BlueprintPart { Class = w[1] == "wall" ? PartClass.Wall : PartClass.Facility, Kind = kind > 0 ? (FacilityKind)kind : FacilityKind.None, Group = int.Parse(w[2], CultureInfo.InvariantCulture),
                         Pos = new Vec3(f[0], f[1], f[2]), Half = new Vec3(f[3], f[4], f[5]), Yaw = f[6], Pitch = f[7], Roll = f[8] });
                 }
                 else throw new FormatException("line " + line + ": unknown entry '" + w[0] + "'");
@@ -78,6 +98,7 @@ namespace StarStaker.Sim
     public sealed class BuildingUnit
     {
         public PartClass Class;
+        public FacilityKind Kind;   // 功能设施是哪一种；外墙是 None
         public int[] Solids;        // 这栋建筑的方块体在 Baked.Solids 里的下标
         public Vec3 Min, Max;       // 外包范围
     }
@@ -118,6 +139,7 @@ namespace StarStaker.Sim
                 {
                     var a = bp.Parts[i]; var b = bp.Parts[j];
                     if (a.Class != b.Class) continue;
+                    if (a.Group >= 0 && a.Group == b.Group && a.Kind != b.Kind) throw new ArgumentException("blueprint '" + bp.Name + "': parts " + i + " and " + j + " are one building (group " + a.Group + ") but of different kinds (" + a.Kind + ", " + b.Kind + ")");
                     bool same = a.Group >= 0 || b.Group >= 0 ? a.Group == b.Group : a.Class == PartClass.Wall && solids[i].Touches(solids[j], GlueTolerance);
                     if (same) parent[Find(parent, i)] = Find(parent, j);
                 }
@@ -139,7 +161,7 @@ namespace StarStaker.Sim
                     lo = new Vec3(Math.Min(lo.X, solids[i].Min.X), Math.Min(lo.Y, solids[i].Min.Y), Math.Min(lo.Z, solids[i].Min.Z));
                     hi = new Vec3(Math.Max(hi.X, solids[i].Max.X), Math.Max(hi.Y, solids[i].Max.Y), Math.Max(hi.Z, solids[i].Max.Z));
                 }
-                units[u] = new BuildingUnit { Class = bp.Parts[m[0]].Class, Solids = m.ToArray(), Min = lo, Max = hi };
+                units[u] = new BuildingUnit { Class = bp.Parts[m[0]].Class, Kind = bp.Parts[m[0]].Kind, Solids = m.ToArray(), Min = lo, Max = hi };
             }
             return new Baked { Solids = new SolidSet(solids), Units = units, UnitOfSolid = unitOf };
         }
@@ -185,6 +207,46 @@ namespace StarStaker.Sim
         /// 不指定分组，按“连在一起就算一栋”来分（ARC-R39）：四个门把围墙断成四个拐角，所以定型出来是四栋外墙，各有各的耐久与内部空间。
         /// 尺寸取自 FortRules，与 Terrain.PlaceFortress 写进格子的墙占的是同一片地方（测试逐点比过）。
         /// </summary>
+        /// <summary>规则集选的那座堡垒（FortRules.Layout）。服务器、客户端、数建筑数的地方都只走这一个入口。</summary>
+        public static Blueprint Fort(FortRules f)
+        {
+            switch (f.Layout)
+            {
+                case "pve-fort": return PveFortWithEnergyAndWorkshop(f);
+                case "walls": return PveFort(f);
+                case "walls-with-test-facilities": return PveFortWithTestFacilities(f);
+                default: throw new ArgumentException("fortress layout '" + f.Layout + "' is not a built-in blueprint (pve-fort, walls, walls-with-test-facilities)");
+            }
+        }
+
+        /// <summary>
+        /// 现有 PvE 玩法的堡垒（用户 2026-12-12 06:57）：那圈方墙，里面一座能源设施、一座机器人车间。
+        /// 位置与尺寸是占位：两座都是 6 米见方、4 米高，放在对角线上（西南是能源设施，东北是车间），不挡四个门到正中的直路。
+        /// </summary>
+        public static Blueprint PveFortWithEnergyAndWorkshop(FortRules f)
+        {
+            var bp = PveFort(f);
+            var parts = new List<BlueprintPart>(bp.Parts);
+            var half = new Vec3(f.FacilityHalf, f.FacilityHeight * 0.5f, f.FacilityHalf);
+            parts.Add(new BlueprintPart { Class = PartClass.Facility, Kind = FacilityKind.Energy, Group = -1, Pos = new Vec3(-f.FacilityOffset, half.Y, -f.FacilityOffset), Half = half });
+            parts.Add(new BlueprintPart { Class = PartClass.Facility, Kind = FacilityKind.Workshop, Group = -1, Pos = new Vec3(f.FacilityOffset, half.Y, f.FacilityOffset), Half = half });
+            return new Blueprint { Name = "pve-fort", Version = 2, Parts = parts.ToArray() };
+        }
+
+        /// <summary>
+        /// 只给测试与自动对局用的堡垒：那圈方墙里面加三座功能设施（没有任何功能，只是三栋建筑）。不是玩法内容，任何玩法都不默认用它。
+        /// 三座都是 4 米见方、与围墙同高：一座在西南，两座在东北并且贴在一起——贴在一起也各算一栋（ARC-R39）。都不在堡垒正中（土著的进攻点）。
+        /// </summary>
+        public static Blueprint PveFortWithTestFacilities(FortRules f)
+        {
+            var bp = PveFort(f);
+            float h = f.WallHeight * 0.5f;
+            var parts = new List<BlueprintPart>(bp.Parts);
+            foreach (var at in new[] { new Vec3(-10f, h, -10f), new Vec3(9f, h, 10f), new Vec3(13f, h, 10f) })
+                parts.Add(new BlueprintPart { Class = PartClass.Facility, Group = -1, Pos = at, Half = new Vec3(2f, h, 2f) });
+            return new Blueprint { Name = "pve-fort-test-facilities", Version = 1, Parts = parts.ToArray() };
+        }
+
         public static Blueprint PveFort(FortRules f)
         {
             float half = (int)f.HalfSize, thick = (int)f.WallThickness, gate = (int)f.GateHalfWidth, h = f.WallHeight * 0.5f;
@@ -198,7 +260,7 @@ namespace StarStaker.Sim
                     parts.Add(new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = new Vec3(sx * sideMid, h, sz * (half - thick * 0.5f)), Half = new Vec3(sideLen, h, thick * 0.5f) });
                     parts.Add(new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = new Vec3(sx * (half - thick * 0.5f), h, sz * innerMid), Half = new Vec3(thick * 0.5f, h, innerLen) });
                 }
-            return new Blueprint { Name = "pve-fort", Version = 1, Parts = parts.ToArray() };
+            return new Blueprint { Name = "pve-walls", Version = 1, Parts = parts.ToArray() };
         }
     }
 }

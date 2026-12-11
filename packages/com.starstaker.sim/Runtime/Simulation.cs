@@ -47,7 +47,7 @@ namespace StarStaker.Sim
         public int WindTargetPlus1, WindPart;          // 机器人、怪物的近战前摇（M.WindLeft 在走）打算打谁（编号加 1，0 为没有在前摇）、打在哪个部位
         public Vec2 LastDry;                           // 最近一次脚下不是深水时站的位置（PVE-55：被水漫过时送回这里）
         public int ObjTarget;                          // 机器人、怪物正在打的副武器实体（FieldObject.Id；0 为没有）
-        public int SiegeWall; public Vec2 SiegePos; // 土著正在拆的那一格墙：属于哪个象限（-1 为没有）、格子中心（PVE-08）
+        public int SiegeBuilding; public Vec2 SiegePos; // 土著正在拆的那一格墙：属于哪个象限（-1 为没有）、格子中心（PVE-08）
         public int Kills, Deaths;           // 本次进入以来的累计（ARE-09）
         public int RoundKills, RoundDeaths; // 当前回合（ARE-06）
     }
@@ -286,7 +286,7 @@ namespace StarStaker.Sim
             {
                 Kind = kind, Faction = (byte)faction, Unit = unit, M = OnGround(new MotorState(), pos), Alive = deployed, Deployed = deployed,
                 Shield = MaxShield(kind, i, unit), ViewLag = -1f, Target = -1, OrderTarget = -1, Order = RobotOrderKind.Move, OrderPos = pos, OrderPos2 = pos,
-                SiegeWall = -1, PendPart = -1,
+                SiegeBuilding = -1, PendPart = -1,
             };
             int parts = Rules.Units[unit].Parts.Length;
             if (parts == 0) Parts[i] = null;
@@ -523,6 +523,9 @@ namespace StarStaker.Sim
         void ProducePods(int f)
         {
             if (Phase != PvePhase.Swarm && Phase != PvePhase.Boss) return;
+            // 机器人由车间生产（GDD-06-R015.1）：没有一座正在工作的车间（被毁、断电、被渗透）就停产，造到一半的那一台原地等着；
+            // 车间恢复工作后接着造（R015.4）。已经造好的也要等车间恢复才发舱
+            if (!AnyFacilityWorking(FacilityKind.Workshop)) { Pods[f].NextProduceTick++; return; }
             var pr = Rules.Pods;
             int fielded = 0;
             for (int i = Pods[f].First; i < Pods[f].First + pr.TotalUnits; i++) if (E[i].Alive || podOf[i] != 0) fielded++;
@@ -886,7 +889,7 @@ namespace StarStaker.Sim
                     {
                         // 先打视野里的玩家；没有玩家就不找单位（下面会去拆墙）；堡垒的墙都没了才打别的（机器人）
                         E[i].Target = NearestHostilePlayer(E[i].M.Pos, def.SightRange, f);
-                        if (E[i].Target < 0 && Terrain.FortWallMask == 0) E[i].Target = NearestHostile(E[i].M.Pos, def.AggroRange, f, f, true);
+                        if (E[i].Target < 0 && Terrain.FortBuildingMask == 0) E[i].Target = NearestHostile(E[i].M.Pos, def.AggroRange, f, f, true);
                     }
                     else
                     {
@@ -1449,7 +1452,7 @@ namespace StarStaker.Sim
             if (blockerCount > 0) BlastObjects(faction, w, amount, radius, at, y);
             // 爆炸也炸敌方的墙（EQP-70，用户 2026-12-11：“榴弹炮爆炸也应该能炸敌方的墙，按固定伤害来算”）：碰到的每个象限各吃一次，
             // 数值与炸到单位的同一个（固定伤害；三角雷这类按比例的对建筑是 3%，SQD-08）
-            int walls = Terrain.FortWallsInBlast(at, y, radius);
+            int walls = Terrain.FortBuildingsInBlast(at, y, radius);
             for (int k = 0; walls != 0; k++, walls >>= 1)
             {
                 int oe = octFirst + k;
@@ -1653,7 +1656,7 @@ namespace StarStaker.Sim
             Damage(source, sourceFaction, BandOf(source), target, w, amount, shotSeq, projId, -1);
         }
 
-        /// <summary>活着、在场、有身体的实体：瞄准、近战、横扫、爆炸只对它们判定。建筑没有身体（它的墙在地形里），打它走 Terrain.FortWallHit、NearestWall。</summary>
+        /// <summary>活着、在场、有身体的实体：瞄准、近战、横扫、爆炸只对它们判定。建筑没有身体（它的墙在地形里），打它走 Terrain.FortBuildingHit、NearestSiegeBuilding。</summary>
         bool Body(int j) { return E[j].Alive && E[j].Deployed && E[j].Kind != EntityKind.Structure; }
 
         /// <summary>范围攻击与机器人、怪物的近战记到目标的哪个部位（HitGeometry.NearestPart）；目标没有部位返回 -1。</summary>
@@ -1984,7 +1987,7 @@ namespace StarStaker.Sim
                 else if (!arc && Terrain.HasFort)
                 {
                     // 直射弹道撞上了堡垒的墙：伤害记到那个象限上（同一条伤害管线；自己人的子弹过不了阵营那一关）
-                    int octant = Terrain.FortWallHit(a, pya, b, pyb);
+                    int octant = Terrain.FortBuildingHit(a, pya, b, pyb);
                     if (octant >= 0) Damage(Proj[p].Owner, Proj[p].Faction, Proj[p].Band, octFirst + octant, Rules.Weapons[Proj[p].Weapon], Proj[p].Damage, Proj[p].ShotSeq, Proj[p].Id, -1);
                 }
                 if (dead)
@@ -2068,6 +2071,7 @@ namespace StarStaker.Sim
                 h = (h ^ (uint)BitConverter.SingleToInt32Bits(E[i].Shield)) * 1099511628211UL;
                 h = (h ^ (E[i].Alive ? 1u : 0u)) * 1099511628211UL;
             }
+            for (int b = 0; b < FortDown.Length; b++) h = (h ^ (uint)FortDown[b]) * 1099511628211UL;
             return h;
         }
 

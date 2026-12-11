@@ -1,0 +1,16 @@
+label,tuning,landform,civ,seed,outcome,seconds,kills,elites_killed,elites,octants_lost,fort_left_pct,boss_left_pct,parts_broken,parts_severed,player_deaths,robots_lost,animals,displaced,eaten,peak_units,ms_mean,ms_p99,ms_max,kbps_mean,kbps_peak,elite_kill_sec,boss_kill_sec,boss_fight_sec,boss_damage,burst_max_pct,fast_deaths,fast_death_sources
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,1,1,Won,838,2444,18,18,2,49,0,0,0,2,27,0,64,0,358,0.565,1.84,45.84,112.2,160.1,19,118,118,15000,41,0,
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,1,2,Won,777,2278,18,18,2,58,0,1,0,1,25,0,85,0,359,0.535,1.78,21.02,107.4,144.5,17,57,57,15000,35,0,
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,1,3,TimeUp,900,2682,18,18,1,39,14,4,0,2,13,0,68,0,358,0.532,1.96,27.32,110.6,136.9,21,-1,180,12937,65,0,
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,2,1,Won,787,2205,18,18,0,69,0,0,0,5,40,0,113,0,359,0.526,1.90,20.73,113.7,152.3,17,65,65,15000,52,0,
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,2,2,Won,808,2334,18,18,0,70,0,2,0,0,29,0,77,0,358,0.514,1.86,24.56,105.8,143.0,12,88,88,15000,38,0,
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,2,3,Won,776,2178,18,18,0,70,0,0,0,4,29,0,76,0,358,0.521,1.92,20.24,112.5,149.6,15,56,56,15000,37,0,
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,3,1,Won,829,2487,18,18,3,49,0,0,0,12,57,0,84,0,358,0.624,2.10,37.79,114.8,153.7,30,108,108,15000,75,0,
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,3,2,Won,893,2692,18,18,4,31,0,3,0,12,65,0,55,0,358,0.629,1.93,45.87,118.4,214.4,22,163,163,15000,53,0,
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,3,3,Won,789,2318,18,18,3,43,0,0,0,4,48,0,84,0,358,0.599,1.94,22.15,120.6,175.1,13,69,69,15000,50,0,
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,4,1,Lost,621,1556,16,24,7,0,100,0,0,38,59,0,71,0,356,0.630,2.04,25.54,158.4,334.3,16,-1,0,0,87,5,native-flyer:39;native-shooter:30;native-grunt:24;native-elite:6
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,4,2,Lost,458,1036,8,16,7,0,100,0,0,13,47,0,46,0,358,0.585,1.93,22.90,133.5,320.5,30,-1,0,0,73,0,
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,4,3,Lost,882,2524,24,24,7,0,31,1,0,26,75,0,98,0,360,0.721,2.27,22.26,128.1,263.4,19,-1,162,10422,67,2,native-shooter:51;native-flyer:39;native-grunt:10
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,5,1,Lost,467,977,18,32,7,0,100,0,0,57,41,0,22,0,367,0.633,2.07,22.17,177.0,501.9,34,-1,0,0,132,22,native-flyer:36;native-shooter:31;native-elite:22;native-grunt:11
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,5,2,Lost,515,1093,17,32,7,0,100,0,0,57,52,0,50,0,368,0.670,2.02,21.74,199.6,506.9,23,-1,0,0,132,16,native-flyer:35;native-shooter:31;native-elite:26;native-grunt:8
+a3-facilities,"Pve.Fort.Layout=walls-with-test-facilities",plain,5,3,Lost,653,1615,33,48,7,0,100,0,0,79,66,0,35,0,367,0.713,2.17,34.32,181.3,380.8,20,-1,0,0,99,7,native-elite:60;native-flyer:18;native-shooter:16;native-grunt:6

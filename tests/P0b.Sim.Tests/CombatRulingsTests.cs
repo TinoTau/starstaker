@@ -144,7 +144,7 @@ namespace StarStaker.Sim.Tests
             s.E[p].M.Pos = at; s.E[p].M.Y = s.Terrain.FieldHeight(at.X, at.Z);
             int m = -1;
             for (int i = 0; i < s.BossEntity && m < 0; i++) if (s.E[i].Kind == EntityKind.Monster && s.E[i].Faction == r.WildFaction && !s.E[i].Alive) m = i;
-            s.E[m].Unit = (short)unit; s.E[m].Deployed = true; s.E[m].Alive = true; s.E[m].Shield = 1e7f; s.E[m].Target = -1; s.E[m].SiegeWall = -1;
+            s.E[m].Unit = (short)unit; s.E[m].Deployed = true; s.E[m].Alive = true; s.E[m].Shield = 1e7f; s.E[m].Target = -1; s.E[m].SiegeBuilding = -1;
             // 飞行怪物在 10 米高处、射程 12 米：水平离得近才够得着（它按水平距离判断够不够，离远了打出去的弹道飞不到，这是现状，另记）
             float dx = flying ? 3f : 8f;
             s.E[m].M.Pos = at + new Vec2(dx, 0f); s.E[m].M.Y = s.Terrain.FieldHeight(at.X + dx, at.Z) + r.Units[unit].FlyHeight;

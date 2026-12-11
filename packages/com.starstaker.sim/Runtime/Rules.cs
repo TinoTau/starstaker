@@ -402,7 +402,7 @@ namespace StarStaker.Sim
         public const int WeaponSword = 0, WeaponRifle = 1, WeaponClaw = 2, WeaponBolter = 3, WeaponLaser = 4, WeaponGrenade = 5, WeaponHammer = 6,
                          WeaponNativeClaw = 7, WeaponNativeDart = 8, WeaponNativeSling = 9, WeaponEliteMaul = 10, WeaponBossFist = 11, WeaponNone = 12, WeaponEnvironment = 13, WeaponFortTurret = 14, WeaponTriMine = 15, WeaponMarkShot = 16, WeaponCount = 17;
         public const int UnitRifle = 0, UnitSword = 1, UnitMonster = 2, UnitRobotMelee = 3, UnitRobotRanged = 4, UnitLaser = 5, UnitGrenade = 6, UnitHammer = 7,
-                         UnitNativeGrunt = 8, UnitNativeFlyer = 9, UnitNativeShooter = 10, UnitNativeElite = 11, UnitNativeBoss = 12, UnitAnimalLow = 13, UnitAnimalHigh = 14, UnitFortWall = 15, UnitShip = 16, UnitCount = 17;
+                         UnitNativeGrunt = 8, UnitNativeFlyer = 9, UnitNativeShooter = 10, UnitNativeElite = 11, UnitNativeBoss = 12, UnitAnimalLow = 13, UnitAnimalHigh = 14, UnitFortBuilding = 15, UnitShip = 16, UnitCount = 17;
         /// <summary>玩家入场时可选的单位：步枪、剑、激光枪、榴弹炮、双手锤（CMB-08：目前只在入场时选）。陪练机器人也按这个次序轮换。</summary>
         public static readonly int[] PlayerUnits = { UnitRifle, UnitSword, UnitLaser, UnitGrenade, UnitHammer };
         public static bool IsPlayerUnit(int u) { return Array.IndexOf(PlayerUnits, u) >= 0; }
@@ -523,7 +523,7 @@ namespace StarStaker.Sim
             u[UnitAnimalLow]     = new UnitDef { Name = "energy-animal",      MaxShield = 100f, Speed = 5f, Radius = 0.6f, SightRange = 25f, Weapon = WeaponNone, Brain = UnitBrain.Animal };
             u[UnitAnimalHigh]    = new UnitDef { Name = "energy-animal-high", MaxShield = 100f, Speed = 9f, Radius = 0.7f, SightRange = 25f, Weapon = WeaponNone, Brain = UnitBrain.Animal };
             // 堡垒的一个象限（PVE-07、08）：2000 耐久，按“20 只小怪（每秒 5）围攻 20 秒”算出；不恢复
-            u[UnitFortWall]        = new UnitDef { Name = "fortress-wall", MaxShield = 16000f /* 由 ApplyFortHealth 按 Pve.FortHealth ÷ 建筑数 改写（ARC-R44）；这里只是没有 PvE 的规则集里的默认值 */, Radius = 1f, Weapon = WeaponNone };
+            u[UnitFortBuilding]        = new UnitDef { Name = "fortress-building", MaxShield = 16000f /* 由 ApplyFortHealth 按 Pve.FortHealth ÷ 建筑数 改写（ARC-R44）；这里只是没有 PvE 的规则集里的默认值 */, Radius = 1f, Weapon = WeaponNone };
             u[UnitShip]          = new UnitDef { Name = "transport-ship", MaxShield = 30000f /* 占位（SQD-03）：归档没有给运输船的耐久；30000 是自动对局里两边胜率持平、平均 12 分钟一局的值（docs/reports/2026-12-11-02-squad-balance.md） */, Radius = 2.5f, Weapon = WeaponNone, Immovable = true, Brain = UnitBrain.Inert, Structure = true };
             return u;
         }
@@ -614,7 +614,7 @@ namespace StarStaker.Sim
         /// 每栋外墙的耐久（ARC-R44）：堡垒的总耐久（Pve.FortHealth）除以建筑的总数，平均分。建筑数取自围墙的蓝图定型的结果。
         /// 调参（Pve.FortHealth、Pve.Fort.*）套用之后调一次；服务器与客户端走同一个 Create，所以算出来的是同一个数。
         /// </summary>
-        void ApplyFortHealth() { Units[UnitFortWall].MaxShield = BuildingHealth.PerBuilding(Pve.FortHealth, Simulation.FortWallCount(this)); }
+        void ApplyFortHealth() { Units[UnitFortBuilding].MaxShield = BuildingHealth.PerBuilding(Pve.FortHealth, Simulation.FortBuildingCount(this)); }
 
         /// <summary>这一局套用的数值覆盖（MatchParams.Tuning），按套用的次序。</summary>
         public string[] Tuning = new string[0];

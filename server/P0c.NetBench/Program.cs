@@ -70,7 +70,7 @@ static class Program
                 + " |" + (r.ShotDisputePct.ToString("F1") + " (" + r.ShotClientOnlyPct.ToString("F1") + "/" + r.ShotServerOnlyPct.ToString("F1") + ")").PadLeft(40) + r.ShotDodgedPct.ToString("F1").PadLeft(8) + r.ShotBlockedPct.ToString("F1").PadLeft(7)
                 + " |" + r.DodgeAgreePct.ToString("F1").PadLeft(13) + r.DodgeDisagreePct.ToString("F1").PadLeft(10) + r.IncomingUnseenPct.ToString("F1").PadLeft(8) + r.IncomingPhantomPct.ToString("F1").PadLeft(9)
                 + " |" + (" " + r.KbpsDown.ToString("F0") + "/" + r.KbpsUp.ToString("F0")).PadRight(8)
-                + (civ > 0 ? " | PvE " + r.Outcome + " at " + r.MatchSeconds.ToString("F0") + " s  native kills " + r.NativeKills + "  octants lost " + r.OctantsLost + "  parts " + r.PartsBroken + "/" + r.PartsSevered : "")
+                + (civ > 0 ? " | PvE " + r.Outcome + " at " + r.MatchSeconds.ToString("F0") + " s  native kills " + r.NativeKills + "  octants lost " + r.FortBuildingsLost + "  parts " + r.PartsBroken + "/" + r.PartsSevered : "")
                 + (zone != null ? " | height " + r.MinY.ToString("F1") + ".." + r.MaxY.ToString("F1") + " m  wading " + r.WadeTicks + "  airborne " + r.AirTicks + " ticks  deaths " + r.Deaths : "")
                 + " | rifle K/D " + r.KillsRifle + "/" + r.DeathsRifle + "  sword K/D " + r.KillsSword + "/" + r.DeathsSword + "  laser K/D " + r.KillsLaser + "/" + r.DeathsLaser + "  grenade K/D " + r.KillsGrenade + "/" + r.DeathsGrenade);
         }

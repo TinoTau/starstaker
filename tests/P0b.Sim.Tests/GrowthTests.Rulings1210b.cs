@@ -122,13 +122,13 @@ namespace StarStaker.Sim.Tests
             s.SubmitPlayerRobotOrder(r.Pve.Defenders, robots[0], RobotOrderKind.Move, post, -1);
             run(12);
             Vec2 wall = s.Terrain.FortCentre + new Vec2(s.Terrain.FortHalf + r.Pve.WallStandOff, 0f);   // 东墙外侧
-            for (int k = 0; k < 20; k++) { s.WallHitTick[0] = s.Tick; s.WallHitAt[0] = wall; run(1); }
+            for (int k = 0; k < 20; k++) { s.BuildingHitTick[0] = s.Tick; s.BuildingHitAt[0] = wall; run(1); }
             Assert.True((s.E[robots[0]].M.Pos - post).Len < 3f, "the robot the player commanded left its post");
             for (int k = 1; k < N; k++) Assert.True((s.E[robots[k]].M.Pos - wall).Len < 8f, "a robot did not go to the wall under attack: " + (s.E[robots[k]].M.Pos - wall).Len + " m away");
             // 两段同时挨打：各去离自己最近的一段，不来回跑
             Vec2 west = s.Terrain.FortCentre + new Vec2(-s.Terrain.FortHalf - r.Pve.WallStandOff, 0f);
             Put(s, robots[1], west.X - 4f, west.Z);
-            for (int k = 0; k < 10; k++) { s.WallHitTick[0] = s.Tick; s.WallHitAt[0] = wall; s.WallHitTick[4] = s.Tick; s.WallHitAt[4] = west; run(1); }
+            for (int k = 0; k < 10; k++) { s.BuildingHitTick[0] = s.Tick; s.BuildingHitAt[0] = wall; s.BuildingHitTick[4] = s.Tick; s.BuildingHitAt[4] = west; run(1); }
             Assert.True((s.E[robots[1]].M.Pos - west).Len < 6f, "the robot next to the west wall did not stay with it");
             for (int k = 2; k < N; k++) Assert.True((s.E[robots[k]].M.Pos - wall).Len < 8f, "a robot at the east wall was pulled away");
             // 警报过去（WallAlarmSec 以后）：回信标铺开

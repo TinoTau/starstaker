@@ -917,7 +917,7 @@ namespace StarStaker.P0c
                     case MatchEventType.ElementTaken: if (e.A == core.Entity && e.B == Pickup.FlaskCharge) Feed(T("picked up a flask charge", "捡到一次血瓶充能")); else if (e.A == core.Entity) Feed("picked up a " + Rog.Names[e.B % Rog.Dims] + " element: " + (e.B % Rog.Dims + 1) + " = main weapon, " + (e.B % Rog.Dims + 4) + " = secondary"); break;
                     case MatchEventType.RogueLevel: if (e.A == core.Entity) Feed((e.D == 1 ? "secondary " : "main weapon ") + Rog.Names[e.B % Rog.Dims] + " is now level " + e.C); break;
                     case MatchEventType.StationBuff: if (e.A == core.Entity) Feed(T("energy station: every roguelike level +1 for a while", "能量站：一段时间内肉鸽等级全部 +1")); break;
-                    case MatchEventType.FortWallDestroyed: Feed(T("a fortress wall has been reduced to ruins", "堡垒的一栋外墙被打成了废墟")); break;
+                    case MatchEventType.FortBuildingDestroyed: Feed(core.Terrain.FortBuildingIsWall(e.B) ? T("a fortress wall has been reduced to ruins", "堡垒的一栋外墙被打成了废墟") : T("a fortress facility has been reduced to ruins", "堡垒的一座功能设施被打成了废墟")); break;
                     case MatchEventType.AnimalAppeared: Feed(T("an energy animal appeared: stay close to it to capture it", "出现了能源动物：靠近它就能捕获")); break;
                     case MatchEventType.AnimalCaptured: Feed(Name(e.A) + " captured an energy animal" + (e.C == 1 ? " (HIGH grade)" : "")); break;
                     case MatchEventType.BeaconPlaced: Feed(T("beacon placed: the next pod lands there", "信标已放下：下一个空投舱落在那里")); break;
@@ -984,7 +984,7 @@ namespace StarStaker.P0c
             var pv = core.Pve;
             var t = core.Terrain;
             if (t == null || !t.HasFort) return;
-            view.DrawFort(t, pv.FortWall01);
+            view.DrawFort(t, pv.FortBuilding01);
             view.DrawMarker(new Vector3(pv.Beacon.X, GroundY(pv.Beacon.X, pv.Beacon.Z) + 0.05f, pv.Beacon.Z), ArenaView.Yellow, 1.2f);
             if (pv.Hurricane)
             {
@@ -1250,13 +1250,26 @@ namespace StarStaker.P0c
             float cx = w * 0.5f - 260f;
             Panel(new Rect(cx, 12f, 520f, boss ? 112f : 54f));
             int standing = 0;
-            for (int k = 0; k < pv.FortWall01.Length; k++) if (pv.FortWall01[k] > 0f) standing++;
-            GUI.Label(new Rect(cx + 14f, 18f, 300f, 20f), T("fortress walls  ", "堡垒外墙  ") + standing + " / " + pv.FortWall01.Length, inkBold);
-            for (int k = 0; k < pv.FortWall01.Length; k++)
+            for (int k = 0; k < pv.FortBuilding01.Length; k++) if (pv.FortBuilding01[k] > 0f) standing++;
+            GUI.Label(new Rect(cx + 14f, 18f, 220f, 20f), T("fortress buildings  ", "堡垒建筑  ") + standing + " / " + pv.FortBuilding01.Length, inkBold);
+            // 供电与耗电（统一架构 A3）：耗电超过供电时有建筑被断电
+            GUI.Label(new Rect(cx + 240f, 18f, 270f, 20f), T("power  ", "电力  ") + pv.PowerSupply + " / " + T("needed ", "需要 ") + pv.PowerDemand, inkBold);
+            // 每栋一格：外墙在前、设施在后；格子里的字是设施的种类；断电、被渗透的在格子下面标出来（占位的画法）
+            float slot = Mathf.Min(62f, 492f / Mathf.Max(1, pv.FortBuilding01.Length));
+            for (int k = 0; k < pv.FortBuilding01.Length; k++)
             {
-                var r = new Rect(cx + 14f + k * 62f, 42f, 58f, 12f);
+                var r = new Rect(cx + 14f + k * slot, 42f, slot - 4f, 12f);
                 Fill(r, ClayGrey);
-                if (pv.FortWall01[k] > 0f) Fill(new Rect(r.x, r.y, r.width * Mathf.Clamp01(pv.FortWall01[k]), r.height), pv.FortWall01[k] > 0.5f ? ClayGreen : ClayAmber);
+                bool down = pv.FortDown != null && (pv.FortDown[k] & (StarStaker.Sim.BuildingDown.Unpowered | StarStaker.Sim.BuildingDown.Infiltrated)) != 0;
+                if (pv.FortBuilding01[k] > 0f) Fill(new Rect(r.x, r.y, r.width * Mathf.Clamp01(pv.FortBuilding01[k]), r.height), down ? ClayGrey * 0.7f : pv.FortBuilding01[k] > 0.5f ? ClayGreen : ClayAmber);
+                var unit = core.Terrain != null && core.Terrain.Fort != null && k < core.Terrain.Fort.Units.Length ? core.Terrain.Fort.Units[k] : null;
+                string tag = unit == null ? "" : unit.Kind == StarStaker.Sim.FacilityKind.Energy ? T("energy", "能源") : unit.Kind == StarStaker.Sim.FacilityKind.Workshop ? T("workshop", "车间") : "";
+                if (pv.FortDown != null && pv.FortBuilding01[k] > 0f)
+                {
+                    if ((pv.FortDown[k] & StarStaker.Sim.BuildingDown.Infiltrated) != 0) tag += T(" infiltrated", " 被渗透");
+                    else if ((pv.FortDown[k] & StarStaker.Sim.BuildingDown.Unpowered) != 0) tag += T(" no power", " 断电");
+                }
+                if (tag.Length > 0) GUI.Label(new Rect(r.x + 2f, 38f, slot + 30f, 18f), tag, ink);   // 叠在这一格的耐久条上
             }
             if (boss)
             {
@@ -1382,11 +1395,11 @@ namespace StarStaker.P0c
                 for (int qz = 0; qz < 2; qz++)
                 {
                     float worst = 1f;
-                    for (int k = 0; k < pv.FortWall01.Length; k++)
+                    for (int k = 0; k < pv.FortBuilding01.Length; k++)
                     {
-                        Vec2 corner = t.FortWallCorner(k, 0f);
+                        Vec2 corner = t.FortBuildingCorner(k, 0f);
                         if ((corner.X > t.FortCentre.X) != (qx == 1) || (corner.Z > t.FortCentre.Z) != (qz == 1)) continue;
-                        worst = Mathf.Min(worst, pv.FortWall01[k]);
+                        worst = Mathf.Min(worst, pv.FortBuilding01[k]);
                     }
                     Fill(new Rect(mid.x + (qx == 1 ? 0f : -fh), mid.y + (qz == 1 ? -fh : 0f), fh, fh), worst <= 0f ? ClayRed : worst > 0.5f ? ClayGreen : ClayAmber);
                 }

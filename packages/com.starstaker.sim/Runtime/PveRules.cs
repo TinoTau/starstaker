@@ -41,7 +41,7 @@ namespace StarStaker.Sim
         public float GroundUntilSec = float.MaxValue;
     }
 
-    /// <summary>堡垒（PVE-07、08）：一圈方形的围墙，四面各有一个门。按中心分成八个象限：东西 × 南北 × 上下两层，各有一份耐久（单位表里的 fortress-wall）。</summary>
+    /// <summary>堡垒（PVE-07、08）：一圈方形的围墙，四面各有一个门。按中心分成八个象限：东西 × 南北 × 上下两层，各有一份耐久（单位表里的 fortress-building）。</summary>
     public sealed class FortRules
     {
         public float HalfSize = 24f;        // 围墙外沿到中心的距离（米）
@@ -50,7 +50,16 @@ namespace StarStaker.Sim
         public float GateHalfWidth = 3f;    // 四面正中各留一个门，半宽
         public float FlattenMargin = 8f;    // 把围墙以外这么宽的一圈地面也整平到中心的高度
         public float FlattenBlend = 16f;    // 再往外这么宽过渡回原来的地面
-        public float WeakPointOutside = 4f; // “最薄弱的象限”的进攻点：那个象限墙角外这么远
+        public float WeakPointOutside = 4f; // “最薄弱的一栋”的进攻点：那栋建筑离中心最远的一角外这么远
+        // 用哪一份内置蓝图（Blueprints.Fort）。pve-fort：方墙 + 一座能源设施 + 一座机器人车间（现有玩法，用户 2026-12-12 06:57）。
+        // walls：只有那圈方墙（没有能源设施也没有车间：炮台不工作、不生产机器人）。walls-with-test-facilities：测试用，多三座没有功能的设施
+        public string Layout = "pve-fort";
+        // pve-fort 里两座设施的位置与尺寸（占位）：中心在对角线上离堡垒正中这么远（两个方向各这么多米）、半边长、高
+        public float FacilityOffset = 11f, FacilityHalf = 3f, FacilityHeight = 4f;
+        // ---- 供电（统一架构 A3；数值都是占位）。电是“此刻的功率”：供电与耗电每个 tick 重新算，没有储电 ----
+        public float EnergyOutput = 100f;   // 每座正在工作的能源设施的发电量（用户 2026-12-12 06:57：固定发电量，占位；能源动物与繁育到产区经营再接）
+        public float TurretPower = 15f;     // 每栋外墙上的炮台耗电
+        public float WorkshopPower = 40f;   // 每座机器人车间耗电
     }
 
     /// <summary>能源动物（PVE-12、SPC-18 至 21；数值是原型 P1k 的占位）。</summary>

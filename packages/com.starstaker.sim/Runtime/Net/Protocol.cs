@@ -13,7 +13,7 @@ namespace StarStaker.Sim.Net
 
     public static class Proto
     {
-        public const byte Version = 47;
+        public const byte Version = 49;
         // 客户端 -> 服务器
         public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CSpawn = 13 /* 选出生点（SQD-11）：u8 己方出生点的序号 */, CDropGear = 12 /* 把背包里的一件装备扔在脚下：u16 装备清单里的序号 */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
@@ -138,19 +138,19 @@ namespace StarStaker.Sim.Net
         }
 
         // ------------------------------------------------------------------ 由地貌生成的地形：不传高度数据，只传“是哪一张”与当前水位
-        // SLandform：u8 地貌、f32 边长、u32 种子、f32 水位、u8 堡垒还在的象限（Terrain.FortWallMask）。象限被毁时同样重发这一条。
+        // SLandform：u8 地貌、f32 边长、u32 种子、f32 水位、u32 堡垒还在的建筑（Terrain.FortBuildingMask，位掩码）。有建筑被毁时同样重发这一条。
         // （原）SLandform：u8 地貌、f32 边长、u32 种子、f32 水位。客户端用同一段生成代码（Terrain.LoadLandform）造出逐位相同的高度场；
         // 水位变化（潮汐、暴雨）时服务器重发这一条，客户端只改水位。
 
         public static void WriteLandform(ref W w, MatchRuleSet rules, Terrain t)
         {
-            w.U8(SLandform); w.U8((int)rules.Landform); w.F32(rules.ArenaSize); w.U32((uint)rules.TerrainSeed); w.F32(t.WaterLevel); w.U8(t.HasFort ? t.FortWallMask : 0);
+            w.U8(SLandform); w.U8((int)rules.Landform); w.F32(rules.ArenaSize); w.U32((uint)rules.TerrainSeed); w.F32(t.WaterLevel); w.U32((uint)(t.HasFort ? t.FortBuildingMask : 0));
         }
 
         public static LandformHeader ReadLandform(ref R r)
         {
             var h = new LandformHeader();
-            h.Landform = r.U8(); h.Size = r.F32(); h.Seed = (int)r.U32(); h.WaterLevel = r.F32(); h.FortWalls = r.U8();
+            h.Landform = r.U8(); h.Size = r.F32(); h.Seed = (int)r.U32(); h.WaterLevel = r.F32(); h.FortBuildings = (int)r.U32();
             return h;
         }
 
@@ -303,9 +303,10 @@ namespace StarStaker.Sim.Net
             for (int i = sim.Pods[f].First; i < sim.Pods[f].First + rules.Pods.TotalUnits; i++) if (sim.E[i].Alive) robots++;
             w.U8((int)sim.Phase); w.U16(sim.MatchTicksLeft); w.U16(sim.MonstersAlive); w.U16(Math.Min(65535, sim.NativeKills));
             w.U8(sim.ElitesSpawned); w.U8(Math.Min(255, sim.AnimalsCaptured)); w.U8(robots); w.U8(sim.Pods[f].Waiting);
-            float octFull = rules.Units[MatchRuleSet.UnitFortWall].MaxShield;
-            w.U8(sim.Terrain.FortWalls);   // 外墙有几栋由围墙的蓝图决定，不是固定的八个
-            for (int k = 0; k < sim.Terrain.FortWalls; k++) w.U8((int)Math.Ceiling(255f * sim.E[sim.FortWallEntity(k)].Shield / octFull));
+            float octFull = rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield;
+            w.U8(sim.Terrain.FortBuildings);   // 外墙有几栋由围墙的蓝图决定，不是固定的八个
+            for (int k = 0; k < sim.Terrain.FortBuildings; k++) { w.U8((int)Math.Ceiling(255f * sim.E[sim.FortBuildingEntity(k)].Shield / octFull)); w.U8((int)sim.FortDown[k]); }
+            w.U16((int)Math.Min(65535f, sim.PowerSupply)); w.U16((int)Math.Min(65535f, sim.PowerDemand));
             w.U16(QPos(sim.Beacon[f].X, rules.ArenaSize)); w.U16(QPos(sim.Beacon[f].Z, rules.ArenaSize));
             w.U8((sim.HurricaneOn ? ZoneHurricane : 0) | (sim.Flooded ? ZoneFlooded : 0) | (sim.RoofBroken ? ZoneRoofBroken : 0) | (sim.LandBridges ? ZoneLandBridges : 0));
             w.U8((int)sim.WormStage);
@@ -499,8 +500,9 @@ namespace StarStaker.Sim.Net
             v.Phase = (PvePhase)r.U8(); v.TicksLeft = r.U16(); v.Monsters = r.U16(); v.Kills = r.U16();
             v.Elites = r.U8(); v.Captured = r.U8(); v.Robots = r.U8(); v.PodWaiting = r.U8();
             int walls = r.U8();
-            if (v.FortWall01 == null || v.FortWall01.Length != walls) v.FortWall01 = new float[walls];
-            for (int k = 0; k < walls; k++) v.FortWall01[k] = r.U8() / 255f;
+            if (v.FortBuilding01 == null || v.FortBuilding01.Length != walls) { v.FortBuilding01 = new float[walls]; v.FortDown = new BuildingDown[walls]; }
+            for (int k = 0; k < walls; k++) { v.FortBuilding01[k] = r.U8() / 255f; v.FortDown[k] = (BuildingDown)r.U8(); }
+            v.PowerSupply = r.U16(); v.PowerDemand = r.U16();
             v.Beacon = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
             int flags = r.U8();
             v.Hurricane = (flags & ZoneHurricane) != 0; v.Flooded = (flags & ZoneFlooded) != 0; v.RoofBroken = (flags & ZoneRoofBroken) != 0; v.LandBridges = (flags & ZoneLandBridges) != 0;
@@ -645,7 +647,9 @@ namespace StarStaker.Sim.Net
     {
         public bool Seen;                 // 收到过至少一次
         public PvePhase Phase; public int TicksLeft, Monsters, Kills, Elites, Captured, Robots, PodWaiting;
-        public float[] FortWall01;          // 八个象限的耐久比例；0 为已毁
+        public float[] FortBuilding01;          // 每栋建筑的耐久比例；0 为已毁
+        public BuildingDown[] FortDown;         // 每栋建筑不工作的原因（被毁、断电、被渗透）
+        public int PowerSupply, PowerDemand;    // 此刻的供电与耗电
         public Vec2 Beacon;
         public bool Hurricane, Flooded, RoofBroken, LandBridges; public ZoneStage Worm; public Vec2 ZonePos; // ZonePos：飓风中心；沙虫时 X 是虫头、Z 是这一轮那一段的中点（都是 x 坐标）
         public int Boss; public float Boss01; // 首领的实体（不在场为 -1）与血量比例
@@ -685,7 +689,7 @@ namespace StarStaker.Sim.Net
 
     public struct TerrainChunk { public int TemplateIndex, GridN; public bool Complete; }
 
-    public struct LandformHeader { public int Landform, Seed, FortWalls; public float Size, WaterLevel; } // FortWalls：堡垒还在的外墙（没有堡垒为 0）
+    public struct LandformHeader { public int Landform, Seed, FortBuildings; public float Size, WaterLevel; } // FortBuildings：堡垒还在的外墙（没有堡垒为 0）
 
     public struct WireProjectile { public int Id, Weapon, Owner, Lock; public Vec2 Pos; public float Y, Angle; }
 

@@ -1,8 +1,10 @@
-// 堡垒在地形里的那一半（PVE-07、08；统一架构 A2，ARC-R39 至 R44）：围墙是一份蓝图（Blueprints.PveFort）定型出来的方块体，
-// 移动、视线、弹道、寻路走的都是方块体那一条路（TerrainSolids.cs）。围墙按“连在一起算一栋”分成几栋外墙（现在的方墙被四个门断成四个拐角，所以是四栋）；
-// 一栋外墙被打到 0 就整栋变成废墟：它的方块体拿掉，不再挡路、挡弹道（ARC-R41）。
-// 耐久不在这里：每栋外墙是模拟里的一个实体（单位 fortress-wall），走同一条伤害管线；地形只管“哪几栋还在”。
-// 服务器与客户端用同一段代码按规则集放置，之后只同步“还在的外墙”这一个字节。
+// 堡垒在地形里的那一半（PVE-07、08；统一架构 A2、A3，ARC-R39 至 R46）：堡垒是一份蓝图（Blueprints.Fort）定型出来的方块体，
+// 移动、视线、弹道、寻路走的都是方块体那一条路（TerrainSolids.cs）。建筑单位有两类：围墙按“连在一起算一栋”分成几栋外墙
+//（现在的方墙被四个门断成四个拐角，所以是四栋）；功能设施每个自己一栋（ARC-R39）。外墙与功能设施是同一种东西、走同一段代码，只差一个类别。
+// 一栋建筑被打到 0 就整栋变成废墟：它的方块体拿掉，不再挡路、挡弹道（ARC-R41）。
+// 土著先拆外墙，外墙全部拆完才打功能设施（ARC-R43）：见 FortSiegeMask。
+// 耐久不在这里：每栋建筑是模拟里的一个实体（单位 fortress-building），走同一条伤害管线；地形只管“哪几栋还在”。
+// 服务器与客户端用同一段代码按规则集放置，之后只同步“还在的建筑”这一个位掩码。
 using System;
 
 namespace StarStaker.Sim
@@ -14,10 +16,15 @@ namespace StarStaker.Sim
         public float FortHalf;         // 围墙外沿到中心的距离
         public float FortBase;         // 墙脚的高度（围墙范围内的地面整平到这个高度）
         public float FortTop;          // 墙顶的高度
-        public Baked Fort;             // 围墙的蓝图定型的结果：方块体与一栋一栋的外墙
-        public int FortWalls { get { return Fort == null ? 0 : Fort.Units.Length; } }
-        public int FortWallMask;       // 还在的外墙：第 k 位对应第 k 栋
-        public bool FortWallAlive(int wall) { return (FortWallMask & (1 << wall)) != 0; }
+        public Baked Fort;             // 堡垒的蓝图定型的结果：方块体与一栋一栋的建筑（外墙、功能设施）
+        public const int MaxFortBuildings = 30; // “还在的建筑”是一个 32 位的位掩码
+        public int FortBuildings { get { return Fort == null ? 0 : Fort.Units.Length; } }
+        public int FortBuildingMask;       // 还在的建筑：第 k 位对应第 k 栋
+        public int FortWallBits;           // 哪几栋是外墙（其余是功能设施）；由蓝图决定，不变
+        public bool FortBuildingAlive(int b) { return (FortBuildingMask & (1 << b)) != 0; }
+        public bool FortBuildingIsWall(int b) { return (FortWallBits & (1 << b)) != 0; }
+        /// <summary>土著与机器人此刻可以去拆的建筑（ARC-R43）：还有外墙就只有外墙；外墙全部拆完之后才是功能设施。</summary>
+        public int FortSiegeMask { get { int walls = FortBuildingMask & FortWallBits; return walls != 0 ? walls : FortBuildingMask; } }
 
         /// <summary>
         /// 在 centre 处放一座堡垒：整平地面，清掉范围里的天然障碍，把围墙的蓝图定型在这里，全部外墙都在。
@@ -55,10 +62,12 @@ namespace StarStaker.Sim
                     if ((uint)(cx0 + dx) < (uint)N && (uint)(cz0 + dz) < (uint)N && (solid[c] == 1 || solid[c] == 3)) solid[c] = 0;
                 }
             Obstacles = ClipObstacles(Obstacles, cx0 - clear, cz0 - clear, cx0 + clear, cz0 + clear);
-            Fort = Bake.Run(Blueprints.PveFort(f), new Vec3(centre.X, FortBase, centre.Z));
-            if (Fort.Units.Length > 8) throw new InvalidOperationException("the fortress has " + Fort.Units.Length + " wall buildings; the 'walls still standing' byte holds 8");
-            FortWallMask = -1; // 与任何有效的值都不同：下面这次一定重建
-            SetFortWalls((1 << Fort.Units.Length) - 1);
+            Fort = Bake.Run(Blueprints.Fort(f), new Vec3(centre.X, FortBase, centre.Z));
+            if (Fort.Units.Length > MaxFortBuildings) throw new InvalidOperationException("the fortress has " + Fort.Units.Length + " buildings; the 'buildings still standing' mask holds " + MaxFortBuildings);
+            FortWallBits = 0;
+            for (int b = 0; b < Fort.Units.Length; b++) if (Fort.Units[b].Class == PartClass.Wall) FortWallBits |= 1 << b;
+            FortBuildingMask = -1; // 与任何有效的值都不同：下面这次一定重建
+            SetFortBuildings((1 << Fort.Units.Length) - 1);
         }
 
         /// <summary>把障碍清单里落在方框（x0,z0）到（x1,z1）里的部分裁掉：与方框相交的长方体换成它在方框外面的几块。</summary>
@@ -79,18 +88,18 @@ namespace StarStaker.Sim
         }
 
         /// <summary>哪几栋外墙还在。变了才重建方块体，并让 Version 递增（寻路失效，宿主重发）。</summary>
-        public void SetFortWalls(int mask)
+        public void SetFortBuildings(int mask)
         {
-            if (mask == FortWallMask) return;
-            FortWallMask = mask;
+            if (mask == FortBuildingMask) return;
+            FortBuildingMask = mask;
             var alive = new System.Collections.Generic.List<Solid>();
-            for (int i = 0; i < Fort.Solids.Items.Length; i++) if (FortWallAlive(Fort.UnitOfSolid[i])) alive.Add(Fort.Solids.Items[i]);
+            for (int i = 0; i < Fort.Solids.Items.Length; i++) if (FortBuildingAlive(Fort.UnitOfSolid[i])) alive.Add(Fort.Solids.Items[i]);
             Solids = new SolidSet(alive.ToArray());
             Version++;
         }
 
         /// <summary>第 wall 栋外墙的位置：它的外包范围离堡垒中心最远的那一角，再往外 outside 米（画面、“最薄弱的一栋”的进攻点用）。</summary>
-        public Vec2 FortWallCorner(int wall, float outside)
+        public Vec2 FortBuildingCorner(int wall, float outside)
         {
             var u = Fort.Units[wall];
             float x = Math.Abs(u.Max.X - FortCentre.X) >= Math.Abs(u.Min.X - FortCentre.X) ? u.Max.X + outside : u.Min.X - outside;
@@ -99,23 +108,26 @@ namespace StarStaker.Sim
         }
 
         /// <summary>
-        /// 离 p 最近、还在的外墙（水平距离量到墙体上最近的一点），不超过 range。找到时 point 是墙体上的那一点。
-        /// only 不小于 0：只找第 only 栋（4 级文明起集中打最薄弱的一栋）。返回外墙的编号；没有返回 -1。
+        /// 离 p 最近、此刻可以去拆的建筑（FortSiegeMask：先外墙、后功能设施，ARC-R43；水平距离量到墙体上最近的一点），不超过 range。
+        /// 找到时 point 是墙体上的那一点。only 不小于 0：只找第 only 栋（4 级文明起集中打最薄弱的一栋）。返回建筑的编号；没有返回 -1。
         /// </summary>
-        public int NearestWall(Vec2 p, float range, int only, out Vec2 point)
+        public int NearestSiegeBuilding(Vec2 p, float range, int only, out Vec2 point) { return NearestBuilding(p, range, FortSiegeMask, only, out point); }
+
+        /// <summary>离 p 最近的一栋建筑，只在 among 这几栋里找。</summary>
+        int NearestBuilding(Vec2 p, float range, int among, int only, out Vec2 point)
         {
             point = p;
-            if (!HasFort || FortWallMask == 0) return -1;
+            if (!HasFort || among == 0) return -1;
             float reach = FortHalf + range;
             if (Math.Abs(p.X - FortCentre.X) > reach || Math.Abs(p.Z - FortCentre.Z) > reach) return -1;
-            float best = range * range; int bw = -1; float mid = (FortBase + FortTop) * 0.5f;
+            float best = range * range; int bw = -1;
             for (int i = 0; i < Fort.Solids.Items.Length; i++)
             {
                 int w = Fort.UnitOfSolid[i];
-                if (!FortWallAlive(w) || (only >= 0 && w != only)) continue;
+                if ((among & (1 << w)) == 0 || (only >= 0 && w != only)) continue;
                 var s = Fort.Solids.Items[i];
                 // 墙体上离 p 最近的一点：换到墙自己的坐标里夹到它的范围内，再换回来（墙是竖直的，所以只看水平的两条轴）
-                Vec3 l = s.ToLocal(new Vec3(p.X, mid, p.Z));
+                Vec3 l = s.ToLocal(new Vec3(p.X, s.Centre.Y, p.Z));
                 Vec3 c = s.Centre + s.AxisX * Math.Max(-s.Half.X, Math.Min(s.Half.X, l.X)) + s.AxisZ * Math.Max(-s.Half.Z, Math.Min(s.Half.Z, l.Z));
                 float dx = c.X - p.X, dz = c.Z - p.Z, d = dx * dx + dz * dz;
                 if (d < best) { best = d; bw = w; point = new Vec2(c.X, c.Z); }
@@ -124,53 +136,53 @@ namespace StarStaker.Sim
         }
 
         /// <summary>占着堡垒中心某一侧（东或西、南或北）那个拐角的是第几栋外墙；那一侧没有外墙返回 -1。只对“每个拐角一栋”的围墙有意义（测试与画面用）。</summary>
-        public int FortWallAt(bool east, bool north)
+        public int FortBuildingAt(bool east, bool north)
         {
-            for (int w = 0; w < FortWalls; w++)
+            for (int w = 0; w < FortBuildings; w++)
             {
                 var u = Fort.Units[w];
                 float cx = (u.Min.X + u.Max.X) * 0.5f, cz = (u.Min.Z + u.Max.Z) * 0.5f;
-                if (cx >= FortCentre.X == east && cz >= FortCentre.Z == north) return w;
+                if (FortBuildingIsWall(w) && cx >= FortCentre.X == east && cz >= FortCentre.Z == north) return w;
             }
             return -1;
         }
 
-        /// <summary>外墙在竖直方向的中点（朝它射击时瞄的高度）。</summary>
-        public float FortWallAimHeight { get { return (FortBase + FortTop) * 0.5f; } }
+        /// <summary>第 b 栋建筑在竖直方向的中点（朝它射击时瞄的高度）。</summary>
+        public float FortBuildingAimHeight(int b) { return (Fort.Units[b].Min.Y + Fort.Units[b].Max.Y) * 0.5f; }
 
         /// <summary>一小段弹道（a 到 b）撞上了哪一栋外墙；没有撞上返回 -1。</summary>
-        public int FortWallHit(Vec2 a, float ay, Vec2 b, float by)
+        public int FortBuildingHit(Vec2 a, float ay, Vec2 b, float by)
         {
-            if (!HasFort || FortWallMask == 0) return -1;
+            if (!HasFort || FortBuildingMask == 0) return -1;
             int hit = -1; float best = 1f;
             Vec3 from = new Vec3(a.X, ay, a.Z), dir = new Vec3(b.X - a.X, by - ay, b.Z - a.Z);
             for (int i = 0; i < Fort.Solids.Items.Length; i++)
             {
                 float t;
-                if (FortWallAlive(Fort.UnitOfSolid[i]) && Fort.Solids.Items[i].Ray(from, dir, best, out t) && (hit < 0 || t < best)) { best = t; hit = Fort.UnitOfSolid[i]; }
+                if (FortBuildingAlive(Fort.UnitOfSolid[i]) && Fort.Solids.Items[i].Ray(from, dir, best, out t) && (hit < 0 || t < best)) { best = t; hit = Fort.UnitOfSolid[i]; }
             }
             return hit;
         }
 
         /// <summary>在 p、高度 y 炸开、半径 radius 的一次爆炸碰到了哪几栋外墙（EQP-70）：返回位掩码。爆炸中心到墙体最近的一点不超过 radius 就算碰到。</summary>
-        public int FortWallsInBlast(Vec2 p, float y, float radius)
+        public int FortBuildingsInBlast(Vec2 p, float y, float radius)
         {
-            if (!HasFort || FortWallMask == 0) return 0;
+            if (!HasFort || FortBuildingMask == 0) return 0;
             float reach = FortHalf + radius + 1f;
             if (Math.Abs(p.X - FortCentre.X) > reach || Math.Abs(p.Z - FortCentre.Z) > reach) return 0;
             int mask = 0; float r2 = radius * radius; var at = new Vec3(p.X, y, p.Z);
             for (int i = 0; i < Fort.Solids.Items.Length; i++)
-                if (FortWallAlive(Fort.UnitOfSolid[i]) && Fort.Solids.Items[i].DistSq(at) <= r2) mask |= 1 << Fort.UnitOfSolid[i];
+                if (FortBuildingAlive(Fort.UnitOfSolid[i]) && Fort.Solids.Items[i].DistSq(at) <= r2) mask |= 1 << Fort.UnitOfSolid[i];
             return mask;
         }
 
         /// <summary>p 周围 dist 以内有没有墙（堡垒的墙、残墙、石桥、掩体都算）：飓风来时“躲好了”的判断（PVE-09）。</summary>
         public bool NearWall(Vec2 p, float dist)
         {
-            if (HasFort && FortWallMask != 0)
+            if (HasFort && FortBuildingMask != 0)
             {
                 Vec2 at;
-                if (NearestWall(p, dist, -1, out at) >= 0) return true;
+                if (NearestBuilding(p, dist, FortBuildingMask, -1, out at) >= 0) return true;
             }
             int x0 = (int)Math.Floor(p.X - dist), x1 = (int)Math.Floor(p.X + dist), z0 = (int)Math.Floor(p.Z - dist), z1 = (int)Math.Floor(p.Z + dist);
             for (int cz = z0; cz <= z1; cz++)

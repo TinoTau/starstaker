@@ -130,11 +130,11 @@ namespace StarStaker.Sim
             at = near;
             if (!s.Rules.Pve.Active || Faction != s.Rules.Pve.Defenders) return false;
             int since = s.Tick - PlayerMotor.Ticks(sec, TickHz); float best = float.MaxValue;
-            for (int k = 0; k < s.WallHitTick.Length; k++)
+            for (int k = 0; k < s.BuildingHitTick.Length; k++)
             {
-                if (s.WallHitTick[k] < since) continue;
-                float d = Vec2.DistSq(near, s.WallHitAt[k]);
-                if (d < best) { best = d; at = s.WallHitAt[k]; }
+                if (s.BuildingHitTick[k] < since) continue;
+                float d = Vec2.DistSq(near, s.BuildingHitAt[k]);
+                if (d < best) { best = d; at = s.BuildingHitAt[k]; }
             }
             return best < float.MaxValue;
         }
