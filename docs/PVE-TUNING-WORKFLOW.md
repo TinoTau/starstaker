@@ -4,7 +4,7 @@
 
 ## 测试服务器：一个服务器开所有玩法
 
-Unity 菜单 StarStaker → P0c → “00 Start test server (all modes, pick in the client)”。之后在客户端的进入界面选玩法：八角笼、壳中斗、迷你星球、PvE（地貌、文明等级、机器人队友、测试情况都在界面上选），点 JOIN。换玩法：点 leave 回到进入界面，重新选、再 JOIN，不用重启服务器。
+Unity 菜单 StarStaker → “1 Start or restart the game server (then press Play)”。之后在客户端的进入界面选玩法：八角笼、壳中斗、迷你星球、PvE（地貌、文明等级、机器人队友、测试情况都在界面上选），点 JOIN。换玩法：点 leave 回到进入界面，重新选、再 JOIN，不用重启服务器。
 - 每种选择是服务器上的一个房间，第一个人进时创建，空了 5 秒后关掉；所以退出再进总是一局新的。
 - 打开了“tuning candidate file: use”时，候选文件对每个 PvE 房间生效，并且每次开房间都重新读：改完文件，退出再进就是新数值。
 - 只给本机测试用（`--rooms`）：客户端可以指定任意数值覆盖，正式服务器不能开。
@@ -18,7 +18,7 @@ Unity 菜单 StarStaker → P0c → “00 Start test server (all modes, pick in 
    - 指标表：默认值、候选值、变化量，以及是否落在 `tuning/pve-targets.txt` 的目标范围内；
    - 一份 CSV 存到 `results/`。
    只想看一部分：`--landform canyon --civ 3 --seeds 5`。
-3. **试玩确认**：Unity 菜单 StarStaker → P0c → PvE test options → “tuning candidate file: use”，再从 PvE 菜单启动服务器。试玩用的就是同一个候选文件。
+3. **试玩确认**：Unity 菜单 StarStaker → Tools → 勾上 “Use the tuning candidate file … in PvE rooms”，再用 “1 Start or restart the game server” 重启服务器。试玩用的就是同一个候选文件。
 4. **定稿**：满意后告诉 Claude“把候选写进默认值”。它把数值改进规则集、清空候选文件、跑全部测试与八角笼基线、在 V0.26.9 里记录。不满意就回到第 1 步。
 
 ## 量“需不需要操作”（PVE-67）

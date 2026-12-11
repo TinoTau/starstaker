@@ -242,6 +242,7 @@ namespace StarStaker.Sim
         {
             LoadLandform(rules.Landform, rules.TerrainSeed, rules.Land);
             if (rules.Pve.Active) PlaceFortress(Spawn, rules.Pve.Fort);
+            if (rules.Squad.Active) LoadSquadGround(rules);
         }
 
         /// <summary>
@@ -385,6 +386,41 @@ namespace StarStaker.Sim
                     }
             }
             Obstacles = obstacles.ToArray();
+            Version++;
+        }
+
+        /// <summary>
+        /// 把这张地形变成左右对称的（SQD-13，用户 2026-12-11：“随机地貌随机地形生成半张地图，然后生成对称的另一半”）：留下 X 较小的那一半，
+        /// 另一半是它沿场地中线翻过去的样子——高度、地表、墙与掩体、天然障碍都翻。两方的出生点左右各一个时，两边的地形完全一样。
+        /// 用“翻”而不是“转半圈”：翻过去的两半在中线上高度相接，转半圈的话中线两侧的高度对不上，会多出一道断崖。
+        /// </summary>
+        public void MirrorLeftToRight()
+        {
+            if (H != null)
+            {
+                int w = HN + 1;
+                for (int iz = 0; iz <= HN; iz++)
+                    for (int ix = HN / 2 + 1; ix <= HN; ix++) H[iz * w + ix] = H[iz * w + (HN - ix)];
+                for (int cz = 0; cz < HN; cz++)
+                    for (int cx = (HN + 1) / 2; cx < HN; cx++) Surface[cz * HN + cx] = Surface[cz * HN + (HN - 1 - cx)];
+            }
+            for (int z = 0; z < N; z++)
+                for (int x = (N + 1) / 2; x < N; x++) solid[z * N + x] = solid[z * N + (N - 1 - x)];
+            if (Obstacles != null && Obstacles.Length > 0)
+            {
+                float half = Size * 0.5f;
+                var list = new List<Obstacle>();
+                for (int k = 0; k < Obstacles.Length; k++)
+                {
+                    var o = Obstacles[k];
+                    if (o.MinX >= half) continue;                      // 整个在右半边：被翻过来的盖掉了
+                    if (o.MaxX > half) o.MaxX = half;                  // 跨着中线的：只留左半截
+                    list.Add(o);
+                    var m = o; m.MinX = Size - o.MaxX; m.MaxX = Size - o.MinX;
+                    list.Add(m);
+                }
+                Obstacles = list.ToArray();
+            }
             Version++;
         }
 

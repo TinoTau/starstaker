@@ -19,7 +19,9 @@ namespace StarStaker.Sim.Tests
 
         static Simulation Start(out Log log, out int a, out int b, params string[] tuning)
         {
-            var r = MatchRuleSet.Create("squad-4v4", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = tuning });
+            // 这些测试查的是旗、船、道具这些玩法，站位按平地算：固定用平地图（地貌本身由 TheSquadArenaIsARandomLandform… 查）
+            var all = new string[tuning.Length + 1]; all[0] = "Squad.Landforms=flat"; Array.Copy(tuning, 0, all, 1, tuning.Length);
+            var r = MatchRuleSet.Create("squad-4v4", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = all });
             var s = new Simulation(r);
             log = new Log(); s.Events = log;
             a = s.JoinPlayer(0, Rifle); b = s.JoinPlayer(1, Rifle);
@@ -257,32 +259,121 @@ namespace StarStaker.Sim.Tests
             Assert.True(s.E[b].Shield <= playerFull * 0.67f + 1f && s.E[b].Shield >= playerFull * 0.66f - 1f, "the player next to the ship has " + s.E[b].Shield + " of " + playerFull);
         }
 
-        // SQD-09（用户 2026-12-11 16:54）：“暂时还是用随机地图来测吧，大不了随机地貌随机地形生成半张地图，然后生成对称的另一半”
-        [Fact]
-        public void TheSquadArenaIsRandomWallsMirroredThroughTheCentreSoBothSidesGetTheSameGround()
+        // SQD-09、SQD-13（用户 2026-12-11 16:54）：“暂时还是用随机地图来测吧，大不了随机地貌随机地形生成半张地图，然后生成对称的另一半”
+        [Theory]
+        [InlineData("squad-4v4", "flat")]
+        [InlineData("squad-4v4", "plain")]
+        [InlineData("squad-4v4", "desert")]
+        [InlineData("squad-4v4", "canyon")]
+        [InlineData("squad-4v4", "ruins")]
+        [InlineData("dualship-4v4", "flat")]
+        [InlineData("dualship-4v4", "plain")]
+        [InlineData("dualship-4v4", "desert")]
+        [InlineData("dualship-4v4", "ruins")]
+        public void TheSquadArenaIsARandomLandformWhoseRightHalfIsTheMirrorImageOfItsLeftHalf(string mode, string landform)
         {
             int differentMaps = 0; string first = null;
-            for (int seed = 1; seed <= 6; seed++)
+            for (int seed = 1; seed <= 4; seed++)
             {
-                var r = MatchRuleSet.Create("squad-4v4", new MatchParams { Seed = seed, DynamicJoin = true });
-                Assert.True(r.MirrorWalls);
+                var r = MatchRuleSet.Create(mode, new MatchParams { Seed = seed, DynamicJoin = true, Tuning = new[] { "Squad.Landforms=" + landform } });
+                Assert.True(r.LandformTerrain);
+                Assert.Equal(landform, r.Landform.ToString().ToLowerInvariant());
                 var s = new Simulation(r);
-                var t = s.Terrain; int n = t.N, walls = 0; var sb = new System.Text.StringBuilder();
+                var t = s.Terrain; int n = t.N; var sb = new System.Text.StringBuilder();
                 for (int z = 0; z < n; z++)
                     for (int x = 0; x < n; x++)
                     {
-                        Assert.True(t.Solid(x, z) == t.Solid(n - 1 - x, n - 1 - z), "seed " + seed + ": cell " + x + "," + z + " differs from its mirror");
-                        if (t.Solid(x, z)) walls++;
-                        sb.Append(t.Solid(x, z) ? '#' : '.');
+                        Assert.True(t.Kind(x, z) == t.Kind(n - 1 - x, z), mode + " " + landform + " seed " + seed + ": cell " + x + "," + z + " differs from its mirror");
+                        sb.Append((char)('0' + t.Kind(x, z)));
                     }
-                Assert.True(walls > 20, "seed " + seed + ": hardly any walls (" + walls + ")");
+                // 地面的高度、水也左右对称
+                for (int k = 0; k < 400; k++)
+                {
+                    float x = 1f + (k % 20) * (r.ArenaSize * 0.5f - 2f) / 20f, z = 1f + (k / 20) * (r.ArenaSize - 2f) / 20f;
+                    Assert.Equal(t.FieldHeight(x, z), t.FieldHeight(r.ArenaSize - x, z), 3);
+                    sb.Append((int)(t.FieldHeight(x, z) * 10f)).Append(',');
+                }
                 if (first == null) first = sb.ToString(); else if (first != sb.ToString()) differentMaps++;
-                // 旗在正中附近，两条船关于场地中心对称
-                Vec2 c = new Vec2(r.ArenaSize * 0.5f, r.ArenaSize * 0.5f);
+                // 旗在中线上；两条船、每一对出生点互为镜像；出生点站得住，走得到旗
+                Assert.Equal(r.ArenaSize * 0.5f, s.FlagPos.X, 3);
                 Vec2 a = s.E[s.ShipEntity[0]].M.Pos, b = s.E[s.ShipEntity[1]].M.Pos;
-                Assert.True((a + b - c - c).Len < 1.5f, "seed " + seed + ": the ships are not opposite each other: " + a.X + "," + a.Z + " and " + b.X + "," + b.Z);
+                Assert.True(Math.Abs(a.X + b.X - r.ArenaSize) < 0.01f && Math.Abs(a.Z - b.Z) < 0.01f, "the ships are not mirror images: " + a.X + "," + a.Z + " and " + b.X + "," + b.Z);
+                Assert.Equal(r.Squad.SpawnPoints, s.SquadSpawns[0].Length);
+                var toFlag = new DistanceField(t.NavN);
+                toFlag.Build(t, (int)Math.Floor(s.FlagPos.X / t.NavCell), (int)Math.Floor(s.FlagPos.Z / t.NavCell));
+                for (int k = 0; k < s.SquadSpawns[0].Length; k++)
+                {
+                    Vec2 p0 = s.SquadSpawns[0][k], p1 = s.SquadSpawns[1][k];
+                    Assert.True(Math.Abs(p0.X + p1.X - r.ArenaSize) < 0.01f && Math.Abs(p0.Z - p1.Z) < 0.01f);
+                    Assert.False(t.CircleBlocked(p0.X, p0.Z, 0.6f)); Assert.False(t.CircleBlocked(p1.X, p1.Z, 0.6f));
+                    Assert.True(toFlag.Reached(p0) && toFlag.Reached(p1), "spawn point " + k + " cannot reach the flag");
+                    Assert.True(t.FieldHeight(p0.X, p0.Z) >= t.WaterLevel - 0.01f, "spawn point " + k + " is under water");
+                }
             }
-            Assert.True(differentMaps >= 4, "the maps are not random: " + differentMaps + " of 5 differ from the first");
+            Assert.True(differentMaps >= 2, "the maps are not random: " + differentMaps + " of 3 differ from the first");
+        }
+
+        // 代打落在寻路没有的格子上（深水边上、深水里、陡坡上）时，照通行规则走得出去；要去的地方本身走不了时改去它旁边能走的地
+        [Fact]
+        public void ABotStandingWhereThePathGridHasNoCellWalksOutTheWayTheMovementRuleAllows()
+        {
+            var r = MatchRuleSet.Create("dualship-4v4", new MatchParams { Seed = 5, DynamicJoin = true, Tuning = new[] { "Squad.Landforms=archipelago" } });
+            Assert.Equal(Landform.Archipelago, r.Landform);
+            var s = new Simulation(r); var t = s.Terrain; var v = new WorldView(s, 0);
+            int inWater = 0, onLand = 0, pits = 0;
+            for (float z = 2f; z < r.ArenaSize - 2f; z += 1.7f)
+                for (float x = 2f; x < r.ArenaSize - 2f; x += 1.7f)
+                {
+                    var p = new Vec2(x, z); Vec2 escape;
+                    bool open = t.NavOpen((int)Math.Floor(x / t.NavCell), (int)Math.Floor(z / t.NavCell));
+                    Assert.Equal(!open, v.OffWalkableGround(p, out escape));
+                    var near = v.NearestWalkable(p);
+                    Assert.True(t.NavOpen((int)Math.Floor(near.X / t.NavCell), (int)Math.Floor(near.Z / t.NavCell)), "the nearest walkable spot to " + x + "," + z + " is not walkable");
+                    if (open) { onLand++; Assert.Equal(p.X, near.X); Assert.Equal(p.Z, near.Z); continue; }
+                    Assert.True(Math.Abs(escape.Len - 1f) < 0.01f);
+                    if (t.WaterDepth(x, z) <= 0f || t.Steep(x, z)) continue;
+                    inWater++;
+                    // 站在水里：迈出去的那一步没有被“深水只能往浅处走”挡住
+                    var to = p + escape * 0.5f;
+                    float depthHere = t.WaterDepth(x, z), depthThere = t.WaterDepth(to.X, to.Z);
+                    // 水底的小坑：四周一步之外全都更深，照 WLD-87 哪边都迈不出去（人也一样，只能跳），这种点不查
+                    bool pit = true;
+                    for (int k = 0; k < 16 && pit; k++) pit = t.WaterDepth(x + 0.5f * (float)Math.Cos(k * Math.PI / 8.0), z + 0.5f * (float)Math.Sin(k * Math.PI / 8.0)) > depthHere;
+                    if (pit) { pits++; continue; }
+                    Assert.True(depthThere <= t.DeepWaterDepth || depthThere <= depthHere, "from " + x + "," + z + " (depth " + depthHere + ") the way out leads into deeper water (" + depthThere + ")");
+                }
+            Assert.True(inWater > 100 && onLand > 100, "the map has " + inWater + " water samples and " + onLand + " land samples");
+            Assert.True(pits * 50 < inWater, pits + " of " + inWater + " water samples are pits with no way out on foot");
+            // 平地场地没有这种地方
+            var flat = new Simulation(MatchRuleSet.Create("squad-4v4", new MatchParams { Seed = 5, DynamicJoin = true, Tuning = new[] { "Squad.Landforms=flat" } }));
+            Vec2 none; Assert.False(new WorldView(flat, 0).OffWalkableGround(flat.FlagPos, out none));
+        }
+
+        // 每一局按种子从 Squad.Landforms 里挑一种地貌；客户端握手时从同样的参数挑到同一种、生成同一张地形（它只收到规则名、种子与调参）
+        [Fact]
+        public void EachSquadMatchPicksItsLandformFromTheSeedAndTheClientBuildsTheSameGround()
+        {
+            var seen = new System.Collections.Generic.HashSet<Landform>();
+            for (int seed = 1; seed <= 24; seed++)
+            {
+                var r = MatchRuleSet.Create("squad-4v4", new MatchParams { Seed = seed, DynamicJoin = true });
+                seen.Add(r.Landform);
+                var s = new Simulation(r);
+                var again = MatchRuleSet.Create("squad-4v4", new MatchParams { Seed = seed, DynamicJoin = true });
+                Assert.Equal(r.Landform, again.Landform);
+                var c = new Terrain(again.ArenaSize); c.LoadZone(again);
+                Assert.Equal(s.Terrain.N, c.N);
+                for (int z = 0; z < c.N; z++) for (int x = 0; x < c.N; x++) Assert.True(s.Terrain.Kind(x, z) == c.Kind(x, z), "seed " + seed + ": the client's cell " + x + "," + z + " differs");
+                Assert.Equal(s.Terrain.Obstacles.Length, c.Obstacles.Length);
+                Assert.Equal(s.FlagPos.Z, c.FlagSpot.Z);
+            }
+            Assert.True(seen.Count >= 4, "24 seeds gave only " + seen.Count + " landforms");
+            // SQD-14（用户 2026-12-11 21:46）：“群岛不进小队模式”；双船仍然有群岛
+            Assert.DoesNotContain(Landform.Archipelago, seen);
+            Assert.DoesNotContain("archipelago", MatchRuleSet.Create("squad-4v4").Squad.Landforms);
+            Assert.Contains("archipelago", MatchRuleSet.Create("dualship-4v4").Squad.Landforms);
+            var ex = Assert.Throws<ArgumentException>(() => MatchRuleSet.Create("squad-4v4", new MatchParams { Seed = 1, Tuning = new[] { "Squad.Landforms=moon" } }));
+            Assert.Contains("moon", ex.Message);
         }
 
         [Fact]
@@ -318,7 +409,7 @@ namespace StarStaker.Sim.Tests
         public void DualShipIsTheSquadFrameWithRobotsAndPodsNoFlagAndItemsEarnedByKillingEnemyRobots()
         {
             var r = MatchRuleSet.Create("dualship-4v4", new MatchParams { Seed = 2, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Squad.ShowdownAtSec=30" } });
-            Assert.True(r.Squad.Active && !r.Squad.HasFlag && r.MirrorWalls && r.Params.DynamicJoin);
+            Assert.True(r.Squad.Active && !r.Squad.HasFlag && r.LandformTerrain && r.Params.DynamicJoin);
             Assert.Equal("ship,showdown", r.Squad.WinConditions);
             Assert.True(r.Factions[0].HasPods && r.Factions[1].HasPods);
             Assert.Equal(100, r.Pods.TotalUnits);                       // 每方 100 台（GDD-06-R001.3）
@@ -389,9 +480,9 @@ namespace StarStaker.Sim.Tests
                             string what = name + " seed " + seed + " side " + f + " point " + k;
                             Assert.False(t.CircleBlocked(pts[k].X, pts[k].Z, 1f), what + " is inside a wall");
                             Assert.True(toFlag.Reached(pts[k]), what + " cannot reach the middle of the arena");
-                            // 两方的出生点关于场地中心对称
-                            var mirror = s.SquadSpawns[1 - f][k];   // 绕场地中心转半圈：第 k 个对第 k 个
-                            Assert.True((pts[k] + mirror - c - c).Len < 0.01f, what + " has no mirror image");
+                            // 两方的出生点左右对称（SQD-13：场地是左右翻过去的）
+                            var mirror = s.SquadSpawns[1 - f][k];
+                            Assert.True(Math.Abs(pts[k].X + mirror.X - 2f * c.X) < 0.01f && Math.Abs(pts[k].Z - mirror.Z) < 0.01f, what + " has no mirror image");
                             // 相邻的出生点互相看不见：中间隔着掩体
                             if (k + 1 < pts.Length) Assert.False(t.Los(pts[k], pts[k + 1]), what + " sees the next spawn point");
                         }

@@ -185,7 +185,7 @@ dotnet run -c Release --project server/StarStaker.Server -- --www unity/StarStak
 也可以不开命令行：菜单 StarStaker → P0c → 0 Start local server 会在一个新的命令行窗口里启动服务器，关掉那个窗口即停止。服务器起不来时，用菜单 9 Diagnose server build 把构建输出写到 `results/server-build.log`。
 1. 第一次：菜单 StarStaker → P0c → 1 Setup。
 2. 先启动服务器，再点 Play，在菜单里点 JOIN。
-3. 网页版：菜单 StarStaker → P0c → 2 Build Web，然后用上面的命令启动服务器，浏览器打开 `http://localhost:8080/`。手机在同一 Wi-Fi 下打开 `http://电脑IP:8080/`。
+3. 网页版：菜单 StarStaker → Build → Web，然后用上面的命令启动服务器，浏览器打开 `http://localhost:8080/`。手机在同一 Wi-Fi 下打开 `http://电脑IP:8080/`。
 
 网址参数：`?auto=1&side=red|blue|watch&weapon=rifle|sword&tier=1..5&touch=1`。
 

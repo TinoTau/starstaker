@@ -176,7 +176,7 @@ namespace StarStaker.Sim
                 Terrain.Shape = rules.MakeShape();
                 Terrain.LoadArenaTemplate(rules.TerrainTemplates[0], rules.Octagon, rules.Zones);
             }
-            else Terrain = Terrain.Generate(rules.ArenaSize, rules.WallDensity, rng, spawns, rules.SpawnWallClearance, rules.MirrorWalls);
+            else Terrain = Terrain.Generate(rules.ArenaSize, rules.WallDensity, rng, spawns, rules.SpawnWallClearance);
             Terrain.ApplyRules(rules);
 
             int n = rules.Monsters;

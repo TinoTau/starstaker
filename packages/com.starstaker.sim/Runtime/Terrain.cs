@@ -314,7 +314,7 @@ namespace StarStaker.Sim
         {
             int k = Kind(cx, cz);
             if (k == 0) return false;
-            if (k == 1) return CoverHeight > lo;
+            if (k == 1) return CoverTop(cx, cz) > lo;
             if (k == 3) return hi >= RoofBottom && lo <= RoofTop;
             if (k == KindWall) return StructTop > lo;
             if (k == KindWallLower) return StructMid > lo;
@@ -342,13 +342,18 @@ namespace StarStaker.Sim
 
         public const float Tall = 1000f;
         public float CoverHeight = 1f; // 掩体高度（占位）：跳得上去，站在地面上的人打不过去
+        /// <summary>
+        /// 这一格掩体的顶面在多高：平地上就是 CoverHeight；有高度场时是这一格地面的高度再加 CoverHeight——掩体立在地面上，不是悬在海拔 CoverHeight 的地方
+        /// （山丘上的掩体原来比地面还低、挡不住人；2026-12-11 小队用上地貌时改）。
+        /// </summary>
+        public float CoverTop(int cx, int cz) { return H == null ? CoverHeight : FieldHeight(cx + 0.5f, cz + 0.5f) + CoverHeight; }
         /// <summary>格子顶面的高度：空地 0，掩体 CoverHeight，场地边界不可越过。</summary>
         public float Height(int cx, int cz)
         {
             cx = Wx(cx);
             if ((uint)cx >= (uint)N || (uint)cz >= (uint)N) return Tall;
             byte v = solid[cz * N + cx];
-            return v == 0 || v == 3 || v == KindWallUpper ? 0f : v == 1 ? CoverHeight : v == KindWall ? StructTop : v == KindWallLower ? StructMid : Tall;
+            return v == 0 || v == 3 || v == KindWallUpper ? 0f : v == 1 ? CoverTop(cx, cz) : v == KindWall ? StructTop : v == KindWallLower ? StructMid : Tall;
         }
 
         /// <summary>脚底在 y 高度的圆是否被挡住：碰到比脚底高的格子。</summary>
@@ -391,7 +396,7 @@ namespace StarStaker.Sim
                 {
                     int k = Kind(cx, cz);
                     if (k == 0 || k == 2 || (k == 3 && y < RoofTop - 0.05f) || (k == KindWallUpper && y < StructTop - 0.05f)) continue; // 空地与顶棚下面：就是高度场；边界墙不能站
-                    float h = k == 3 ? RoofTop : k == 1 ? CoverHeight : k == KindWallLower ? StructMid : StructTop;
+                    float h = k == 3 ? RoofTop : k == 1 ? CoverTop(cx, cz) : k == KindWallLower ? StructMid : StructTop;
                     if (h > g) g = h;
                 }
             return g;
@@ -571,13 +576,19 @@ namespace StarStaker.Sim
             Version++;
         }
 
-        /// <summary>
-        /// 随机生成墙段。出生点和 keepClear 周围留空。mirror：只留下半张图（X 较小的一半）生成的墙，另一半是它绕场地中心转半圈的样子，
-        /// 两边完全对称（出生点本身关于中心对称时，留空的范围也对称）。
-        /// </summary>
-        public static Terrain Generate(float size, float density, Rng rng, Vec2[] keepClear, float clearRadius, bool mirror)
+        /// <summary>随机生成墙段。出生点和 keepClear 周围留空。</summary>
+        public static Terrain Generate(float size, float density, Rng rng, Vec2[] keepClear, float clearRadius)
         {
             var t = new Terrain(size);
+            t.ScatterWalls(density, rng, keepClear, clearRadius);
+            t.Version = 1;
+            return t;
+        }
+
+        /// <summary>在这张地形上随机撒墙段（Generate 与小队的平地图共用）。出生点和 keepClear 周围留空。</summary>
+        public void ScatterWalls(float density, Rng rng, Vec2[] keepClear, float clearRadius)
+        {
+            var t = this;
             int n = t.N;
             for (int z = 2; z < n - 2; z++)
             for (int x = 2; x < n - 2; x++)
@@ -596,12 +607,7 @@ namespace StarStaker.Sim
                     if (!clear) t.solid[cz * n + cx] = 1;
                 }
             }
-            if (mirror)
-                for (int z = 0; z < n; z++)
-                    for (int x = (n + 1) / 2; x < n; x++)
-                        t.solid[z * n + x] = t.solid[(n - 1 - z) * n + (n - 1 - x)];
-            t.Version = 1;
-            return t;
+            Version++;
         }
 
         /// <summary>格子是否在八边形场地之外。</summary>

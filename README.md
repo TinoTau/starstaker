@@ -26,14 +26,14 @@
    ```json
    "com.starstaker.p0a": "file:../../../packages/com.starstaker.p0a",
    ```
-4. 重新打开工程，菜单 **StarStaker → P0a → 1 Setup (materials + scene)**。
+4. 重新打开工程，菜单 **StarStaker → Old performance test (P0a) → 1 Setup (materials + scene)**。
 5. 点 Play。画面左上出现菜单：选一个配置（默认快速模式：10 秒预热 + 60 秒测量），或 Run FULL MATRIX。
 
 Unity 版本锁定为 6000.6.12f1（见 `docs/design/prototype/P0-PLAN.md` §四）。
 
 ## 构建与测量
 
-- 菜单 **StarStaker → P0a → 2/3/4** 分别构建 Web 多线程、Web 单线程、Windows。产物在 `unity/StarStaker/Builds/`。
+- 菜单 **StarStaker → Old performance test (P0a) → 2/3/4** 分别构建 Web 多线程、Web 单线程、Windows。产物在 `unity/StarStaker/Builds/`。
 - 打开 Web 构建：`node tools/serve.mjs unity/StarStaker/Builds/P0a-Web-ST 8080`，浏览器访问 `http://localhost:8080/`。
 - 自动运行靠 URL 参数（Windows 版用命令行 `StarStakerP0a.exe -p0a "run=all&tier=PC-mid"`）：
 
@@ -69,7 +69,7 @@ dotnet run -c Release --project server/P0b.Bench -- --label 机器名
 dotnet run -c Release --project server/P0c.NetBench -- --lagcomp 200
 dotnet run -c Release --project server/StarStaker.Server -- --www unity/StarStaker/Builds/P0c-Web
 ```
-第一条是自动测量（不需要 Unity）；第二条启动服务器。Unity 里先执行菜单 **StarStaker → P0c → 1 Setup**，服务器启动后点 Play 即可进入；网页版用 **2 Build Web** 构建后访问 `http://localhost:8080/`。详见 `docs/design/prototype/P0c-NETCODE.md`，第一轮结果见 `docs/reports/P0c-round1.md`。
+第一条是自动测量（不需要 Unity）；第二条启动服务器。Unity 里用菜单 **StarStaker → 1 Start or restart the game server** 启动服务器（一个服务器开所有玩法，玩法在游戏的进入界面里选），然后点 Play 即可进入；网页版用 **2 Build Web** 构建后访问 `http://localhost:8080/`。详见 `docs/design/prototype/P0c-NETCODE.md`，第一轮结果见 `docs/reports/P0c-round1.md`。
 
 ## 不开 Unity 也能跑的测试
 

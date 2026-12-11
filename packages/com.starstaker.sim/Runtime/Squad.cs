@@ -23,6 +23,12 @@ namespace StarStaker.Sim
         public float SpawnArcDeg = 70f;      // 占位：从船看过去，相邻两个出生点隔这么多度
         public float SpawnClear = 2.5f;      // 占位：出生点周围这么大的范围里没有墙
         public float SpawnCoverBeyond = 4f;  // 占位：隔开相邻出生点的掩体，从船边一直伸到比出生点还远这么多
+        // ---- 场地（SQD-13，用户 2026-12-11：“暂时还是用随机地图来测吧，大不了随机地貌随机地形生成半张地图，然后生成对称的另一半”）----
+        /// <summary>
+        /// 这种玩法会出现哪些地貌，逗号分开：flat（平地加随机墙段）、plain、desert、canyon、archipelago、ruins。每一局按种子从里面挑一种；
+        /// 挑到的那种摆不下船和出生点（落在水里、崖上，或者走不到中场）就顺着这张表换下一种。测试与试玩可以只写一种。
+        /// </summary>
+        public string Landforms = "flat,plain,desert,canyon,archipelago,ruins";
         // ---- 中场的旗（SQD-04）----
         public float FlagRadius = 6f;        // 占位：站进旗周围这么大的圈里算在占旗
         public float FlagHoldSec = 600f;     // 先占满 10 分钟的一方直接胜利（累计）
@@ -142,22 +148,15 @@ namespace StarStaker.Sim
             var q = Rules.Squad;
             int factions = Rules.Factions.Length;
             ShipEntity = new int[factions]; FlagHeldTicks = new int[factions]; SquadFielded = new bool[factions]; OutSeq = new int[factions]; OutMs = new long[factions];
-            // 旗在场地正中；正中被墙占着就挪到最近的空地上（场地的墙是随机生成的）
-            Vec2 centre = new Vec2(Rules.ArenaSize * 0.5f, Rules.ArenaSize * 0.5f);
-            FlagPos = ClearSpot(centre, 1f, true);
+            // 旗、船、出生点与掩体都是场地的一部分，由 Terrain.LoadZone 定（客户端生成同一张地形时也一样）
+            FlagPos = Terrain.FlagSpot;
+            SquadSpawns = Terrain.SquadSpawns;
             for (int f = 0; f < factions; f++)
             {
                 ShipEntity[f] = -1;
                 if (Rules.Factions[f].Players <= 0) continue;
-                // 船停在出生点背后：从场地中心指向出生点的方向再往外
-                Vec2 spawn = Rules.Factions[f].Spawn, outward = (spawn - centre).Normalized;
-                Vec2 at = spawn + outward * q.ShipBehindSpawn;
-                float edge = Rules.Units[MatchRuleSet.UnitShip].Radius + 1f;
-                at = new Vec2(Math.Min(Rules.ArenaSize - edge, Math.Max(edge, at.X)), Math.Min(Rules.ArenaSize - edge, Math.Max(edge, at.Z)));
-                at = ClearSpot(at, Rules.Units[MatchRuleSet.UnitShip].Radius, true);
-                Spawn(idx, EntityKind.Monster, f, MatchRuleSet.UnitShip, at, true);
+                Spawn(idx, EntityKind.Monster, f, MatchRuleSet.UnitShip, Terrain.ShipSpots[f], true);
                 ShipEntity[f] = idx++;
-                PlaceSquadSpawns(f, at, outward * -1f);
             }
             SpawnChoice = new int[SlotEntity.Length];
             for (int s = 0; s < SpawnChoice.Length; s++) SpawnChoice[s] = q.SpawnPoints / 2;   // 没选过的人出生在中间那个
@@ -169,36 +168,6 @@ namespace StarStaker.Sim
         /// <summary>每方的出生点（[阵营][第几个]）；每个座位选的是第几个。</summary>
         public Vec2[][] SquadSpawns = new Vec2[0][];
         public int[] SpawnChoice = new int[0];
-
-        /// <summary>
-        /// 一条船的出生点（SQD-11）：在船朝场地中心的一侧排成一段弧，相邻两个之间从船边砌一道掩体隔开——堵在一个出生点外面的人看不见、打不到从另一个出生点出来的人。
-        /// 出生点周围清出一块空地；摆不下（出了场地）时报错。两方用同一套算法，场地关于中心对称时出生点也对称。
-        /// </summary>
-        void PlaceSquadSpawns(int f, Vec2 ship, Vec2 inward)
-        {
-            var q = Rules.Squad;
-            if (q.SpawnPoints < 1) throw new ArgumentException("Squad.SpawnPoints must be at least 1");
-            if (SquadSpawns.Length != Rules.Factions.Length) SquadSpawns = new Vec2[Rules.Factions.Length][];
-            var pts = new Vec2[q.SpawnPoints];
-            float shipR = Rules.Units[MatchRuleSet.UnitShip].Radius, size = Rules.ArenaSize;
-            double baseAng = Math.Atan2(inward.Z, inward.X), arc = q.SpawnArcDeg * Math.PI / 180.0;
-            for (int k = 0; k < pts.Length; k++)
-            {
-                double ang = baseAng + (k - (pts.Length - 1) * 0.5) * arc;
-                pts[k] = new Vec2(ship.X + q.SpawnRing * (float)Math.Cos(ang), ship.Z + q.SpawnRing * (float)Math.Sin(ang));
-                if (pts[k].X < 2f || pts[k].Z < 2f || pts[k].X > size - 2f || pts[k].Z > size - 2f)
-                    throw new InvalidOperationException("spawn point " + k + " of side " + f + " falls outside the arena at (" + pts[k].X + ", " + pts[k].Z + "): fewer points, a smaller arc or a ship further from the edge");
-            }
-            // 掩体：相邻两个出生点正中间的方向上，从船边伸出去
-            for (int k = 0; k + 1 < pts.Length; k++)
-            {
-                double ang = baseAng + (k + 0.5 - (pts.Length - 1) * 0.5) * arc;
-                var dir = new Vec2((float)Math.Cos(ang), (float)Math.Sin(ang));
-                Terrain.AddWall(ship + dir * (shipR + 1.5f), ship + dir * (q.SpawnRing + q.SpawnCoverBeyond));
-            }
-            for (int k = 0; k < pts.Length; k++) Terrain.ClearDisc(pts[k], q.SpawnClear);
-            SquadSpawns[f] = pts;
-        }
 
         /// <summary>玩家选出生点（SQD-11）：下一次出生（入场、复活）时生效。不是自己一方有的序号就不理。</summary>
         public void SubmitSpawnChoice(int entity, int point)
@@ -225,38 +194,6 @@ namespace StarStaker.Sim
                 if (n < bestN) { bestN = n; best = k; }
             }
             return best;
-        }
-
-        /// <summary>
-        /// 离 want 最近、放得下半径 radius 的一块空地：先看 want 本身，再一圈一圈往外找（每圈 1 米、16 个方向），找到场地边为止；找不到报错。
-        /// reachable：还要求每一方从出生点都能走到它跟前（场地的墙是随机生成的，正中可能是一个四面是墙的小格子——旗、船放在那里谁也到不了）。
-        /// </summary>
-        Vec2 ClearSpot(Vec2 want, float radius, bool reachable)
-        {
-            float size = Rules.ArenaSize;
-            var field = reachable ? new DistanceField(Terrain.NavN) : null;
-            for (int ring = 0; ring <= (int)size; ring++)
-                for (int k = 0; k < (ring == 0 ? 1 : 16); k++)
-                {
-                    double ang = k * Math.PI / 8.0;
-                    Vec2 at = new Vec2(want.X + ring * (float)Math.Cos(ang), want.Z + ring * (float)Math.Sin(ang));
-                    if (at.X < radius || at.Z < radius || at.X > size - radius || at.Z > size - radius) continue;
-                    if (Terrain.CircleBlocked(at.X, at.Z, radius)) continue;
-                    if (!reachable) return at;
-                    // 走得到：朝它跟前一圈里的某一点算一张寻路场，每一方的出生点都在场里
-                    bool all = false;
-                    for (int side = 0; side < 8 && !all; side++)
-                    {
-                        double sa = side * Math.PI / 4.0;
-                        Vec2 near = new Vec2(at.X + (radius + 1f) * (float)Math.Cos(sa), at.Z + (radius + 1f) * (float)Math.Sin(sa));
-                        if (near.X < 1f || near.Z < 1f || near.X > size - 1f || near.Z > size - 1f || Terrain.CircleBlocked(near.X, near.Z, 0.6f)) continue;
-                        field.Build(Terrain, (int)Math.Floor(near.X / Terrain.NavCell), (int)Math.Floor(near.Z / Terrain.NavCell));
-                        all = true;
-                        for (int f = 0; f < Rules.Factions.Length && all; f++) if (Rules.Factions[f].Players > 0 && !field.Reached(Rules.Factions[f].Spawn)) all = false;
-                    }
-                    if (all) return at;
-                }
-            throw new InvalidOperationException("no clear" + (reachable ? ", reachable" : "") + " ground of radius " + radius + " anywhere near (" + want.X + ", " + want.Z + ")");
         }
 
         /// <summary>每个 tick：对局的钟、进入决战、旗的占领。</summary>

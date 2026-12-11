@@ -17,7 +17,7 @@ namespace StarStaker.P0a.EditorTools
         const string BuildInfoPath = ResDir + "/buildinfo.txt";
 
         // ---------- 初始化 ----------
-        [MenuItem("StarStaker/P0a/1 Setup (materials + scene)")]
+        [MenuItem("StarStaker/Old performance test (P0a)/1 Setup (materials + scene)", false, 80)]
         public static void Setup()
         {
             Directory.CreateDirectory(ResDir);
@@ -80,13 +80,13 @@ namespace StarStaker.P0a.EditorTools
         }
 
         // ---------- 构建 ----------
-        [MenuItem("StarStaker/P0a/2 Build Web (multithreaded)")]
+        [MenuItem("StarStaker/Old performance test (P0a)/2 Build Web (multithreaded)", false, 80)]
         public static void BuildWebMT() { BuildWeb(true); }
 
-        [MenuItem("StarStaker/P0a/3 Build Web (single thread)")]
+        [MenuItem("StarStaker/Old performance test (P0a)/3 Build Web (single thread)", false, 80)]
         public static void BuildWebST() { BuildWeb(false); }
 
-        [MenuItem("StarStaker/P0a/4 Build Windows")]
+        [MenuItem("StarStaker/Old performance test (P0a)/4 Build Windows", false, 80)]
         public static void BuildWindows()
         {
             EnsureSetup();

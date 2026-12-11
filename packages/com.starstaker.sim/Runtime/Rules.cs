@@ -242,7 +242,6 @@ namespace StarStaker.Sim
         public int TickHz = 30;                    // P0-PLAN：30Hz 权威 tick
         public float ArenaSize = 200f;             // 占位
         public float WallDensity = 0.004f;         // 占位：每格生成墙段的概率
-        public bool MirrorWalls;                   // 随机墙段只生成半张图，另一半是它绕场地中心转半圈的样子：两边的地形完全对称（SQD-09，战术小队）
         /// <summary>对局结束后过多久服务器自动再开一局（主动 PvE、战术小队各有自己的数值；其余玩法不自动开）。</summary>
         public float RematchAfterSec { get { return Pve.Active ? Pve.RematchAfterSec : Squad.Active ? Squad.RematchAfterSec : 0f; } }
         public float SpawnWallClearance = 10f;     // 占位：随机墙段离各阵营出生点至少这么远（米）
@@ -727,9 +726,36 @@ namespace StarStaker.Sim
         /// </summary>
         void ApplyLandform()
         {
+            if (Squad.Active) { PickSquadLandform(); Ceiling = Landform == Landform.Ruins ? OctagonCeiling : Land.FlightCeiling; return; }
             Vec2 spawn = Terrain.LandformSpawn(Landform, ArenaSize, TerrainSeed, Land);
             for (int f = 0; f < Factions.Length; f++) Factions[f].Spawn = spawn;
             Ceiling = Landform == Landform.Ruins ? OctagonCeiling : Land.FlightCeiling;
+        }
+
+        /// <summary>
+        /// 战术小队、双船这一局用哪种地貌（SQD-13）：地形的种子就是对局的种子；从 Squad.Landforms 里按种子挑一种，摆不下船和出生点就顺着表换下一种。
+        /// 服务器开局与客户端握手走的是同一个函数（MatchRuleSet.Create），所以两边挑到的是同一种。出生点不动：两方左右各一个，写在规则集里。
+        /// </summary>
+        void PickSquadLandform()
+        {
+            TerrainSeed = Seed;
+            string[] names = Squad.Landforms.Split(',');
+            var kinds = new Landform[names.Length];
+            for (int k = 0; k < names.Length; k++)
+            {
+                Landform lf;
+                if (!Enum.TryParse(names[k].Trim(), true, out lf) || !Enum.IsDefined(typeof(Landform), lf)) throw new ArgumentException("Squad.Landforms names '" + names[k] + "'; known: flat, plain, desert, canyon, archipelago, ruins");
+                kinds[k] = lf;
+            }
+            int start = (int)((uint)Seed % (uint)kinds.Length);
+            string why = "";
+            for (int k = 0; k < kinds.Length; k++)
+            {
+                Landform = kinds[(start + k) % kinds.Length];
+                try { new Terrain(ArenaSize).LoadZone(this); return; }
+                catch (InvalidOperationException e) { why += " " + Landform + ": " + e.Message + ";"; }
+            }
+            throw new ArgumentException("none of the landforms in Squad.Landforms (" + Squad.Landforms + ") can hold the ships and spawn points for seed " + Seed + ":" + why);
         }
 
         /// <summary>
@@ -812,9 +838,10 @@ namespace StarStaker.Sim
         public static MatchRuleSet Squad4v4()
         {
             var r = Base("squad-4v4", 80f);
-            // 场地（SQD-09，用户 2026-12-11：“小队专用地图待定……暂时还是用随机地图来测吧，大不了随机地貌随机地形生成半张地图，然后生成对称的另一半”）：
-            // 默认的随机墙段，生成半张、另一半对称
-            r.MirrorWalls = true;
+            // 场地（SQD-09、SQD-13，用户 2026-12-11：“小队专用地图待定……暂时还是用随机地图来测吧，大不了随机地貌随机地形生成半张地图，然后生成对称的另一半”）：
+            // 每局按种子挑一种地貌（Squad.Landforms），生成半张、另一半对称；旗、船、出生点都由场地定（Terrain.LoadZone）
+            r.LandformTerrain = true;
+            r.Squad.Landforms = "flat,plain,desert,canyon,ruins";   // 群岛不进小队模式（SQD-14，用户 2026-12-11 21:46）；双船仍是六种
             r.DynamicJoin = true;   // 联网的玩法：座位开局是空的，玩家握手后入场（服务器按默认参数开房间，缺了这一条房间开不出来——12-11 在 Unity 里实测查出）
             r.Factions = new[]
             {
@@ -825,6 +852,7 @@ namespace StarStaker.Sim
             r.PlayersRespawn = true; r.RespawnSec = 10f;
             r.Squad.Active = true;
             r.WinEvaluator = "squad";
+            r.ApplyLandform();
             return r;
         }
 
@@ -836,7 +864,7 @@ namespace StarStaker.Sim
         public static MatchRuleSet DualShip4v4()
         {
             var r = Base("dualship-4v4", 200f);
-            r.MirrorWalls = true;
+            r.LandformTerrain = true;   // 与小队同一套场地（SQD-13）
             r.DynamicJoin = true;
             r.Factions = new[]
             {
@@ -854,6 +882,7 @@ namespace StarStaker.Sim
             // 比如烟雾弹套装B四件套+攻速6榴弹炮”）：船的耐久比小队低。8000：烟雾 B 四件套加 6 级攻速的榴弹炮一个人打 3 分钟；4 打 2 的碾压局九成在 7 分钟左右打掉船
             r.Units[UnitShip].MaxShield = 8000f;
             r.WinEvaluator = "squad";
+            r.ApplyLandform();
             return r;
         }
 

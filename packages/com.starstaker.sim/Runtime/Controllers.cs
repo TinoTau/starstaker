@@ -59,6 +59,66 @@ namespace StarStaker.Sim
         public Vec2 SpawnOf(int faction) { return s.Rules.Factions[faction].Spawn; }
         /// <summary>地面上从 from 去 to 该往哪个方向走：能直走就直走，否则沿寻路场绕开墙、深水与崖壁（与机器人、怪物用的是同一个函数）。</summary>
         public Vec2 WalkDir(Vec2 from, Vec2 to) { return s.WalkDir(from, to, null); }
+
+        /// <summary>
+        /// from 是不是站在走不了的地方（寻路格不通：深水边上或深水里、陡坡上）。是的话 escape 给出照通行规则（Terrain.MoveBlocked）能走出去的方向：
+        /// 陡坡上朝下；脚下有水就朝水浅的一边（地面升高的方向）；周围探不出高低（水底是平的）就朝最近的一格能走的地。
+        /// 只有带高度场的场地（地貌）才有这种地方；平地场地一律返回 false。
+        /// </summary>
+        public bool OffWalkableGround(Vec2 from, out Vec2 escape)
+        {
+            escape = new Vec2(0f, 0f);
+            var t = s.Terrain;
+            if (t.H == null) return false;
+            float cell = t.NavCell; int n = t.NavN, cx = (int)Math.Floor(from.X / cell), cz = (int)Math.Floor(from.Z / cell);
+            if ((uint)cx >= (uint)n || (uint)cz >= (uint)n || t.NavOpen(cx, cz)) return false;
+            const float probe = 0.5f, flat = 0.02f;   // 量坡向用的步长（米）；高度差不到 flat 就当作平的。几何上的量，不是玩法数值
+            bool steep = t.Steep(from.X, from.Z);
+            if (steep || t.WaterDepth(from.X, from.Z) > 0f)
+            {
+                // 十六个方向各探一步：陡坡上挑地面降得最多的，水里挑地面升得最多的。
+                // 水底几乎是平的（哪边都升不了 flat）时，在不变深的方向里挑最朝着“最近的一格能走的地”的那个
+                float here = t.FieldHeight(from.X, from.Z), bestGain = flat, bestToward = -2f;
+                Vec2 level = new Vec2(0f, 0f), toFirm = steep ? new Vec2(0f, 0f) : (NearestWalkable(from) - from).Normalized;
+                for (int k = 0; k < 16; k++)
+                {
+                    double ang = k * Math.PI / 8.0;
+                    var d = new Vec2((float)Math.Cos(ang), (float)Math.Sin(ang));
+                    float gain = t.FieldHeight(from.X + d.X * probe, from.Z + d.Z * probe) - here;
+                    if (steep) gain = -gain;
+                    if (gain > bestGain) { bestGain = gain; escape = d; }
+                    float toward = d.X * toFirm.X + d.Z * toFirm.Z;
+                    if (!steep && gain >= 0f && toward > bestToward) { bestToward = toward; level = d; }
+                }
+                if (bestGain > flat) return true;
+                if (bestToward > -2f) { escape = level; return true; }
+            }
+            escape = (NearestWalkable(from) - from).Normalized;
+            return true;
+        }
+
+        /// <summary>离 p 最近的一格能走的地的中心；p 自己那格能走（或场地没有高度场、整张图都走不了）就是 p。</summary>
+        public Vec2 NearestWalkable(Vec2 p)
+        {
+            var t = s.Terrain;
+            if (t.H == null) return p;
+            float cell = t.NavCell; int n = t.NavN, cx = (int)Math.Floor(p.X / cell), cz = (int)Math.Floor(p.Z / cell);
+            if ((uint)cx >= (uint)n || (uint)cz >= (uint)n || t.NavOpen(cx, cz)) return p;
+            float best = float.MaxValue; Vec2 firm = p;
+            for (int ring = 1; ring < n && best == float.MaxValue; ring++)
+                for (int dz = -ring; dz <= ring; dz++)
+                    for (int dx = -ring; dx <= ring; dx++)
+                    {
+                        if (Math.Max(Math.Abs(dx), Math.Abs(dz)) != ring) continue;
+                        int x = cx + dx, z = cz + dz;
+                        if ((uint)x >= (uint)n || (uint)z >= (uint)n || !t.NavOpen(x, z)) continue;
+                        var c = new Vec2((x + 0.5f) * cell, (z + 0.5f) * cell);
+                        float d = Vec2.DistSq(c, p);
+                        if (d < best) { best = d; firm = c; }
+                    }
+            return firm;
+        }
+
         /// <summary>看得见的单位 e 各部位的状态；它没有部位（或看不见）返回 null。</summary>
         public PartState[] PartsOf(int e) { return CanSee(e) ? s.Parts[e] : null; }
         public Vec2 Rally { get { return s.Rally[Faction]; } }
@@ -451,14 +511,31 @@ namespace StarStaker.Sim
                 // 够不着的高度上不出手（白挥一下、白用一次突进）
                 if (melee && Math.Abs(ft.M.Y - me.M.Y) > v.Rules.MeleeVertical) { buttons &= unchecked((byte)~(InputCmd.Light | InputCmd.Heavy)); lunge = 0f; }
             }
+            // 落在走不了的地方（深水里、陡坡上——跳过去、飞着打完落下来、被打飞过去）：寻路没有这一格，朝目标直走又被通行规则挡住
+            // （深水里只能往浅处走，陡坡只能往下走，Terrain.MoveBlocked）。照这条规则走出去，别的先放下
+            Vec2 escape;
+            if (diff.Pathfind && v.OffWalkableGround(me.M.Pos, out escape)) { move = escape; vert = 0f; }
+            // 寻路带着走上石桥这类顶棚，桥面比脚下高出一截（崖边的地面略低于桥面）：迈不上去，跳得上去就起跳
+            if (diff.Pathfind && move.LenSq > 0.01f && v.Terrain.H != null)
+            {
+                Vec2 ahead = me.M.Pos + move.Normalized * (def.Radius + 0.5f);
+                if (v.Terrain.Kind((int)Math.Floor(ahead.X), (int)Math.Floor(ahead.Z)) == 3)
+                {
+                    float step = v.Terrain.RoofTop - me.M.Y;
+                    if (step > Terrain.StepEps && step <= v.Rules.JumpHeight) buttons |= InputCmd.Jump;
+                }
+            }
             var cmd = InputCmd.From(move, aim, buttons, lunge);
             if (ownPitch) cmd = cmd.WithVertical(0f, pitch, false);
             else if (vert != 0f) cmd = cmd.WithVertical(vert, 0f, true);
             sink.SubmitInput(entity, cmd, seq++, 0, -1f);
         }
 
-        /// <summary>朝 to 走的方向。delta 是按场地形状算好的位移（直走时用它）；打开了绕路的机器人玩家改问寻路。</summary>
-        Vec2 Toward(WorldView v, Vec2 from, Vec2 to, Vec2 delta) { return diff.Pathfind ? v.WalkDir(from, to) : delta.Normalized; }
+        /// <summary>
+        /// 朝 to 走的方向。delta 是按场地形状算好的位移（直走时用它）；打开了绕路的机器人玩家改问寻路。
+        /// 要去的地方本身走不了（对手站在深水边上、陡坡上，寻路没有那一格）时，改去离它最近的一格能走的地。
+        /// </summary>
+        Vec2 Toward(WorldView v, Vec2 from, Vec2 to, Vec2 delta) { return diff.Pathfind ? v.WalkDir(from, v.NearestWalkable(to)) : delta.Normalized; }
     }
 
     /// <summary>指挥层（机器人玩家一方）：投放运兵舱，集合点定在 objective。落地后的机器人由 RobotCommander 调度（PVE-122）。</summary>

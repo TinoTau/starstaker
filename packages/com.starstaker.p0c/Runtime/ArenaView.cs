@@ -503,13 +503,26 @@ namespace StarStaker.P0c
             if (golden) Draw(disc, unlit, Trs(p + Vector3.up * 0.05f, 0, new Vector3(d * 2.4f, 1, d * 2.4f)), Gold);
             if (self) Draw(disc, unlit, Trs(p + Vector3.up * 0.04f, 0, new Vector3(d * 1.7f, 1, d * 1.7f)), new Color(1, 1, 1, 1));
             if (safe) { Color c = new Color(1f, 1f, 1f, 0.22f); Draw(cyl, fx, Trs(p + Vector3.up * 1.0f, 0, new Vector3(d * 1.9f, 2.2f, d * 1.9f)), c); }
-            // 护盾条
-            if (shield01 >= 0f)
-            {
-                Draw(box, unlit, Trs(p + Vector3.up * 2.25f, 0, new Vector3(1.2f, 0.10f, 0.10f)), new Color(0.1f, 0.1f, 0.1f));
-                float w = Mathf.Max(0.02f, 1.2f * Mathf.Clamp01(shield01));
-                Draw(box, unlit, Trs(p + new Vector3(-(1.2f - w) * 0.5f, 2.25f, -0.01f), 0, new Vector3(w, 0.14f, 0.14f)), new Color(0.35f, 0.9f, 1f));
-            }
+            // 头顶的护盾条：自己的不画（在底部的黏土界面里已经有了），别人的照画（UI-01）
+            if (!self && shield01 >= 0f) DrawBar(p + Vector3.up * 2.25f, 1.2f, shield01, faction);
+        }
+
+        /// <summary>每一帧由宿主写入：相机的朝向（头顶的条正对着它），和看的人自己的阵营（分己方、敌方的颜色；观战时是 -1）。</summary>
+        public Quaternion BarFacing = Quaternion.identity;
+        public int ViewerFaction = -1;
+        static readonly Color BarFriendly = new Color(0.35f, 0.85f, 0.4f), BarHostile = new Color(0.92f, 0.3f, 0.3f), BarBack = new Color(0.1f, 0.1f, 0.1f);
+
+        /// <summary>
+        /// 头顶的护盾条（UI-03、UI-04，用户 2026-12-11 21:37）：己方绿色、敌方红色；永远正对相机（一块跟着相机转的薄片，不是固定朝向的方块）。
+        /// 玩家、机器人、怪物、运输船共用这一个画法。at 是条的中心，width 是满条的宽度（米）。
+        /// </summary>
+        void DrawBar(Vector3 at, float width, float v01, int faction)
+        {
+            float w = Mathf.Max(0.02f, width * Mathf.Clamp01(v01));
+            Draw(box, unlit, Matrix4x4.TRS(at, BarFacing, new Vector3(width, 0.10f, 0.01f)), BarBack);
+            // 填充靠左对齐，比底板朝相机近一点
+            Vector3 fill = at + BarFacing * new Vector3(-(width - w) * 0.5f, 0f, -0.02f);
+            Draw(box, unlit, Matrix4x4.TRS(fill, BarFacing, new Vector3(w, 0.13f, 0.01f)), faction == ViewerFaction ? BarFriendly : BarHostile);
         }
 
         /// <summary>
@@ -533,10 +546,7 @@ namespace StarStaker.P0c
             Draw(box, lit, Trs(p + Vector3.up * (h * 0.5f), yaw, new Vector3(d, h, wide)), body);
             // 朝向：正面伸出的一小块
             Draw(box, lit, Trs(p + Vector3.up * (h * 0.7f), yaw, Vector3.one) * Matrix4x4.TRS(new Vector3(radius, 0, 0), Quaternion.identity, new Vector3(d * 0.5f, 0.18f, 0.18f)), new Color(0.14f, 0.15f, 0.18f));
-            // 护盾条
-            Draw(box, unlit, Trs(p + Vector3.up * (h + 0.35f), 0, new Vector3(1.0f, 0.08f, 0.08f)), new Color(0.1f, 0.1f, 0.1f));
-            float w = Mathf.Max(0.02f, 1.0f * Mathf.Clamp01(shield01));
-            Draw(box, unlit, Trs(p + new Vector3(-(1.0f - w) * 0.5f, h + 0.35f, -0.01f), 0, new Vector3(w, 0.11f, 0.11f)), monster ? new Color(0.9f, 0.35f, 0.35f) : new Color(0.35f, 0.9f, 1f));
+            DrawBar(p + Vector3.up * (h + 0.35f), 1.0f, shield01, faction);
         }
 
         /// <summary>
