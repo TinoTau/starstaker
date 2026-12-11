@@ -626,16 +626,27 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(-1, s.E[distant].Target); Assert.Equal(p, s.E[looseOne].Target);
             // 玩家一直往外跑（比小怪快）：小队追出一段就放弃，不成队的继续追
             var start = new Dictionary<int, Vec2>(); foreach (int i in squads) start[i] = s.E[i].M.Pos;
-            float far = 0f;
+            float far = 0f, chased = 0f;
             for (int k = 0; k < 12 * r.TickHz; k++)
             {
                 s.E[p].Shield = s.MaxShieldOf(p);
                 Put(s, p, s.E[p].M.Pos.X + 4.4f / r.TickHz, s.E[p].M.Pos.Z);            // 略慢于小怪：不设范围的话它们会一直追到
                 s.Step();
-                foreach (int i in squads) far = Math.Max(far, (s.E[i].M.Pos - start[i]).Len);
+                foreach (int i in squads)
+                {
+                    far = Math.Max(far, (s.E[i].M.Pos - start[i]).Len);
+                    // 规则本身（PVE-114）：追的时候，离开始追的地方不超过 SquadChaseDist（最多多走出一个 tick 的路）
+                    if (s.E[i].Chasing) chased = Math.Max(chased, (s.E[i].M.Pos - s.E[i].ChaseFrom).Len);
+                }
             }
             foreach (int i in squads) Assert.NotEqual(p, s.E[i].Target);
-            Assert.InRange(far, r.Pve.SquadChaseDist * 0.8f, r.Pve.SquadChaseDist + 6f);
+            // 原来的上限是“离一秒之后的位置不超过 SquadChaseDist + 6”：那个量把放弃之后回去拆堡垒走的路也算进去了，6 米是估的
+            // （2026-12-11 直线行走的检查修正之后回去的路线变了，量到 24.04）。现在直接查规则：追击中离起追点的距离，上限是 SquadChaseDist 加一个找目标间隔的路程（18.9 米，原来是 24）
+            Assert.True(far >= r.Pve.SquadChaseDist * 0.8f, "the squads hardly chased: " + far);
+            // 追出范围是在“每次重新找目标之后”查的（每 UnitRetargetSec 一次），所以最多多走出一个找目标的间隔加一个 tick 的路
+            float over = r.Units[r.Pve.NativeGrunt].Speed * (r.UnitRetargetSec + 1f / r.TickHz);
+            Assert.True(chased <= r.Pve.SquadChaseDist + over, "a squad member chased " + chased + " m from where it started chasing; the limit is " + r.Pve.SquadChaseDist + " plus " + over);
+            Assert.True(chased >= r.Pve.SquadChaseDist * 0.9f, "nobody chased close to the limit: " + chased);
         }
 
         /// <summary>八只同种怪物围着堡垒摆一圈，东北角的下层象限预先打掉一半；跑 25 秒后各自在拆哪一角（位 0 东、位 1 北）。</summary>

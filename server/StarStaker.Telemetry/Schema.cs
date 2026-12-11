@@ -82,7 +82,7 @@ namespace StarStaker.Telemetry
             // ---- PvP ----
             { "pvp.round", Server("round", "seconds", "players", "kills") },
             // 战术小队（SQD）：一局一条；运输船的耐久曲线每 ShipSampleSec 每方一个点；进入决战的时刻
-            { "squad.match", Server("winner", "reason", "seconds", "showdown", "ship_left_01_0", "ship_left_01_1", "flag_s_0", "flag_s_1", "kills_0", "kills_1") },
+            { "squad.match", Server("winner", "reason", "seconds", "showdown", "ship_left_01_0", "ship_left_01_1", "flag_s_0", "flag_s_1", "kills_0", "kills_1", "robots_lost_0", "robots_lost_1", "items_earned_0", "items_earned_1") },
             { "squad.ship_health", Server("side", "second", "left_01") },
             { "squad.showdown", Server("second") },
             // ---- 对局之外（客户端上报，TEL-10）----

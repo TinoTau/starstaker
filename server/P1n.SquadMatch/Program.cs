@@ -24,7 +24,7 @@ static class Program
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
-        int matches = 20, seed = 1, attackEvery = -1; double maxSeconds = 1500; float defend = -1f; bool joinReverse = false; string label = "", outDir = null;
+        int matches = 20, seed = 1, attackEvery = -1; double maxSeconds = 1500; float defend = -1f; int side1Players = -1; bool joinReverse = false; string ruleSet = "squad-4v4"; string label = "", outDir = null;
         var sets = new List<string>();
         for (int i = 0; i + 1 < args.Length; i += 2)
         {
@@ -36,18 +36,20 @@ static class Program
             else if (args[i] == "--ship-attack-every") attackEvery = int.Parse(v);   // 每几名代打里有一名去打船；0 没有人专门打船
             else if (args[i] == "--defend-radius") defend = float.Parse(v, CultureInfo.InvariantCulture);
             else if (args[i] == "--label") label = v;
+            else if (args[i] == "--rules") ruleSet = v;
+            else if (args[i] == "--side1-players") side1Players = int.Parse(v);   // 1 方只上这么多人（碾压局：人数不对等）   // squad-4v4（默认）或 dualship-4v4
             else if (args[i] == "--out") outDir = v;
             else if (args[i] == "--join-order") { if (v != "forward" && v != "reverse") throw new ArgumentException("--join-order is forward or reverse"); joinReverse = v == "reverse"; }
             else throw new ArgumentException("unknown option " + args[i]);
         }
         var csv = new StringBuilder("label,tuning,seed,winner,reason,seconds,ship0_pct,ship1_pct,flag0_s,flag1_s,kills0,kills1,showdown\n");
         var byReason = new Dictionary<string, int>(); var wins = new int[2]; double secSum = 0; int decided = 0;
-        Console.WriteLine("squad match | " + matches + " matches | " + (sets.Count > 0 ? string.Join(" ", sets) : "default rules") + (label.Length > 0 ? " | " + label : ""));
+        Console.WriteLine(ruleSet + " | " + matches + " matches | " + (sets.Count > 0 ? string.Join(" ", sets) : "default rules") + (label.Length > 0 ? " | " + label : ""));
         Console.WriteLine("seed   winner reason          time   ship0% ship1%  flag0  flag1  kills0 kills1");
         for (int m = 0; m < matches; m++)
         {
             int ms = seed + m * 7919;
-            var rules = MatchRuleSet.Create("squad-4v4", new MatchParams { Seed = ms, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = sets.ToArray() });
+            var rules = MatchRuleSet.Create(ruleSet, new MatchParams { Seed = ms, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = sets.ToArray() });
             var sim = new Simulation(rules);
             var tally = new Tally { Sim = sim, Kills = new int[rules.Factions.Length] };
             sim.Events = tally;
@@ -65,11 +67,21 @@ static class Program
                 {
                     // --join-order reverse：每个座位先让 1 方进场（实体编号在前），用来分辨“哪一方赢得多”是出生的一侧造成的还是进场先后造成的
                     int f = joinReverse ? rules.Factions.Length - 1 - j : j;
+                    if (f == 1 && side1Players >= 0 && k >= side1Players) continue;
                     int e = sim.JoinPlayer(f, unit);
                     if (e < 0) throw new InvalidOperationException("seat " + k + " of side " + f + " could not join");
                     sim.Wear(e, Loadout.Parse(outfit.ToString()));
                     brains.Add(new BotIndividual(e, diff, 7919 * (e + 1) + ms)); views.Add(new WorldView(sim, f));
                 }
+            }
+            // 有运兵舱的玩法（双船）：每方一个投放运兵舱的指挥、一个调度机器人的自动指挥，与服务器上的房间同一套（ArenaHost）
+            for (int f = 0; f < rules.Factions.Length; f++)
+            {
+                if (!rules.Factions[f].HasPods) continue;
+                int anchor = -1;
+                for (int i = 0; i < sim.Count && anchor < 0; i++) if (sim.E[i].Kind == EntityKind.Player && sim.E[i].Faction == f) anchor = i;
+                brains.Add(new BotCommander(anchor, new Vec2(rules.ArenaSize * 0.5f, rules.ArenaSize * 0.5f))); views.Add(new WorldView(sim, f));
+                brains.Add(new RobotCommander()); views.Add(new WorldView(sim, f));
             }
             int ticks = (int)(maxSeconds * rules.TickHz);
             for (int t = 0; t < ticks && !sim.Ended; t++)

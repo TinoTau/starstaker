@@ -31,6 +31,8 @@ namespace StarStaker.Sim
             c.LungePitch = (sbyte)Math.Round(Math.Max(-1f, Math.Min(1f, rad / 1.57079637f)) * 127f);
             return c;
         }
+        /// <summary>同一条输入去掉所有操作（不移动、不升降、不按键），只留朝向与俯仰：对局结束之后服务器与客户端的预测都这样执行输入。</summary>
+        public InputCmd Idle() { var c = this; c.MoveX = 0; c.MoveZ = 0; c.MoveY = 0; c.Buttons = 0; c.Lunge = 0; return c; }
         public InputCmd WithVertical(float moveY, float pitchRad, bool autoPitch)
         {
             var c = this;
@@ -84,6 +86,8 @@ namespace StarStaker.Sim
         void SubmitDropGear(int entity, int item);
         /// <summary>把背包里的一种素材整堆扔在脚下：material 是素材序号。</summary>
         void SubmitDropMaterial(int entity, int material);
+        /// <summary>选出生点（战术小队、双船，SQD-11）：point 是己方出生点的序号，下一次出生时生效。</summary>
+        void SubmitSpawnChoice(int entity, int point);
     }
 
     /// <summary>东西捡不起来、扔不下去的原因（MatchEventType.LootRefused 的 C）。</summary>

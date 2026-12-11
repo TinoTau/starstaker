@@ -52,6 +52,8 @@ namespace StarStaker.Sim
                     if (!Terrain.CircleBlocked(p.X, p.Z, Rules.SafeSpawnClearRadius)) return p;
                 }
             }
+            if (Rules.Squad.Active && SquadSpawns.Length > f && SquadSpawns[f] != null && SlotOf[i] >= 0)
+                return FindFree(SquadSpawns[f][SpawnChoice[SlotOf[i]]], Math.Min(Rules.SpawnSpread, Rules.Squad.SpawnClear - 1f)); // 自己选的那个出生点（SQD-11）
             return FindFree(Rules.Factions[f].Spawn, Rules.SpawnSpread);
         }
 

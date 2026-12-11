@@ -13,9 +13,9 @@ namespace StarStaker.Sim.Net
 
     public static class Proto
     {
-        public const byte Version = 45;
+        public const byte Version = 46;
         // 客户端 -> 服务器
-        public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CDropGear = 12 /* 把背包里的一件装备扔在脚下：u16 装备清单里的序号 */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
+        public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CSpawn = 13 /* 选出生点（SQD-11）：u8 己方出生点的序号 */, CDropGear = 12 /* 把背包里的一件装备扔在脚下：u16 装备清单里的序号 */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
         public const byte CRtcOffer = 6, SRtcAnswer = 8;
         // 服务器 -> 客户端
@@ -420,6 +420,10 @@ namespace StarStaker.Sim.Net
                 w.U16(Math.Min(65535, (sim.TicksToShowdown + hz - 1) / hz));
                 // v45：分出胜负了没有、谁赢、怎么赢的（结算画面用；中途进来的人也看得到）
                 w.U8(sim.Ended && sim.Winner >= 0 ? sim.Winner : 255); w.U8((int)sim.WonBy);
+                // v46：看的人那一方的出生点在哪、他自己选的是第几个（SQD-11）；观战的没有
+                var pts = vf >= 0 && vf < sim.SquadSpawns.Length ? sim.SquadSpawns[vf] : null;
+                w.U8(pts != null ? pts.Length : 0);
+                if (pts != null) { for (int k = 0; k < pts.Length; k++) { w.U16(QPos(pts[k].X, rules.ArenaSize)); w.U16(QPos(pts[k].Z, rules.ArenaSize)); } w.U8(vq >= 0 ? sim.SpawnChoice[vq] : 0); }
             }
         }
 
@@ -479,6 +483,10 @@ namespace StarStaker.Sim.Net
                 v.FlagPos = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
                 v.Showdown = r.U8() != 0; v.ShowdownInSec = r.U16();
                 int winner = r.U8(); v.SquadWinner = winner == 255 ? -1 : winner; v.SquadWonBy = (WinReason)r.U8();
+                int spawns = r.U8();
+                if (v.SpawnPoints == null || v.SpawnPoints.Length != spawns) v.SpawnPoints = new Vec2[spawns];
+                for (int k = 0; k < spawns; k++) v.SpawnPoints[k] = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
+                v.SpawnChoice = spawns > 0 ? r.U8() : 0;
             }
             v.Seen = true;
         }
@@ -667,6 +675,7 @@ namespace StarStaker.Sim.Net
         public int UpgradeItems;          // 自己还剩几个肉鸽升级道具（战术小队开局发 15 个，SQD-02）
         // 战术小队的目标（SQD-03 至 05）：每方的船是哪个实体、还剩多少；每方占旗累计了几秒、此刻谁在占；是否已进入决战、还有几秒
         public bool Squad; public int[] Ship; public float[] Ship01; public int[] FlagHeldSec; public int FlagHolder; public Vec2 FlagPos; public bool Showdown; public int ShowdownInSec;
+        public Vec2[] SpawnPoints; public int SpawnChoice; // 己方的出生点、自己选的是第几个（SQD-11）
         public int SquadWinner; public WinReason SquadWonBy; // 战术小队分出胜负之后：哪一方赢、怎么赢的；还没结束时 SquadWinner 为 -1（要在读到 Squad 之后才有意义）
         public bool CanSwitch; public int SwitchTicks; // 站的地方能不能换装；换装冷却还剩多少 tick
         public int[] StatusTicks;         // 自己身上的状态各还剩多少 tick（按 StatusKind 的次序；0 为没有）

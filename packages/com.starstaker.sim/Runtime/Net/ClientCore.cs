@@ -184,6 +184,13 @@ namespace StarStaker.Sim.Net
             return w.N;
         }
 
+        /// <summary>选出生点（SQD-11）：point 是 Growth.SpawnPoints 里的序号，下一次出生时生效。</summary>
+        public int WriteSpawnChoice(byte[] dst, int point)
+        {
+            var w = new W(dst); w.U8(Proto.CSpawn); w.U8(point);
+            return w.N;
+        }
+
         /// <summary>把背包里的一件装备扔在脚下（EQP-60）：item 是装备清单里的序号（Rules.Equip.CatalogueIndex）。</summary>
         public int WriteDropGear(byte[] dst, int item)
         {
@@ -265,6 +272,7 @@ namespace StarStaker.Sim.Net
                 }
             }
             var cmd = InputCmd.From(move, aimRad, buttons, lunge).WithVertical(moveY, pitchRad, autoPitch).WithLungePitch(lungePitch);
+            if (Growth.Squad && Growth.SquadWinner >= 0) cmd = cmd.Idle();   // 分出胜负之后不能再操作人物（SQD-12）：与服务器执行的同一条
             if (Alive) cmd = PlayerMotor.GateFlask(cmd, Shield, OwnMaxShield);   // 满护盾不喝血瓶（EQP-51）：与服务器同一个函数
             uint seq = nextSeq++;
             if (Alive)

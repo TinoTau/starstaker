@@ -34,7 +34,7 @@ namespace StarStaker.P0c
         static readonly Color[] LootColors = { new Color(0.95f, 0.95f, 0.95f), new Color(0.35f, 0.6f, 1f), new Color(0.72f, 0.4f, 1f), new Color(1f, 0.6f, 0.15f) };
         /// <summary>稀有程度（0 到 3）的颜色：地上的光柱与背包里的格子用同一份。</summary>
         public static Color LootColor(int rarity) { return LootColors[Mathf.Clamp(rarity, 0, LootColors.Length - 1)]; }
-        static readonly string[] ModeNames = { "server default", "octagon", "shell arena", "mini planet", "PvE match", "tactical squad" }, ModeKeys = { "", "octagon", "shell", "planet", "pve", "squad" };
+        static readonly string[] ModeNames = { "server default", "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship" }, ModeKeys = { "", "octagon", "shell", "planet", "pve", "squad", "dualship" };
         static readonly string[] LandformKeys = { "plain", "desert", "canyon", "archipelago", "ruins" };
         bool wantRtc = NetSocket.RtcSupported; // 网页版默认同时开不可靠通道；编辑器里没有
         int rtcPhase;   // 0 未开始 1 已启动，等 offer 2 offer 已发出
@@ -265,11 +265,29 @@ namespace StarStaker.P0c
                 GUI.Label(new Rect(fx, 16f, 140f, 18f), (f == core.Faction ? T("our ship", "我方运输船") : T("enemy ship", "敌方运输船")), inkBold);
                 Fill(new Rect(fx, 36f, 130f, 9f), ClayGrey);
                 Fill(new Rect(fx, 36f, 130f * Mathf.Clamp01(g.Ship01[f]), 9f), fc);
-                GUI.Label(new Rect(fx, 48f, 140f, 18f), T("flag ", "占旗 ") + (g.FlagHeldSec[f] / 60) + ":" + (g.FlagHeldSec[f] % 60).ToString("00") + " / " + (need / 60) + ":" + (need % 60).ToString("00") + (g.FlagHolder == f ? "  ●" : ""), ink);
+                if (core.Rules.Squad.HasFlag) GUI.Label(new Rect(fx, 48f, 140f, 18f), T("flag ", "占旗 ") + (g.FlagHeldSec[f] / 60) + ":" + (g.FlagHeldSec[f] % 60).ToString("00") + " / " + (need / 60) + ":" + (need % 60).ToString("00") + (g.FlagHolder == f ? "  ●" : ""), ink);
             }
             float rx = x + 12f + g.Ship.Length * 150f;
             GUI.Label(new Rect(rx, 16f, 180f, 18f), g.Showdown ? T("SHOWDOWN: no respawn", "决战：不再复活") : T("showdown in ", "距离决战 ") + (g.ShowdownInSec / 60) + ":" + (g.ShowdownInSec % 60).ToString("00"), inkBold);
-            if (g.Own) GUI.Label(new Rect(rx, 40f, 180f, 36f), T("upgrade items: ", "升级道具：") + g.UpgradeItems + T("\n1-3 main weapon, 4-6 secondary", "\n1-3 升主武器，4-6 升副武器"), ink);            // ---- 结算（占位的版式）：胜负、怎么赢的、双方的船与占旗、下一局 ----
+            if (g.Own) GUI.Label(new Rect(rx, 40f, 180f, 36f), T("upgrade items: ", "升级道具：") + g.UpgradeItems + T("\n1-3 main weapon, 4-6 secondary", "\n1-3 升主武器，4-6 升副武器"), ink);            // ---- 出生点（SQD-11）：随时可以选，下一次出生时生效；倒下的时候放大提醒。按从左到右的次序排（占位的版式） ----
+            if (g.Own && g.SpawnPoints != null && g.SpawnPoints.Length > 1 && g.SquadWinner < 0)
+            {
+                bool dead = !core.Alive;
+                float bw = dead ? 110f : 64f, bh = dead ? 34f : 22f, sx = w * 0.5f - bw * g.SpawnPoints.Length * 0.5f, sy = dead ? h * 0.5f + 30f : 92f;
+                if (dead) GUI.Label(new Rect(w * 0.5f - 200f, sy - 24f, 400f, 20f), T("choose where to respawn", "选择出生点（被堵了就换一个）"), inkCentre);
+                for (int k = 0; k < g.SpawnPoints.Length; k++)
+                {
+                    var r = new Rect(sx + k * bw, sy, bw - 4f, bh);
+                    Panel(r, k == g.SpawnChoice ? new Color(0.75f, 0.95f, 0.78f) : Color.white);
+                    GUI.Label(r, T("spawn ", "出生点 ") + (k + 1), inkCentre);
+                    if (Event.current.type == EventType.MouseDown && Event.current.button == 0 && r.Contains(Event.current.mousePosition))
+                    {
+                        int nb = core.WriteSpawnChoice(gearBuf, k); sock.Send(gearBuf, nb);
+                        Event.current.Use();
+                    }
+                }
+            }
+            // ---- 结算（占位的版式）：胜负、怎么赢的、双方的船与占旗、下一局 ----
             if (g.SquadWinner < 0) { squadEndedAt = -1f; return; }
             if (squadEndedAt < 0f) squadEndedAt = Time.unscaledTime;
             bool spectator = core.Faction < 0, won = g.SquadWinner == core.Faction;
@@ -282,7 +300,7 @@ namespace StarStaker.P0c
             inkBig.alignment = a0;
             for (int f = 0; f < g.Ship.Length; f++)
                 GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 44f + 22f * f, 580f, 20f),
-                    (f == core.Faction ? T("our side", "我方") : spectator ? T("side ", "第 ") + (f + 1) + T("", " 方") : T("enemy", "敌方")) + T("    ship ", "    运输船 ") + Mathf.RoundToInt(g.Ship01[f] * 100f) + "%" + T("    flag ", "    占旗 ") + (g.FlagHeldSec[f] / 60) + ":" + (g.FlagHeldSec[f] % 60).ToString("00"), inkCentre);
+                    (f == core.Faction ? T("our side", "我方") : spectator ? T("side ", "第 ") + (f + 1) + T("", " 方") : T("enemy", "敌方")) + T("    ship ", "    运输船 ") + Mathf.RoundToInt(g.Ship01[f] * 100f) + "%" + (core.Rules.Squad.HasFlag ? T("    flag ", "    占旗 ") + (g.FlagHeldSec[f] / 60) + ":" + (g.FlagHeldSec[f] % 60).ToString("00") : ""), inkCentre);
             float after = core.Rules.Squad.RematchAfterSec;
             if (after > 0f) GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 44f + 22f * g.Ship.Length, 580f, 20f), T("next match in about ", "下一局约 ") + Mathf.Max(0, Mathf.CeilToInt(after - (Time.unscaledTime - squadEndedAt))) + T(" s", " 秒后开始"), inkCentre);
         }
@@ -322,7 +340,7 @@ namespace StarStaker.P0c
             var st = sock.Status;
             if (st == NetSocket.State.Closed)
             {
-                status = phase == Phase.Connecting ? "cannot reach " + url + " (is the server running?)" : "connection closed";
+                status = phase == Phase.Connecting ? "cannot join " + url + ": the server is not running, or it refused this room (the reason is in the server window)" : "connection closed";
                 phase = Phase.Lost;
                 return;
             }
@@ -1001,7 +1019,10 @@ namespace StarStaker.P0c
                 }
                 view.DrawMarker(at, dim == Pickup.FlaskCharge ? new Color(1f, 0.35f, 0.4f) : RogColors[dim % 3], 0.7f);
             }
-            if (g.Squad)
+            if (g.Squad && g.SpawnPoints != null)
+                for (int k = 0; k < g.SpawnPoints.Length; k++)   // 己方的出生点：地上一个标记，选中的那个更亮（占位的画法）
+                    view.DrawMarker(new Vector3(g.SpawnPoints[k].X, GroundY(g.SpawnPoints[k].X, g.SpawnPoints[k].Z), g.SpawnPoints[k].Z), k == g.SpawnChoice ? new Color(0.4f, 1f, 0.5f) : new Color(0.8f, 0.8f, 0.8f), k == g.SpawnChoice ? 1.2f : 0.8f);
+            if (g.Squad && core.Rules.Squad.HasFlag)
             {
                 // 中场的旗（SQD-04）：一根柱子和一个标记，谁在占就是谁的颜色，没人占或双方都在是白的。占位的画法
                 Color fc = g.FlagHolder >= 0 ? ArenaView.FactionColor(g.FlagHolder) : Color.white;
@@ -1462,7 +1483,7 @@ namespace StarStaker.P0c
             if (mode == 0) return "";
             string q = "?mode=" + ModeKeys[mode];
             bool pveMode = ModeKeys[mode] == "pve";
-            if (ModeKeys[mode] == "squad") return q;   // 战术小队：成长线与 15 个升级道具是这个玩法自带的，没有别的选项
+            if (ModeKeys[mode] == "squad" || ModeKeys[mode] == "dualship") return q;   // 战术小队：成长线与 15 个升级道具是这个玩法自带的，没有别的选项
             if (!pveMode && !pvpGrowth) return q;
             if (pveMode)
             {
@@ -1499,7 +1520,8 @@ namespace StarStaker.P0c
                     pveCase = c + 1 < PveTestCases.Names.Length ? Choice(new[] { PveTestCases.Names[c], PveTestCases.Names[c + 1] }, new[] { c, c + 1 }, pveCase) : Choice(new[] { PveTestCases.Names[c] }, new[] { c }, pveCase);
             }
             if (ModeKeys[mode] == "squad") GUILayout.Label("tactical squad: no robots, 15 upgrade items each (keys 1-6 spend them). Win: destroy the enemy ship, hold the flag 10 min in total, or wipe them after minute 20.", small);
-            if (mode != 0 && ModeKeys[mode] != "pve" && ModeKeys[mode] != "squad")
+            if (ModeKeys[mode] == "dualship") GUILayout.Label("dual ship: 100 robots a side from drop pods (B places the beacon), no items at the start: kill enemy robots to earn them (keys 1-6 spend them). Win: destroy the enemy ship, or wipe them after minute 20.", small);
+            if (mode != 0 && ModeKeys[mode] != "pve" && ModeKeys[mode] != "squad" && ModeKeys[mode] != "dualship")
                 pvpGrowth = Choice(new[] { "PvP: no growth", "PvP: with growth (secondary, sets, roguelike, flask)" }, new[] { 0, 1 }, pvpGrowth ? 1 : 0) == 1;
             if (ModeKeys[mode] == "pve" || (mode != 0 && pvpGrowth))
             {

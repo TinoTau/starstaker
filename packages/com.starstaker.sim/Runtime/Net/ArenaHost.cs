@@ -106,6 +106,21 @@ namespace StarStaker.Sim.Net
             // 每一个会有机器人的一方都有一个自动指挥（PVE-122）：PvE 守堡垒的一方，以及有运兵舱的各方。不管有没有机器人玩家都有
             for (int f = 0; f < Rules.Factions.Length; f++)
                 if (Rules.Factions[f].HasPods || (Rules.Pve.Active && f == Rules.Pve.Defenders)) AddController(new RobotCommander(), f);
+            // 双船：一方全是代打时由一个指挥替他们投运兵舱；这一方有真人就留给真人投（占位：真人与代打怎么分工没有定）
+            if (Rules.Squad.Active)
+                for (int f = 0; f < Rules.Factions.Length; f++)
+                {
+                    if (!Rules.Factions[f].HasPods) continue;
+                    int side = f;
+                    AddController(new BotCommander(-1, new Vec2(Rules.ArenaSize * 0.5f, Rules.ArenaSize * 0.5f)) { Enabled = () => !HumanOn(side) }, f);
+                }
+        }
+
+        /// <summary>这一方此刻有没有真人玩家在场。</summary>
+        bool HumanOn(int faction)
+        {
+            for (int i = 0; i < sessionList.Count; i++) if (sessionList[i].Entity >= 0 && sessionList[i].Faction == faction) return true;
+            return false;
         }
 
         double endedAtMs = -1;       // 这一局（主动 PvE、战术小队）结束时的时刻；-1：还没结束
@@ -371,6 +386,14 @@ namespace StarStaker.Sim.Net
                     if (dim >= Rog.Dims) throw new ProtocolException("drop-element message names dimension " + dim + "; allowed 0 to " + (Rog.Dims - 1));
                     if (s.Entity < 0) return;
                     Sim.SubmitDropElement(s.Entity, dim);
+                    break;
+                }
+                case Proto.CSpawn:
+                {
+                    int point = r.U8();
+                    r.Done();
+                    if (s.Entity < 0) return;
+                    Sim.SubmitSpawnChoice(s.Entity, point);   // 序号合不合法由模拟判（不是己方有的就不理）
                     break;
                 }
                 case Proto.CDropGear:

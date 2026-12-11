@@ -277,6 +277,31 @@ namespace StarStaker.Telemetry.Tests
         }
 
         [Fact]
+        public void ADualShipMatchRecordsRobotLossesAndTheItemsEarnedFromThem()
+        {
+            // 4 分钟就进决战：机器人全部报废，然后全灭一方
+            var rules = MatchRuleSet.Create("dualship-4v4", new MatchParams { Seed = 5, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Squad.ShowdownAtSec=240", "Squad.RematchAfterSec=0" } });
+            using (var store = new SqliteRecordStore(TempFile("t.db")))
+            using (var rec = new Recorder(store))
+            {
+                var host = new ArenaHost(rules, 8);
+                var mr = new MatchRecorder(host, rec, "test-build", "default", entity => 0);
+                host.Tap = mr;
+                double now = 0;
+                for (int k = 0; k < 1500 * rules.TickHz && !host.Sim.Ended; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
+                Assert.True(host.Sim.Ended, "the dual-ship match did not finish in 25 minutes");
+                rec.Flush();
+                Assert.Equal(0, rec.Failed);
+                Assert.Equal(1L, Count(store, "kind='squad.match'"));
+                // 双方都投过运兵舱、都损失过机器人（进决战时在场的全部报废也算损失）
+                Assert.Equal(1L, Count(store, "kind='squad.match' AND json_extract(data,'$.robots_lost_0')>0 AND json_extract(data,'$.robots_lost_1')>0"));
+                Assert.Equal(1L, Count(store, "kind='squad.match' AND json_extract(data,'$.items_earned_0')<=json_extract(data,'$.robots_lost_1') AND json_extract(data,'$.items_earned_1')<=json_extract(data,'$.robots_lost_0')"));
+                Assert.Equal(8L, Count(store, "kind='match.player' AND json_extract(data,'$.mode')='dualship'"));
+                Assert.Equal(1L, (long)store.Scalar("SELECT COUNT(*) FROM records WHERE kind='squad.match' AND rule_set='dualship-4v4'"));
+            }
+        }
+
+        [Fact]
         public void PvpRoundsLeaveOneRecordPerRoundAndPerPlayer()
         {
             var p = MatchRuleSet.Create("public-arena").Params;

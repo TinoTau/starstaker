@@ -18,7 +18,7 @@ namespace StarStaker.Telemetry
         public float BossSampleSec = 30f;
         /// <summary>战术小队里运输船的耐久曲线每隔多少秒记一个点。</summary>
         public float ShipSampleSec = 30f;
-        int nextShipSample; int[] factionKills = new int[0];
+        int nextShipSample; int[] factionKills = new int[0], robotsLostBy = new int[0], robotsKilledByPlayers = new int[0];
 
         RecordContext ctx;
         readonly float[] dealt, taken; readonly int[] hits, kills, deaths, staggers, appearTick, grade;
@@ -58,7 +58,7 @@ namespace StarStaker.Telemetry
             Array.Clear(deaths, 0, deaths.Length); Array.Clear(staggers, 0, staggers.Length);
             for (int i = 0; i < appearTick.Length; i++) appearTick[i] = -1;
             startTick = tick; nextBossSample = 0;
-            nextShipSample = 0; factionKills = new int[r.Factions.Length];
+            nextShipSample = 0; factionKills = new int[r.Factions.Length]; robotsLostBy = new int[r.Factions.Length]; robotsKilledByPlayers = new int[r.Factions.Length];
             SnapshotPerf();
             bossSpawn = bossFirstHit = bossDead = -1f;
             elitesKilled = robotsLost = pods = beacons = animalsAppeared = animalsCaptured = displacedPlayers = displacedOthers = playerDeaths = roundKills = 0;
@@ -134,7 +134,7 @@ namespace StarStaker.Telemetry
                     // 不写的话，回合结束时他已经不在场，这一回合的数据就丢了——丢的恰好是连续两回合第一名的人
                     if (!pve && running && Valid(e.A) && e.Tick > startTick)
                     {
-                        Player(e.A, e.Tick, rules.Squad.Active ? "squad" : "pvp", -1, true);
+                        Player(e.A, e.Tick, !rules.Squad.Active ? "pvp" : rules.Squad.HasFlag ? "squad" : "dualship", -1, true);
                         kills[e.A] = deaths[e.A] = hits[e.A] = staggers[e.A] = 0; dealt[e.A] = taken[e.A] = 0f; // 这个座位接下来可能换人
                     }
                     break;
@@ -152,6 +152,12 @@ namespace StarStaker.Telemetry
                     if (Valid(e.A)) kills[e.A]++;
                     deaths[e.B]++; roundKills++;
                     if (rules.Squad.Active && sim.E[e.B].Kind == EntityKind.Player && Valid(e.A) && (uint)sim.E[e.A].Faction < (uint)factionKills.Length) factionKills[sim.E[e.A].Faction]++;
+                    if (rules.Squad.Active && sim.E[e.B].Kind == EntityKind.Robot && (uint)sim.E[e.B].Faction < (uint)robotsLostBy.Length)
+                    {
+                        // 双船：每方损失的机器人；其中被对方玩家亲手击杀的（每台给击杀者 ItemsPerRobotKill 个升级道具，DSH-05）
+                        robotsLostBy[sim.E[e.B].Faction]++;
+                        if (Valid(e.A) && sim.E[e.A].Kind == EntityKind.Player && sim.E[e.A].Faction != sim.E[e.B].Faction) robotsKilledByPlayers[sim.E[e.A].Faction]++;
+                    }
                     if (sim.E[e.B].Kind == EntityKind.Player) playerDeaths++;
                     if (sim.E[e.B].Kind == EntityKind.Robot) robotsLost++;
                     if (pve && sim.E[e.B].Unit == rules.Pve.NativeElite) elitesKilled++;
@@ -324,8 +330,10 @@ namespace StarStaker.Telemetry
             if (sim.ShipEntity.Length != 2) throw new InvalidOperationException("squad.match records two sides; this match has " + sim.ShipEntity.Length);
             Write(new Record("squad.match").Set("winner", winner).Set("reason", why.ToString()).Set("seconds", sim.SquadTick / (float)hz).Set("showdown", sim.Showdown)
                 .Set("ship_left_01_0", ShipLeft(0)).Set("ship_left_01_1", ShipLeft(1)).Set("flag_s_0", sim.FlagHeldTicks[0] / hz).Set("flag_s_1", sim.FlagHeldTicks[1] / hz)
-                .Set("kills_0", factionKills[0]).Set("kills_1", factionKills[1]));
-            Players(tick, "squad", winner);
+                .Set("kills_0", factionKills[0]).Set("kills_1", factionKills[1])
+                .Set("robots_lost_0", robotsLostBy[0]).Set("robots_lost_1", robotsLostBy[1])
+                .Set("items_earned_0", robotsKilledByPlayers[0] * host.Rules.Squad.ItemsPerRobotKill).Set("items_earned_1", robotsKilledByPlayers[1] * host.Rules.Squad.ItemsPerRobotKill));
+            Players(tick, host.Rules.Squad.HasFlag ? "squad" : "dualship", winner);
         }
 
         void EndRound(int tick, int round)

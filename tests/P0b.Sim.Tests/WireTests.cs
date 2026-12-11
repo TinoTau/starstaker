@@ -164,17 +164,33 @@ namespace StarStaker.Sim.Tests
             Assert.True(c.Welcomed);
             Assert.Equal(s.Count, c.EntityCount);   // 客户端按握手里的实体总数分配：不再有 16 个的上限
             double dt = 1000.0 / s.Rules.TickHz; int tick = 0;
-            for (int k = 0; k < 30 * 20; k++) { pipe.Now = ++tick * dt; host.Tick(pipe.Now); c.Events.Clear(); }
+            // 每走一个 tick 记下服务器上每个单位的位置（留最近一轮远处下发间隔加一个 tick）：后面拿客户端看到的位置和这些真实位置逐个比
+            int window = s.Rules.SnapshotFarEvery * s.Rules.SnapshotEveryTicks + 1;
+            var trail = new Vec2[window][];
+            for (int k = 0; k < window; k++) trail[k] = new Vec2[s.Count];
+            Action step = () =>
+            {
+                pipe.Now = ++tick * dt; host.Tick(pipe.Now); c.Events.Clear();
+                var row = trail[tick % window];
+                for (int i = 0; i < s.Count; i++) row[i] = s.E[i].M.Pos;
+            };
+            for (int k = 0; k < 30 * 20; k++) step();
             // 远处的单位每 SnapshotFarEvery 次快照才下发一次：刚刚重新上场的单位客户端可能还没收到。再走几步，直到最近这一段里没有单位重新上场，下面才逐个比对
             int settle = s.Rules.SnapshotFarEvery * s.Rules.SnapshotEveryTicks + 2;
-            for (int guard = 0; guard < 300; guard++)
+            // 同样，刚刚倒下的单位客户端也可能还没收到（2026-12-11：寻路按身体宽度查之后战况变了，恰好有单位在比对前的这一段里倒下）。
+            // 所以要求：最近整整一轮下发间隔里，没有任何单位上场或倒下
+            var was = new bool[s.Count];
+            bool stable = false;
+            for (int guard = 0; guard < 300 && !stable; guard++)
             {
-                bool fresh = false;
-                for (int i = 0; i < s.Count && !fresh; i++) fresh = s.E[i].Kind != EntityKind.Player && s.E[i].Alive && s.E[i].Deployed && s.Tick - s.E[i].RespawnTick < settle;
-                if (!fresh) break;
+                for (int i = 0; i < s.Count; i++) was[i] = s.E[i].Alive && s.E[i].Deployed;
                 // 一次走满一轮远处单位的下发间隔，停下来比对的那一刻仍然是“刚好都发过一遍”的时刻（和上面 600 个 tick 一样）
-                for (int k = 0; k < s.Rules.SnapshotFarEvery * s.Rules.SnapshotEveryTicks; k++) { pipe.Now = ++tick * dt; host.Tick(pipe.Now); c.Events.Clear(); }
+                for (int k = 0; k < s.Rules.SnapshotFarEvery * s.Rules.SnapshotEveryTicks; k++) step();
+                stable = true;
+                for (int i = 0; i < s.Count && stable; i++)
+                    if (s.E[i].Kind != EntityKind.Player && ((s.E[i].Alive && s.E[i].Deployed) != was[i] || (s.E[i].Alive && s.E[i].Deployed && s.Tick - s.E[i].RespawnTick < settle))) stable = false;
             }
+            Assert.True(stable, "the field never held still for one full far-update interval");
 
             double latest = pipe.Now + 100000; // 取每个单位最新的样本，不做插值
             int robots = 0, monsters = 0, above255 = 0, players = 0, checkedNow = 0;
@@ -186,10 +202,12 @@ namespace StarStaker.Sim.Tests
                 Assert.Equal(s.E[i].Alive && s.E[i].Deployed, there); // 活着的都在（观战看全场），没了的都不在
                 if (!there) continue;
                 Assert.Equal(s.E[i].Kind, e.Kind); Assert.Equal((int)s.E[i].Unit, e.Unit); Assert.Equal((int)s.E[i].Faction, e.Faction);
-                // 远处的单位每 SnapshotFarEvery 次才更新：位置最多落后这么多个 tick 的路程
-                // 另加一个身位：这段时间里它还可能被别的单位挤开（挤开不算在自己的移速里）
-                float lag = s.Rules.Units[e.Unit].Speed * (s.Rules.SnapshotFarEvery + 1) / s.Rules.TickHz + 0.1f + s.Rules.Units[e.Unit].Radius;
-                Assert.True(Vec2.DistSq(s.E[i].M.Pos, e.Pos) <= lag * lag, "entity " + i + " (" + e.Kind + ", " + s.Rules.Units[e.Unit].Name + ") shown " + Math.Sqrt(Vec2.DistSq(s.E[i].M.Pos, e.Pos)) + " m away from where it is; allowed " + lag);
+                // 远处的单位每 SnapshotFarEvery 次快照才更新一次：客户端看到的位置必须正好是服务器在最近这一轮间隔里某一个 tick 的真实位置（只差传输的取整）。
+                // 原来的写法是“离现在的位置不超过这段时间的路程加一个身位”，那是估计：单位被别的单位挤开的距离没有上限，2026-12-11 寻路按身体宽度查之后就超过了。
+                // 现在逐个 tick 对真实位置，比原来严
+                float nearest = float.MaxValue;
+                for (int k = 0; k < window; k++) nearest = Math.Min(nearest, Vec2.DistSq(trail[k][i], e.Pos));
+                Assert.True(nearest <= 0.02f * 0.02f, "entity " + i + " (" + e.Kind + ", " + s.Rules.Units[e.Unit].Name + ") is shown " + Math.Sqrt(nearest) + " m from every position it had in the last " + window + " ticks");
                 if (e.Kind == EntityKind.Robot) robots++; else monsters++;
                 if (i > 255) above255++;
                 checkedNow++;

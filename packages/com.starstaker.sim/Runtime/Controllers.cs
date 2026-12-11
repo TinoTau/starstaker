@@ -82,6 +82,14 @@ namespace StarStaker.Sim
         public bool GrowthOn { get { return s.GrowthOn; } }
         bool Mine(int e) { return s.GrowthOn && (uint)e < (uint)s.Count && s.SlotOf[e] >= 0 && s.E[e].Faction == Faction; }
         public bool Carries(int e, int dim) { return Mine(e) && s.Carry[s.SlotOf[e]][dim]; }
+        /// <summary>己方此刻活着、在场的任何一名玩家；没有返回 -1。</summary>
+        public int AnyAlivePlayer()
+        {
+            for (int q = 0; q < s.SlotEntity.Length; q++) { int e = s.SlotEntity[q]; if (s.E[e].Deployed && s.E[e].Alive && s.E[e].Faction == Faction) return e; }
+            return -1;
+        }
+        /// <summary>己方哪个出生点附近的敌方玩家最少（SQD-11）。</summary>
+        public int QuietestSpawn(float radius) { return s.QuietestSpawn(Faction, radius); }
         /// <summary>自己还剩几个升级道具（战术小队）。</summary>
         public int UpgradeItems(int e) { return Mine(e) && s.UpgradeItems != null ? s.UpgradeItems[s.SlotOf[e]] : 0; }
         public int MainLevelOf(int e, int dim) { return Mine(e) ? s.RogMain[s.SlotOf[e]][dim] : 0; }
@@ -94,9 +102,11 @@ namespace StarStaker.Sim
         public Vec2 RoamFor(int e, BotDifficulty d)
         {
             if (!s.Rules.Squad.Active) return Roam;
-            if (s.Showdown) return s.FlagPos;
             int own = s.ShipEntity[Faction], foe = -1;
             for (int f = 0; f < s.ShipEntity.Length; f++) if (f != Faction && s.ShipEntity[f] >= 0 && s.E[s.ShipEntity[f]].Alive) foe = s.ShipEntity[f];
+            // 决战：都去找人。先到中场；隔一阵没分出胜负就去对方的船那边，再回中场，来回换（两边都这样走，总会碰上）。
+            // 以前只守在中场：大场地上双方各蹲一头、互相看不见，打到时间到也分不出胜负
+            if (s.Showdown) return foe >= 0 && (s.Tick / PlayerMotor.Ticks(d.ShowdownSweepSec, s.Rules.TickHz)) % 2 == 1 ? s.E[foe].M.Pos : s.FlagPos;
             // 分工按“本方第几个座位”定，不按实体编号：两边同一个座位（同一种主武器）做同一件事，双方对称
             int seat = 0;
             for (int q = 0; q < s.SlotEntity.Length && s.SlotEntity[q] != e; q++) if (s.E[s.SlotEntity[q]].Faction == Faction) seat++;
@@ -234,6 +244,8 @@ namespace StarStaker.Sim
         public float ChargedHeavyReachExtra = 1f; // 蓄力武器：目标在“射程 + 这么多米”以内就开始蓄力
         public float ChargeGiveUpExtra = 6f;      // 蓄力中目标跑出“射程 + 这么多米”就松手
         // ---- 走路 ----
+        public float ShowdownSweepSec = 40f;      // 占位：决战里每隔这么久在“中场”与“对方的船”之间换一次集合点
+        public float SpawnAvoidRadius = 15f;      // 占位：选出生点时，数每个出生点这么大范围里的敌方玩家，去最少的那个（SQD-11）
         public bool Pathfind;                     // 靠近目标、游走时绕开墙、深水与崖壁（WorldView.WalkDir）。产区里的机器人玩家打开；八角笼的陪练保持直走（手感基线，PVE-32）
     }
 
@@ -253,7 +265,13 @@ namespace StarStaker.Sim
         public void Think(WorldView v, ICommandSink sink)
         {
             Entity me;
-            if (!v.TryGet(entity, out me) || !me.Alive) return;
+            if (!v.TryGet(entity, out me)) return;
+            if (!me.Alive)
+            {
+                // 倒下的时候选下一次的出生点（SQD-11）：挑敌方玩家最少的那个，不往被堵的地方出生
+                if (v.Rules.Squad.Active && me.Deployed && (v.Tick + entity) % v.TickHz == 0) sink.SubmitSpawnChoice(entity, v.QuietestSpawn(diff.SpawnAvoidRadius));
+                return;
+            }
             var def = v.Rules.Units[me.Unit];
             var w = v.Rules.Weapons[def.Weapon];
             bool hover = diff.FlyHover && v.Rules.CanFly(me.M.Flight) && w.Class == DamageClass.Ranged;
@@ -450,13 +468,17 @@ namespace StarStaker.Sim
         readonly Vec2 objective;
         public float ThinkSec = 1f;     // 每隔这么久决策一次（占位）
         public BotCommander(int anchorEntity, Vec2 objective) { this.anchorEntity = anchorEntity; this.objective = objective; }
+        /// <summary>不为 null 时：返回 false 的时候不投放（联网房间里这一方有真人，运兵舱留给真人来投）。</summary>
+        public Func<bool> Enabled;
 
         public void Think(WorldView v, ICommandSink sink)
         {
             if (v.Tick % PlayerMotor.Ticks(ThinkSec, v.TickHz) != 0) return;
+            if (v.PodCharges <= 0 || v.PodUnitsRemaining <= 0 || (Enabled != null && !Enabled())) return;
+            // 投放参照：指定的那个角色；没有指定（联网房间：座位上的人随时进出）就用己方此刻任何一名活着的玩家
+            int anchor = anchorEntity >= 0 ? anchorEntity : v.AnyAlivePlayer();
             Entity a;
-            if (v.PodCharges > 0 && v.PodUnitsRemaining > 0 && v.TryGet(anchorEntity, out a) && a.Alive)
-                sink.SubmitDeployPod(v.Faction, a.M.Pos, objective);
+            if (anchor >= 0 && v.TryGet(anchor, out a) && a.Alive) sink.SubmitDeployPod(v.Faction, a.M.Pos, objective);
         }
     }
 

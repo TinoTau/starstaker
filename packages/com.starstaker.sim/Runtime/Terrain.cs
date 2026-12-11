@@ -544,6 +544,33 @@ namespace StarStaker.Sim
             return true;
         }
 
+        /// <summary>把以 p 为圆心、半径 r 以内的墙格清掉（规则放进场地的出生点；不动场地最外圈）。</summary>
+        public void ClearDisc(Vec2 p, float r)
+        {
+            for (int cz = (int)Math.Floor(p.Z - r); cz <= (int)Math.Floor(p.Z + r); cz++)
+                for (int cx = (int)Math.Floor(p.X - r); cx <= (int)Math.Floor(p.X + r); cx++)
+                {
+                    if (cx < 1 || cz < 1 || cx >= N - 1 || cz >= N - 1) continue;
+                    float dx = cx + 0.5f - p.X, dz = cz + 0.5f - p.Z;
+                    if (dx * dx + dz * dz <= r * r) solid[cz * N + cx] = 0;
+                }
+            Version++;
+        }
+
+        /// <summary>从 a 到 b 砌一道一格厚的墙（规则放进场地的掩体）。</summary>
+        public void AddWall(Vec2 a, Vec2 b)
+        {
+            float len = (b - a).Len; int steps = (int)(len * 2f) + 1;
+            for (int i = 0; i <= steps; i++)
+            {
+                float t = i / (float)steps;
+                int cx = (int)Math.Floor(a.X + (b.X - a.X) * t), cz = (int)Math.Floor(a.Z + (b.Z - a.Z) * t);
+                if (cx < 1 || cz < 1 || cx >= N - 1 || cz >= N - 1) continue;
+                solid[cz * N + cx] = 1;
+            }
+            Version++;
+        }
+
         /// <summary>
         /// 随机生成墙段。出生点和 keepClear 周围留空。mirror：只留下半张图（X 较小的一半）生成的墙，另一半是它绕场地中心转半圈的样子，
         /// 两边完全对称（出生点本身关于中心对称时，留空的范围也对称）。
@@ -730,6 +757,20 @@ namespace StarStaker.Sim
         /// 地面单位能不能从 a 沿直线走到 b（寻路格上的 DDA）：沿途经过的每一格都要能走。能就直接走，不能才用寻路场。
         /// 平地上它与只看掩体的视线查询 Los(a, b) 是同一回事；有高度场时还要求沿途没有崖壁与深水（看得见不等于走得到）。
         /// </summary>
+        /// <summary>
+        /// 同上，但按身体的宽度查：中线之外，左右各偏 halfWidth 的两条平行线也都要走得通。
+        /// 只查中线的话，贴着墙角的直线“走得通”，身体却被墙角挡住：单位朝目标直走、顶在墙角上一动不动（2026-12-11 双船自动对局里查出：决战中双方隔着 30 米互相看得见、各顶着一个墙角，打到时间到）。
+        /// </summary>
+        public bool WalkClear(Vec2 a, Vec2 b, float halfWidth)
+        {
+            if (!WalkClear(a, b)) return false;
+            Vec2 d = b - a;
+            if (halfWidth <= 0f || d.LenSq < 1e-6f) return true;
+            d = d.Normalized;
+            var side = new Vec2(-d.Z, d.X) * halfWidth;
+            return WalkClear(a + side, b + side) && WalkClear(a - side, b - side);
+        }
+
         public bool WalkClear(Vec2 a, Vec2 b)
         {
             if (Shape.Shell) return Los(a, b);
@@ -748,7 +789,9 @@ namespace StarStaker.Sim
             while (guard-- > 0)
             {
                 if (x == x1 && z == z1) return true;
-                if (tmx < tmz) { tmx += tdx; x += sx; } else { tmz += tdz; z += sz; }
+                float tin;
+                if (tmx < tmz) { tin = tmx; tmx += tdx; x += sx; } else { tin = tmz; tmz += tdz; z += sz; }
+                if (tin >= 1f) return true;   // 已经走过终点（与 Los 同一条）：终点正好在格子边上时不能接着往后查，否则朝 +X、+Z 走的会被终点后面的墙说成“走不通”
                 if (!NavOpen(x, z)) return false;
             }
             return true;

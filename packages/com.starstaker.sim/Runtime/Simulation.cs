@@ -553,6 +553,7 @@ namespace StarStaker.Sim
             {
                 if (!Rules.Factions[f].HasPods) continue;
                 if (Rules.Pods.ProduceEverySec > 0f) { ProducePods(f); continue; }
+                if (Showdown) continue;   // 决战：充能作废，不再充（GDD-06-R011）
                 if (Tick >= Pods[f].NextChargeTick)
                 {
                     if (Pods[f].Charges < Rules.Pods.MaxCharges) Pods[f].Charges++;
@@ -1047,7 +1048,7 @@ namespace StarStaker.Sim
         /// <summary>地面上从 from 去 to 的方向（SteerTo 的地面那一半；机器人玩家经 WorldView.WalkDir 也用它）。</summary>
         public Vec2 WalkDir(Vec2 from, Vec2 to, DistanceField known)
         {
-            if (Terrain.WalkClear(from, to)) return (to - from).Normalized;
+            if (Terrain.WalkClear(from, to, Rules.WalkBodyHalfWidth)) return (to - from).Normalized;
             var fld = known ?? GetField(to);
             if (fld != null)
             {
@@ -1118,7 +1119,8 @@ namespace StarStaker.Sim
                 for (int s = 0; s < steps && E[i].Alive && inCount[q] > 0; s++)
                 {
                     Dequeue(q);
-                    StepPlayer(i, LastInput[q], LastSeq[q], lastView[q]);
+                    // 对局分出胜负之后玩家不能再操作人物（SQD-12）：输入照常确认，但只留朝向
+                    StepPlayer(i, MatchOver ? LastInput[q].Idle() : LastInput[q], LastSeq[q], lastView[q]);
                 }
             }
         }
@@ -1738,6 +1740,7 @@ namespace StarStaker.Sim
         {
             lastDamageHit = false;
             if (!E[target].Alive) return;
+            if (MatchOver) return;   // 分出胜负之后不再有伤害（SQD-12）：结算画面出来以后场上不再死人
             var c = new DamageCtx { Source = source, SourceFaction = sourceFaction, SourceBand = sourceBand, Target = target, Amount = amount, Class = w.Class, Flags = w.Flags, Part = part };
             for (int s = 0; s < DamageStages.Length; s++)
             {
@@ -1793,7 +1796,7 @@ namespace StarStaker.Sim
             if (sourceFaction >= 0) FactionKills[sourceFaction]++;
             Emit(MatchEventType.Kill, source, target, E[target].M.Pos);
             if (Rules.Pve.Active) PveDeath(source, target);
-            if (Rules.Squad.Active) SquadDeath(target);
+            if (Rules.Squad.Active) SquadDeath(source, target);
             if (RogMain != null) GrowthDeath(source, sourceFaction, target);
             if (Rules.RoundSec > 0f) UpdateGolden();
         }

@@ -320,6 +320,7 @@ namespace StarStaker.Sim
         public float NavCellSize = 1f;             // 寻路格的边长（米）。平地上是 1 米，就是占用网格；768 米的产区用 2 米
         public float NavSlopeMargin = 0.9f;        // 寻路时把坡度上限打这个折扣：留一点余量，免得把单位带到差一点走不上去的坡上
         public float NavRefreshSec = 0.5f;         // 目标在移动时，朝它的寻路场最多用这么久就重算
+        public float WalkBodyHalfWidth = 0.5f;     // 判断“能不能走直线”时身体按这么宽算（玩家、机器人的半径约 0.45）：直线要连同两侧这么宽都走得通
         public float NavGoalReuseDist = 6f;        // 目标离某张寻路场的终点不超过这么远，就共用那一张（成百个单位追同一个目标只算一张）
         public bool RemoveOnConsecutiveGolden;     // 连续两回合金边者被移出（ARE-21、ARE-29）
         // ---- 命中判定（PVE-30、PVE-32）：所有规则集走同一条路径，就是八角笼的那一条；下面的默认值就是八角笼的数值 ----
@@ -558,7 +559,7 @@ namespace StarStaker.Sim
         // ---------- 规则集的身份：名字 + MatchParams。按名字取规则集只有这一个入口 ----------
         public static readonly string[] Names =
         {
-            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots",
+            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "dualship-4v4", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots",
         };
 
         /// <summary>按名字取规则集（各量取默认值）。不认识的名字直接报错。</summary>
@@ -572,6 +573,7 @@ namespace StarStaker.Sim
                 case "cylinder-arena": return ShellArena();
                 case "arena-4v4": return Arena();
                 case "squad-4v4": return Squad4v4();
+                case "dualship-4v4": return DualShip4v4();
                 case "arena-4v4v4v4": return ArenaFourWay();
                 case "raid-12v4": return Raid();
                 case "zone-4v4": return ZonePvp();
@@ -813,6 +815,7 @@ namespace StarStaker.Sim
             // 场地（SQD-09，用户 2026-12-11：“小队专用地图待定……暂时还是用随机地图来测吧，大不了随机地貌随机地形生成半张地图，然后生成对称的另一半”）：
             // 默认的随机墙段，生成半张、另一半对称
             r.MirrorWalls = true;
+            r.DynamicJoin = true;   // 联网的玩法：座位开局是空的，玩家握手后入场（服务器按默认参数开房间，缺了这一条房间开不出来——12-11 在 Unity 里实测查出）
             r.Factions = new[]
             {
                 new FactionSetup { Players = 4, Spawn = new Vec2(14, 40) },
@@ -821,6 +824,35 @@ namespace StarStaker.Sim
             r.Growth.Enabled = true;
             r.PlayersRespawn = true; r.RespawnSec = 10f;
             r.Squad.Active = true;
+            r.WinEvaluator = "squad";
+            return r;
+        }
+
+        /// <summary>
+        /// 双船 PvP（DSH-01 至 DSH-06，用户 2026-12-11 17:07）：在小队的框架上加机器人和运兵舱。每方 100 台机器人（GDD-06-R001.3），双方都用轨道信标召唤运兵舱（R042），
+        /// 只有临时机器人；胜负只有摧毁对方运输船和 20 分钟决战全灭，没有占旗；开局没有升级道具，击杀对方的机器人获得。
+        /// 占位：4 对 4、200 米见方的对称随机墙场地（与原来的产区测试场同样大小）、没有野怪、击杀一台机器人得 1 个道具、复活 10 秒。
+        /// </summary>
+        public static MatchRuleSet DualShip4v4()
+        {
+            var r = Base("dualship-4v4", 200f);
+            r.MirrorWalls = true;
+            r.DynamicJoin = true;
+            r.Factions = new[]
+            {
+                new FactionSetup { Players = 4, HasPods = true, Spawn = new Vec2(30, 100) },
+                new FactionSetup { Players = 4, HasPods = true, Spawn = new Vec2(170, 100) },
+            };
+            r.Pods.PodUnitDefs = new[] { UnitRobotMelee, UnitRobotRanged };
+            r.Growth.Enabled = true;
+            r.PlayersRespawn = true; r.RespawnSec = 10f;
+            r.Squad.Active = true;
+            r.Squad.WinConditions = "ship,showdown";
+            r.Squad.UpgradeItems = 0;
+            r.Squad.ItemsPerRobotKill = 1;
+            // 占位（DSH-08，用户 2026-12-11 17:56：“双船全都拖到决战是不合理的，碾压局是可以提前摧毁对方运输船的，但也应该允许用特殊战术偷家的方式来赢得比赛，
+            // 比如烟雾弹套装B四件套+攻速6榴弹炮”）：船的耐久比小队低。8000：烟雾 B 四件套加 6 级攻速的榴弹炮一个人打 3 分钟；4 打 2 的碾压局九成在 7 分钟左右打掉船
+            r.Units[UnitShip].MaxShield = 8000f;
             r.WinEvaluator = "squad";
             return r;
         }
