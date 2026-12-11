@@ -522,6 +522,113 @@ namespace StarStaker.P0c
         }
 
         /// <summary>会动的方块体：每一组按它此刻的位置与朝向画（占位画法，蓝色，便于辨认）。</summary>
+        /// <summary>内部关卡的路线标记（占位的画法）：检查点是一根细柱，碰到过的是绿色、没碰到的是白色；终点是金色的粗柱。</summary>
+        public void DrawCourse(InnerCourse c, int reached)
+        {
+            for (int k = 0; k < c.Checkpoints.Length; k++)
+            {
+                var p = c.Checkpoints[k];
+                Draw(box, lit, Matrix4x4.TRS(new Vector3(p.X, p.Y + 1.5f, p.Z + 1.2f), Quaternion.identity, new Vector3(0.15f, 3f, 0.15f)), k <= reached ? new Color(0.25f, 0.8f, 0.35f) : new Color(0.9f, 0.9f, 0.9f));
+            }
+            Draw(box, lit, Matrix4x4.TRS(new Vector3(c.Goal.X, c.Goal.Y + 2f, c.Goal.Z + 1.2f), Quaternion.identity, new Vector3(0.4f, 4f, 0.4f)), new Color(0.95f, 0.78f, 0.2f));
+        }
+
+        // 每件触发器一种颜色；它控制的门、平台带同一种颜色的标记，中间有一条同色的连线。
+        static readonly Color[] MechColors = { new Color(0.2f, 0.85f, 0.95f), new Color(0.95f, 0.45f, 0.85f), new Color(0.95f, 0.85f, 0.25f), new Color(0.55f, 0.95f, 0.45f), new Color(0.95f, 0.6f, 0.25f) };
+
+        /// <summary>
+        /// 机关（ARC-R67，用户 2026-12-12 08:20：“尽量不要给文字提示，用更自然的方式让玩家感受到应该怎么做”）。占位的画法，但规矩是定的：
+        /// 不出文字；一件触发器和它控制的东西用同一种颜色，中间画一条连线——没通时暗着，通了亮起来并且一明一暗地闪；
+        /// 开关是一个斜着的小方块，通了变大变亮；压力板是贴地的一片，踩下去会沉；关着的门正面有一道同色的竖条，开了只剩门槛；
+        /// 受控的平台正面有一道同色的横条。
+        /// </summary>
+        public void DrawMech(StarStaker.Sim.Terrain t, byte[] state, Vec3[] keyAt)
+        {
+            float pulse = 0.75f + 0.25f * Mathf.Sin(Time.unscaledTime * 6f);
+            int colour = 0;
+            var colourOf = new int[t.Mech.Length];
+            for (int k = 0; k < t.Mech.Length; k++) if (t.Mech[k].IsSource) colourOf[k] = colour++ % MechColors.Length;
+            for (int k = 0; k < t.Mech.Length && k < state.Length; k++)
+            {
+                var p = t.Mech[k]; bool on = state[k] != 0;
+                if (p.Kind == MechKind.Switch)
+                {
+                    Color c = MechColors[colourOf[k]];
+                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, on ? 45f : 0f), Vector3.one * (on ? 0.6f : 0.45f)), on ? c * pulse : c * 0.6f);
+                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y - 0.45f, p.Pos.Z), Quaternion.identity, new Vector3(0.12f, 0.7f, 0.12f)), new Color(0.3f, 0.3f, 0.32f));   // 底下的立柱
+                }
+                else if (p.Kind == MechKind.Plate)
+                {
+                    Color c = MechColors[colourOf[k]];
+                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y + (on ? 0.02f : 0.07f), p.Pos.Z), Quaternion.identity, new Vector3(p.Radius * 2f, on ? 0.04f : 0.14f, p.Radius * 2f)), on ? c * pulse : c * 0.55f);
+                }
+                else if (p.Kind == MechKind.Key)
+                {
+                    // 钥匙：一个慢慢转的同色小方块，在原处、在带着它的人头顶、或者掉在地上；用掉了就不画
+                    if (state[k] != KeyState.Used && keyAt != null && k < keyAt.Length)
+                        Draw(box, lit, Matrix4x4.TRS(new Vector3(keyAt[k].X, keyAt[k].Y + 0.08f * Mathf.Sin(Time.unscaledTime * 3f), keyAt[k].Z), Quaternion.Euler(0f, Time.unscaledTime * 120f, 45f), new Vector3(0.38f, 0.38f, 0.12f)), MechColors[colourOf[k]] * pulse);
+                }
+                else if (p.Kind == MechKind.Sensor)
+                {
+                    // 感应器：它的范围画成一个立着的细框，有人在里面时亮
+                    Color c = MechColors[colourOf[k]] * (on ? pulse : 0.6f);
+                    float d = p.Radius * 2f;
+                    foreach (float sy in new[] { -1f, 1f }) Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y + sy * p.Radius, p.Pos.Z), Quaternion.identity, new Vector3(d, 0.05f, 0.05f)), c);
+                    foreach (float sx in new[] { -1f, 1f }) Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X + sx * p.Radius, p.Pos.Y, p.Pos.Z), Quaternion.identity, new Vector3(0.05f, d, 0.05f)), c);
+                }
+                else if (p.Kind == MechKind.Relay || p.Kind == MechKind.Timer)
+                {
+                    // 线路的节点、定时器：一个小方块，通了亮；定时器通着的时候慢慢转。到它读的每一件有一条连线
+                    Color c = MechColors[colourOf[k]];
+                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, p.Kind == MechKind.Timer && on ? Time.unscaledTime * 180f : 0f), Vector3.one * 0.3f), on ? c * pulse : c * 0.6f);
+                    foreach (int src in p.Inputs)
+                    {
+                        var sp = t.Mech[src]; bool live = src < state.Length && (sp.Kind == MechKind.Key ? state[src] == KeyState.Used : state[src] != 0);
+                        Vector3 a = new Vector3(sp.Pos.X, sp.Pos.Y, p.Pos.Z - 1.53f), b = new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z - 1.53f), d3 = b - a; float len = d3.magnitude;
+                        if (len < 0.01f || sp.Kind == MechKind.Key) continue;
+                        Draw(box, lit, Matrix4x4.TRS((a + b) * 0.5f, Quaternion.FromToRotation(Vector3.right, d3 / len), new Vector3(len, live ? 0.1f : 0.06f, 0.03f)), live ? MechColors[colourOf[src]] * pulse : MechColors[colourOf[src]] * 0.45f);
+                    }
+                }
+                else if (p.Kind == MechKind.Hazard)
+                {
+                    // 周期障碍：红色的长方体，开着的时候一明一暗；位置与会动的方块体用同一个 tick
+                    var at = p.Track.At(t.MoverTick).Pos;
+                    Draw(box, lit, Matrix4x4.TRS(new Vector3(at.X, at.Y, at.Z), Quaternion.identity, new Vector3(p.Half.X * 2f, p.Half.Y * 2f, p.Half.Z * 2f)), on ? new Color(0.95f, 0.2f, 0.15f) * pulse : new Color(0.4f, 0.2f, 0.2f));
+                }
+                else
+                {
+                    // 被控制的东西：自己身上的同色标记，加上到每件触发器的连线
+                    Vector3 at; float front;
+                    if (p.Kind == MechKind.Door)
+                    {
+                        var d = t.DoorSolid(k);
+                        at = new Vector3(d.Centre.X, d.Centre.Y, d.Centre.Z); front = d.Centre.Z - d.Half.Z - 0.03f;
+                        Color c = MechColors[colourOf[p.Inputs[0]]];
+                        if (on) Draw(box, lit, Matrix4x4.TRS(new Vector3(d.Centre.X, d.Min.Y + 0.03f, d.Centre.Z), Quaternion.identity, new Vector3(d.Half.X * 2f, 0.06f, d.Half.Z * 2f)), c * pulse);
+                        else Draw(box, lit, Matrix4x4.TRS(new Vector3(d.Centre.X, d.Centre.Y, front), Quaternion.identity, new Vector3(d.Half.X * 0.8f, d.Half.Y * 1.6f, 0.04f)), c * 0.75f);
+                    }
+                    else
+                    {
+                        var g = t.Movers[p.Mover].Group; var pose = g.Pose.Pos;
+                        at = new Vector3(pose.X, pose.Y - 0.2f, pose.Z); front = pose.Z - 1.53f;
+                        Color c = MechColors[colourOf[p.Inputs[0]]];
+                        Draw(box, lit, Matrix4x4.TRS(new Vector3(pose.X, pose.Y - 0.2f, front), Quaternion.identity, new Vector3(2.4f, 0.12f, 0.04f)), on ? c * pulse : c * 0.55f);
+                    }
+                    foreach (int src in p.Inputs)
+                    {
+                        var s = t.Mech[src];
+                        bool isKey = s.Kind == MechKind.Key, live = src < state.Length && (isKey ? state[src] == KeyState.Used : state[src] != 0);
+                        Color c = MechColors[colourOf[src]];
+                        if (isKey) continue;   // 钥匙和它的门靠同一种颜色认，不画连线（钥匙会被带着走）
+                        Vector3 a = new Vector3(s.Pos.X, s.Pos.Y, front), b = new Vector3(at.x, at.y, front);
+                        Vector3 d3 = b - a; float len = d3.magnitude;
+                        if (len < 0.01f) continue;
+                        Draw(box, lit, Matrix4x4.TRS((a + b) * 0.5f, Quaternion.FromToRotation(Vector3.right, d3 / len), new Vector3(len, live ? 0.1f : 0.06f, 0.03f)), live ? c * pulse : c * 0.45f);
+                    }
+                }
+            }
+        }
+
         public void DrawMovers(SolidMover[] movers)
         {
             for (int m = 0; m < movers.Length; m++)

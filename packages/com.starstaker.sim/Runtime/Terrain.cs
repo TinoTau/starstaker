@@ -49,7 +49,8 @@ namespace StarStaker.Sim
             if (rules.SolidLevel != null && Solids == null)
             {
                 var level = SolidLevels.Build(rules.SolidLevel, rules.TickHz);
-                Solids = level.Statics; Movers = level.Movers; MoverTick = int.MinValue; navVersion = -1;
+                Solids = level.Statics; Movers = level.Movers; Course = level.Course; MoverTick = int.MinValue; navVersion = -1;
+                LoadMech(level);
                 SetMoverTick(0);
             }
         }

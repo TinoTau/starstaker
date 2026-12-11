@@ -17,11 +17,84 @@ namespace StarStaker.Sim
         /// 把会动的方块体摆到 tick 这一刻的位置。模拟每个 tick 开头调一次；客户端在执行每一条输入之前，用那条输入在服务器上被执行的 tick 来调
         /// （ClientCore：快照的 tick 加上“这条输入比已确认的那条晚几条”），这样预测与服务器用的是同一个位置。
         /// </summary>
+        /// <summary>内部关卡的路线（没有为 null）。</summary>
+        public InnerCourse Course;
+
+        // ---- 机关在地形里的那一半（统一架构 A4 第二步）：哪些门开着、受控的平台走到了哪。模拟与客户端各有一份，客户端的由快照更新 ----
+        /// <summary>这张场地的机关清单（没有为 null）。</summary>
+        public MechPart[] Mech;
+        Solid[] levelStatics;          // 关卡全部的静止方块体（含关着的门）；Solids 是其中此刻挡路的那些
+        /// <summary>开着的门：第 k 位对应机关清单里的第 k 件。</summary>
+        public int DoorsOpen;
+        public MoverDrive[] Drive = new MoverDrive[0];
+
+        void LoadMech(SolidLevel level)
+        {
+            Mech = level.Mech; DoorsOpen = 0;
+            levelStatics = level.Statics.Items;
+            Drive = new MoverDrive[level.Movers.Length];
+            if (Mech == null) return;
+            var problems = new System.Collections.Generic.List<string>();
+            LevelBlueprint.CheckMech(Mech, levelStatics.Length, level.Movers, problems);
+            if (problems.Count > 0) throw new InvalidOperationException("the level's mechanisms are not valid: " + string.Join("; ", problems.ToArray()));
+            for (int k = 0; k < Mech.Length; k++)
+            {
+                var p = Mech[k];
+                if (p.Kind != MechKind.Platform) continue;
+                int period = Movers[p.Mover].Track.PeriodTicks;
+                // 来回走的：轨迹时间不设限；“通了过去、断了回来”的：只在起点（0）与另一头（半个周期）之间
+                Drive[p.Mover] = new MoverDrive { Driven = true, Rate = p.Return ? -1 : 0, PrevRate = p.Return ? -1 : 0, Lo = p.Return ? 0 : int.MinValue / 2, Hi = p.Return ? period / 2 : int.MaxValue / 2 };
+            }
+        }
+
+        /// <summary>哪些门开着。变了才重建挡路的方块体，并让 Version 递增。</summary>
+        public void SetDoorsOpen(int mask)
+        {
+            if (mask == DoorsOpen) return;
+            DoorsOpen = mask;
+            var open = new bool[levelStatics.Length];
+            for (int k = 0; k < Mech.Length; k++) if (Mech[k].Kind == MechKind.Door && (mask & (1 << k)) != 0) open[Mech[k].Solid] = true;
+            var shut = new System.Collections.Generic.List<Solid>();
+            for (int i = 0; i < levelStatics.Length; i++) if (!open[i]) shut.Add(levelStatics[i]);
+            Solids = new SolidSet(shut.ToArray());
+            Version++;
+        }
+
+        /// <summary>第 k 件机关（一扇门）的方块体：不管它此刻开着还是关着。</summary>
+        public Solid DoorSolid(int k) { return levelStatics[Mech[k].Solid]; }
+
+        /// <summary>第 m 组会动的方块体在 tick 这一刻的“轨迹时间”：不受机关控制的就是 tick 本身。</summary>
+        public int MoverPhase(int m, int tick)
+        {
+            var d = Drive[m];
+            if (!d.Driven) return tick;
+            long ph = tick >= d.AtTick ? d.Phase + (long)d.Rate * (tick - d.AtTick) : d.Phase - (long)d.PrevRate * (d.AtTick - tick);
+            return (int)(ph < d.Lo ? d.Lo : ph > d.Hi ? d.Hi : ph);
+        }
+
+        /// <summary>受控的平台从 atTick 起按 rate 走（phase 是它在 atTick 的轨迹时间；prevRate：在那之前的速率）。</summary>
+        public void SetMoverDrive(int m, int phase, int atTick, int rate, int prevRate)
+        {
+            Drive[m].Phase = phase; Drive[m].AtTick = atTick; Drive[m].Rate = rate; Drive[m].PrevRate = prevRate;
+            MoverTick = int.MinValue;   // 下一次 SetMoverTick 一定重摆
+        }
+
+        /// <summary>
+        /// 一个单位出现在 (x, z) 时脚底的高度。平常是地面（高度场）；内部关卡里是那一处最高的方块体顶面——关卡整个是方块体搭的，
+        /// 底下的地面是“掉下去了”。那一处没有方块体就是地面（随后会判为掉下去）。
+        /// </summary>
+        public float StandHeight(float x, float z)
+        {
+            float y;
+            if (Course != null && Solids != null && Solids.GroundBelow(x, z, 1e4f, out y)) return y;
+            return FieldHeight(x, z);
+        }
+
         public void SetMoverTick(int tick)
         {
             if (Movers.Length == 0 || tick == MoverTick) return;
             MoverTick = tick;
-            for (int i = 0; i < Movers.Length; i++) { Movers[i].Prev = Movers[i].Track.At(tick - 1); Movers[i].Group.Pose = Movers[i].Track.At(tick); }
+            for (int i = 0; i < Movers.Length; i++) { Movers[i].Prev = Movers[i].Track.At(MoverPhase(i, tick - 1)); Movers[i].Group.Pose = Movers[i].Track.At(MoverPhase(i, tick)); }
         }
 
         /// <summary>
@@ -139,6 +212,72 @@ namespace StarStaker.Sim
     public sealed class SolidLevel
     {
         public SolidSet Statics; public SolidMover[] Movers;
+        /// <summary>内部关卡的那一半（统一架构 A4）；测试场没有，为 null。</summary>
+        public InnerCourse Course;
+        /// <summary>机关（统一架构 A4 第二步）；没有为 null。</summary>
+        public MechPart[] Mech;
+    }
+
+    /// <summary>
+    /// 机关的种类（IW-020、IW-037 的第一批）。前两种是触发器（给出“通 / 断”），后两种是被控制的东西（读触发器）。
+    /// Plate 压力板：有人站在上面就通；Latch 为真时踩过一次就一直通。Switch 开关：挨一下攻击切换一次（ARC-R65）。
+    /// Door 门：通了就开（它的方块体不再挡路），断了就关——门框里有人时等人走开再关（ARC-R66）。
+    /// Platform 受控的平台、升降机：通着的时候沿自己的轨迹走，断了就停在原地；Return 为真的是另一种——通了走到另一头停住，断了自己走回起点。
+    /// Key 钥匙（ARC-R68）：碰到就捡起、带着走；带到读它的那扇门跟前，门就开，钥匙用掉。它也是触发器：用掉了才算“通”。
+    /// Sensor 感应器：它的范围里（一个球）有它认的人就通——不用踩着，路过、跳过去都算。
+    /// Relay 线路（IW-020 的“能源传导”、IW-037 的“能源线路”）：自己不感应什么，把读到的几件按“任何一件 / 全部 / 反过来”合成一个通断，再给后面的用。
+    /// Timer 定时器：不读别的时自己按“通 OnSec、断 OffSec”循环；读了别的时是延时——读到通就通，读到断之后再通 HoldSec 才断。
+    /// Hazard 周期障碍（ARC-R69）：一块按自己的轨迹来回走的长方体，不挡路，碰到它的人扣护盾。可以不读触发器（一直开着），读了就只在通的时候伤人。
+    /// </summary>
+    public enum MechKind : byte { Plate = 0, Switch = 1, Door = 2, Platform = 3, Key = 4, Hazard = 5, Sensor = 6, Relay = 7, Timer = 8 }
+
+    /// <summary>感应器认谁：玩家、玩家的敌人（怪物与敌方单位）、谁都算。</summary>
+    public enum SensorWho : byte { Players = 0, Hostiles = 1, Anyone = 2 }
+
+    /// <summary>
+    /// 一件机关。触发器用 Pos、Radius（压力板还有 Latch）；门用 Solid（它是关卡静止方块体里的第几块）；平台用 Mover（第几组会动的方块体）。
+    /// 被控制的东西用 Inputs 指明读哪几件触发器（按它们在清单里的编号）：All 为假是“任何一件通了就算通”，为真是“全部通了才算”；Invert 把结果反过来。
+    /// 连接的规矩（IW-037、IWA-05）：一件机关只能读清单里排在它前面的、给得出通断的机关。这样连不出环，每个 tick 按清单的次序算一遍就都是最新的；
+    /// 编辑器保存时把玩家连的线排成这个次序（连成环的排不出来，保存不了）。
+    /// </summary>
+    public sealed class MechPart
+    {
+        public MechKind Kind;
+        public Vec3 Pos; public float Radius; public bool Latch;
+        public int Solid = -1, Mover = -1;
+        public bool Return;                       // 平台：通了走到另一头停住，断了自己走回起点
+        public Vec3 Half; public SolidTrack Track; public float Damage;   // 周期障碍：半边长、轨迹（位置只由 tick 决定）、碰一下扣多少护盾
+        public float PeriodSec;                   // 周期障碍的轨迹一个来回多少秒（关卡蓝图里写秒；定型时换成 Track.PeriodTicks）
+        public SensorWho Who;                     // 感应器认谁
+        public float OnSec, OffSec, HoldSec;      // 定时器
+        public int[] Inputs = new int[0]; public bool All, Invert;
+        /// <summary>给得出“通 / 断”、可以被后面的机关读的：压力板、开关、钥匙、感应器、线路、定时器。</summary>
+        public bool IsSource { get { return Kind == MechKind.Plate || Kind == MechKind.Switch || Kind == MechKind.Key || Kind == MechKind.Sensor || Kind == MechKind.Relay || Kind == MechKind.Timer; } }
+        /// <summary>自己感应外界、不读别的机关的。</summary>
+        public bool IsSensing { get { return Kind == MechKind.Plate || Kind == MechKind.Switch || Kind == MechKind.Key || Kind == MechKind.Sensor; } }
+    }
+
+    /// <summary>钥匙的状态（MechState 里的那个字节）。只有 Used 算“通”。</summary>
+    public static class KeyState { public const byte Home = 0, Carried = 1, Dropped = 2, Used = 3; }
+
+    /// <summary>
+    /// 受机关控制的一组会动的方块体走到了哪：Phase 是 AtTick 那一刻的“轨迹时间”，之后每个 tick 加 Rate（1 往前、0 停、-1 往回），
+    /// 夹在 Lo 与 Hi 之间（走到头就停住）。PrevRate 是 AtTick 之前的速率（算“上一个 tick 在哪”要用）。
+    /// </summary>
+    public struct MoverDrive { public bool Driven; public int Rate, PrevRate, Phase, AtTick, Lo, Hi; }
+
+    /// <summary>
+    /// 一份内部关卡的路线：起点、检查点、终点、掉到多低算失败；横版关卡还有“锁在哪个平面上”（ARC-R60）。
+    /// 起点与检查点上方必须是空的：人出现在那一处最高的方块体顶面上（Terrain.StandHeight）。
+    /// </summary>
+    public sealed class InnerCourse
+    {
+        public Vec3 Start;
+        public Vec3[] Checkpoints = new Vec3[0];
+        public Vec3 Goal;
+        public float FailBelowY;        // 脚底低于这个高度就算掉下去了
+        public bool Side;               // 横版：所有玩家锁在 z = PlaneZ 这个竖直的平面上
+        public float PlaneZ;
     }
 
     /// <summary>手写的方块体关卡（A1 的测试关；蓝图与定型做出来之后由蓝图取代，ARC-03）。按名字取，模拟与客户端各自生成同一份。</summary>
@@ -149,8 +288,36 @@ namespace StarStaker.Sim
             switch (name)
             {
                 case "yard": return Yard(tickHz);
-                default: throw new ArgumentException("solid level '" + name + "' is not known; known: yard");
+                default: return Blueprint(name).Build(tickHz);   // 其余的都是关卡蓝图：内置的，或者登记进来的（玩家搭的）
             }
+        }
+
+        // ---- 关卡蓝图的登记处：按名字取。内置的两份写在 Level.cs；玩家搭的由宿主（验证通关、开房间）登记进来 ----
+        static readonly System.Collections.Generic.Dictionary<string, LevelBlueprint> registered = new System.Collections.Generic.Dictionary<string, LevelBlueprint>();
+
+        public static LevelBlueprint Blueprint(string name)
+        {
+            switch (name)
+            {
+                case "side-test": return Levels.SideTest();
+                case "lift-test": return Levels.LiftTest();
+            }
+            lock (registered)
+            {
+                LevelBlueprint bp;
+                if (registered.TryGetValue(name, out bp)) return bp;
+            }
+            throw new ArgumentException("solid level '" + name + "' is not known; built in: yard, side-test, lift-test; and whatever was registered");
+        }
+
+        /// <summary>登记一份关卡蓝图，返回取它用的名字（由它的内容算出来：同一份内容得到同一个名字）。不合规矩的蓝图直接报错。</summary>
+        public static string Register(LevelBlueprint bp)
+        {
+            var problems = bp.Validate();
+            if (problems.Count > 0) throw new ArgumentException("level blueprint '" + bp.Name + "' is not valid: " + string.Join("; ", problems.ToArray()));
+            string name = "level:" + bp.Hash().ToString("x16");
+            lock (registered) registered[name] = bp;
+            return name;
         }
 
         /// <summary>

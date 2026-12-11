@@ -158,6 +158,10 @@ namespace StarStaker.Sim
         /// </summary>
         public static MotorResult Step(ref MotorState s, InputCmd c, Terrain terrain, MatchRuleSet rules, UnitDef def, int faction, MotorField around)
         {
+            // 横版的内部关卡（ARC-R60）：人完全锁在一个竖直的平面上——纵深方向的输入不算数，位置与速度的纵深分量每步清掉
+            var course = terrain.Course;
+            bool side = course != null && course.Side;
+            if (side) { c.MoveZ = 0; s.Pos = new Vec2(s.Pos.X, course.PlaneZ); s.Vel = new Vec2(s.Vel.X, 0f); }
             Vec2 startPos = s.Pos;
             var res = new MotorResult();
             int hz = rules.TickHz;
@@ -463,6 +467,7 @@ namespace StarStaker.Sim
             // 离开安全区即失去无敌，回来也不再获得（ARE-19）
             if (s.SafeLeft > 0 && !InsideOwnSafeZone(s.Pos, rules.Zones, faction, terrain.Shape)) s.SafeLeft = 0;
 
+            if (side) { s.Pos = new Vec2(s.Pos.X, course.PlaneZ); s.Vel = new Vec2(s.Vel.X, 0f); }
             return res;
         }
     }

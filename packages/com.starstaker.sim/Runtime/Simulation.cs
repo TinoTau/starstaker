@@ -252,6 +252,8 @@ namespace StarStaker.Sim
             if (rules.Squad.Active) InitSquad(n - SquadEntityCount(rules));
             InitRobotEnhance();
             if (rules.Growth.Enabled) InitGrowth();
+            if (rules.Inner.Enabled) InitInner();
+            if (Terrain.Mech != null) InitMech();
 
             float ms = 0, reach = 0;
             for (int u = 0; u < rules.Units.Length; u++)
@@ -353,7 +355,7 @@ namespace StarStaker.Sim
         /// <summary>把一份运动状态放到 pos 处的地面上（出生、复活、换地形、运兵舱落地都用它）。平地上高度就是 0。</summary>
         MotorState OnGround(MotorState m, Vec2 pos)
         {
-            m.Pos = pos; m.Y = Terrain.FieldHeight(pos.X, pos.Z); m.PeakY = m.Y;
+            m.Pos = pos; m.Y = Terrain.StandHeight(pos.X, pos.Z); m.PeakY = m.Y;
             return m;
         }
 
@@ -585,12 +587,14 @@ namespace StarStaker.Sim
         public void Step()
         {
             Tick++;
+            if (Terrain.Mech != null) StepMech();   // 先算机关：平台这一个 tick 走不走、门开没开
             Terrain.SetMoverTick(Tick);   // 会动的方块体摆到这一个 tick 的位置（没有的场地什么都不做）
             fieldBuildsThisTick = 0;
             ApplyCommands();
             UpdatePods();
             UpdateArenaClock();
             if (Rules.Pve.Active) StepPve();
+            if (Rules.Inner.Enabled) StepInner();
             UpdateRespawns();
             RebuildSpatial();
             if (Rules.VisibilityEveryTicks <= 1 || Tick % Rules.VisibilityEveryTicks == 0) UpdateVisibility();
@@ -1203,6 +1207,13 @@ namespace StarStaker.Sim
             float chargeForCross = res.FiredHeavy && w.ChargeMaxSec > 0f ? res.Charge01 : -1f;
             if (growth) SixFire(i, res, w, def.Weapon, amount);
             var dir = new Vec2((float)Math.Cos(E[i].M.Facing), (float)Math.Sin(E[i].M.Facing));
+            if (Terrain.Mech != null && w.ProjectileSpeed <= 0f && !w.Hitscan) MechMelee(prePos, preY, dir, w.Range * rmul + res.Lunged);   // 近战打开关（ARC-R65）
+            if (Terrain.Mech != null && w.Hitscan)
+            {
+                // 激光这类出手即到的：沿枪口的方向（含俯仰）照出去的那一段经过开关就算（照射与横扫都按正中的这一条线）
+                float bp = c.AutoPitch ? 0f : c.PitchRad, flat = (float)Math.Cos(bp) * w.Range * rmul, by0 = E[i].M.Y + Rules.SightHeight;
+                MechShot(E[i].M.Pos, by0, E[i].M.Pos + dir * flat, by0 + (float)Math.Sin(bp) * w.Range * rmul);
+            }
             // 延迟补偿：出手者当时看到的画面比服务器现在晚多少个 tick（有上限）
             // 出手没带画面时间（服务器上的机器人玩家）或上限为 0：回退量为 0，按上一个 tick 结束时的位置判定
             float rewind = 0f;
@@ -1449,6 +1460,7 @@ namespace StarStaker.Sim
                 Events.OnEvent(in e);
             }
             float ey = y + Rules.BlastLosLift;
+            if (Terrain.Mech != null) MechBlast(at, y, radius);   // 爆炸也拨得动开关
             if (blockerCount > 0) BlastObjects(faction, w, amount, radius, at, y);
             // 爆炸也炸敌方的墙（EQP-70，用户 2026-12-11：“榴弹炮爆炸也应该能炸敌方的墙，按固定伤害来算”）：碰到的每个象限各吃一次，
             // 数值与炸到单位的同一个（固定伤害；三角雷这类按比例的对建筑是 3%，SQD-08）
@@ -1795,6 +1807,7 @@ namespace StarStaker.Sim
             E[target].Shield = 0f; E[target].Alive = false; E[target].M.Vel = new Vec2(0, 0);
             E[target].M.Y = Terrain.Ground(E[target].M.Pos.X, E[target].M.Pos.Z, 0.1f); E[target].M.VelY = 0f; E[target].M.HangLeft = 0; E[target].M.Hover = false; E[target].M.DashVelY = 0f;
             E[target].Deaths++; E[target].RoundDeaths++;
+            if (Rules.Inner.Enabled && E[target].Kind == EntityKind.Player) InnerFails[SlotOf[target]]++;
             E[target].RespawnTick = Tick + Ticks(E[target].Kind == EntityKind.Player ? Rules.RespawnSec : Rules.StressReviveSec);
             if (source >= 0) { E[source].Kills++; E[source].RoundKills++; }
             if (sourceFaction >= 0) FactionKills[sourceFaction]++;
@@ -1962,6 +1975,7 @@ namespace StarStaker.Sim
                 // 在弹道当前所在处的坐标系里前进一步；壳体里换算回内壁坐标
                 Vec2 b; float pya = Proj[p].Y, pyb;
                 Shape.FromLocal(a, pya, Proj[p].Vel * Dt, Proj[p].VelY * Dt, out b, out pyb);
+                if (Terrain.Mech != null) MechShot(a, pya, b, pyb);   // 子弹打开关（ARC-R65）
                 if (AnyStoppers && ObjectStops(Proj[p].Faction, Proj[p].Owner, a, pya, b, pyb, Proj[p].Damage))
                 {
                     if (arc) Explode(p, a, Math.Max(Terrain.FieldHeight(a.X, a.Z), pya)); // 榴弹撞在屏障上：就地爆炸
@@ -2072,6 +2086,7 @@ namespace StarStaker.Sim
                 h = (h ^ (E[i].Alive ? 1u : 0u)) * 1099511628211UL;
             }
             for (int b = 0; b < FortDown.Length; b++) h = (h ^ (uint)FortDown[b]) * 1099511628211UL;
+            for (int k = 0; k < MechState.Length; k++) h = (h ^ MechState[k]) * 1099511628211UL;
             return h;
         }
 

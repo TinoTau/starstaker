@@ -71,6 +71,10 @@ namespace StarStaker.Sim.Net
         public int GearSeq;              // 每收到一次回执加一（界面据此刷新）
         public MatchRuleSet Rules;
         public Terrain Terrain;
+        /// <summary>内部关卡里每件机关的状态（没有机关时为 null）；画面用。</summary>
+        public byte[] MechState;
+        /// <summary>每把钥匙此刻在哪（不是钥匙的那几项没有意义）。</summary>
+        public Vec3[] MechKeyAt;
         public int TerrainIndex, TerrainVersionSeen;
         public int ServerTick, RoundIndex, RoundTicksLeft, TerrainTicksLeft;
         public ArenaShape Shape = ArenaShape.Flat; // 场地形状（来自服务器）
@@ -467,6 +471,7 @@ namespace StarStaker.Sim.Net
             }
 
             ReadEvents(ref r, nowMs);
+            if (Rules.Inner.Enabled) Proto.ReadMech(ref r, Terrain, tick, ref MechState, ref MechKeyAt);
             if (Rules.Pve.Active) { if (Proto.ReadPve(ref r, Rules.ArenaSize, ref Pve) && Rules.Growth.Enabled) Proto.ReadGrowth(ref r, Rules.ArenaSize, ref Growth); }
             else if (Rules.Growth.Enabled && r.U8() != 0) Proto.ReadGrowth(ref r, Rules.ArenaSize, ref Growth);   // 开了成长的 PvP 对局（协议 38）
             r.Done();

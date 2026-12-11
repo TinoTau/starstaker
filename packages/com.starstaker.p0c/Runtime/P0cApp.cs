@@ -35,7 +35,7 @@ namespace StarStaker.P0c
         /// <summary>稀有程度（0 到 3）的颜色：地上的光柱与背包里的格子用同一份。</summary>
         public static Color LootColor(int rarity) { return LootColors[Mathf.Clamp(rarity, 0, LootColors.Length - 1)]; }
         // 六种玩法，两排各三个。原来还有一项“server default”（不带玩法、进服务器默认的那个房间）：服务器入口只剩一个之后它就是八角笼，留着只是多一个选项（2026-12-11 清掉）
-        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship", "solidyard" };
+        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "inner world: side test" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship", "solidyard", "innerside" };
         static readonly string[] LandformKeys = { "plain", "desert", "canyon", "archipelago", "ruins" };
         bool wantRtc = NetSocket.RtcSupported; // 网页版默认同时开不可靠通道；编辑器里没有
         int rtcPhase;   // 0 未开始 1 已启动，等 offer 2 offer 已发出
@@ -161,6 +161,8 @@ namespace StarStaker.P0c
         bool showScore;
         // 三种视角（GDD-01-R002.1）：0 俯视（MOBA），1 第三人称，2 第一人称。V 键切换；触屏只有俯视。切换视角不改变服务器的判定
         int viewMode;
+        int innerCheckpoint = -1;   // 内部关卡里自己碰到过的最后一个检查点（-1：还在起点）
+        const float SideCamDist = 22f, SideCamLift = 2f;   // 横版镜头离平面多远、比人高多少（占位）
         // 视线和镜头的方向都记在真实空间里：壳体里脚下的“上”一直在变，记在真实空间里才能随着移动连续地转，不会在某些位置突然甩一下
         Vector3 lookW = Vector3.forward;   // 第一、第三人称的视线方向
         Vector3 camUpW = Vector3.up;       // 镜头的“上”：慢慢跟上脚下的“上”（越过中心后是倒着的，再转正）
@@ -171,7 +173,7 @@ namespace StarStaker.P0c
         /// <summary>每帧一次：脚下的“上”变了多少，视线和屏幕朝向就跟着转多少（平行移动）。</summary>
         void UpdateFrames()
         {
-            if (core.Entity < 0 || core.Terrain == null) { lookInit = false; return; }
+            if (core.Entity < 0 || core.Terrain == null) { lookInit = false; innerCheckpoint = -1; return; }
             Vector3 sp = SelfRenderPos();
             Quaternion F = view.FrameRot(sp);
             Vector3 U = F * Vector3.up;
@@ -191,7 +193,9 @@ namespace StarStaker.P0c
             camUpW = Vector3.RotateTowards(camUpW, U, 6.2832f * Time.unscaledDeltaTime, 0f);
         }
         const float LookSens = 0.12f;
-        bool CloseView { get { return viewMode != 0 && !touchUi && core.Entity >= 0 && core.Alive; } }
+        /// <summary>横版的内部关卡（ARC-R60）：镜头固定从侧面看，没有第一、第三人称。</summary>
+        bool SideView { get { return core.Terrain != null && core.Terrain.Course != null && core.Terrain.Course.Side; } }
+        bool CloseView { get { return viewMode != 0 && !touchUi && core.Entity >= 0 && core.Alive && !SideView; } }
 
         void Start()
         {
@@ -594,6 +598,16 @@ namespace StarStaker.P0c
                 // 否则：第一、第三人称朝准星方向远处的一点；俯视朝鼠标指着的地面点（身体中心的高度）
                 if (!picked && close) { aimAt = ray.origin + ray.direction * 30f; picked = true; }
                 if (picked) la = meInv * (aimAt - meW);
+                else if (SideView)
+                {
+                    // 横版（ARC-R61）：鼠标在画面的那个竖直平面里 360 度瞄准。瞄准点是鼠标射线与“自己所在的那个平面”（z 不变）的交点
+                    Vector3 ro = meInv * (ray.origin - meW), rd = meInv * ray.direction;
+                    if (Mathf.Abs(rd.z) > 1e-4f)
+                    {
+                        float t = -ro.z / rd.z;
+                        la = ro + rd * t; la.z = 0f; picked = t > 0f;
+                    }
+                }
                 else
                 {
                     // 鼠标射线与“自己身体中心所在的那层地面”的交点
@@ -608,7 +622,7 @@ namespace StarStaker.P0c
                 {
                     float dx = la.x, dz = la.z, h = Mathf.Sqrt(dx * dx + dz * dz);
                     inAim = Mathf.Atan2(dz, dx);
-                    inPitch = Mathf.Atan2(la.y, Mathf.Max(h, 0.5f));
+                    inPitch = Mathf.Atan2(la.y, Mathf.Max(h, SideView ? 0.02f : 0.5f));   // 横版里可以几乎笔直地朝上、朝下瞄
                     inAutoPitch = false;
                     // 榴弹：第一、第三人称由玩家自己抬头控制抛射角度，抬多高就抛多高，不替玩家换算（CMB-23）。
                     // 俯视视角不做高抛：固定落在前方一段距离，远近由玩家自己走位控制（CMB-25）
@@ -623,6 +637,8 @@ namespace StarStaker.P0c
 #if UNITY_EDITOR
                 // 测试键（只在编辑器里有）：J 等于按住左键，K 等于按住右键。远程操作电脑做测试时按不住鼠标右键，蓄力重击只能这样测
                 if (kb != null && kb.jKey.isPressed && !gearOpen && !commanding) inButtons |= InputCmd.Light;
+                // 测试键 G：等于同时按住 D 和空格（往右边走边跳）。远程操作一次只能按住一个键，横版关卡里不这样过不了缺口
+                if (kb != null && kb.gKey.isPressed && !gearOpen && !commanding) { inMove = new Vec2(1f, 0f); inButtons |= InputCmd.Jump; }
                 if (kb != null && kb.kKey.isPressed && !arcWeapon && !gearOpen && !commanding) inButtons |= InputCmd.Heavy;
 #endif
             }
@@ -731,6 +747,14 @@ namespace StarStaker.P0c
                 cam.transform.rotation = look;
                 cam.fieldOfView = 65f;
             }
+            else if (SideView)
+            {
+                // 横版：镜头在平面的外侧，正对着平面，跟着人左右、上下移（距离与抬高是占位）
+                Vector3 want = view.ToWorld(focus) + new Vector3(0f, SideCamLift, -SideCamDist);
+                cam.transform.position = Vector3.Lerp(cam.transform.position, want, 1f - Mathf.Exp(-Time.unscaledDeltaTime * CamFollowRate));
+                cam.transform.rotation = Quaternion.identity;
+                cam.fieldOfView = 50f;
+            }
             else
             {
                 var rot = Quaternion.Euler(pitch, 0, 0);
@@ -750,6 +774,8 @@ namespace StarStaker.P0c
 
             if (core.Terrain != null && core.Terrain.Solids != null && !core.Terrain.HasFort) view.DrawSolids(core.Terrain.Solids);   // 堡垒的围墙由 DrawFort 画（带破损的阶段）
             if (core.Terrain != null && core.Terrain.Movers.Length > 0) view.DrawMovers(core.Terrain.Movers);
+            if (core.Terrain != null && core.Terrain.Course != null) view.DrawCourse(core.Terrain.Course, innerCheckpoint);
+            if (core.Terrain != null && core.Terrain.Mech != null && core.MechState != null) view.DrawMech(core.Terrain, core.MechState, core.MechKeyAt);
             if (cam != null) view.BarFacing = cam.transform.rotation;   // 头顶的条正对相机（UI-04）
             view.ViewerFaction = core.Faction;
             for (int k = carried.Count - 1; k >= 0; k--)
@@ -882,6 +908,7 @@ namespace StarStaker.P0c
                 {
                     case MatchEventType.Kill:
                     {
+                        if (core.Rules.Inner.Enabled && e.A < 0) break;   // 内部关卡里掉下去：不出文字，人回到检查点就是说明（ARC-R67）
                         // 只播报玩家被击杀：机器人与怪物成百上千，逐条播报会把这一栏刷满
                         RemoteEntity dead;
                         if (core.GetRemote(e.B, clockMs, out dead) && dead.Kind == EntityKind.Player) Feed(Name(e.A) + " killed " + Name(e.B));
@@ -900,6 +927,9 @@ namespace StarStaker.P0c
                         if (e.A != core.Entity) break;
                         Feed((int)e.C == (int)LootRefusal.PackFull ? T("backpack is full: drop something (I, right-click)", "背包满了，捡不起来：按 I 打开背包，右键扔掉一些") : T("the ground here is full: cannot drop", "地上放满了，扔不下去"));
                         break;
+                    case MatchEventType.InnerCheckpoint: if (e.A == core.Entity) innerCheckpoint = e.B; break;   // 不给文字：检查点的柱子变绿（ARC-R67）
+                    case MatchEventType.InnerCleared: Feed(T("level cleared", "通关")); break;
+                    // 机关的变化不给文字提示（ARC-R67，用户 2026-12-12 08:20）：靠画面自己说明——连线亮起来、板开过来、门打开
                     case MatchEventType.Showdown: Feed(T("SHOWDOWN: nobody respawns now. Wipe them out.", "决战开始：不再复活，先全灭对方的一方获胜")); break;
                     case MatchEventType.MatchEnd:
                         if (!core.Rules.Squad.Active) break;
@@ -1502,6 +1532,7 @@ namespace StarStaker.P0c
         {
             string q = "?mode=" + ModeKeys[mode];
             bool pveMode = ModeKeys[mode] == "pve";
+            if (ModeKeys[mode] == "innerside") return q + "&bots=0";   // 内部关卡：合作闯关，没有代打；成长线由规则集关着，没有别的选项
             if (ModeKeys[mode] == "solidyard") return q + "&bots=0";   // 测试场用来试走方块体：不要代打（进去就被打死，什么也试不了）
             if (ModeKeys[mode] == "squad" || ModeKeys[mode] == "dualship") return q;   // 战术小队：成长线与 15 个升级道具是这个玩法自带的，没有别的选项
             if (!pveMode && !pvpGrowth) return q;
@@ -1546,7 +1577,8 @@ namespace StarStaker.P0c
             }
             if (ModeKeys[mode] == "squad") GUILayout.Label("tactical squad: no robots, 15 upgrade items each (keys 1-6 spend them). Win: destroy the enemy ship, hold the flag 10 min in total, or wipe them after minute 20.", small);
             if (ModeKeys[mode] == "dualship") GUILayout.Label("dual ship: 100 robots a side from drop pods (B places the beacon), no items at the start: kill enemy robots to earn them (keys 1-6 spend them). Win: destroy the enemy ship, or wipe them after minute 20.", small);
-            if (ModeKeys[mode] != "pve" && ModeKeys[mode] != "squad" && ModeKeys[mode] != "dualship")
+            if (ModeKeys[mode] == "innerside") GUILayout.Label("inner world, side-scroller test level: A/D walk, Space jump, mouse aims in the plane of the screen. Fall and you return to the last checkpoint. Reach the gold marker to clear it.");
+            if (ModeKeys[mode] != "pve" && ModeKeys[mode] != "squad" && ModeKeys[mode] != "dualship" && ModeKeys[mode] != "innerside")
                 pvpGrowth = Choice(new[] { "PvP: no growth", "PvP: with growth (secondary, sets, roguelike, flask)" }, new[] { 0, 1 }, pvpGrowth ? 1 : 0) == 1;
             if (ModeKeys[mode] == "pve" || pvpGrowth)
             {

@@ -13,7 +13,7 @@ namespace StarStaker.Sim.Net
 
     public static class Proto
     {
-        public const byte Version = 49;
+        public const byte Version = 51;
         // 客户端 -> 服务器
         public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CSpawn = 13 /* 选出生点（SQD-11）：u8 己方出生点的序号 */, CDropGear = 12 /* 把背包里的一件装备扔在脚下：u16 装备清单里的序号 */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
@@ -270,6 +270,7 @@ namespace StarStaker.Sim.Net
             }
 
             if (events != null) WriteEvents(ref w, events, viewer, rules.ArenaSize); else w.U16(0);
+            if (rules.Inner.Enabled) WriteMech(ref w, sim);
             if (rules.Pve.Active)
             {
                 bool full = turn % rules.Pve.StateEverySnapshots == 0;
@@ -293,6 +294,45 @@ namespace StarStaker.Sim.Net
         //   u16 首领实体（不在场为 NoEntity）、u16 首领血量（0 到 65535）、u8 部位数、每个部位 u8（高 2 位：阶段；低 6 位：这一阶段的进度 0 到 63）；
         //   u8 能源动物数、每只 u16 实体 + u8 捕获进度（0 到 255）。
         public const int ZoneHurricane = 1, ZoneFlooded = 2, ZoneRoofBroken = 4, ZoneLandBridges = 8;
+
+        // 内部关卡的机关（协议 51）：u8 件数；每件 u8 状态；受控的平台再带 u32：它在这一个 tick 的轨迹时间；钥匙再带三个 f32：它此刻在哪。没有机关的关卡件数为 0。
+        static void WriteMech(ref W w, Simulation sim)
+        {
+            var parts = sim.Terrain.Mech;
+            int n = parts == null ? 0 : parts.Length;
+            w.U8(n);
+            for (int k = 0; k < n; k++)
+            {
+                w.U8(sim.MechState[k]);
+                if (parts[k].Kind == MechKind.Platform) w.U32((uint)sim.Terrain.MoverPhase(parts[k].Mover, sim.Tick));
+                if (parts[k].Kind == MechKind.Key) { w.F32(sim.KeyAt[k].X); w.F32(sim.KeyAt[k].Y); w.F32(sim.KeyAt[k].Z); }
+            }
+        }
+
+        /// <summary>读机关的状态并套到客户端自己的地形上（门开没开、平台走到哪），这样预测与服务器用的是同一份。tick：这张快照的 tick。</summary>
+        public static void ReadMech(ref R r, Terrain t, int tick, ref byte[] state, ref Vec3[] keyAt)
+        {
+            int n = r.U8();
+            if (n == 0) return;
+            if (t == null || t.Mech == null || t.Mech.Length != n) throw new InvalidOperationException("the snapshot carries " + n + " mechanism parts but this client's level has " + (t == null || t.Mech == null ? 0 : t.Mech.Length));
+            if (state == null || state.Length != n) { state = new byte[n]; keyAt = new Vec3[n]; }
+            int doors = 0;
+            for (int k = 0; k < n; k++)
+            {
+                state[k] = (byte)r.U8();
+                if (t.Mech[k].Kind == MechKind.Door && state[k] != 0) doors |= 1 << k;
+                if (t.Mech[k].Kind == MechKind.Platform)
+                {
+                    int phase = (int)r.U32(); bool on = state[k] != 0;
+                    int rate = t.Mech[k].Return ? (on ? 1 : -1) : (on ? 1 : 0);   // 与 Simulation.StepMech 同一条规则
+                    var d = t.Drive[t.Mech[k].Mover];
+                    // 只在与自己推算的不一样时才改：一样的话不动它，免得把“上一个 tick 在哪”冲掉
+                    if (d.Rate != rate || t.MoverPhase(t.Mech[k].Mover, tick) != phase) t.SetMoverDrive(t.Mech[k].Mover, phase, tick, rate, rate);
+                }
+                if (t.Mech[k].Kind == MechKind.Key) keyAt[k] = new Vec3(r.F32(), r.F32(), r.F32());
+            }
+            t.SetDoorsOpen(doors);
+        }
 
         static void WritePve(ref W w, Simulation sim, bool full)
         {

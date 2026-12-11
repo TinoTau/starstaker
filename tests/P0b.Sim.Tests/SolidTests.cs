@@ -362,6 +362,42 @@ namespace StarStaker.Sim.Tests
 
         // 客户端预测：站在会动的板上时，预测用的是每条输入在服务器上被执行的那个 tick 的板的位置，所以不靠校正
         [Fact]
+        public void TheClientPredictsWalkingAnInnerSideScrollerWithoutBeingCorrected()
+        {
+            // 横版的内部关卡（统一架构 A4；ARC-R60）：客户端拿到同一份关卡、同一条“锁在平面上”的规则，自己预测走路与起跳，服务器不用把它拉回来
+            var rules = MatchRuleSet.Create("inner-side-test", new MatchParams { Seed = 3, DynamicJoin = true, LagCompMaxMs = 350f });
+            var host = new StarStaker.Sim.Net.ArenaHost(rules, 0);
+            var pipe = new Pipe(); var buf = new byte[1024];
+            int id = host.Connect(pipe);
+            var core = pipe.Core;
+            host.Receive(id, buf, core.WriteHello(buf, 0, StarStaker.Sim.Net.Proto.TierNone, "p"), 0);
+            double now = 0;
+            Action<int, Vec2> run = (ticks, move) =>
+            {
+                for (int k = 0; k < ticks; k++)
+                {
+                    now += 1000.0 / rules.TickHz; pipe.Now = now;
+                    int n = core.Tick(now, move, 0f, 0, buf);
+                    if (n > 0) host.Receive(id, buf, n, now);
+                    host.Tick(now);
+                }
+            };
+            run(5, new Vec2(0f, 0f));
+            if (core.Entity < 0) { host.Receive(id, buf, core.WriteJoin(buf, StarStaker.Sim.Net.Proto.SideAuto), now); }
+            run(30, new Vec2(0f, 0f));
+            Assert.True(core.Entity >= 0, "the client did not enter the inner level");
+            Assert.NotNull(core.Terrain.Course); Assert.True(core.Terrain.Course.Side);
+            int e = core.Entity; var c = host.Sim.Terrain.Course;
+            Assert.Equal(c.Start.Y, host.Sim.E[e].M.Y, 2); Assert.Equal(c.Start.Y, core.Predicted.Y, 2);     // 两边都站在起点的地板上
+            int corrections = core.M.Corrections;
+            // 在起点的地板上来回走，夹着往纵深方向的输入：客户端与服务器都不离开平面，也不需要校正
+            for (int k = 0; k < 8; k++) run(12, new Vec2((k & 1) == 0 ? 1f : -1f, (k & 2) == 0 ? 1f : -1f));
+            Assert.Equal(corrections, core.M.Corrections);
+            Assert.Equal(c.PlaneZ, host.Sim.E[e].M.Pos.Z); Assert.Equal(c.PlaneZ, core.Predicted.Pos.Z);
+            Assert.Equal(host.Sim.E[e].M.Pos.X, core.Predicted.Pos.X, 1);
+        }
+
+        [Fact]
         public void TheClientPredictsRidingAMovingPlateWithoutBeingCorrected()
         {
             var rules = MatchRuleSet.Create("solid-yard", new MatchParams { Seed = 3, DynamicJoin = true, LagCompMaxMs = 350f });

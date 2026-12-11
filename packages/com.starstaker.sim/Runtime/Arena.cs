@@ -33,6 +33,7 @@ namespace StarStaker.Sim
 
         Vec2 SpawnPoint(int i)
         {
+            if (Rules.Inner.Enabled) return InnerSpawn(i);
             int f = E[i].Faction;
             // 有安全区则在己方安全区内（ARE-04）
             for (int z = 0; z < Rules.Zones.Count; z++)

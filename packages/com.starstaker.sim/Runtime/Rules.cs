@@ -235,6 +235,21 @@ namespace StarStaker.Sim
         public int CivLevel;          // 星球的文明等级 1 到 5（--civ）：决定土著的行为方式（PVE-10）。0：这颗星球没有土著，不开 PvE 对局（只有地形）
     }
 
+    /// <summary>内部世界的规则（统一架构 A4；数值都是占位）。关卡的路线（起点、检查点、终点、横版的平面）在关卡数据里：Terrain.Course。</summary>
+    public sealed class InnerRules
+    {
+        public bool Enabled;
+        public float CheckpointRadius = 1.5f;   // 离检查点、终点这么近（水平与竖直都算）就算碰到
+        public float RetrySec = 1f;             // 掉下去或被打倒之后，过这么久回到最近的检查点（ARC-R63：次数不限）
+        public float PlateReach = 0.3f;         // 脚底离压力板的板面不超过这么高才算踩着
+        public float SwitchRearmSec = 0.4f;     // 开关挨了一下之后，这么久之内再挨不算（同一下攻击只切换一次）
+        public float KeyReturnSec = 20f;        // 掉在地上的钥匙这么久没人捡就回到原来的地方（ARC-R68，用户：“一定时间内（20秒）”）
+        public float KeyLostReturnSec = 5f;     // 掉到够不着的地方的钥匙这么久就回去（ARC-R70）
+        public float KeyUseReach = 1.2f;        // 带着钥匙的人离门这么近，门就开
+        public float HazardRearmSec = 1f;       // 同一个人被同一件周期障碍碰到之后，这么久之内不再扣（占位；要比它从人身上扫过去的时间长，否则扫一次扣两下）
+        public float HazardReach = 0.1f;        // 身体离周期障碍这么近就算碰到
+    }
+
     public sealed class MatchRuleSet
     {
         public string Name = "unnamed";
@@ -437,6 +452,7 @@ namespace StarStaker.Sim
         public int FactionCount { get { return Factions.Length + (Pve.Active ? 2 : 1); } }
         /// <summary>主动 PvE 对局的全部数值（PveRules.cs）。Active 为假的规则集里它不起任何作用。</summary>
         public PveRules Pve = new PveRules();
+        public InnerRules Inner = new InnerRules();
         /// <summary>材料的名字（占位）：部位破坏、断裂时掉落的东西，事件里用序号指它。</summary>
         public string[] Materials = { "native-crest", "native-shell", "native-claw", "native-greave", "native-tail-scale", "native-tail", "native-hide", "native-core" };
         /// <summary>各种素材的稀有程度（0 到 3，地上的光柱按它分颜色，PVE-128“素材也要根据稀有程度发出不同的光柱”；占位）：小怪的皮 0，核心 1，首领的部位 2，斩下的尾巴 3。</summary>
@@ -561,7 +577,7 @@ namespace StarStaker.Sim
         // ---------- 规则集的身份：名字 + MatchParams。按名字取规则集只有这一个入口 ----------
         public static readonly string[] Names =
         {
-            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots",
+            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "inner-side-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots",
         };
 
         /// <summary>按名字取规则集（各量取默认值）。不认识的名字直接报错。</summary>
@@ -576,6 +592,7 @@ namespace StarStaker.Sim
                 case "arena-4v4": return Arena();
                 case "squad-4v4": return Squad4v4();
                 case "solid-yard": return SolidYard();
+                case "inner-side-test": return InnerSideTest();
                 case "dualship-4v4": return DualShip4v4();
                 case "arena-4v4v4v4": return ArenaFourWay();
                 case "raid-12v4": return Raid();
@@ -919,6 +936,24 @@ namespace StarStaker.Sim
         /// 方块体的测试场（统一架构 A1）：48 米的平地加一组手写的方块体（SolidLevels.Yard），两方对打、随时进出。
         /// 只用来试任意朝向的墙、能站的顶面、滑落、坡道、头顶的板；不是一种正式玩法。
         /// </summary>
+        /// <summary>
+        /// 内部世界的横版测试关（统一架构 A4 第一步；IW-006、010 至 012、ARC-R14、R60 至 R63）。一个独立的房间、一份独立的规则集（IWA-01）：
+        /// 成长线整个关着，所以没有装备词条、套装、肉鸽、装备给的滞空——角色用的就是单位表里的标准数值（IW-010、011、012）；
+        /// 玩家带进来的只有“主武器是哪一种”（ARC-R62）。合作闯关：只有一方，最多 4 人（人数上限没有裁定，占位）。
+        /// </summary>
+        public static MatchRuleSet InnerSideTest()
+        {
+            var r = Base("inner-side-test", 64f);
+            r.DynamicJoin = true;
+            r.WallDensity = 0f;
+            r.SolidLevel = "side-test";
+            r.Inner.Enabled = true;
+            r.WinEvaluator = "inner-goal";
+            r.PlayersRespawn = true; r.RespawnSec = r.Inner.RetrySec;
+            r.Factions = new[] { new FactionSetup { Players = 4, Spawn = new Vec2(6, 32) } };
+            return r;
+        }
+
         public static MatchRuleSet SolidYard()
         {
             var r = Base("solid-yard", 48f);

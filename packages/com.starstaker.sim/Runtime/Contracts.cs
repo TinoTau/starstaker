@@ -118,6 +118,9 @@ namespace StarStaker.Sim
         LootTaken = 32,      // 素材或装备被捡走：A=玩家 B=Pickup.Dim C=素材的份数，或装备清单里的序号
         LootRefused = 33,    // 捡不起来或扔不下去：A=玩家 B=Pickup.Dim C=原因（LootRefusal）
         LootSettled = 34,    // 对局结束，地上没捡的素材与装备结算了（EQP-65）：A=1 送进地主的仓库、0 消失 B=装备件数 C=素材份数
+        InnerCheckpoint = 38, // 内部关卡：碰到了一个检查点。A=玩家 B=检查点的编号
+        MechChanged = 40,     // 一件机关的状态变了。A=它在机关清单里的编号 B=新状态（1：通、开、走；0：断、关、停）
+        InnerCleared = 39,    // 内部关卡：到了终点，通关。A=碰到终点的玩家 B=他失败过几次
         Showdown = 35,       // 战术小队进入 20 分钟决战：之后玩家不能复活（SQD-05）
         RobotJumpTooFar = 37, // 玩家指挥机器人过水、一跳够不着对岸：机器人原地跳一下、落回原处（PVE-137；不给玩家文字提醒）：A=机器人 B=它的滞空等级 X、Z=位置
         RobotJumped = 36,    // 机器人起跳过水（PVE-132）：A=机器人 B=它的滞空等级 X、Z=起跳的位置
@@ -277,6 +280,7 @@ namespace StarStaker.Sim
                 case "ship": return new ShipWinner();
                 case "flag": return new FlagWinner();
                 case "showdown": return new LastStandingWinner();
+                case "inner-goal": return new InnerGoalWinner();
                 default: throw new ArgumentException("unknown win evaluator: " + name);
             }
         }
