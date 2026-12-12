@@ -270,8 +270,9 @@ namespace StarStaker.Sim
         /// 一个单位出现在 (x, z) 时脚底的高度。平常是地面（高度场）；内部关卡里是那一处最高的方块体顶面——关卡整个是方块体搭的，
         /// 底下的地面是“掉下去了”。那一处没有方块体就是地面（随后会判为掉下去）。
         /// </summary>
-        public float StandHeight(float x, float z)
+        public float StandHeight(int room, float x, float z)
         {
+            if (!LevelSpace(room)) return 0f;   // 球面的房间：地面就是球面（高度 0）
             float y;
             if (Course != null && Solids != null && Solids.GroundBelow(x, z, 1e4f, out y)) return y;
             return FieldHeight(x, z);
@@ -397,15 +398,15 @@ namespace StarStaker.Sim
         /// 脚底在 y 的身体是不是正踩在一块站不住的方块体表面上（太陡，或者容不下它，ARC-R17、R21、R22）；是的话 slide 是滑下去的水平方向。
         /// 脚下是地面（高度场、掩体）或者离方块体的表面还有距离时返回 false。
         /// </summary>
-        public bool SlidesOffSolid(float x, float z, float r, float y, out Vec2 slide)
+        public bool SlidesOffSolid(int room, float x, float z, float r, float y, out Vec2 slide)
         {
             slide = new Vec2(0f, 0f);
-            if (Solids == null) return false;
+            if (Solids == null || !LevelSpace(room)) return false;
             float top;
             if (floorFn == null) floorFn = FieldHeight;
             if (Solids.FootingBelow(x, z, r, y + FootClear(r) + StepEps, MaxWalkSlope, floorFn, out top, out slide) != Footing.Slide) return false;
             // 正落在脚下的表面上（Ground：身体被一圈里最高的点托着），不是从上方飞过
-            return y <= Ground(x, z, r, y) + StepEps;
+            return y <= Ground(room, x, z, r, y) + StepEps;
         }
 
         Func<float, float, float> floorFn;
@@ -587,11 +588,13 @@ namespace StarStaker.Sim
     /// <summary>手写的方块体关卡（A1 的测试关；蓝图与定型做出来之后由蓝图取代，ARC-03）。按名字取，模拟与客户端各自生成同一份。</summary>
     public static class SolidLevels
     {
+        /// <summary>A1 的方块体测试场：手写的，不是关卡蓝图。</summary>
+        public const string YardName = "yard";
         public static SolidLevel Build(string name, int tickHz)
         {
             switch (name)
             {
-                case "yard": return Yard(tickHz);
+                case YardName: return Yard(tickHz);
                 default: return Blueprint(name).Build(tickHz);   // 其余的都是关卡蓝图：内置的，或者登记进来的（玩家搭的）
             }
         }

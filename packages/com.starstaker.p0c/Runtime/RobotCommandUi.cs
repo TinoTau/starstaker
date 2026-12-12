@@ -32,7 +32,7 @@ namespace StarStaker.P0c
         const float DoubleTapSec = 0.3f;
         const float TapSelectRadius = 12f;               // 触屏双击：选中那一点周围这么远以内的己方机器人（米；占位）
 
-        bool CanCommand { get { return core.Rules != null && core.Entity >= 0 && core.Alive && !CloseView && !core.Shape.Shell && !gearOpen; } }
+        bool CanCommand { get { return core.Rules != null && core.Entity >= 0 && core.Alive && !CloseView && !core.OwnShape.Shell && !gearOpen; } }
         float DragPx { get { return Screen.height * 0.015f; } }
 
         // 屏幕坐标（原点左下）

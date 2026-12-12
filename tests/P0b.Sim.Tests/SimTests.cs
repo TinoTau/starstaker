@@ -285,7 +285,7 @@ namespace StarStaker.Sim.Tests
             var view = new WorldView(s, 0);
             Entity e;
             Assert.False(view.TryGet(1, out e));
-            Assert.Equal(-1, view.NearestVisibleHostile(s.E[0].M.Pos, 100f));
+            Assert.Equal(-1, view.NearestVisibleHostile(0, s.E[0].M.Pos, 100f));
             Assert.True(view.TryGet(0, out e));
         }
 

@@ -59,7 +59,7 @@ namespace StarStaker.Sim.Tests
             Assert.False(s.E[b].Alive);
             s.Step();
             Assert.True(s.E[b].Alive);
-            Assert.True(PlayerMotor.InsideOwnSafeZone(s.E[b].M.Pos, s.Rules.Zones, 1));
+            Assert.True(PlayerMotor.InsideOwnSafeZone(s.E[b].M.Room, s.E[b].M.Pos, s.Rules.Zones, 1, s.Terrain));
             Assert.True(s.E[b].M.SafeLeft > 0);
         }
 
@@ -85,10 +85,10 @@ namespace StarStaker.Sim.Tests
             int a = s.JoinPlayer(0, 0);
             Assert.True(s.E[a].M.SafeLeft > 0);
             for (int k = 0; k < 90; k++) { In(s, a, new Vec2(1, 0), 0f, 0); s.Step(); } // 向场内走 3 秒
-            Assert.False(PlayerMotor.InsideOwnSafeZone(s.E[a].M.Pos, s.Rules.Zones, 0));
+            Assert.False(PlayerMotor.InsideOwnSafeZone(s.E[a].M.Room, s.E[a].M.Pos, s.Rules.Zones, 0, s.Terrain));
             Assert.Equal(0, s.E[a].M.SafeLeft);
             for (int k = 0; k < 120; k++) { In(s, a, new Vec2(-1, 0), 3.14159f, 0); s.Step(); }
-            Assert.True(PlayerMotor.InsideOwnSafeZone(s.E[a].M.Pos, s.Rules.Zones, 0));
+            Assert.True(PlayerMotor.InsideOwnSafeZone(s.E[a].M.Room, s.E[a].M.Pos, s.Rules.Zones, 0, s.Terrain));
             Assert.Equal(0, s.E[a].M.SafeLeft);
         }
 
@@ -229,7 +229,7 @@ namespace StarStaker.Sim.Tests
             Assert.True(s.E[b].Alive);                              // 取消复活倒计时
             Assert.Equal(deaths, s.E[b].Deaths);                    // 不计额外死亡
             Assert.Equal(s.Rules.Units[s.E[a].Unit].MaxShield, s.E[a].Shield);
-            Assert.True(PlayerMotor.InsideOwnSafeZone(s.E[a].M.Pos, s.Rules.Zones, 0));
+            Assert.True(PlayerMotor.InsideOwnSafeZone(s.E[a].M.Room, s.E[a].M.Pos, s.Rules.Zones, 0, s.Terrain));
             Assert.True(s.E[a].M.SafeLeft > 0);                       // 视同复活，重新获得无敌
             Assert.Equal(1, s.E[a].Kills);                          // 累计 K/D 保留
             Assert.Equal(0, s.E[a].RoundKills);
@@ -244,7 +244,7 @@ namespace StarStaker.Sim.Tests
             foreach (var tpl in r.TerrainTemplates)
             {
                 var t = new Terrain(r.ArenaSize);
-                t.LoadArenaTemplate(tpl, true, r.Zones);
+                t.LoadArenaTemplate(0, tpl, true, r.Zones);
                 int n = t.N, solidInside = 0;
                 for (int z = 0; z < n; z++)
                     for (int x = 0; x < n; x++)

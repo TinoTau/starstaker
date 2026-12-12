@@ -12,8 +12,14 @@ namespace StarStaker.P0c
         Mesh box, cyl, disc;
         Mesh walls, rim, floor;
         Material lit, unlit, fx, occluded;
-        /// <summary>场地形状。画东西时传进来的坐标一律是“地面坐标 + 高度”（x 沿地面，y 高度，z 沿地面），这里换算到真实空间；平面场地两者相同。</summary>
-        public ArenaShape Shape = ArenaShape.Flat;
+        /// <summary>这个画面看的是哪个房间（自己所在的房间；P0cApp 每帧写）。</summary>
+        public int Room;
+        StarStaker.Sim.Terrain terrain; // BuildTerrain 时记下：房间的形状从它取（Terrain.ShapeOf），这里不另存一份
+        /// <summary>
+        /// 正在看的那个房间的形状。画东西时传进来的坐标一律是“地面坐标 + 高度”（x 沿地面，y 高度，z 沿地面），这里换算到真实空间；平面场地两者相同。
+        /// 地形还没到的时候是平的（与原来一样）。
+        /// </summary>
+        public ArenaShape Shape { get { return terrain != null ? terrain.ShapeOf(Room) : ArenaShape.Flat; } }
 
         public Vector3 ToWorld(Vector3 chart)
         {
@@ -94,11 +100,12 @@ namespace StarStaker.P0c
         {
             arenaSize = rules.ArenaSize;
             zones.Clear(); zones.AddRange(rules.Zones);
-            Shape = t.Shape;
+            terrain = t;
+            var main = t.ShapeOf(StarStaker.Sim.Terrain.MainRoom); // 按模板生成的场地在主房间（ARC-R155 第 1 步：网格只画主房间的）
             for (int i = 0; i < land.Length; i++) land[i] = null;
-            if (Shape.Sphere) { BuildSphere(t); return; }
+            if (main.Sphere) { BuildSphere(t, main); return; }
             floor2 = null;
-            if (Shape.Shell) { BuildShell(t); return; }
+            if (main.Shell) { BuildShell(t, main); return; }
             floor = null;
             if (t.H != null) { BuildLandform(t, rules); return; }
             var wv = new List<Vector3>(); var wn = new List<Vector3>(); var wi = new List<int>();
@@ -188,12 +195,12 @@ namespace StarStaker.P0c
         Mesh floor2; // 球壳的地面分成深浅两色的格子，移动时才看得出自己在动
 
         /// <summary>球壳：内壁是一个朝里的球面，按摊开后的方格分成深浅相间的两张网；掩体按各自的朝向摆在内壁上。</summary>
-        void BuildSphere(StarStaker.Sim.Terrain t)
+        void BuildSphere(StarStaker.Sim.Terrain t, ArenaShape shape)
         {
             const int n = 72;
             var av = new List<Vector3>(); var an = new List<Vector3>(); var ai = new List<int>();
             var bv = new List<Vector3>(); var bn2 = new List<Vector3>(); var bi = new List<int>();
-            float step = Shape.Chart / n;
+            float step = shape.Chart / n;
             for (int j = 0; j < n; j++)
                 for (int i = 0; i < n; i++)
                 {
@@ -203,11 +210,11 @@ namespace StarStaker.P0c
                     for (int k = 0; k < 4; k++)
                     {
                         float cu = (i + (k == 1 || k == 2 ? 1 : 0)) * step, cv = (j + (k >= 2 ? 1 : 0)) * step;
-                        Vector3 w = U3(Shape.World(new Vec2(cu, cv), 0f));
-                        v.Add(w); nn.Add(Shape.Outer ? w.normalized : -w.normalized);
+                        Vector3 w = U3(shape.World(new Vec2(cu, cv), 0f));
+                        v.Add(w); nn.Add(shape.Outer ? w.normalized : -w.normalized);
                     }
-                    AddTriFacing(v, idx, b, b + 1, b + 2, !Shape.Outer);
-                    AddTriFacing(v, idx, b, b + 2, b + 3, !Shape.Outer);
+                    AddTriFacing(v, idx, b, b + 1, b + 2, !shape.Outer);
+                    AddTriFacing(v, idx, b, b + 2, b + 3, !shape.Outer);
                 }
             floor = ToMesh(floor, av, an, ai);
             floor2 = ToMesh(floor2, bv, bn2, bi);
@@ -244,12 +251,13 @@ namespace StarStaker.P0c
         }
 
         /// <summary>壳体：先按平铺的格子摆好方块，再把每个顶点弯到圆筒内壁上。</summary>
-        void BuildShell(StarStaker.Sim.Terrain t)
+        /// <remarks>圆筒只能是一局里唯一的房间（Terrain.SetShapes），所以这里的 ToWorld、FrameRot（按正在看的房间换算）就是按这个圆筒换算。</remarks>
+        void BuildShell(StarStaker.Sim.Terrain t, ArenaShape shape)
         {
             var fv = new List<Vector3>(); var fn = new List<Vector3>(); var fi = new List<int>();
             var wv = new List<Vector3>(); var wn = new List<Vector3>(); var wi = new List<int>();
             var rv = new List<Vector3>(); var rn = new List<Vector3>(); var ri = new List<int>();
-            int n = t.N, w = (int)Shape.Width;
+            int n = t.N, w = (int)shape.Width;
             for (int x = 0; x < n; x++)
             {
                 for (int z = 0; z < w; z++)
@@ -387,7 +395,7 @@ namespace StarStaker.P0c
             for (int i = 0; i < zones.Count; i++)
             {
                 var z = zones[i];
-                if ((z.Flags & ZoneFlags.SafeZone) == 0) continue;
+                if ((z.Flags & ZoneFlags.SafeZone) == 0 || z.Room != Room) continue; // 别的房间里的安全区不画
                 Color c = FactionColor(z.Owner); c.a = 0.28f;
                 if (z.Radius > 0f)
                 {
@@ -516,14 +524,14 @@ namespace StarStaker.P0c
         public float HideFrom = float.PositiveInfinity;
         public bool AboveFloor(float bottomY) { return bottomY >= HideFrom; }
 
-        /// <summary>对局里只画自己所在的那个房间（ARC-R146）：这一点落在别的房间里就不画。不在任何房间里的东西照常画；自己不在任何房间里时都画。</summary>
-        public LevelRoom[] ViewRooms; public int ViewRoom = -1;
-        public bool OtherRoom(float x, float y, float z)
-        {
-            if (ViewRoom < 0 || ViewRooms == null) return false;
-            int r = LevelBlueprint.RoomAt(ViewRooms, new Vec3(x, y, z));
-            return r >= 0 && r != ViewRoom;
-        }
+        /// <summary>
+        /// 对局里只画自己所在的那个房间（ARC-R146）：按房间编号判断（ARC-R155 第 2 步）。单位看它自己记着的房间；关卡里的东西（方块体、机关、起终点）
+        /// 看它在关卡里写的位置落在哪个房间（RoomTable.RoomOfPoint，和模拟用的是同一个函数）。“房间外面”是 0 号，也算一个房间。
+        /// 死了、观战的时候 AllRooms 为真：都画（和原来一样）。
+        /// </summary>
+        public bool AllRooms = true;
+        public bool OtherRoom(int room) { return !AllRooms && room != Room; }
+        public bool OtherRoom(Vec3 levelPoint) { return !AllRooms && terrain != null && terrain.Rooms.RoomOfPoint(levelPoint) != Room; }
 
         /// <summary>同上；hidden[i] 为真的是隐形的方块体（ARC-R110）：unseen[i] 为真时不画（没有被己方的眼照到），照到了画成发青的半亮色。</summary>
         public void DrawSolids(SolidSet solids, bool[] hidden, bool[] unseen)
@@ -535,7 +543,7 @@ namespace StarStaker.P0c
                 var s = solids.Items[i];
                 var rot = Quaternion.LookRotation(new Vector3(s.AxisZ.X, s.AxisZ.Y, s.AxisZ.Z), new Vector3(s.AxisY.X, s.AxisY.Y, s.AxisY.Z));
                 bool aligned = s.AxisX.X == 1f && s.AxisY.Y == 1f;
-                if (OtherRoom(s.Centre.X, s.Centre.Y, s.Centre.Z)) continue;
+                if (OtherRoom(s.Centre)) continue;
                 if (AboveFloor(s.Centre.Y - (Mathf.Abs(s.AxisX.Y) * s.Half.X + Mathf.Abs(s.AxisY.Y) * s.Half.Y + Mathf.Abs(s.AxisZ.Y) * s.Half.Z))) continue;
                 Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), isHidden ? new Color(0.35f, 0.85f, 0.9f) : aligned ? WallCol : new Color(0.72f, 0.60f, 0.45f));
             }
@@ -548,10 +556,10 @@ namespace StarStaker.P0c
             for (int k = 0; k < c.Checkpoints.Length; k++)
             {
                 var p = c.Checkpoints[k];
-                if (AboveFloor(p.Y) || OtherRoom(p.X, p.Y, p.Z)) continue;
+                if (AboveFloor(p.Y) || OtherRoom(p)) continue;
                 Draw(box, lit, Matrix4x4.TRS(new Vector3(p.X, p.Y + 1.5f, p.Z + 1.2f), Quaternion.identity, new Vector3(0.15f, 3f, 0.15f)), k <= reached ? new Color(0.25f, 0.8f, 0.35f) : new Color(0.9f, 0.9f, 0.9f));
             }
-            if (!AboveFloor(c.Goal.Y) && !OtherRoom(c.Goal.X, c.Goal.Y, c.Goal.Z)) Draw(box, lit, Matrix4x4.TRS(new Vector3(c.Goal.X, c.Goal.Y + 2f, c.Goal.Z + 1.2f), Quaternion.identity, new Vector3(0.4f, 4f, 0.4f)), new Color(0.95f, 0.78f, 0.2f));
+            if (!AboveFloor(c.Goal.Y) && !OtherRoom(c.Goal)) Draw(box, lit, Matrix4x4.TRS(new Vector3(c.Goal.X, c.Goal.Y + 2f, c.Goal.Z + 1.2f), Quaternion.identity, new Vector3(0.4f, 4f, 0.4f)), new Color(0.95f, 0.78f, 0.2f));
         }
 
         // 每件触发器一种颜色；它控制的门、平台带同一种颜色的标记，中间有一条同色的连线。
@@ -589,7 +597,7 @@ namespace StarStaker.P0c
             for (int k = 0; k < t.Mech.Length && k < state.Length; k++)
             {
                 var p = t.Mech[k]; bool on = state[k] != 0;
-                if (AboveFloor(p.Pos.Y) || OtherRoom(p.Pos.X, p.Pos.Y, p.Pos.Z)) continue;   // 上面一层的机关：俯视里不画（ARC-R124）；别的房间里的不画（ARC-R146）
+                if (AboveFloor(p.Pos.Y) || OtherRoom(p.Pos)) continue;   // 上面一层的机关：俯视里不画（ARC-R124）；别的房间里的不画（ARC-R146）
                 if (p.Kind == MechKind.Switch)
                 {
                     Color c = MechColors[colourOf[k]];

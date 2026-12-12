@@ -214,16 +214,16 @@ namespace StarStaker.Sim.Tests
             var wall = t.Solids.Items[0]; var plate = t.Solids.Items[7];
             Vec2 c = new Vec2(wall.Centre.X, wall.Centre.Z), n2 = new Vec2(wall.AxisZ.X, wall.AxisZ.Z);
             // 视线：隔着墙看不见；从墙顶以上看得见
-            Assert.False(t.Los(c + n2 * 5f, 1f, c - n2 * 5f, 1f));
-            Assert.True(t.Los(c + n2 * 5f, 4f, c - n2 * 5f, 4f));
-            Assert.False(t.Los(c + n2 * 5f, c - n2 * 5f));
+            Assert.False(t.Los(0, c + n2 * 5f, 1f, c - n2 * 5f, 1f));
+            Assert.True(t.Los(0, c + n2 * 5f, 4f, c - n2 * 5f, 4f));
+            Assert.False(t.Los(0, c + n2 * 5f, c - n2 * 5f));
             // 弹道：墙里面的点算挡住，墙外面不算
-            Assert.True(t.BlocksAt(c, 1f)); Assert.False(t.BlocksAt(c + n2 * 3f, 1f)); Assert.False(t.BlocksAt(c, 3.5f));
+            Assert.True(t.BlocksAt(0, c, 1f)); Assert.False(t.BlocksAt(0, c + n2 * 3f, 1f)); Assert.False(t.BlocksAt(0, c, 3.5f));
             // 寻路：墙占着的格子不能走，旁边的能走
             Assert.False(t.NavOpen((int)(c.X / t.NavCell), (int)(c.Z / t.NavCell)));
             Vec2 clear = c + n2 * 5f;
             Assert.True(t.NavOpen((int)(clear.X / t.NavCell), (int)(clear.Z / t.NavCell)));
-            Assert.True(t.CircleBlocked(c.X, c.Z, 0.5f)); Assert.False(t.CircleBlocked(clear.X, clear.Z, 0.5f));
+            Assert.True(t.CircleBlocked(0, c.X, c.Z, 0.5f)); Assert.False(t.CircleBlocked(0, clear.X, clear.Z, 0.5f));
             // 头顶：悬空的板底下走得过去；在它底下起跳，头顶到板底为止
             Put(s, p, plate.Centre.X - 5f, plate.Centre.Z, 0f);
             Walk(s, p, new Vec2(1f, 0f), 1.2);

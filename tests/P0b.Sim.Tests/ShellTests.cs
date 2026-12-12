@@ -75,7 +75,7 @@ namespace StarStaker.Sim.Tests
         public void TheOppositeWallIsVisibleButOutOfRifleRange() // ARN-08、ARN-09
         {
             int a, b; var s = Open(0, new Vec2(13.5f, 10f), new Vec2(43.5f, 10f), out a, out b, true);
-            Assert.True(s.Terrain.Los(s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 0.8f)); // 隔着中空看得见，内壁上的掩体挡不住
+            Assert.True(s.Terrain.Los(0, s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 0.8f)); // 隔着中空看得见，内壁上的掩体挡不住
             var log = new EventLog(); s.Events = log;
             In(s, a, new Vec2(0, 0), InputCmd.Light); s.Step();
             for (int k = 0; k < 30; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); }
@@ -122,7 +122,7 @@ namespace StarStaker.Sim.Tests
         public void GravityFadesTowardTheAxis() // ARN-12
         {
             int a, b; var s = Open(0, new Vec2(10f, 10f), new Vec2(40f, 10f), out a, out b);
-            float R = s.Terrain.Shape.Radius;
+            float R = s.Terrain.ShapeOf(0).Radius;
             s.E[a].M.Y = 2f; s.E[a].M.PeakY = 2f;
             for (int k = 0; k < 6; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); }
             float low = -s.E[a].M.VelY;
@@ -145,7 +145,7 @@ namespace StarStaker.Sim.Tests
                 if (Math.Abs(s.E[a].M.Pos.X - 40f) < 0.5f) flipped = true;
             }
             Assert.True(flipped);
-            Assert.True(top > s.Terrain.Shape.Radius - 0.5f);
+            Assert.True(top > s.Terrain.ShapeOf(0).Radius - 0.5f);
             Assert.Equal(40f, s.E[a].M.Pos.X, 1);
             Assert.Equal(0f, s.E[a].M.Y);          // 落在对面的内壁上
             Assert.Equal(s.Rules.Units[0].MaxShield, s.E[a].Shield);
@@ -155,7 +155,7 @@ namespace StarStaker.Sim.Tests
         public void HigherUpTheSameSpeedSweepsMoreOfTheWall() // ARN-10
         {
             int a, b; var s = Open(0, new Vec2(10f, 10f), new Vec2(40f, 4f), out a, out b);
-            float R = s.Terrain.Shape.Radius;
+            float R = s.Terrain.ShapeOf(0).Radius;
             s.E[a].M.Flight = 10; s.E[a].M.Y = R * 0.5f; s.E[a].M.Hover = true; s.E[a].M.PeakY = R * 0.5f;
             float x0 = s.E[a].M.Pos.X;
             for (int k = 0; k < 30; k++) { In(s, a, new Vec2(1, 0), 0); s.Step(); }
@@ -214,7 +214,7 @@ namespace StarStaker.Sim.Tests
             s.E[a].M.Flight = 10; s.E[a].M.Hover = true; s.E[a].M.Pos = new Vec2(6.5f, 3.5f); s.E[a].M.Y = 6f; s.E[a].M.PeakY = 6f;
             for (int k = 0; k < 5; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); }
             int before = Hits(log, b);
-            Assert.False(s.Terrain.Los(s.E[a].M.Pos, s.E[a].M.Y + 0.8f, s.E[b].M.Pos, 0.8f));
+            Assert.False(s.Terrain.Los(0, s.E[a].M.Pos, s.E[a].M.Y + 0.8f, s.E[b].M.Pos, 0.8f));
             In(s, a, new Vec2(0, 0), InputCmd.Light); s.Step();
             for (int k = 0; k < 30; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); }
             Assert.Equal(before, Hits(log, b));

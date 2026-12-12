@@ -13,7 +13,7 @@ namespace StarStaker.Sim.Net
 
     public static class Proto
     {
-        public const byte Version = 61;
+        public const byte Version = 62;
         // 客户端 -> 服务器
         public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CSpawn = 13 /* 选出生点（SQD-11）：u8 己方出生点的序号 */, CDropGear = 12 /* 把背包里的一件装备扔在脚下：u16 装备清单里的序号 */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
@@ -50,7 +50,7 @@ namespace StarStaker.Sim.Net
         /// </summary>
         public static void WriteMotor(ref W w, in MotorState m)
         {
-            w.F32(m.Pos.X); w.F32(m.Pos.Z); w.F32(m.Vel.X); w.F32(m.Vel.Z); w.F32(m.Facing);
+            w.U8(m.Room); w.F32(m.Pos.X); w.F32(m.Pos.Z); w.F32(m.Vel.X); w.F32(m.Vel.Z); w.F32(m.Facing);
             w.U16(m.DodgeCd); w.U8(m.InvulnLeft); w.U8(m.DashLeft); w.U8(m.AttackCd); w.U16(m.SafeLeft);
             w.F32(m.DashDir.X); w.F32(m.DashDir.Z); w.U8(m.Heat);
             w.U8(m.StallLeft); w.U16(m.LungeCd); w.F32(m.DashSpeed); w.U8(m.Ammo);
@@ -64,7 +64,7 @@ namespace StarStaker.Sim.Net
         public static MotorState ReadMotor(ref R r)
         {
             var m = new MotorState();
-            m.Pos = new Vec2(r.F32(), r.F32()); m.Vel = new Vec2(r.F32(), r.F32()); m.Facing = r.F32();
+            m.Room = (byte)r.U8(); m.Pos = new Vec2(r.F32(), r.F32()); m.Vel = new Vec2(r.F32(), r.F32()); m.Facing = r.F32();
             m.DodgeCd = r.U16(); m.InvulnLeft = r.U8(); m.DashLeft = r.U8(); m.AttackCd = r.U8(); m.SafeLeft = r.U16();
             m.DashDir = new Vec2(r.F32(), r.F32()); m.Heat = (byte)r.U8();
             m.StallLeft = r.U8(); m.LungeCd = r.U16(); m.DashSpeed = r.F32(); m.Ammo = (byte)r.U8();
@@ -219,7 +219,8 @@ namespace StarStaker.Sim.Net
             w.U32(tt < 0 ? 0xFFFFFFFFu : (uint)tt); w.U8(sim.TerrainIndex);
 
             bool[] vis = viewerFaction >= 0 ? sim.Vis[viewerFaction] : null;
-            var shape = sim.Terrain.Shape;
+            int eyeRoom = viewer >= 0 ? sim.E[viewer].M.Room : Terrain.MainRoom; // 远近按看的人所在的房间量；别的房间里的一律算远
+            var shape = sim.Terrain.ShapeOf(eyeRoom);
             Vec2 eye = viewer >= 0 ? sim.E[viewer].M.Pos : new Vec2(0, 0);
             float near2 = rules.SnapshotNearRange * rules.SnapshotNearRange;
             int turn = sim.Tick / rules.SnapshotEveryTicks;
@@ -244,7 +245,7 @@ namespace StarStaker.Sim.Net
                     {
                         if ((int)sim.E[i].Kind != kind || !sim.E[i].Alive || !sim.E[i].Deployed) continue;
                         if (vis != null && !vis[i]) continue;
-                        bool near = viewer >= 0 && shape.Delta(eye, sim.E[i].M.Pos).LenSq <= near2;
+                        bool near = viewer >= 0 && sim.E[i].M.Room == eyeRoom && shape.Delta(eye, sim.E[i].M.Pos).LenSq <= near2;
                         if ((turn + i) % (near ? rules.SnapshotNearEvery : rules.SnapshotFarEvery) != 0) continue;
                         WriteEntity(ref w, sim, i, false);
                         n++;
@@ -258,8 +259,8 @@ namespace StarStaker.Sim.Net
                 int n = 0;
                 for (int p = 0; p < sim.ProjCount; p++)
                 {
-                    if (viewer >= 0 && sim.Proj[p].Owner != viewer && sim.Proj[p].Lock != viewer && shape.Delta(eye, sim.Proj[p].Pos).LenSq > near2 && !sim.TracerShownTo(p, viewer)) continue;
-                    w.U16(sim.Proj[p].Id);
+                    if (viewer >= 0 && sim.Proj[p].Owner != viewer && sim.Proj[p].Lock != viewer && (sim.Proj[p].Room != eyeRoom || shape.Delta(eye, sim.Proj[p].Pos).LenSq > near2) && !sim.TracerShownTo(p, viewer)) continue;
+                    w.U16(sim.Proj[p].Id); w.U8(sim.Proj[p].Room);
                     w.U16(QPos(sim.Proj[p].Pos.X, rules.ArenaSize)); w.U16(QPos(sim.Proj[p].Pos.Z, rules.ArenaSize)); w.U16(QHeight(sim.Proj[p].Y));
                     float a = (float)Math.Atan2(sim.Proj[p].Vel.Z, sim.Proj[p].Vel.X); if (a < 0) a += 6.28318548f;
                     w.U16((int)(a * (65536f / 6.28318548f)) & 0xFFFF);
@@ -395,8 +396,8 @@ namespace StarStaker.Sim.Net
         // ------------------------------------------------------------------ 局内成长段：开了成长的规则集里，跟在带内容的 PvE 对局状态段后面（同样每秒 5 次）
         //   u8 带不带观看者自己的成长状态（观战时不带）。带的时候：u8 副武器（255 为没有）、u8 现有次数、u16 离下一次充好还有多少 tick（0 为没在充）、
         //     3 × u8 主武器三个维度的等级、3 × u8 副武器的、u8 带着的元素（按维度的位）、u16 能量站增益还剩多少 tick；
-        //   u8 地上的元素数，每个 u16 X、u16 Z、u8 维度；
-        //   u8 场上的副武器实体数，每个 u8 种类、u16 性质（ObjFlags）、u8 阵营、u16 X、u16 Z、u8 朝向、u16 半径（厘米；烟是此刻散到的半径）、u8 护盾比例、u16 宽度（厘米）、u8 弯过的角度（255 为一整圈）、
+        //   u8 地上的元素数，每个 u8 房间、u16 X、u16 Z、u8 维度；
+        //   u8 场上的副武器实体数，每个 u8 种类、u16 性质（ObjFlags）、u8 阵营、u8 房间、u16 X、u16 Z、u8 朝向、u16 半径（厘米；烟是此刻散到的半径）、u8 护盾比例、u16 宽度（厘米）、u8 弯过的角度（255 为一整圈）、
         //     u16 还剩多少 tick（三角雷：离爆炸；别的：离消失；65535 为不会自己消失）；
         //   u8 素材种数，每种 u16 这一局掉了多少份。
 
@@ -424,7 +425,7 @@ namespace StarStaker.Sim.Net
             w.U8(sim.PickupCount);
             for (int k = 0; k < sim.PickupCount; k++)
             {
-                w.U16(QPos(sim.Pickups[k].Pos.X, rules.ArenaSize)); w.U16(QPos(sim.Pickups[k].Pos.Z, rules.ArenaSize)); w.U8(sim.Pickups[k].Dim);
+                w.U8(sim.Pickups[k].Room); w.U16(QPos(sim.Pickups[k].Pos.X, rules.ArenaSize)); w.U16(QPos(sim.Pickups[k].Pos.Z, rules.ArenaSize)); w.U8(sim.Pickups[k].Dim);
                 // v39：素材带这一堆的份数，装备带清单里的序号
                 if (sim.Pickups[k].Dim == Pickup.Gear) w.U16(sim.Pickups[k].Item);
                 else if (sim.Pickups[k].IsMaterial) w.U8(sim.Pickups[k].Count);
@@ -442,7 +443,7 @@ namespace StarStaker.Sim.Net
                 float fa = o.Facing % 6.28318548f; if (fa < 0) fa += 6.28318548f;
                 float radius = o.Kind == SecondaryKind.Smoke ? sim.SmokeRadius(in o) : o.Radius;
                 int end = o.DieTick;
-                w.U8((int)o.Kind); w.U16((int)o.Flags); w.U8(o.Faction); w.U16(QPos(o.Pos.X, rules.ArenaSize)); w.U16(QPos(o.Pos.Z, rules.ArenaSize));
+                w.U8((int)o.Kind); w.U16((int)o.Flags); w.U8(o.Faction); w.U8(o.Room); w.U16(QPos(o.Pos.X, rules.ArenaSize)); w.U16(QPos(o.Pos.Z, rules.ArenaSize));
                 w.U8((int)(fa * (256f / 6.28318548f)) & 255); w.U16((int)Math.Min(65535f, radius * 100f));
                 w.U8(o.MaxHp > 0f ? (int)Math.Ceiling(255f * Math.Max(0f, o.Hp) / o.MaxHp) : 0);
                 w.U16((int)Math.Min(65535f, o.Width * 100f)); w.U8((int)Math.Round(255f * o.Arc / 6.28318548f));
@@ -506,10 +507,10 @@ namespace StarStaker.Sim.Net
                 for (int k = 0; k < (int)StatusKind.Count; k++) v.StatusTicks[k] = r.U16();
             }
             v.Pickups = r.U8();
-            if (v.PickupPos == null || v.PickupPos.Length < v.Pickups) { v.PickupPos = new Vec2[Math.Max(16, v.Pickups)]; v.PickupDim = new byte[v.PickupPos.Length]; v.PickupExtra = new ushort[v.PickupPos.Length]; }
+            if (v.PickupPos == null || v.PickupPos.Length < v.Pickups) { v.PickupPos = new Vec2[Math.Max(16, v.Pickups)]; v.PickupRoom = new byte[v.PickupPos.Length]; v.PickupDim = new byte[v.PickupPos.Length]; v.PickupExtra = new ushort[v.PickupPos.Length]; }
             for (int k = 0; k < v.Pickups; k++)
             {
-                v.PickupPos[k] = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize)); v.PickupDim[k] = (byte)r.U8();
+                v.PickupRoom[k] = (byte)r.U8(); v.PickupPos[k] = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize)); v.PickupDim[k] = (byte)r.U8();
                 v.PickupExtra[k] = v.PickupDim[k] == Pickup.Gear ? (ushort)r.U16() : v.PickupDim[k] >= Pickup.MaterialBase ? (ushort)r.U8() : (ushort)1;
             }
             v.Objects = r.U8();
@@ -520,7 +521,7 @@ namespace StarStaker.Sim.Net
                 int kind = r.U8();
                 // 场上实体的种类：五种副武器，加上不是副武器的那些（残影）。在 Unity 里试玩时发现原来只认到能量站，残影一出现客户端就报协议错误
                 if (!Enum.IsDefined(typeof(SecondaryKind), (byte)kind)) throw new ProtocolException("growth state names field object kind " + kind + ", which this client does not know");
-                o.Kind = (SecondaryKind)kind; o.Flags = (ObjFlags)r.U16(); o.Faction = r.U8();
+                o.Kind = (SecondaryKind)kind; o.Flags = (ObjFlags)r.U16(); o.Faction = r.U8(); o.Room = r.U8();
                 o.Pos = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
                 o.Facing = r.U8() * (6.28318548f / 256f); o.Radius = r.U16() * 0.01f; o.Hp01 = r.U8() / 255f;
                 o.Width = r.U16() * 0.01f; o.Arc = r.U8() * (6.28318548f / 255f); o.TicksLeft = r.U16();
@@ -597,7 +598,7 @@ namespace StarStaker.Sim.Net
         }
 
         /// <summary>
-        /// 一个实体在快照里的一行：u16 编号、u16 标志、u8 单位、u8 阵营、u16 X、u16 Z、u16 高度、u8 朝向、u8 护盾比例；
+        /// 一个实体在快照里的一行：u16 编号、u16 标志、u8 单位、u8 阵营、u8 房间（隐形的为 0）、u16 X、u16 Z、u16 高度、u8 朝向、u8 护盾比例；
         /// 带 FBeam 时多一个 u16 激光目标；玩家再多三个 u16（累计击杀、累计死亡、本回合击杀）。种类不在行里，由它所在的段决定。
         /// hidden：在观看者的迷雾里，只留计分牌要用的内容，位置、高度、朝向、护盾都写 0。
         /// </summary>
@@ -612,7 +613,7 @@ namespace StarStaker.Sim.Net
             if (!hidden && sim.E[i].M.StaggerLeft > 0) flags |= FStagger;
             if (!hidden && (sim.E[i].M.WindLeft > 0 || sim.E[i].M.ChargeTicks > 0)) flags |= FWindup;
             if (!hidden) flags |= Math.Min(SizeSteps, Math.Max(0, (int)Math.Round((1f - sim.SizeOf(i)) / (1f - SizeMin) * SizeSteps))) << SizeShift;
-            w.U16(i); w.U16(flags); w.U8(sim.E[i].Unit); w.U8(sim.E[i].Faction);
+            w.U16(i); w.U16(flags); w.U8(sim.E[i].Unit); w.U8(sim.E[i].Faction); w.U8(hidden ? 0 : sim.E[i].M.Room);
             w.U16(hidden ? 0 : QPos(sim.E[i].M.Pos.X, rules.ArenaSize)); w.U16(hidden ? 0 : QPos(sim.E[i].M.Pos.Z, rules.ArenaSize));
             w.U16(QHeight(hidden ? 0f : sim.E[i].M.Y));
             float fa = sim.E[i].M.Facing % 6.28318548f; if (fa < 0) fa += 6.28318548f;
@@ -631,7 +632,7 @@ namespace StarStaker.Sim.Net
                 Dodging = (flags & FDodge) != 0, Hidden = (flags & FHidden) != 0, Staggered = (flags & FStagger) != 0, Windup = (flags & FWindup) != 0,
                 Size = 1f - ((flags >> SizeShift) & 7) / (float)SizeSteps * (1f - SizeMin),
             };
-            e.Unit = r.U8(); e.Faction = r.U8();
+            e.Unit = r.U8(); e.Faction = r.U8(); e.Room = r.U8();
             e.Pos = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
             e.Y = DHeight(r.U16());
             e.Facing = r.U8() * (6.28318548f / 256f);
@@ -641,11 +642,11 @@ namespace StarStaker.Sim.Net
             return e;
         }
 
-        /// <summary>弹道的一行：u16 编号、u16 X、u16 Z、u16 高度、u16 方向、u8 武器、u16 发射者、u16 锁定的目标（NoEntity 为未锁定）。</summary>
+        /// <summary>弹道的一行：u16 编号、u8 房间、u16 X、u16 Z、u16 高度、u16 方向、u8 武器、u16 发射者、u16 锁定的目标（NoEntity 为未锁定）。</summary>
         public static WireProjectile ReadProjectile(ref R r, float arenaSize)
         {
             var p = new WireProjectile();
-            p.Id = r.U16();
+            p.Id = r.U16(); p.Room = r.U8();
             p.Pos = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
             p.Y = DHeight(r.U16());
             p.Angle = r.U16() * (6.28318548f / 65536f);
@@ -718,7 +719,7 @@ namespace StarStaker.Sim.Net
     /// <summary>场上的一个副武器实体在客户端眼里的样子（Proto.ReadGrowth 填）。</summary>
     public struct ObjectView
     {
-        public SecondaryKind Kind; public ObjFlags Flags; public int Faction; public Vec2 Pos;
+        public SecondaryKind Kind; public ObjFlags Flags; public int Faction; public int Room; public Vec2 Pos;
         public float Facing, Radius, Hp01, Width, Arc;
         public float Y;                   // 它立在多高（精度 1 厘米）
         public float Body, Gravity, Lift; // 实体半径、引力范围、身体中心离地多高（精度 0.1 米）
@@ -732,7 +733,7 @@ namespace StarStaker.Sim.Net
         public bool Seen, Own;
         public int SecKind, Charges, ReadyTicks, BuffTicks;   // SecKind：-1 为没带副武器
         public int[] Main, Sec; public bool[] Carry;          // 按维度（Rog.Range、Speed、Track）
-        public int Pickups; public Vec2[] PickupPos; public byte[] PickupDim;
+        public int Pickups; public Vec2[] PickupPos; public byte[] PickupRoom; public byte[] PickupDim;
         public ushort[] PickupExtra;                          // 素材：这一堆的份数；装备：装备清单里的序号；其余为 1
         public int Objects; public ObjectView[] Obj;
         public int[] Materials;           // 自己背包里的素材，按 MatchRuleSet.Materials 的序号
@@ -750,7 +751,7 @@ namespace StarStaker.Sim.Net
 
     public struct LandformHeader { public int Landform, Seed, FortBuildings; public float Size, WaterLevel; } // FortBuildings：堡垒还在的外墙（没有堡垒为 0）
 
-    public struct WireProjectile { public int Id, Weapon, Owner, Lock; public Vec2 Pos; public float Y, Angle; }
+    public struct WireProjectile { public int Id, Room, Weapon, Owner, Lock; public Vec2 Pos; public float Y, Angle; }
 
 
     /// <summary>写消息。写出缓冲之外时报错并说明原因，不悄悄截断。</summary>

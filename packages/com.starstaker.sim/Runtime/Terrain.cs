@@ -12,8 +12,36 @@ namespace StarStaker.Sim
         public readonly float Size;
         readonly byte[] solid;
         public int Version; // 地形变化时递增，寻路场据此失效（TDD-05 A12）
-        public ArenaShape Shape = ArenaShape.Flat; // 场地形状；壳体上 X 方向首尾相接
-        int Wx(int cx) { if (!Shape.Shell || Shape.Sphere) return cx; cx %= N; return cx < 0 ? cx + N : cx; }
+        // ---------- 房间（ARC-R155：场地形状按房间取）----------
+        // 一局里每个房间一个形状（平的、圆筒、球壳内壁、星球表面），房间编号就是房间表的下标；单位、子弹、场上的实体都记着自己在哪个房间。
+        // 取形状只有 ShapeOf 一处。只有一个房间的玩法（八角笼、壳中斗、迷你星球……）这张表只有 0 号。
+        RoomTable rooms = RoomTable.Single(ArenaShape.Flat);
+        /// <summary>
+        /// 主房间（0 号）：只有一个房间的玩法就是那个房间；内部关卡里是“房间外面”。
+        /// 只用在确实属于主房间的东西上：八角笼、PvE、小队这些单房间玩法的出生点、落点、运兵舱、环境事件。
+        /// </summary>
+        public const int MainRoom = 0;
+        int gridWrap; // 格子网格在 X 方向首尾相接的周长（格数）；0 为不接。由 SetRooms 从房间表推出来，不单独设
+        /// <summary>这一局的房间表（形状、摆放、关卡里的范围）。</summary>
+        public RoomTable Rooms { get { return rooms; } }
+        /// <summary>room 号房间的形状。模拟核心与客户端取形状的唯一入口。</summary>
+        public ArenaShape ShapeOf(int room) { return rooms.Shape(room); }
+        /// <summary>这一局有几个房间。</summary>
+        public int RoomCount { get { return rooms.Count; } }
+        /// <summary>room 号房间的坐标是不是关卡坐标（平的房间与 0 号）：方块体、会动的方块体、格子、高度场、机关都只在关卡坐标里，球面房间里的查询不碰它们。</summary>
+        public bool LevelSpace(int room) { return rooms.LevelSpace(room); }
+        /// <summary>
+        /// 定下这一局的房间表（服务器与客户端在创建地形的同一处各调一次，房间表来自 MatchRuleSet.MakeRooms）。
+        /// 格子网格只有一张，铺在关卡坐标里（球面的房间不用格子）；圆筒的首尾相接是整张网格的性质（RoomTable 保证圆筒是唯一的房间）。
+        /// </summary>
+        public void SetRooms(RoomTable t)
+        {
+            if (t == null) throw new ArgumentNullException("t");
+            int wrap = 0;
+            for (int i = 0; i < t.Count; i++) if (t.Shape(i).Shell && !t.Shape(i).Sphere) wrap = N;
+            rooms = t; gridWrap = wrap;
+        }
+        int Wx(int cx) { if (gridWrap == 0) return cx; cx %= gridWrap; return cx < 0 ? cx + gridWrap : cx; }
 
         // ---------- 高度场、水位、地表种类（产区地图；平地没有，H 为 null）----------
         public const float NoWater = -1000f;
@@ -111,9 +139,9 @@ namespace StarStaker.Sim
         /// 脚底在水面以下、要走进比脚下更深的深水（WLD-87：深水过不去；已经在深水里的只能往浅处走）。
         /// 脚底在水面以上（飞行、跳跃）不受水的限制；往下走永远不挡，走下陡坡就是坠落（PlayerMotor 按离开可行走地面时的高度算落差）。
         /// </summary>
-        public bool MoveBlocked(float fx, float fz, float tx, float tz, float r, float y)
+        public bool MoveBlocked(int room, float fx, float fz, float tx, float tz, float r, float y)
         {
-            if (Blocked3(tx, tz, r, y)) return true;
+            if (Blocked3(room, tx, tz, r, y)) return true;
             if (H == null) return false;
             float ht = FieldHeight(tx, tz);
             if (ht > y + ClimbEps && Slope(tx, tz) > MaxWalkSlope) return true;
@@ -155,11 +183,11 @@ namespace StarStaker.Sim
         }
 
         /// <summary>球面场地：真实空间里的一个点是不是在某个方块里面。</summary>
-        bool SphereBlocksPoint(V3 w)
+        bool SphereBlocksPoint(int room, V3 w)
         {
             var near = Near(w);
             if (near.Length == 0) return false;
-            float y = Shape.Altitude(w); // 离地面的高度
+            float y = ShapeOf(room).Altitude(w); // 离地面的高度
             for (int i = 0; i < near.Length; i++)
             {
                 var c = Boxes[near[i]];
@@ -171,11 +199,11 @@ namespace StarStaker.Sim
         }
 
         /// <summary>地面坐标 p、高度 y 的点有没有被地形挡住（弹道用）：在地面以下，或在掩体、墙、顶棚里面。</summary>
-        public bool BlocksAt(Vec2 p, float y)
+        public bool BlocksAt(int room, Vec2 p, float y)
         {
+            if (ShapeOf(room).Sphere) return y < 0f || SphereBlocksPoint(room, ShapeOf(room).World(p, y)); // 球面：钻进了地面（高度为负），或在掩体里；关卡的方块体不在这个坐标里
             if (y < FieldHeight(p.X, p.Z)) return true; // 钻进了地面
             if (Solids != null && SolidsContain(new Vec3(p.X, y, p.Z))) return true;
-            if (Shape.Sphere) return SphereBlocksPoint(Shape.World(p, y));
             return BlocksSpan((int)Math.Floor(p.X), (int)Math.Floor(p.Z), y, y);
         }
 
@@ -188,27 +216,27 @@ namespace StarStaker.Sim
         /// 球面场地的掩体：在球面上均匀撒点（斐波那契点阵），四种掩体轮流摆放，朝向各不相同；安全区附近不放。
         /// 服务器与客户端用同一段代码各自生成，不需要传输。
         /// </summary>
-        public void LoadSphere(string template, System.Collections.Generic.List<ZoneVolume> zones)
+        public void LoadSphere(int room, string template, System.Collections.Generic.List<ZoneVolume> zones)
         {
             CoverHeight = RoofTop;
             var list = new System.Collections.Generic.List<CoverObj>();
             var boxes = new System.Collections.Generic.List<BoxObj>();
-            float R = Shape.Radius, H = RoofTop, rb = RoofBottom;
+            float R = ShapeOf(room).Radius, H = RoofTop, rb = RoofBottom;
             int count = template == "open" ? 0 : (int)(4f * 3.14159274f * R * R / 150f); // 大约每 150 平方米一处
             for (int i = 0; i < count; i++)
             {
                 float zc = 1f - 2f * (i + 0.5f) / count, rr = (float)Math.Sqrt(Math.Max(0f, 1f - zc * zc)), a = i * 2.39996323f;
-                Vec2 chart = Shape.ChartOf(rr * (float)Math.Cos(a), rr * (float)Math.Sin(a), zc);
+                Vec2 chart = ShapeOf(room).ChartOf(rr * (float)Math.Cos(a), rr * (float)Math.Sin(a), zc);
                 bool skip = false;
                 if (zones != null)
                     for (int k = 0; k < zones.Count; k++)
-                        if (zones[k].Radius > 0f && Shape.GroundDist(zones[k].Center, chart) < zones[k].Radius + 6f) skip = true;
+                        if (zones[k].Radius > 0f && ShapeOf(room).GroundDist(zones[k].Center, chart) < zones[k].Radius + 6f) skip = true;
                 if (skip) continue;
                 V3 eu, up, ev;
-                Shape.Frame(chart, out eu, out up, out ev);
+                ShapeOf(room).Frame(chart, out eu, out up, out ev);
                 float yaw = i * 1.7f, cy = (float)Math.Cos(yaw), sy = (float)Math.Sin(yaw);
                 V3 e1 = eu * cy + ev * sy;
-                var c = new CoverObj { Base = Shape.World(chart, 0f), Eu = e1, Up = up, Ev = V3.Cross(e1, up), Chart = chart, Type = list.Count % 4,
+                var c = new CoverObj { Base = ShapeOf(room).World(chart, 0f), Eu = e1, Up = up, Ev = V3.Cross(e1, up), Chart = chart, Type = list.Count % 4,
                                        HalfU = 1f, HalfV = 0.5f, RoofHalfU = 2f, RoofHalfV = 1.5f };
                 list.Add(c);
                 switch (c.Type)
@@ -262,10 +290,10 @@ namespace StarStaker.Sim
         /// 球面场地上脚底在 y 高度、半径 r 的人与方块的关系。返回是否被挡住；
         /// ground：脚下能站的最高的面（没有则为 0）；head：头顶最低的障碍允许脚底到多高（没有则不限）。
         /// </summary>
-        bool SphereBody(float x, float z, float r, float y, out float ground, out float head)
+        bool SphereBody(int room, float x, float z, float r, float y, out float ground, out float head)
         {
             ground = 0f; head = float.MaxValue;
-            V3 w = Shape.World(new Vec2(x, z), y);
+            V3 w = ShapeOf(room).World(new Vec2(x, z), y);
             var near = Near(w);
             bool blocked = false;
             for (int i = 0; i < near.Length; i++)
@@ -325,18 +353,18 @@ namespace StarStaker.Sim
         }
 
         /// <summary>头顶有顶棚时，脚底最高能到哪里（身高顶到板底为止）；没有则不限。</summary>
-        public float Headroom(float x, float z, float r, float y)
+        public float Headroom(int room, float x, float z, float r, float y)
         {
-            if (Shape.Sphere) { float sg, sh; SphereBody(x, z, r, y, out sg, out sh); return sh; }
+            if (ShapeOf(room).Sphere) { float sg, sh; SphereBody(room, x, z, r, y, out sg, out sh); return sh; }
             bool underRoof = y + BodyHeight <= RoofBottom; // 否则已经在板子的高度或更高
             int x0 = (int)Math.Floor(x - r), x1 = (int)Math.Floor(x + r);
             int z0 = (int)Math.Floor(z - r), z1 = (int)Math.Floor(z + r);
-            float room = float.MaxValue;
+            float space = float.MaxValue;
             if (Solids != null)
             {
                 // 头顶的方块体：从脚边那一截的上沿往上找，身高顶到它的底面为止
                 float up, from = y + FootClear(r);
-                if (SolidsAbove(x, z, from, out up)) room = Math.Max(y, from + up - BodyHeight);
+                if (SolidsAbove(x, z, from, out up)) space = Math.Max(y, from + up - BodyHeight);
             }
             for (int cz = z0; cz <= z1; cz++)
                 for (int cx = x0; cx <= x1; cx++)
@@ -344,7 +372,7 @@ namespace StarStaker.Sim
                     int k = Kind(cx, cz);
                     if (k == 3 && underRoof) return RoofBottom - BodyHeight;
                 }
-            return room;
+            return space;
         }
 
         public const float Tall = 1000f;
@@ -364,9 +392,9 @@ namespace StarStaker.Sim
         }
 
         /// <summary>脚底在 y 高度的圆是否被挡住：碰到比脚底高的格子。</summary>
-        public bool Blocked3(float x, float z, float r, float y)
+        public bool Blocked3(int room, float x, float z, float r, float y)
         {
-            if (Shape.Sphere) { float sg, sh; return SphereBody(x, z, r, y, out sg, out sh); }
+            if (ShapeOf(room).Sphere) { float sg, sh; return SphereBody(room, x, z, r, y, out sg, out sh); }
             if (Solids != null && SolidsBlockBody(x, z, r, y)) return true;
             int x0 = (int)Math.Floor(x - r), x1 = (int)Math.Floor(x + r);
             int z0 = (int)Math.Floor(z - r), z1 = (int)Math.Floor(z + r);
@@ -386,15 +414,15 @@ namespace StarStaker.Sim
         }
 
         /// <summary>圆脚下的地面高度（圆盖住的格子里最高的那个；边界墙不算）。</summary>
-        public float Ground(float x, float z, float r) { return Ground(x, z, r, 0f); }
+        public float Ground(int room, float x, float z, float r) { return Ground(room, x, z, r, 0f); }
 
         /// <summary>放在 (x,z)、放的人脚底在 y：这个东西落在哪个高度。方块体搭的场地（堡垒、内部关卡）里是脚下那一层的表面；别的场地是高度场（一直如此）。</summary>
-        public float FloorBelow(float x, float z, float y) { return Solids != null ? Ground(x, z, 0f, y) : FieldHeight(x, z); }
+        public float FloorBelow(int room, float x, float z, float y) { return Solids != null ? Ground(room, x, z, 0f, y) : FieldHeight(x, z); }
 
         /// <summary>脚底在 y 高度时脚下的地面：高度场（圆心处），与圆盖住的掩体顶面里最高的；人在顶棚上方时，顶棚的上表面就是地面。</summary>
-        public float Ground(float x, float z, float r, float y)
+        public float Ground(int room, float x, float z, float r, float y)
         {
-            if (Shape.Sphere) { float sg, sh; SphereBody(x, z, r, y, out sg, out sh); return sg; }
+            if (ShapeOf(room).Sphere) { float sg, sh; SphereBody(room, x, z, r, y, out sg, out sh); return sg; }
             int x0 = (int)Math.Floor(x - r), x1 = (int)Math.Floor(x + r);
             int z0 = (int)Math.Floor(z - r), z1 = (int)Math.Floor(z + r);
             float g = FieldHeight(x, z);
@@ -412,9 +440,9 @@ namespace StarStaker.Sim
         }
 
         /// <summary>三维视线：沿途格子的顶面高于连线则被挡，地面（高度场）高于连线也被挡。起点和终点所在的格子不算。水不挡视线。</summary>
-        public bool Los(Vec2 a, float ay, Vec2 b, float by)
+        public bool Los(int room, Vec2 a, float ay, Vec2 b, float by)
         {
-            if (Shape.Shell) return LosShell(a, ay, b, by);
+            if (ShapeOf(room).Shell) return LosShell(room, a, ay, b, by);
             if (Solids != null && SolidsBlockSight(a, ay, b, by)) return false;
             int x = (int)Math.Floor(a.X), z = (int)Math.Floor(a.Z);
             int x1 = (int)Math.Floor(b.X), z1 = (int)Math.Floor(b.Z);
@@ -441,21 +469,21 @@ namespace StarStaker.Sim
         }
 
         /// <summary>壳体里的视线：真实空间里的直线会穿过中空，所以沿这条直线逐点取样，换回内壁坐标后看有没有被掩体挡住。</summary>
-        bool LosShell(Vec2 a, float ay, Vec2 b, float by)
+        bool LosShell(int room, Vec2 a, float ay, Vec2 b, float by)
         {
             float ax, ayw, az, bx, byw, bz;
-            Shape.ToWorld(a, ay, out ax, out ayw, out az); Shape.ToWorld(b, by, out bx, out byw, out bz);
+            ShapeOf(room).ToWorld(a, ay, out ax, out ayw, out az); ShapeOf(room).ToWorld(b, by, out bx, out byw, out bz);
             float dx = bx - ax, dy = byw - ayw, dz = bz - az;
             float len = (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
             int steps = (int)(len / 0.4f) + 1;
-            if (Shape.Sphere)
+            if (ShapeOf(room).Sphere)
             {
                 for (int i = 1; i < steps; i++)
                 {
                     float t = i / (float)steps;
                     var sp = new V3(ax + dx * t, ayw + dy * t, az + dz * t);
-                    if (Shape.Outer && Shape.Altitude(sp) < 0f) return false; // 迷你星球：视线钻进了地面，也就是对方在地平线下面
-                    if (SphereBlocksPoint(sp)) return false;
+                    if (ShapeOf(room).Outer && ShapeOf(room).Altitude(sp) < 0f) return false; // 迷你星球：视线钻进了地面，也就是对方在地平线下面
+                    if (SphereBlocksPoint(room, sp)) return false;
                 }
                 return true;
             }
@@ -464,7 +492,7 @@ namespace StarStaker.Sim
             {
                 float t = i / (float)steps;
                 Vec2 p; float y;
-                Shape.ToChart(ax + dx * t, ayw + dy * t, az + dz * t, out p, out y);
+                ShapeOf(room).ToChart(ax + dx * t, ayw + dy * t, az + dz * t, out p, out y);
                 int cx = Wx((int)Math.Floor(p.X)), cz = (int)Math.Floor(p.Z);
                 // 起点和终点所在的格子不算（人就贴着或站在掩体上）；顶棚例外：人在板下、对方在板上时，同一格里也挡得住
                 if (((cx == sx && cz == sz) || (cx == ex && cz == ez)) && Kind(cx, cz) != 3) continue;
@@ -477,11 +505,11 @@ namespace StarStaker.Sim
         /// 壳体内壁的掩体（ARN-30）：比人高的柱子，顶上有一圈伸出去的顶棚。远远看得到，贴近可以躲，也挡得住空中的攻击；
         /// 一开始跳不上去。轴向两端是不可越过的端壁。
         /// </summary>
-        void LoadShell(string template, System.Collections.Generic.List<ZoneVolume> zones)
+        void LoadShell(int room, string template, System.Collections.Generic.List<ZoneVolume> zones)
         {
             Array.Clear(solid, 0, solid.Length);
             CoverHeight = RoofTop;
-            int w = (int)Shape.Width;
+            int w = (int)ShapeOf(room).Width;
             if (template != "open")
                 for (int u = 4; u < N - 1; u += 6)
                     for (int r = 0; r < 3; r++)
@@ -520,14 +548,14 @@ namespace StarStaker.Sim
         /// 这个位置能不能放下一个半径 r 的东西（出生点、运兵舱落点用）：与墙重叠（近似为外接正方形），或在深水里、在崖壁上，都不行。
         /// 半径可大于半格，因此按格子范围检查而不是只查四角。
         /// </summary>
-        public bool CircleBlocked(float x, float z, float r) { return CircleBlocked(x, z, r, FieldHeight(x, z)); }
+        public bool CircleBlocked(int room, float x, float z, float r) { return CircleBlocked(room, x, z, r, FieldHeight(x, z)); }
 
         /// <summary>同上，方块体按脚底在 y 的高度来看（人站在方块体搭的楼层上时，看的是那一层，不是地面那一层）。</summary>
-        public bool CircleBlocked(float x, float z, float r, float y)
+        public bool CircleBlocked(int room, float x, float z, float r, float y)
         {
+            if (ShapeOf(room).Sphere) return Blocked3(room, x, z, r, 0f); // 球面：只有球面上的掩体（高度场、水、关卡的方块体都不在这个坐标里）
             if (WaterDepth(x, z) > DeepWaterDepth || Steep(x, z)) return true;
             if (Solids != null && SolidsBlockBody(x, z, r, y)) return true;
-            if (Shape.Sphere) return Blocked3(x, z, r, 0f);
             int x0 = (int)Math.Floor(x - r), x1 = (int)Math.Floor(x + r);
             int z0 = (int)Math.Floor(z - r), z1 = (int)Math.Floor(z + r);
             for (int cz = z0; cz <= z1; cz++)
@@ -537,10 +565,10 @@ namespace StarStaker.Sim
         }
 
         /// <summary>站在地面上的两点之间是否无遮挡（只给两个地面坐标的查询：机器人玩家的索敌）。有高度场时按两点各自的地面高度走三维视线。</summary>
-        public bool Los(Vec2 a, Vec2 b)
+        public bool Los(int room, Vec2 a, Vec2 b)
         {
-            if (Shape.Shell) return LosShell(a, SightHeight, b, SightHeight);
-            if (H != null) return Los(a, FieldHeight(a.X, a.Z) + SightHeight, b, FieldHeight(b.X, b.Z) + SightHeight);
+            if (ShapeOf(room).Shell) return LosShell(room, a, SightHeight, b, SightHeight);
+            if (H != null) return Los(room, a, FieldHeight(a.X, a.Z) + SightHeight, b, FieldHeight(b.X, b.Z) + SightHeight);
             if (Solids != null && SolidsBlockSight(a, SightHeight, b, SightHeight)) return false;
             int x = (int)Math.Floor(a.X), z = (int)Math.Floor(a.Z);
             int x1 = (int)Math.Floor(b.X), z1 = (int)Math.Floor(b.Z);
@@ -638,10 +666,10 @@ namespace StarStaker.Sim
         /// 按模板重建八角笼地形（MAP-01–03，TDD-05 A12）。模板中心对称；zones 内不放掩体。
         /// 就地改写，Version 递增，寻路场随之失效。
         /// </summary>
-        public void LoadArenaTemplate(string template, bool octagon, System.Collections.Generic.List<ZoneVolume> zones)
+        public void LoadArenaTemplate(int room, string template, bool octagon, System.Collections.Generic.List<ZoneVolume> zones)
         {
-            if (Shape.Sphere) { LoadSphere(template, zones); return; }
-            if (Shape.Shell) { LoadShell(template, zones); return; }
+            if (ShapeOf(room).Sphere) { LoadSphere(room, template, zones); return; }
+            if (ShapeOf(room).Shell) { LoadShell(room, template, zones); return; }
             Array.Clear(solid, 0, solid.Length);
             int n = N;
             int c = n / 2;
@@ -792,19 +820,19 @@ namespace StarStaker.Sim
         /// 同上，但按身体的宽度查：中线之外，左右各偏 halfWidth 的两条平行线也都要走得通。
         /// 只查中线的话，贴着墙角的直线“走得通”，身体却被墙角挡住：单位朝目标直走、顶在墙角上一动不动（2026-12-11 双船自动对局里查出：决战中双方隔着 30 米互相看得见、各顶着一个墙角，打到时间到）。
         /// </summary>
-        public bool WalkClear(Vec2 a, Vec2 b, float halfWidth)
+        public bool WalkClear(int room, Vec2 a, Vec2 b, float halfWidth)
         {
-            if (!WalkClear(a, b)) return false;
+            if (!WalkClear(room, a, b)) return false;
             Vec2 d = b - a;
             if (halfWidth <= 0f || d.LenSq < 1e-6f) return true;
             d = d.Normalized;
             var side = new Vec2(-d.Z, d.X) * halfWidth;
-            return WalkClear(a + side, b + side) && WalkClear(a - side, b - side);
+            return WalkClear(room, a + side, b + side) && WalkClear(room, a - side, b - side);
         }
 
-        public bool WalkClear(Vec2 a, Vec2 b)
+        public bool WalkClear(int room, Vec2 a, Vec2 b)
         {
-            if (Shape.Shell) return Los(a, b);
+            if (ShapeOf(room).Shell) return Los(room, a, b);
             EnsureNav();
             float inv = 1f / NavCell;
             float ax = a.X * inv, az = a.Z * inv, bx = b.X * inv, bz = b.Z * inv;

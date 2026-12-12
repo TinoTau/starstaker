@@ -58,7 +58,7 @@ namespace StarStaker.Sim.Tests
         static bool FloorAt(Simulation s, int p, float dx)
         {
             var m = s.E[p].M; float r = s.Rules.Units[s.E[p].Unit].Radius;
-            float g = s.Terrain.Ground(m.Pos.X + dx, m.Pos.Z, r * 0.5f, m.Y + 0.3f);
+            float g = s.Terrain.Ground(0, m.Pos.X + dx, m.Pos.Z, r * 0.5f, m.Y + 0.3f);
             return g > m.Y - 0.4f;
         }
 
@@ -74,8 +74,8 @@ namespace StarStaker.Sim.Tests
                 if (s.Ended || (s.E[p].Alive && s.E[p].M.Pos.X >= untilX)) return t / (double)hz;
                 if (!s.E[p].Alive) { Step(s, p, 0f, 0f, false); continue; }
                 var m = s.E[p].M;
-                bool grounded = m.Y <= s.Terrain.Ground(m.Pos.X, m.Pos.Z, r, m.Y) + 0.05f;
-                bool wallAhead = s.Terrain.Ground(m.Pos.X + r + 0.4f, m.Pos.Z, r * 0.5f, m.Y + 1.15f) > m.Y + 0.3f;   // 前面有比脚底高、跳得上去的东西
+                bool grounded = m.Y <= s.Terrain.Ground(0, m.Pos.X, m.Pos.Z, r, m.Y) + 0.05f;
+                bool wallAhead = s.Terrain.Ground(0, m.Pos.X + r + 0.4f, m.Pos.Z, r * 0.5f, m.Y + 1.15f) > m.Y + 0.3f;   // 前面有比脚底高、跳得上去的东西
                 if (!grounded) { Step(s, p, 1f, 0f, false); continue; }
                 // 旁边不到 1.6 米有一个还没通的开关：站住，朝它打（ARC-R65）；通了再接着走
                 bool swRight; int sw = SwitchNear(s, p, 1.6f, out swRight);
@@ -125,7 +125,7 @@ namespace StarStaker.Sim.Tests
             // 出现在起点，站在地板的顶面上（不是地面）
             Assert.Equal(c.Start.X, s.E[p].M.Pos.X); Assert.Equal(c.PlaneZ, s.E[p].M.Pos.Z); Assert.Equal(c.Start.Y, s.E[p].M.Y, 3);
             // 起点、检查点、终点都真的在某块方块体的顶面上
-            foreach (var mark in new[] { c.Start, c.Checkpoints[0], c.Checkpoints[1], c.Goal }) Assert.Equal(mark.Y, s.Terrain.StandHeight(mark.X, mark.Z), 3);
+            foreach (var mark in new[] { c.Start, c.Checkpoints[0], c.Checkpoints[1], c.Goal }) Assert.Equal(mark.Y, s.Terrain.StandHeight(s.Terrain.Rooms.RoomOfPoint(mark), mark.X, mark.Z), 3);
         }
 
         // ARC-R60（用户）：横版“完全锁在一个平面上”
@@ -1234,10 +1234,10 @@ namespace StarStaker.Sim.Tests
             Assert.True(RunRight(s, p, 17f, 3) < 0);
             Assert.Equal(0, s.MechState[k]);
             // 10 米外的爆炸：够不着
-            s.BlastAt(-1, -1, 0, r.Weapons[MatchRuleSet.WeaponEnvironment], 10f, 2f, 0, -1, new Vec2(5f, 32f), 4.5f);
+            s.BlastAt(0, -1, -1, 0, r.Weapons[MatchRuleSet.WeaponEnvironment], 10f, 2f, 0, -1, new Vec2(5f, 32f), 4.5f);
             s.Step(); Assert.Equal(0, s.MechState[k]);
             // 墙跟前的爆炸：开了，之后一直开着，人走得过去
-            s.BlastAt(-1, -1, 0, r.Weapons[MatchRuleSet.WeaponEnvironment], 10f, 2f, 0, -1, new Vec2(14f, 32f), 4.5f);
+            s.BlastAt(0, -1, -1, 0, r.Weapons[MatchRuleSet.WeaponEnvironment], 10f, 2f, 0, -1, new Vec2(14f, 32f), 4.5f);
             s.Step(); Assert.Equal(1, s.MechState[k]);
             Idle(s, p, 3); Assert.Equal(1, s.MechState[k]);
             Assert.True(RunRight(s, p, 17f, 5) >= 0, "the wall still blocks: x=" + s.E[p].M.Pos.X);
@@ -1404,7 +1404,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(1, sim.MechState[2]);
             for (int t = 0; t < 900 && sim.E[e].M.Pos.X < 28.6f; t++)                                          // 跳过箱子，走到开关跟前
             {
-                bool wall = sim.Terrain.Ground(sim.E[e].M.Pos.X + 0.85f, 32f, 0.2f, sim.E[e].M.Y + 1.15f) > sim.E[e].M.Y + 0.3f;
+                bool wall = sim.Terrain.Ground(0, sim.E[e].M.Pos.X + 0.85f, 32f, 0.2f, sim.E[e].M.Y + 1.15f) > sim.E[e].M.Y + 0.3f;
                 lp.Run(1, 1f, wall ? InputCmd.Jump : (byte)0);
             }
             Assert.True(sim.E[e].M.Pos.X >= 28.6f, "stuck at " + sim.E[e].M.Pos.X);
@@ -1938,7 +1938,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(2, s.ObjectCount);
             FailOnce(s, a);
             Assert.Equal(30f, s.E[a].M.Pos.X, 1);
-            Assert.Equal(40f, s.InnerMark(b).X, 2);
+            Assert.Equal(40f, s.InnerMark(b).Pos.X, 2);
         }
 
         // ARC-R113：“有生命值，会被陷阱或者守卫消灭”
@@ -2853,7 +2853,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(1, sim.MechState[pk]);
             for (int t = 0; t < 1200 && !lp.Match.Cleared; t++)
             {
-                bool wall = sim.Terrain.Ground(sim.E[e].M.Pos.X + 0.85f, 32f, 0.2f, sim.E[e].M.Y + 1.15f) > sim.E[e].M.Y + 0.3f;
+                bool wall = sim.Terrain.Ground(0, sim.E[e].M.Pos.X + 0.85f, 32f, 0.2f, sim.E[e].M.Y + 1.15f) > sim.E[e].M.Y + 0.3f;
                 lp.Run(1, 1f, wall ? InputCmd.Jump : (byte)0);
             }
             Assert.True(lp.Match.Cleared, "not cleared; at x=" + sim.E[e].M.Pos.X);

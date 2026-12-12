@@ -116,7 +116,7 @@ namespace StarStaker.Sim
             {
                 var m = s.Rules.Growth.Mine;
                 Vec2 from = s.E[o.Owner].M.Pos;
-                o.Pos = s.ThrowPoint(from, s.E[o.Owner].M.Y, Dir(o.Facing), m.ThrowDist * (1f + m.ThrowPerTrack * o.LvTrack));
+                o.Pos = s.ThrowPoint(o.Room, from, s.E[o.Owner].M.Y, Dir(o.Facing), m.ThrowDist * (1f + m.ThrowPerTrack * o.LvTrack));
                 o.Radius = s.Rules.Weapons[MatchRuleSet.WeaponTriMine].BlastRadius * (1f + m.BlastPerRange * o.LvRange);
                 o.DieTick = s.Tick + s.Ticks(m.FlightSec) + s.Ticks(Math.Max(m.FuseMinSec, m.FuseSec - m.FusePerSpeed * o.LvSpeed));
             }
@@ -125,7 +125,7 @@ namespace StarStaker.Sim
                 if ((o.Flags & ObjFlags.NoBlast) != 0) return;
                 var w = s.Rules.Weapons[MatchRuleSet.WeaponTriMine];
                 s.creditOwner = o.Owner; s.creditTraits = o.Traits | o.Credit;
-                s.BlastAt(o.Owner, o.Faction, s.Terrain.Band(o.Y), w, w.Damage, o.Radius, 0, 0, o.Pos, o.Y);
+                s.BlastAt(o.Room, o.Owner, o.Faction, s.Terrain.Band(o.Y), w, w.Damage, o.Radius, 0, 0, o.Pos, o.Y);
                 s.creditTraits = Trait.None;
             }
         }
@@ -152,8 +152,8 @@ namespace StarStaker.Sim
                 for (int c = 0; c < n.SplitCount; c++)
                 {
                     float a = 6.2831853f * c / n.SplitCount;
-                    var child = new FieldObject { Kind = SecondaryKind.Mine, Owner = o.Owner, Faction = o.Faction, Facing = a, BornTick = s.Tick, LvRange = o.LvRange, LvSpeed = o.LvSpeed, LvTrack = o.LvTrack, Credit = Trait.MineSplit };
-                    child.Pos = s.ThrowPoint(o.Pos, o.Y, Dir(a), n.SplitRing);
+                    var child = new FieldObject { Kind = SecondaryKind.Mine, Owner = o.Owner, Faction = o.Faction, Room = o.Room, Facing = a, BornTick = s.Tick, LvRange = o.LvRange, LvSpeed = o.LvSpeed, LvTrack = o.LvTrack, Credit = Trait.MineSplit };
+                    child.Pos = s.ThrowPoint(child.Room, o.Pos, o.Y, Dir(a), n.SplitRing);
                     child.Radius = o.Radius;
                     child.DieTick = s.Tick + s.Ticks(m.FlightSec) + s.Ticks(Math.Max(m.FuseMinSec, m.FuseSec - m.FusePerSpeed * o.LvSpeed));
                     s.AddObject(child, Trait.None, false); // 普通子雷：只有基础行为，位置与引信已经定好
@@ -189,7 +189,7 @@ namespace StarStaker.Sim
             public override void Deploy(Simulation s, ref FieldObject o)
             {
                 var m = s.Rules.Growth.Smoke;
-                o.Pos = s.ThrowPoint(s.E[o.Owner].M.Pos, s.E[o.Owner].M.Y, Dir(o.Facing), m.ThrowDist);
+                o.Pos = s.ThrowPoint(o.Room, s.E[o.Owner].M.Pos, s.E[o.Owner].M.Y, Dir(o.Facing), m.ThrowDist);
                 o.Radius = m.Radius * (1f + m.RadiusPerRange * o.LvRange);
                 o.ArmTick = s.Tick + Math.Max(1, s.Ticks(m.SpreadSec / (1f + m.SpreadPerSpeed * o.LvSpeed)));
                 o.DieTick = s.Tick + s.Ticks(m.LifeSec + m.LifePerTrack * o.LvTrack);
@@ -204,7 +204,7 @@ namespace StarStaker.Sim
             float r2 = s.Objects[k].Radius * s.Objects[k].Radius;
             for (int e = 0; e < s.Count; e++)
             {
-                if (!s.Body(e)) continue;
+                if (!s.Body(e) || s.E[e].M.Room != s.Objects[k].Room) continue;
                 if (smoke ? !s.InSmoke(in s.Objects[k], s.E[e].M.Pos) : Vec2.DistSq(s.E[e].M.Pos, s.Objects[k].Pos) > r2) continue;
                 bool hostile = s.Rules.IsHostile(s.Objects[k].Faction, s.E[e].Faction);
                 if ((onlyHostile && !hostile) || (onlyFriends && hostile)) continue;
@@ -250,7 +250,7 @@ namespace StarStaker.Sim
         static void SpawnEye(Simulation s, int owner, Trait mark, ObjFlags flags)
         {
             var eye = s.Rules.Growth.Eye;
-            var o = new FieldObject { Kind = SecondaryKind.Eye, Owner = owner, Faction = s.E[owner].Faction, Pos = s.E[owner].M.Pos, BornTick = s.Tick, DieTick = int.MaxValue, Radius = eye.Radius, Flags = flags | ObjFlags.Uncounted | ObjFlags.WithCarrier | ObjFlags.Hittable, Lift = s.Rules.Growth.SetNumbers.OverheadHeight, // 浮在头顶、有实体和护盾：要跳起来近战、专门抬枪瞄准，或者用范围伤害才打得到
+            var o = new FieldObject { Kind = SecondaryKind.Eye, Owner = owner, Faction = s.E[owner].Faction, Room = s.E[owner].M.Room, Pos = s.E[owner].M.Pos, BornTick = s.Tick, DieTick = int.MaxValue, Radius = eye.Radius, Flags = flags | ObjFlags.Uncounted | ObjFlags.WithCarrier | ObjFlags.Hittable, Lift = s.Rules.Growth.SetNumbers.OverheadHeight, // 浮在头顶、有实体和护盾：要跳起来近战、专门抬枪瞄准，或者用范围伤害才打得到
                 CarrierPlus1 = owner + 1 };
             o.Hp = o.MaxHp = s.MaxShieldOf(owner) * eye.ShieldFraction;
             s.AddObject(o, mark | s.Thrown(s.TraitsOf(owner)), false);
@@ -299,7 +299,7 @@ namespace StarStaker.Sim
             public override void Deploy(Simulation s, ref FieldObject o)
             {
                 var m = s.Rules.Growth.Eye;
-                o.Pos = s.ThrowPoint(s.E[o.Owner].M.Pos, s.E[o.Owner].M.Y, Dir(o.Facing), m.ThrowDist);
+                o.Pos = s.ThrowPoint(o.Room, s.E[o.Owner].M.Pos, s.E[o.Owner].M.Y, Dir(o.Facing), m.ThrowDist);
                 o.Radius = m.Radius * (1f + m.RadiusPerRange * o.LvRange);
                 o.Hp = o.MaxHp = s.MaxShieldOf(o.Owner) * m.ShieldFraction;
                 o.Flags |= ObjFlags.Hidden | ObjFlags.Hittable; // 真眼隐形（R012.2）；被敌方真眼发现之后打得中
@@ -343,7 +343,7 @@ namespace StarStaker.Sim
                 for (int q = 0; q < s.SlotEntity.Length; q++)
                 {
                     int p = s.SlotEntity[q];
-                    if (!s.E[p].Alive || !s.E[p].Deployed || s.Rules.IsHostile(s.Objects[k].Faction, s.E[p].Faction) || (s.Objects[k].Touched & (1u << q)) != 0) continue;
+                    if (!s.E[p].Alive || !s.E[p].Deployed || s.E[p].M.Room != s.Objects[k].Room || s.Rules.IsHostile(s.Objects[k].Faction, s.E[p].Faction) || (s.Objects[k].Touched & (1u << q)) != 0) continue;
                     if (Vec2.DistSq(s.E[p].M.Pos, s.Objects[k].Pos) > reach * reach) continue;
                     float give = s.Objects[k].Hp * n.ShareFraction;
                     s.Objects[k].Touched |= 1u << q;
@@ -374,7 +374,7 @@ namespace StarStaker.Sim
             public override void Deploy(Simulation s, ref FieldObject o)
             {
                 var g = s.Rules.Growth; var m = g.Station;
-                o.Pos = s.ThrowPoint(s.E[o.Owner].M.Pos, s.E[o.Owner].M.Y, Dir(o.Facing), m.Ahead);
+                o.Pos = s.ThrowPoint(o.Room, s.E[o.Owner].M.Pos, s.E[o.Owner].M.Y, Dir(o.Facing), m.Ahead);
                 o.Radius = m.TouchRadius * (1f + m.TouchPerRange * o.LvRange);
                 o.Hp = o.MaxHp = s.MaxShieldOf(o.Owner) * m.ShieldFraction;
                 o.Flags |= ObjFlags.Hittable; o.Lift = s.Rules.Growth.SetNumbers.GroundEyeHeight;
@@ -397,7 +397,7 @@ namespace StarStaker.Sim
                 for (int q = 0; q < s.SlotEntity.Length && s.Objects[k].Uses > 0; q++)
                 {
                     int p = s.SlotEntity[q];
-                    if (!s.E[p].Alive || !s.E[p].Deployed || s.Rules.IsHostile(s.Objects[k].Faction, s.E[p].Faction) || (s.Objects[k].Touched & (1u << q)) != 0) continue;
+                    if (!s.E[p].Alive || !s.E[p].Deployed || s.E[p].M.Room != s.Objects[k].Room || s.Rules.IsHostile(s.Objects[k].Faction, s.E[p].Faction) || (s.Objects[k].Touched & (1u << q)) != 0) continue;
                     if (Vec2.DistSq(s.E[p].M.Pos, s.Objects[k].Pos) > r2) continue;
                     s.Objects[k].Touched |= 1u << q; s.Objects[k].Uses--;
                     bool running = s.Tick < s.BuffUntilTick[q];
@@ -486,7 +486,7 @@ namespace StarStaker.Sim
             o.AspectSet = AspectSetOf(o.Kind, traits);
             var aspects = aspectSets[o.AspectSet];
             for (int a = thrown ? 0 : 1; a < aspects.Length; a++) aspects[a].Deploy(this, ref o);
-            o.Y = Terrain.FloorBelow(o.Pos.X, o.Pos.Z, E[o.Owner].M.Y);
+            o.Y = Terrain.FloorBelow(o.Room, o.Pos.X, o.Pos.Z, E[o.Owner].M.Y);
             o.Id = ++nextObjectId;
             CreditEach(o.Owner, traits, 0, 0f);
             if (ObjectCount == Objects.Length) RemoveObject(0); // 满了：最旧的消失
@@ -557,7 +557,7 @@ namespace StarStaker.Sim
             for (int k = 0; k < ObjectCount; k++)
             {
                 if (Objects[k].Owner != i || (Objects[k].Flags & ObjFlags.Remote) == 0) continue;
-                if ((Objects[k].Flags & ObjFlags.NoBlast) == 0 && NearestHostile(Objects[k].Pos, Objects[k].Radius, E[i].Faction, -1) >= 0) Objects[k].DieTick = Tick;
+                if ((Objects[k].Flags & ObjFlags.NoBlast) == 0 && NearestHostile(Objects[k].Room, Objects[k].Pos, Objects[k].Radius, E[i].Faction, -1) >= 0) Objects[k].DieTick = Tick;
                 return; // 遥控的还在场：不扔新的
             }
             if (Tick < NpcSecReadyTick[i] || E[i].M.StaggerLeft > 0) return;
@@ -573,7 +573,7 @@ namespace StarStaker.Sim
             }
             if (!use) return;
             int lv = Math.Min(g.SecMax, p.NativeRog);
-            var o = new FieldObject { Kind = kind, Owner = i, Faction = E[i].Faction, Facing = dist > 0.01f ? (float)Math.Atan2(to.Z, to.X) : E[i].M.Facing, BornTick = Tick, DieTick = int.MaxValue, LvRange = (byte)lv, LvSpeed = (byte)lv, LvTrack = (byte)lv };
+            var o = new FieldObject { Kind = kind, Owner = i, Faction = E[i].Faction, Room = E[i].M.Room, Facing = dist > 0.01f ? (float)Math.Atan2(to.Z, to.X) : E[i].M.Facing, BornTick = Tick, DieTick = int.MaxValue, LvRange = (byte)lv, LvSpeed = (byte)lv, LvTrack = (byte)lv };
             AddObject(o, Thrown(NpcSecTraits[i]), true);
             NpcSecReadyTick[i] = Tick + Ticks(g.ChargeSec(kind)); // 一次充能，用了就重新充
             Emit(MatchEventType.SecondaryUsed, i, (int)kind, Objects[ObjectCount - 1].Pos);
@@ -598,7 +598,7 @@ namespace StarStaker.Sim
             var kind = (SecondaryKind)SecKind[q];
             var o = new FieldObject
             {
-                Kind = kind, Owner = i, Faction = E[i].Faction, Facing = E[i].M.Facing, BornTick = Tick, DieTick = int.MaxValue,
+                Kind = kind, Owner = i, Faction = E[i].Faction, Room = E[i].M.Room, Facing = E[i].M.Facing, BornTick = Tick, DieTick = int.MaxValue,
                 LvRange = (byte)SecLevel(i, Rog.Range), LvSpeed = (byte)SecLevel(i, Rog.Speed), LvTrack = (byte)SecLevel(i, Rog.Track),
             };
             AddObject(o, Thrown(SecTraits[q]), true);
@@ -642,7 +642,7 @@ namespace StarStaker.Sim
                     int c = Objects[k].CarrierPlus1 - 1;
                     if (E[c].Alive && E[c].Deployed)
                     {
-                        Objects[k].Facing = E[c].M.Facing;
+                        Objects[k].Room = E[c].M.Room; Objects[k].Facing = E[c].M.Facing;
                         Objects[k].Pos = E[c].M.Pos + Dir(Objects[k].Facing) * Objects[k].Ahead;
                         Objects[k].Y = Objects[k].Lift > 0f && Objects[k].Ahead == 0f ? E[c].M.Y : Terrain.FieldHeight(Objects[k].Pos.X, Objects[k].Pos.Z); // 浮在头顶的跟着主人的高度（跳、飞）
                     }
@@ -663,7 +663,7 @@ namespace StarStaker.Sim
             for (int j = 0; j < Count; j++)
             {
                 // 守卫（ARC-R118，用户 2026-12-12 15:43：“小怪精英守卫被拉得最远，首领守卫拉得近”）：挤不动的首领当守卫时也拉得动，只是拉不远
-                if (!Body(j) || E[j].Kind == EntityKind.Player || !Rules.IsHostile(o.Faction, E[j].Faction) || (Rules.Units[E[j].Unit].Immovable && !E[j].Posted)) continue;
+                if (!Body(j) || E[j].M.Room != o.Room || E[j].Kind == EntityKind.Player || !Rules.IsHostile(o.Faction, E[j].Faction) || (Rules.Units[E[j].Unit].Immovable && !E[j].Posted)) continue;
                 Vec2 d = o.Pos - E[j].M.Pos;
                 float d2 = d.LenSq;
                 if (d2 > r2 || d2 < 0.25f) continue;
@@ -691,27 +691,28 @@ namespace StarStaker.Sim
         }
 
         /// <summary>
-        /// attackerFaction 一方从 a 到 b 的这一击有没有被场上的实体挡下。挡下的话伤害记在它的护盾上（打不坏的不记），打空了它消失。
+        /// room 号房间里 attackerFaction 一方从 a 到 b 的这一击有没有被场上的实体挡下。挡下的话伤害记在它的护盾上（打不坏的不记），打空了它消失。
         /// </summary>
         /// <summary>同下，没有具体的出手者（陷阱、测试里直接问“这一方的一击会不会被挡”）。</summary>
-        public bool ObjectStops(int attackerFaction, Vec2 a, Vec2 b, float damage) { return ObjectStops(attackerFaction, -1, a, b, damage); }
+        public bool ObjectStops(int room, int attackerFaction, Vec2 a, Vec2 b, float damage) { return ObjectStops(room, attackerFaction, -1, a, b, damage); }
 
-        public bool ObjectStops(int attackerFaction, int shooter, Vec2 a, Vec2 b, float damage)
+        public bool ObjectStops(int room, int attackerFaction, int shooter, Vec2 a, Vec2 b, float damage)
         {
             // 不知道高度的调用：按“从一个身体中心到另一个身体中心”的高度算（离地 SightHeight），头顶的真眼不会被这样的一击碰到；
             // 屏障、掩体的高度不看（不知道这一击真正的高度）
             float ya = Terrain.FieldHeight(a.X, a.Z) + Rules.SightHeight, yb = Terrain.FieldHeight(b.X, b.Z) + Rules.SightHeight;
-            return ObjectStops(attackerFaction, shooter, a, ya, b, yb, damage, false);
+            return ObjectStops(room, attackerFaction, shooter, a, ya, b, yb, damage, false);
         }
 
         /// <summary>同上，带这一击两端的高度：打得中的实体（真眼、能量站）是空间里的一个球，要高度也对上才打得中。</summary>
-        public bool ObjectStops(int attackerFaction, int shooter, Vec2 a, float ya, Vec2 b, float yb, float damage) { return ObjectStops(attackerFaction, shooter, a, ya, b, yb, damage, true); }
+        public bool ObjectStops(int room, int attackerFaction, int shooter, Vec2 a, float ya, Vec2 b, float yb, float damage) { return ObjectStops(room, attackerFaction, shooter, a, ya, b, yb, damage, true); }
 
-        bool ObjectStops(int attackerFaction, int shooter, Vec2 a, float ya, Vec2 b, float yb, float damage, bool heights)
+        bool ObjectStops(int room, int attackerFaction, int shooter, Vec2 a, float ya, Vec2 b, float yb, float damage, bool heights)
         {
             if (attackerFaction < 0 || !AnyStoppers) return false;
             for (int k = 0; k < ObjectCount; k++)
             {
+                if (Objects[k].Room != room) continue; // 别的房间里的实体挡不到这一击
                 // 打得中的实体（真眼、能量站）：敌方的、这一方看得见的，这一击穿过它的身体就打在它上面
                 if ((Objects[k].Flags & ObjFlags.Hittable) != 0 && Objects[k].Kind != SecondaryKind.Barrier && Rules.IsHostile(attackerFaction, Objects[k].Faction)
                     && ObjectVisibleTo(attackerFaction, in Objects[k]) && SegSphere(a, ya, b, yb, Objects[k].Pos, Objects[k].Y + Objects[k].Lift, Rules.Growth.ObjectBodyRadius))
@@ -727,7 +728,7 @@ namespace StarStaker.Sim
                 HitObject(k, damage);
                 return true;
             }
-            return HitAttachedEye(attackerFaction, shooter, a, b, damage);
+            return HitAttachedEye(room, attackerFaction, shooter, a, b, damage);
         }
 
         static bool SegSphere(Vec2 a, float ya, Vec2 b, float yb, Vec2 c, float yc, float r) { return ObjectShape.SegSphere(a, ya, b, yb, c, yc, r); }
@@ -739,7 +740,7 @@ namespace StarStaker.Sim
             for (int k = ObjectCount - 1; k >= 0; k--)
             {
                 if (k >= ObjectCount) continue;
-                if ((Objects[k].Flags & ObjFlags.Hittable) == 0 || !Rules.IsHostile(f, Objects[k].Faction) || !ObjectVisibleTo(f, in Objects[k])) continue;
+                if (Objects[k].Room != E[attacker].M.Room || (Objects[k].Flags & ObjFlags.Hittable) == 0 || !Rules.IsHostile(f, Objects[k].Faction) || !ObjectVisibleTo(f, in Objects[k])) continue;
                 Vec2 d = Objects[k].Pos - from;
                 float len = d.Len;
                 if (len > reach + Rules.Growth.ObjectBodyRadius) continue;
@@ -756,7 +757,7 @@ namespace StarStaker.Sim
             for (int k = ObjectCount - 1; k >= 0; k--)
             {
                 if (k >= ObjectCount) continue;
-                if ((Objects[k].Flags & ObjFlags.Hittable) == 0 || !Rules.IsHostile(f, Objects[k].Faction) || !ObjectVisibleTo(f, in Objects[k])) continue;
+                if (Objects[k].Room != E[attacker].M.Room || (Objects[k].Flags & ObjFlags.Hittable) == 0 || !Rules.IsHostile(f, Objects[k].Faction) || !ObjectVisibleTo(f, in Objects[k])) continue;
                 Vec2 d = Objects[k].Pos - from;
                 float len = d.Len;
                 // 光束在那个距离上扫过的高度（抬枪就高）与实体差多少：光束的粗细随范围等级放大
@@ -778,18 +779,18 @@ namespace StarStaker.Sim
             Vec2 a = E[attacker].M.Pos, b = a + dir * (range * cp);
             float yb = y0 + (float)Math.Sin(pitch) * range;
             for (int k = 0; k < ObjectCount; k++)
-                if ((Objects[k].Flags & ObjFlags.Hittable) != 0 && Rules.IsHostile(f, Objects[k].Faction) && ObjectVisibleTo(f, in Objects[k])
+                if (Objects[k].Room == E[attacker].M.Room && (Objects[k].Flags & ObjFlags.Hittable) != 0 && Rules.IsHostile(f, Objects[k].Faction) && ObjectVisibleTo(f, in Objects[k])
                     && SegSphere(a, y0, b, yb, Objects[k].Pos, Objects[k].Y + Objects[k].Lift, Rules.Growth.ObjectBodyRadius)) return true;
             return false;
         }
 
         /// <summary>范围伤害炸到的实体（真眼、能量站；爆炸不问看不看得见）：球心在爆炸半径加它的身体半径以内。比例伤害按它的护盾上限算。</summary>
-        void BlastObjects(int faction, WeaponDef w, float amount, float radius, Vec2 at, float y)
+        void BlastObjects(int room, int faction, WeaponDef w, float amount, float radius, Vec2 at, float y)
         {
             float reach = radius + Rules.Growth.ObjectBodyRadius;
             for (int k = ObjectCount - 1; k >= 0; k--)
             {
-                if ((Objects[k].Flags & ObjFlags.Hittable) == 0 || !Rules.IsHostile(faction, Objects[k].Faction)) continue;
+                if (Objects[k].Room != room || (Objects[k].Flags & ObjFlags.Hittable) == 0 || !Rules.IsHostile(faction, Objects[k].Faction)) continue;
                 float dy = Objects[k].Y + Objects[k].Lift - y;
                 if (Vec2.DistSq(at, Objects[k].Pos) + dy * dy > reach * reach) continue;
                 HitObject(k, w.MaxShieldFraction > 0f ? Objects[k].MaxHp * w.MaxShieldFraction : amount);
@@ -803,7 +804,7 @@ namespace StarStaker.Sim
             Field.Clear();
             if (RogMain == null) return;
             for (int k = 0; k < ObjectCount; k++)
-                Field.Add(new Obstacle { Kind = Objects[k].Kind, Flags = Objects[k].Flags, Faction = Objects[k].Faction, Pos = Objects[k].Pos, Facing = Objects[k].Facing, Width = Objects[k].Width, Arc = Objects[k].Arc, Body = Objects[k].Body, Gravity = Objects[k].Gravity, Y = Objects[k].Y, Lift = Objects[k].Lift, Top = ObjectShape.TopOf(Rules, Objects[k].Kind, Objects[k].Y, Objects[k].Body) });
+                Field.Add(new Obstacle { Kind = Objects[k].Kind, Flags = Objects[k].Flags, Faction = Objects[k].Faction, Room = Objects[k].Room, Pos = Objects[k].Pos, Facing = Objects[k].Facing, Width = Objects[k].Width, Arc = Objects[k].Arc, Body = Objects[k].Body, Gravity = Objects[k].Gravity, Y = Objects[k].Y, Lift = Objects[k].Lift, Top = ObjectShape.TopOf(Rules, Objects[k].Kind, Objects[k].Y, Objects[k].Body) });
         }
 
         /// <summary>机器人、怪物这一步（from → 现在的位置）有没有撞上物理掩体：撞上就退回原处。玩家的移动走 MotorField.Apply（客户端预测用同一段）。</summary>
@@ -811,7 +812,7 @@ namespace StarStaker.Sim
         {
             for (int k = 0; k < ObjectCount; k++)
             {
-                if ((Objects[k].Flags & ObjFlags.Solid) == 0 || !Stops(in Objects[k], E[i].Faction)) continue;
+                if (Objects[k].Room != E[i].M.Room || (Objects[k].Flags & ObjFlags.Solid) == 0 || !Stops(in Objects[k], E[i].Faction)) continue;
                 if (Crosses(in Objects[k], from, E[i].M.Pos) || (Objects[k].Body > 0f && Vec2.DistSq(E[i].M.Pos, Objects[k].Pos) < Objects[k].Body * Objects[k].Body)) { E[i].M.Pos = from; return; }
             }
         }

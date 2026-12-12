@@ -99,7 +99,7 @@ namespace StarStaker.Sim.Tests
                 // 出生点不用生成整张图也算得出来，规则集里各阵营的出生点就是它
                 Assert.Equal(a.Spawn.X, Terrain.LandformSpawn(lf, r.ArenaSize, 3, r.Land).X);
                 Assert.Equal(a.Spawn.Z, r.Factions[0].Spawn.Z);
-                Assert.False(a.CircleBlocked(a.Spawn.X, a.Spawn.Z, r.SpawnClearRadius), lf + ": spawn point is blocked");
+                Assert.False(a.CircleBlocked(0, a.Spawn.X, a.Spawn.Z, r.SpawnClearRadius), lf + ": spawn point is blocked");
             }
         }
 
@@ -154,9 +154,9 @@ namespace StarStaker.Sim.Tests
                 float bx = (ob.MinX + ob.MaxX) * 0.5f, bz = (ob.MinZ + ob.MaxZ) * 0.5f;
                 Assert.Equal(cr.Land.CanyonPlateauHeight, ob.Top); Assert.Equal(cr.Land.CanyonPlateauHeight - cr.Land.CanyonBridgeThickness, ob.Bottom);
                 Assert.True(canyon.FieldHeight(bx, bz) < 1f, "bridge is not over the canyon floor");
-                Assert.False(canyon.Blocked3(bx, bz, 0.45f, canyon.FieldHeight(bx, bz)));                        // 桥下能走
-                Assert.Equal(ob.Top, canyon.Ground(bx, bz, 0.45f, ob.Top), 3);                                   // 桥面能站
-                Assert.True(canyon.Blocked3(bx, bz, 0.45f, ob.Bottom));                                           // 桥身是实心的
+                Assert.False(canyon.Blocked3(0, bx, bz, 0.45f, canyon.FieldHeight(bx, bz)));                        // 桥下能走
+                Assert.Equal(ob.Top, canyon.Ground(0, bx, bz, 0.45f, ob.Top), 3);                                   // 桥面能站
+                Assert.True(canyon.Blocked3(0, bx, bz, 0.45f, ob.Bottom));                                           // 桥身是实心的
                 Assert.Equal(ob.Top, canyon.FieldHeight(bx, ob.MinZ + 1f), 3);                                   // 两端搭在崖顶上，走上桥不用抬脚
                 Assert.Equal(ob.Top, canyon.FieldHeight(bx, ob.MaxZ - 1f), 3);
             }
@@ -588,7 +588,7 @@ namespace StarStaker.Sim.Tests
             float x = RiverX(t, 0, false), c = t.Curve(0, x);
             var goal = new Vec2(x, c + 15f);
             Put(s, rb, x, c - 15f);
-            Assert.False(t.WalkClear(s.E[rb].M.Pos, goal));     // 直线上是深水
+            Assert.False(t.WalkClear(0, s.E[rb].M.Pos, goal));     // 直线上是深水
             Order(s, rb, goal.X, goal.Z);
             float deepest = 0f, detour = 0f; int arrived = -1;
             for (int k = 0; k < 30 * 120 && arrived < 0; k++)
@@ -672,11 +672,11 @@ namespace StarStaker.Sim.Tests
                 }
             Assert.True(found, "no ridge on this map");
             float ya = t.FieldHeight(a.X, a.Z), yb = t.FieldHeight(b.X, b.Z);
-            Assert.False(t.Los(a, ya + sight, b, yb + sight));
-            Assert.False(t.Los(b, yb + sight, a, ya + sight));
-            Assert.False(t.Los(a, b));                              // 只给地面坐标的查询也一样
-            Assert.True(t.Los(a, ya + 20f, b, yb + 20f));          // 两边都升到隆起以上就看得见
-            Assert.True(t.Los(a, ya + sight, new Vec2(a.X, a.Z + 6f), t.FieldHeight(a.X, a.Z + 6f) + sight)); // 近处没有遮挡
+            Assert.False(t.Los(0, a, ya + sight, b, yb + sight));
+            Assert.False(t.Los(0, b, yb + sight, a, ya + sight));
+            Assert.False(t.Los(0, a, b));                              // 只给地面坐标的查询也一样
+            Assert.True(t.Los(0, a, ya + 20f, b, yb + 20f));          // 两边都升到隆起以上就看得见
+            Assert.True(t.Los(0, a, ya + sight, new Vec2(a.X, a.Z + 6f), t.FieldHeight(a.X, a.Z + 6f) + sight)); // 近处没有遮挡
 
             // 模拟里：隔着隆起，玩家看不见怪物，怪物也不会把玩家当目标；玩家飞到隆起以上就看见了
             int p = s.JoinPlayer(0, MatchRuleSet.UnitRifle), m = First(s, EntityKind.Monster);
@@ -866,7 +866,7 @@ namespace StarStaker.Sim.Tests
                 int rounds = r.TerrainTemplates == null ? 1 : r.TerrainTemplates.Length;
                 for (int round = 0; round < rounds; round++)
                 {
-                    if (round > 0) t.LoadArenaTemplate(r.TerrainTemplates[round], r.Octagon, r.Zones);
+                    if (round > 0) t.LoadArenaTemplate(0, r.TerrainTemplates[round], r.Octagon, r.Zones);
                     for (int k = 0; k < 4000; k++)
                     {
                         float x = rng.Range(-2f, r.ArenaSize + 2f), z = rng.Range(-2f, r.ArenaSize + 2f), y = rng.Range(0f, 3f), rad = rng.Range(0.3f, 0.7f);
@@ -875,10 +875,10 @@ namespace StarStaker.Sim.Tests
                         Assert.False(t.Quicksand(x, z));
                         Assert.True(t.WaterDepth(x, z) < -900f);
                         // 通行规则在平地上就是原来的“身体有没有碰到掩体”
-                        Assert.Equal(t.Blocked3(x2, z2, rad, y), t.MoveBlocked(x, z, x2, z2, rad, y));
+                        Assert.Equal(t.Blocked3(0, x2, z2, rad, y), t.MoveBlocked(0, x, z, x2, z2, rad, y));
                         // 弹道：在地面以下，或在掩体里
-                        if (y > 0f) Assert.True(t.BlocksAt(new Vec2(x, z), -y));
-                        if (t.Shape.Shell) continue;
+                        if (y > 0f) Assert.True(t.BlocksAt(0, new Vec2(x, z), -y));
+                        if (t.ShapeOf(0).Shell) continue;
                         // 脚下的地面：原来的算法（圆盖住的格子里最高的顶面；顶棚只在人已经在它上面时才算；边界不算）
                         float g = 0f;
                         for (int cz = (int)Math.Floor(z - rad); cz <= (int)Math.Floor(z + rad); cz++)
@@ -888,10 +888,10 @@ namespace StarStaker.Sim.Tests
                                 float h = kind == 1 ? t.CoverHeight : kind == 3 && y >= t.RoofTop - 0.05f ? t.RoofTop : 0f;
                                 if (h > g) g = h;
                             }
-                        Assert.Equal(g, t.Ground(x, z, rad, y));
+                        Assert.Equal(g, t.Ground(0, x, z, rad, y));
                         // 地面单位“能不能直走”与只看掩体的视线查询是同一回事（起点在场地里面时）
                         var a = new Vec2(rng.Range(1f, r.ArenaSize - 1f), rng.Range(1f, r.ArenaSize - 1f)); var b = new Vec2(rng.Range(1f, r.ArenaSize - 1f), rng.Range(1f, r.ArenaSize - 1f));
-                        Assert.Equal(t.Los(a, b), t.WalkClear(a, b));
+                        Assert.Equal(t.Los(0, a, b), t.WalkClear(0, a, b));
                     }
                 }
             }

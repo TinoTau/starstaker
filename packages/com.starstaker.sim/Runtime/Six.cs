@@ -73,7 +73,7 @@ namespace StarStaker.Sim
                 // 没有上限：被自己打中过的目标有多少个（还在射程里），就派生多少发（ROG-09，用户 2026-12-10：“有多少被命中过的目标就有多少分裂弹道”）
                 for (int e = 0; e < s.Count; e++)
                 {
-                    if (marks[e].UntilTick <= s.Tick || marks[e].Owner != source || !s.Body(e)) continue;
+                    if (marks[e].UntilTick <= s.Tick || marks[e].Owner != source || !s.Body(e) || s.E[e].M.Room != s.E[source].M.Room) continue;
                     Vec2 to = s.E[e].M.Pos - s.E[source].M.Pos;
                     if (to.LenSq > shot.Range * shot.Range) continue;
                     // 派生弹道：锁定被标记的目标，掩体挡得住（锁定弹道本来如此，R008.3）；它自己不再触发任何 6 级效果（R008.2）
@@ -97,7 +97,7 @@ namespace StarStaker.Sim
                 for (int k = 0; k < s.ObjectCount; k++) if (s.Objects[k].Kind == SecondaryKind.Afterimage && s.Objects[k].Owner == source) mine++;
                 if (mine >= x.ImageMax) return;   // 满额：不再生成（淘汰哪一个规则库列为未核实，pending GDD-04-R006）
                 float hp = s.MaxShieldOf(source) * x.ImageShield;
-                var o = new FieldObject { Kind = SecondaryKind.Afterimage, Owner = source, Faction = s.E[source].Faction, Pos = s.E[source].M.Pos, Facing = s.E[source].M.Facing, BornTick = s.Tick,
+                var o = new FieldObject { Kind = SecondaryKind.Afterimage, Owner = source, Faction = s.E[source].Faction, Room = s.E[source].M.Room, Pos = s.E[source].M.Pos, Facing = s.E[source].M.Facing, BornTick = s.Tick,
                                           DieTick = s.Tick + s.Ticks(x.ImageSec), Hp = hp, MaxHp = hp, Lift = s.Rules.SightHeight /* 打得中的那个球在身体中心的高度 */, Flags = ObjFlags.Hittable | ObjFlags.Uncounted, ArmTick = s.Tick + s.Ticks(w.CooldownSec) };
                 s.AddObject(o, Trait.None, false);
                 s.SixUsed(source, this, 1);
@@ -116,9 +116,10 @@ namespace StarStaker.Sim
                 var w = s.Rules.Weapons[weaponId];
                 Vec2 at = s.Objects[k].Pos; float y = s.Objects[k].Y;
                 float reach = w.ArcGravity > 0f ? w.MobaArcDistance : w.Range;
-                int t = s.NearestHostile(at, reach, s.Objects[k].Faction, s.Objects[k].Faction);
+                int room = s.Objects[k].Room;
+                int t = s.NearestHostile(room, at, reach, s.Objects[k].Faction, s.Objects[k].Faction);
                 s.Objects[k].ArmTick = s.Tick + s.Ticks(w.CooldownSec);
-                if (t < 0 || !s.Terrain.Los(at, y + s.Rules.SightHeight, s.E[t].M.Pos, s.E[t].M.Y + s.Rules.SightHeight)) return false;
+                if (t < 0 || !s.Terrain.Los(room, at, y + s.Rules.SightHeight, s.E[t].M.Pos, s.E[t].M.Y + s.Rules.SightHeight)) return false;
                 float amount = w.Damage * s.Rules.Growth.Six.ImageDamage;
                 s.sixMuted = true;   // 残影不继承其他肉鸽效果（R005.3）
                 if (w.ProjectileSpeed > 0f)

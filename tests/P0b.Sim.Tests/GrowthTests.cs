@@ -332,13 +332,13 @@ namespace StarStaker.Sim.Tests
             Put(s, p, s.Objects[0].Pos.X, s.Objects[0].Pos.Z);                        // 玩家站进烟里
             Put(s, n, s.Objects[0].Pos.X + 1.5f, s.Objects[0].Pos.Z);
             s.E[n].M.StaggerLeft = 1000000; s.E[n].Target = -1;
-            Assert.NotEqual(p, s.NearestHostile(s.E[n].M.Pos, 20f, s.Rules.WildFaction, -1));
+            Assert.NotEqual(p, s.NearestHostile(0, s.E[n].M.Pos, 20f, s.Rules.WildFaction, -1));
             Put(s, p, home.X, home.Z);
             // 烟散了：又看得见
             Put(s, n, s.E[p].M.Pos.X + 14f, s.E[p].M.Pos.Z);
             Wait(s, p, r.Growth.Smoke.LifeSec);
             Assert.Equal(0, s.ObjectCount);
-            Assert.Equal(p, s.NearestHostile(s.E[n].M.Pos, 20f, s.Rules.WildFaction, -1));
+            Assert.Equal(p, s.NearestHostile(0, s.E[n].M.Pos, 20f, s.Rules.WildFaction, -1));
         }
 
         [Fact]
@@ -858,7 +858,7 @@ namespace StarStaker.Sim.Tests
             Func<Simulation, bool> find = sim =>
             {
                 var t = sim.Terrain;
-                Func<float, float, bool> land = (x, z) => t.WaterDepth(x, z) <= rules.ShallowWaterDepth && !t.Steep(x, z) && !t.CircleBlocked(x, z, 0.8f);
+                Func<float, float, bool> land = (x, z) => t.WaterDepth(x, z) <= rules.ShallowWaterDepth && !t.Steep(x, z) && !t.CircleBlocked(0, x, z, 0.8f);
                 for (float z = 10f; z < rules.ArenaSize - 10f; z += 1f)
                 {
                     float shore = -1f; bool deep = false;
@@ -934,18 +934,18 @@ namespace StarStaker.Sim.Tests
             var grenade = r.Weapons[MatchRuleSet.WeaponGrenade]; var mine = r.Weapons[MatchRuleSet.WeaponTriMine];
             int enemy = r.WildFaction, own = r.Pve.Defenders;
             // 自己人的爆炸：墙没事
-            s.BlastAt(-1, own, 0, grenade, grenade.Damage, 3f, 0, 0, at, y);
+            s.BlastAt(0, -1, own, 0, grenade, grenade.Damage, 3f, 0, 0, at, y);
             Assert.Equal(full, s.E[ne].Shield);
             // 敌方的榴弹：炸到的那一角吃固定伤害，一次；对角的墙没事
-            s.BlastAt(-1, enemy, 0, grenade, grenade.Damage, 3f, 0, 0, at, y);
+            s.BlastAt(0, -1, enemy, 0, grenade, grenade.Damage, 3f, 0, 0, at, y);
             Assert.Equal(full - grenade.Damage, s.E[ne].Shield, 1);
             Assert.Equal(s.MaxShieldOf(fe), s.E[fe].Shield);
             // 炸在墙够不着的地方：没事
-            s.BlastAt(-1, enemy, 0, grenade, grenade.Damage, 3f, 0, 0, t.FortBuildingCorner(near, 6f), y);
+            s.BlastAt(0, -1, enemy, 0, grenade, grenade.Damage, 3f, 0, 0, t.FortBuildingCorner(near, 6f), y);
             Assert.Equal(full - grenade.Damage, s.E[ne].Shield, 1);
             // 敌方的三角雷：按比例的伤害对建筑是 3%
             s.E[ne].Shield = full;
-            s.BlastAt(-1, enemy, 0, mine, 0f, mine.BlastRadius, 0, 0, at, y);
+            s.BlastAt(0, -1, enemy, 0, mine, 0f, mine.BlastRadius, 0, 0, at, y);
             Assert.Equal(full * 0.97f, s.E[ne].Shield, 1);
         }
 

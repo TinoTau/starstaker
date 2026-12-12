@@ -251,7 +251,7 @@ namespace StarStaker.Sim
         /// </summary>
         public void LoadLandform(Landform kind, int seed, LandformRules L)
         {
-            if (Shape.Shell) throw new InvalidOperationException("landforms are generated on flat ground only");
+            for (int r = 0; r < RoomCount; r++) if (ShapeOf(r).Shell) throw new InvalidOperationException("landforms are generated on flat ground only (room " + r + " is curved)");
             Array.Clear(solid, 0, solid.Length);
             Landform = kind;
             Cell = L.CellSize; invCell = 1f / Cell;

@@ -83,7 +83,7 @@ namespace StarStaker.P0c
         {
             float dt = Mathf.Max(1e-4f, Time.unscaledDeltaTime);
             float speed = 0f;
-            if (animSeen[id]) speed = core.Shape.Delta(new Vec2(animLast[id].x, animLast[id].z), new Vec2(pos.x, pos.z)).Len / dt;
+            if (animSeen[id]) speed = core.OwnShape.Delta(new Vec2(animLast[id].x, animLast[id].z), new Vec2(pos.x, pos.z)).Len / dt;
             if (speed > 30f) speed = 0f; // 重生或传送
             animLast[id] = pos; animSeen[id] = true;
             animMove[id] = Mathf.Lerp(animMove[id], Mathf.Clamp01(speed / 6f), Mathf.Clamp01(dt * 12f));
@@ -386,7 +386,7 @@ namespace StarStaker.P0c
             if (core.M.Corrections != corrBefore)
             {
                 Vec2 d = before - core.Predicted.Pos;
-                if (d.LenSq < 9f && !core.Shape.Shell) smoothOffset += new Vector3(d.X, 0, d.Z);
+                if (d.LenSq < 9f && !core.OwnShape.Shell) smoothOffset += new Vector3(d.X, 0, d.Z);
                 currPos = core.Predicted.Pos; prevPos = currPos;
                 currY = prevY = core.Predicted.Y;
             }
@@ -494,7 +494,7 @@ namespace StarStaker.P0c
                 if (kb.spaceKey.wasPressedThisFrame && core.Predicted.Flight >= MatchRuleSet.MaxFlight) flyDir = 1;
                 if (!core.Alive || (flyDir < 0 && core.Predicted.Y <= GroundY(core.Predicted.Pos.X, core.Predicted.Pos.Z) + 0.01f)) flyDir = 0;
                 // 俯视视角的飞行高度是固定的（ARN-24）：八角笼为天花板；壳体里没有天花板，占位取 12 米，不越过中心
-                float mobaTop = core.Shape.Shell ? Mathf.Min(12f, core.Shape.Radius - 2.5f) : float.MaxValue;
+                float mobaTop = core.OwnShape.Shell ? Mathf.Min(12f, core.OwnShape.Radius - 2.5f) : float.MaxValue;
                 inMoveY = flyDir > 0 && core.Predicted.Y >= mobaTop ? 0 : flyDir;
                 // 满级飞行：按住空格就是升空，俯冲途中按空格可以重新飞起来（ARN-40）。俯视视角到了固定高度就不再升
                 bool canFly = core.Predicted.Flight >= MatchRuleSet.MaxFlight;
@@ -556,7 +556,7 @@ namespace StarStaker.P0c
                 inMoveY = Mathf.Clamp((kb.eKey.isPressed ? 1 : 0) - (kb.qKey.isPressed ? 1 : 0) + camVert, -1f, 1f);
                 flyDir = 0;
             }
-            else if (core.Entity >= 0 && core.Shape.Shell && lookInit)
+            else if (core.Entity >= 0 && core.OwnShape.Shell && lookInit)
             {
                 // 俯视：WASD 相对屏幕方向；屏幕朝上的方向贴着地面、随移动连续地转，换到脚下的坐标系里交给模拟
                 Vector3 mw = Quaternion.LookRotation(northW, lastUpW) * new Vector3(inMove.X, 0, inMove.Z);
@@ -702,14 +702,14 @@ namespace StarStaker.P0c
         // ------------------------------------------------------------------ 画面
         bool FarApart(Vec2 a, float ay, Vec2 b, float by)
         {
-            if (!core.Shape.Shell) return Vec2.DistSq(a, b) > 4f;
+            if (!core.OwnShape.Shell) return Vec2.DistSq(a, b) > 4f;
             return (view.ToWorld(new Vector3(a.X, ay, a.Z)) - view.ToWorld(new Vector3(b.X, by, b.Z))).sqrMagnitude > 4f;
         }
 
         Vector3 SelfRenderPos()
         {
             float a = Mathf.Clamp01((float)(1.0 - (nextTickMs - clockMs) / TickMs));
-            if (core.Shape.Shell)
+            if (core.OwnShape.Shell)
             {
                 // 壳体：在真实空间里插值（地面坐标在接缝处不连续）
                 Vector3 wa = view.ToWorld(new Vector3(prevPos.X, prevY, prevPos.Z)), wb = view.ToWorld(new Vector3(currPos.X, currY, currPos.Z));
@@ -726,10 +726,10 @@ namespace StarStaker.P0c
         {
             if (!view.Ready || core.Terrain == null) return;
             view.DrawWorld();
-            bool shell = core.Shape.Shell;
+            bool shell = core.OwnShape.Shell;
             Vector3 focus = new Vector3(core.Rules.ArenaSize * 0.5f, GroundY(core.Rules.ArenaSize * 0.5f, core.Rules.ArenaSize * 0.5f), core.Rules.ArenaSize * 0.5f);
             if (shell && core.Rules.Zones.Count > 0) focus = new Vector3(core.Rules.Zones[0].Center.X, 0, core.Rules.Zones[0].Center.Z);
-            if (shell && !core.Shape.Sphere) focus = new Vector3(4f, 0, core.Shape.Width * 0.5f);
+            if (shell && !core.OwnShape.Sphere) focus = new Vector3(4f, 0, core.OwnShape.Width * 0.5f);
             float dist = shell ? 30f : 46f, pitch = 68f;
             if (core.Entity >= 0) { focus = SelfRenderPos(); dist = touchUi ? 26f : 24f; pitch = 58f; }
             // 自己正被卷走：镜头跟着被卷走的自己（PVE-127），不停在原地等复活
@@ -765,7 +765,7 @@ namespace StarStaker.P0c
                 var rot = Quaternion.Euler(pitch, 0, 0);
                 Vector3 off = -(rot * Vector3.forward) * dist;
                 // 壳体里镜头不能退到圆筒外面
-                if (core.Shape.Inner && focus.y + off.y > 2f * core.Shape.Radius - 1.5f) off *= Mathf.Max(0.2f, (2f * core.Shape.Radius - 1.5f - focus.y) / off.y);
+                if (core.OwnShape.Inner && focus.y + off.y > 2f * core.OwnShape.Radius - 1.5f) off *= Mathf.Max(0.2f, (2f * core.OwnShape.Radius - 1.5f - focus.y) / off.y);
                 Vector3 want = view.ToWorld(focus) + frame * off;
                 // 突进时镜头先不动，人先冲出去，再跟上（CAM-01，用户 2026-12-10）；拖框选机器人的过程中也不动，否则框会偏
                 if (core.Entity >= 0 && core.Alive && core.LastResult.Lunged > 0f) camHoldUntil = Time.unscaledTime + CamLungeHoldSec;
@@ -778,15 +778,11 @@ namespace StarStaker.P0c
             DrawCommandMarkers();
 
             // 多层房间：俯视里只画当前这一层（ARC-R124）。“当前这一层”按脚下的地面算（跳起来不变）；第一、第三人称和横版不受影响
-            view.HideFrom = float.PositiveInfinity; view.ViewRoom = -1; view.ViewRooms = null;
-            if (core.Terrain != null && core.Terrain.Course != null && core.Terrain.Course.Rooms.Length > 0 && core.Entity >= 0 && core.Alive)
-            {
-                // 只画自己所在的那个房间（ARC-R146）
-                view.ViewRooms = core.Terrain.Course.Rooms;
-                view.ViewRoom = LevelBlueprint.RoomAt(view.ViewRooms, new Vec3(core.Predicted.Pos.X, core.Predicted.Y + 0.5f, core.Predicted.Pos.Z));
-            }
+            view.HideFrom = float.PositiveInfinity;
+            view.Room = core.Predicted.Room;   // 画面看的是自己所在的房间：换算坐标用这个房间的形状，只画这个房间里的（ARC-R146、R155）
+            view.AllRooms = !(core.Entity >= 0 && core.Alive);   // 死了、观战：都画
             if (viewMode == 0 && !SideView && core.Terrain != null && core.Terrain.Course != null && core.Entity >= 0 && core.Alive)
-                view.HideFrom = core.Terrain.FloorBelow(core.Predicted.Pos.X, core.Predicted.Pos.Z, core.Predicted.Y) + core.Rules.Inner.FloorViewHeadroom;
+                view.HideFrom = core.Terrain.FloorBelow(core.Predicted.Room, core.Predicted.Pos.X, core.Predicted.Pos.Z, core.Predicted.Y) + core.Rules.Inner.FloorViewHeadroom;
             if (core.Terrain != null && core.Terrain.Solids != null && !core.Terrain.HasFort)   // 堡垒的围墙由 DrawFort 画（带破损的阶段）
             {
                 var course = core.Terrain.Course;
@@ -818,7 +814,7 @@ namespace StarStaker.P0c
                 RemoteEntity e;
                 if (!core.GetRemote(id, clockMs, out e)) continue;
                 float radius = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Radius * (e.Size > 0f ? e.Size : 1f); // 被缩小的画小一号
-                if (id != core.Entity && (view.AboveFloor(e.Y) || view.OtherRoom(e.Pos.X, e.Y + 0.5f, e.Pos.Z))) continue;   // 上面一层的人和守卫：俯视里不画（ARC-R124）
+                if (id != core.Entity && (view.AboveFloor(e.Y) || view.OtherRoom(e.Room))) continue;   // 上面一层的人和守卫：俯视里不画（ARC-R124）
                 if (id == core.Entity)
                 {
                     if (!core.Alive) continue;
@@ -863,7 +859,7 @@ namespace StarStaker.P0c
             core.GetProjectiles(clockMs, projs);
             for (int i = 0; i < projs.Count; i++)
             {
-                if (projs[i].Owner == core.Entity) continue; // 自己的子弹用本地预测的那一份，立即出现
+                if (projs[i].Owner == core.Entity || view.OtherRoom(projs[i].Room)) continue; // 自己的子弹用本地预测的那一份，立即出现；别的房间里的不画
                 view.DrawProjectile(new Vector3(projs[i].Pos.X, projs[i].Y, projs[i].Pos.Z), projs[i].Angle, false);
             }
             // 激光束：自己的按本地预测立刻画，别人的按服务器给的状态画
@@ -883,7 +879,7 @@ namespace StarStaker.P0c
                     {
                         float an = sFacing + half * k / 3f;
                         Vec2 sp2; float spy;
-                        core.Shape.FromLocal(new Vec2(sFrom.x, sFrom.z), sFrom.y, new Vec2(Mathf.Cos(an), Mathf.Sin(an)) * lw.SweepRange, 0f, out sp2, out spy);
+                        core.OwnShape.FromLocal(new Vec2(sFrom.x, sFrom.z), sFrom.y, new Vec2(Mathf.Cos(an), Mathf.Sin(an)) * lw.SweepRange, 0f, out sp2, out spy);
                         view.DrawBeam(sFrom, new Vector3(sp2.X, spy, sp2.Z), new Color(0.6f, 0.95f, 1f), 0.09f);
                     }
                     continue;
@@ -906,7 +902,7 @@ namespace StarStaker.P0c
                 {
                     float range = core.Rules.Weapons[core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Weapon].Range;
                     Vec2 bp2; float bpy;
-                    core.Shape.FromLocal(new Vec2(from.x, from.z), from.y, new Vec2(Mathf.Cos(facing), Mathf.Sin(facing)) * (Mathf.Cos(bpitch) * range), Mathf.Sin(bpitch) * range, out bp2, out bpy);
+                    core.OwnShape.FromLocal(new Vec2(from.x, from.z), from.y, new Vec2(Mathf.Cos(facing), Mathf.Sin(facing)) * (Mathf.Cos(bpitch) * range), Mathf.Sin(bpitch) * range, out bp2, out bpy);
                     to = new Vector3(bp2.X, bpy, bp2.Z);
                 }
                 view.DrawBeam(from, to, Color.Lerp(new Color(0.3f, 0.8f, 1f), Color.white, glow), 0.05f + 0.07f * glow);
@@ -1064,6 +1060,7 @@ namespace StarStaker.P0c
             var g = core.Growth;
             for (int k = 0; k < g.Pickups; k++)
             {
+                if (view.OtherRoom(g.PickupRoom[k])) continue;   // 别的房间里的不画
                 Vec2 p = g.PickupPos[k];
                 byte dim = g.PickupDim[k];
                 var at = new Vector3(p.X, GroundY(p.X, p.Z) + 0.4f + 0.15f * Mathf.Sin((float)clockMs * 0.005f + k), p.Z);
@@ -1100,7 +1097,7 @@ namespace StarStaker.P0c
             {
                 var o = g.Obj[k];
                 float gy = GroundY(o.Pos.X, o.Pos.Z);
-                if ((o.Flags & ObjFlags.Unseen) != 0) continue; // 看不见的引力雷：只用于预测自己被拉动，不画
+                if ((o.Flags & ObjFlags.Unseen) != 0 || view.OtherRoom(o.Room)) continue;   // 别的房间里的不画 // 看不见的引力雷：只用于预测自己被拉动，不画
                 var at = new Vector3(o.Pos.X, gy, o.Pos.Z);
                 switch (o.Kind)
                 {

@@ -32,13 +32,14 @@ namespace StarStaker.Sim.Net
         public bool Present, Alive, Golden, Safe, Dodging, Hidden;
         public EntityKind Kind;          // 玩家、机器人还是怪物
         public int Faction, Unit, Kills, Deaths, RoundKills; // 击杀与死亡只有玩家有
+        public int Room;                 // 在哪个房间（隐形的为 0，不可信）
         public Vec2 Pos; public float Y; public float Facing; public float Shield01;
         public bool Beam; public int BeamTarget;
         public float Size;               // 体型倍数（1 为正常；被肉鸽范围 6 级缩小时小于 1）
         public bool Staggered; public bool Windup; // 正在发射激光；BeamTarget 为 -1 表示没照到人
     }
 
-    public struct RemoteProjectile { public int Id, Weapon, Owner; public Vec2 Pos; public float Y; public float Angle; }
+    public struct RemoteProjectile { public int Id, Room, Weapon, Owner; public Vec2 Pos; public float Y; public float Angle; }
 
     public struct ClientEvent { public MatchEventType Type; public int A, B, D, P; public uint C; public float V, X, Z; public double TimeMs; } // A、B 为 -1 表示“没有”；X、Z 是事件发生的位置（米）
 
@@ -77,7 +78,13 @@ namespace StarStaker.Sim.Net
         public Vec3[] MechKeyAt;
         public int TerrainIndex, TerrainVersionSeen;
         public int ServerTick, RoundIndex, RoundTicksLeft, TerrainTicksLeft;
-        public ArenaShape Shape = ArenaShape.Flat; // 场地形状（来自服务器）
+        RoomTable rooms = RoomTable.Single(ArenaShape.Flat); // 房间表：握手时由规则集造出（MatchRuleSet.MakeRooms，与服务器同一个函数），地形到了交给 Terrain.SetRooms
+        /// <summary>自己所在房间的形状（ARC-R155：客户端按自己所在的房间取）。观战的人在 0 号房间。</summary>
+        public ArenaShape OwnShape { get { return rooms.Shape(Predicted.Room); } }
+        /// <summary>room 号房间的形状。</summary>
+        public ArenaShape ShapeOf(int room) { return rooms.Shape(room); }
+        /// <summary>这一局的房间表。</summary>
+        public RoomTable Rooms { get { return rooms; } }
         public bool Alive; public float Shield; public int RespawnTicks;
         public double OwnSweepUntilMs;        // 自己的激光横扫画到什么时候
         public float Focus01;                 // 激光聚焦进度（来自服务器）
@@ -116,14 +123,14 @@ namespace StarStaker.Sim.Net
         float dtMs; // 一个 tick 多少毫秒：握手时按服务器的 tick 频率定
 
         // ---- 弹道 ----
-        struct ProjTrack { public int Id, FirstTick, LastTick, Weapon, Owner, Lock; public Vec2 FirstPos, LastPos; public float Y; public float Angle; public bool Touched; }
+        struct ProjTrack { public int Id, Room, FirstTick, LastTick, Weapon, Owner, Lock; public Vec2 FirstPos, LastPos; public float Y; public float Angle; public bool Touched; }
         readonly List<ProjTrack> projs = new List<ProjTrack>(64);
         readonly Dictionary<int, HitVerdict> visualVerdict = new Dictionary<int, HitVerdict>();
         readonly Dictionary<int, double> visualAt = new Dictionary<int, double>();
         readonly Dictionary<int, double> serverIncoming = new Dictionary<int, double>(); // 服务器已判、画面尚未碰到的弹道
 
         // ---- 自己出手的预测 ----
-        struct Ghost { public float Arc; public bool Area; public float Y, VelY; public int Lock; public uint Seq; public Vec2 Pos, Vel; public double DieAt; public int Hit; public bool Done; public double FiredAt; public bool ServerHit; public int ServerTarget; public bool Melee; }
+        struct Ghost { public int Room; public float Arc; public bool Area; public float Y, VelY; public int Lock; public uint Seq; public Vec2 Pos, Vel; public double DieAt; public int Hit; public bool Done; public double FiredAt; public bool ServerHit; public int ServerTarget; public bool Melee; }
         readonly List<Ghost> ghosts = new List<Ghost>(32);
         const double ShotTimeoutMs = 2500;
         const float ProjTrackKeepSec = 1.5f; // 服务器不再报告的弹道，记录再留这么久（用来比对闪避判定），然后丢弃
@@ -176,7 +183,7 @@ namespace StarStaker.Sim.Net
             for (int k = 0; k < Growth.Objects; k++)
             {
                 var o = Growth.Obj[k];
-                field.Add(new Obstacle { Kind = o.Kind, Flags = o.Flags, Faction = o.Faction, Pos = o.Pos, Facing = o.Facing, Width = o.Width, Arc = o.Arc, Body = o.Body, Gravity = o.Gravity, Y = o.Y, Lift = o.Lift, Top = ObjectShape.TopOf(Rules, o.Kind, o.Y, o.Body) });
+                field.Add(new Obstacle { Kind = o.Kind, Flags = o.Flags, Faction = o.Faction, Room = o.Room, Pos = o.Pos, Facing = o.Facing, Width = o.Width, Arc = o.Arc, Body = o.Body, Gravity = o.Gravity, Y = o.Y, Lift = o.Lift, Top = ObjectShape.TopOf(Rules, o.Kind, o.Y, o.Body) });
             }
             return field;
         }
@@ -262,12 +269,12 @@ namespace StarStaker.Sim.Net
                     if (lt >= 0 && ScreenPos(lt, out tp))
                     {
                         // 空中突进：连同高度差一起冲向目标（ARN-28）。距离按自己所在处的坐标系算（壳体里两人的“上”方向不同）
-                        float lv = 0f; RemoteEntity le; bool lst; Vec2 lrel = Shape.Delta(Predicted.Pos, tp); float lrelY = 0f;
+                        float lv = 0f; RemoteEntity le; bool lst; Vec2 lrel = OwnShape.Delta(Predicted.Pos, tp); float lrelY = 0f;
                         bool gotLe = GetRemote(lt, lastEntRt, out le, out lst);
-                        if (gotLe) Shape.Local(Predicted.Pos, Predicted.Y, le.Pos, le.Y, out lrel, out lrelY);
+                        if (gotLe) OwnShape.Local(Predicted.Pos, Predicted.Y, le.Pos, le.Y, out lrel, out lrelY);
                         float lh = lrel.Len - lw.Range * lw.LungeStopRangeFraction;
                         if (lh < 0f) lh = 0f;
-                        bool airborne = Predicted.Y > Terrain.Ground(Predicted.Pos.X, Predicted.Pos.Z, Rules.Units[Unit].Radius, Predicted.Y) + PlayerMotor.GroundEps;
+                        bool airborne = Predicted.Y > Terrain.Ground(Predicted.Room, Predicted.Pos.X, Predicted.Pos.Z, Rules.Units[Unit].Radius, Predicted.Y) + PlayerMotor.GroundEps;
                         if (airborne && gotLe) lv = lrelY;
                         lunge = (float)Math.Sqrt(lh * lh + lv * lv);
                         lungePitch = lunge > 1e-3f ? (float)Math.Atan2(lv, lh) : 0f;
@@ -362,9 +369,10 @@ namespace StarStaker.Sim.Net
             int n = chunk.GridN;
             TerrainIndex = chunk.TemplateIndex;
             if (Terrain == null || Terrain.N != n) Terrain = new Terrain(n);
-            Terrain.Shape = Shape; Terrain.ApplyRules(Rules);
-            if (Shape.Shell) Terrain.CoverHeight = Terrain.RoofTop; // 壳体里的掩体比人高（ARN-30）
-            if (Shape.Sphere) Terrain.LoadSphere(Rules.TerrainTemplates[TerrainIndex], Rules.Zones); // 球壳的掩体两边用同一段代码、同一个模板名生成，不靠传输
+            Terrain.SetRooms(rooms); Terrain.ApplyRules(Rules);
+            var main = rooms.Shape(Terrain.MainRoom); // 按模板生成的场地都在主房间
+            if (main.Shell) Terrain.CoverHeight = Terrain.RoofTop; // 壳体里的掩体比人高（ARN-30）
+            if (main.Sphere) Terrain.LoadSphere(Terrain.MainRoom, Rules.TerrainTemplates[TerrainIndex], Rules.Zones); // 球壳的掩体两边用同一段代码、同一个模板名生成，不靠传输
             else Terrain.LoadBits(terrainRx);
             terrainRx = null;
             TerrainVersionSeen++;
@@ -384,7 +392,7 @@ namespace StarStaker.Sim.Net
             if (Terrain == null)
             {
                 Terrain = new Terrain(Rules.ArenaSize);
-                Terrain.ApplyRules(Rules);
+                Terrain.SetRooms(rooms); Terrain.ApplyRules(Rules);
                 Terrain.LoadZone(Rules);
             }
             Terrain.SetWaterLevel(h.WaterLevel);
@@ -402,7 +410,7 @@ namespace StarStaker.Sim.Net
             int entityCount = r.U16();
             // 规则集：握手里是名字加因局而变的量，这里用服务器开局时的同一个函数造出同一份（Proto.ReadRuleSet）
             Rules = Proto.ReadRuleSet(ref r);
-            Shape = Rules.MakeShape(); Terrain = null; terrainRx = null; Pve = default(PveView); Growth = default(GrowthView);
+            rooms = Rules.MakeRooms(); Terrain = null; terrainRx = null; Pve = default(PveView); Growth = default(GrowthView);
             if (entityCount != EntityCount)
             {
                 // 样本表按服务器的实体总数分配：再多的实体也不会被丢掉
@@ -466,8 +474,8 @@ namespace StarStaker.Sim.Net
                 var p = Proto.ReadProjectile(ref r, Rules.ArenaSize);
                 int at = -1;
                 for (int i = 0; i < projs.Count; i++) if (projs[i].Id == p.Id) { at = i; break; }
-                if (at < 0) projs.Add(new ProjTrack { Id = p.Id, FirstTick = tick, LastTick = tick, FirstPos = p.Pos, LastPos = p.Pos, Y = p.Y, Angle = p.Angle, Weapon = p.Weapon, Owner = p.Owner, Lock = p.Lock });
-                else { var t = projs[at]; t.LastTick = tick; t.LastPos = p.Pos; t.Y = p.Y; t.Angle = p.Angle; projs[at] = t; }
+                if (at < 0) projs.Add(new ProjTrack { Id = p.Id, Room = p.Room, FirstTick = tick, LastTick = tick, FirstPos = p.Pos, LastPos = p.Pos, Y = p.Y, Angle = p.Angle, Weapon = p.Weapon, Owner = p.Owner, Lock = p.Lock });
+                else { var t = projs[at]; t.Room = p.Room; t.LastTick = tick; t.LastPos = p.Pos; t.Y = p.Y; t.Angle = p.Angle; projs[at] = t; }
             }
 
             ReadEvents(ref r, nowMs);
@@ -546,7 +554,7 @@ namespace StarStaker.Sim.Net
             if (wasAlive && hSeq[h] == ack && hLive[h])
             {
                 float err;
-                if (MotorState.Same(in hState[h], in sv, Shape, CorrectionEps, out err))
+                if (MotorState.Same(in hState[h], in sv, rooms.Shape(hState[h].Room), CorrectionEps, out err))
                 {
                     replayFrom = hState[h]; replayAck = ack; haveReplay = true;   // 有箱子的关卡读完机关还要重放一遍（见 ReadSnapshot）：从自己当时的状态起，结果与没重放逐位相同
                     return; // 预测正确，什么都不用做
@@ -627,13 +635,14 @@ namespace StarStaker.Sim.Net
                 b = a;
             }
             e = b.E;
-            if (a.Tick == b.Tick || !a.E.Alive || !b.E.Alive || a.E.Hidden || b.E.Hidden) return e.Present;
+            if (a.Tick == b.Tick || !a.E.Alive || !b.E.Alive || a.E.Hidden || b.E.Hidden || a.E.Room != b.E.Room) return e.Present; // 换了房间：不插值
             float t = (float)((rt - a.Tick) / (b.Tick - a.Tick));
-            if (Shape.Shell)
+            var shape = rooms.Shape(b.E.Room);
+            if (shape.Shell)
                 {
                     // 壳体：在真实空间里插值（地面坐标在接缝处不连续）
-                    V3 wa = Shape.World(a.E.Pos, a.E.Y), wb = Shape.World(b.E.Pos, b.E.Y);
-                    if ((wb - wa).Len < Rules.InterpTeleportDist) { V3 wm = wa + (wb - wa) * t; Vec2 ip; float iy; Shape.ToChart(wm.X, wm.Y, wm.Z, out ip, out iy); e.Pos = ip; e.Y = iy; }
+                    V3 wa = shape.World(a.E.Pos, a.E.Y), wb = shape.World(b.E.Pos, b.E.Y);
+                    if ((wb - wa).Len < Rules.InterpTeleportDist) { V3 wm = wa + (wb - wa) * t; Vec2 ip; float iy; shape.ToChart(wm.X, wm.Y, wm.Z, out ip, out iy); e.Pos = ip; e.Y = iy; }
                 }
                 else if (Vec2.DistSq(a.E.Pos, b.E.Pos) < Rules.InterpTeleportDist * Rules.InterpTeleportDist) { e.Pos = a.E.Pos + (b.E.Pos - a.E.Pos) * t; e.Y = a.E.Y + (b.E.Y - a.E.Y) * t; } // 瞬移（复活、换地形）不插值
             float df = b.E.Facing - a.E.Facing;
@@ -666,7 +675,7 @@ namespace StarStaker.Sim.Net
                 var pp = ProjPos(p, rt);
                 float ang = p.Angle;
                 if (p.Lock >= 0) { Vec2 tp; if (ScreenPos(p.Lock, out tp) && Vec2.DistSq(tp, pp) > 0.01f) ang = (float)Math.Atan2(tp.Z - pp.Z, tp.X - pp.X); }
-                dst.Add(new RemoteProjectile { Id = p.Id, Weapon = p.Weapon, Owner = p.Owner, Angle = ang, Pos = pp, Y = p.Y });
+                dst.Add(new RemoteProjectile { Id = p.Id, Room = p.Room, Weapon = p.Weapon, Owner = p.Owner, Angle = ang, Pos = pp, Y = p.Y });
             }
             return dst.Count;
         }
@@ -705,7 +714,7 @@ namespace StarStaker.Sim.Net
             {
                 var p = projs[i];
                 if (entRt > p.LastTick + PlayerMotor.Ticks(ProjTrackKeepSec, Rules.TickHz)) { projs.RemoveAt(i); continue; }
-                if (Entity < 0 || !Alive || p.Touched || p.Owner == Entity) continue;
+                if (Entity < 0 || !Alive || p.Touched || p.Owner == Entity || p.Room != Predicted.Room) continue;
                 if (rt < p.FirstTick) continue;
                 RemoteEntity owner;
                 bool st;
@@ -724,7 +733,7 @@ namespace StarStaker.Sim.Net
                 }
                 // 画面上的弹道只有水平位置可信（高度不插值），所以按自己身体中心的高度判：只看水平方向擦没擦到
                 float tt;
-                if (!HitGeometry.Segment(Rules, Shape, ProjPos(p, r0), ProjPos(p, r1), Predicted.Y + Rules.SightHeight, Predicted.Pos, Predicted.Y, Rules.Units[Unit].Radius, out tt)) continue;
+                if (!HitGeometry.Segment(Rules, OwnShape, ProjPos(p, r0), ProjPos(p, r1), Predicted.Y + Rules.SightHeight, Predicted.Pos, Predicted.Y, Rules.Units[Unit].Radius, out tt)) continue;
                 touched:
                 p.Touched = true; projs[i] = p;
                 var v = Predicted.InvulnLeft > 0 ? HitVerdict.Dodged : (Predicted.SafeLeft > 0 ? HitVerdict.SafeZone : HitVerdict.Hit);
@@ -803,7 +812,7 @@ namespace StarStaker.Sim.Net
                 return;
             }
             M.Shots++;
-            var g = new Ghost { Seq = seq, Pos = Predicted.Pos, Y = Predicted.Y + Rules.SightHeight, FiredAt = nowMs, Hit = -1, ServerTarget = -1, Lock = -1 };
+            var g = new Ghost { Room = Predicted.Room, Seq = seq, Pos = Predicted.Pos, Y = Predicted.Y + Rules.SightHeight, FiredAt = nowMs, Hit = -1, ServerTarget = -1, Lock = -1 };
             if (w.Hitscan)
             {
                 // 激光：出手即到，按玩家此刻看到的画面判定
@@ -857,11 +866,11 @@ namespace StarStaker.Sim.Net
             for (int id = 0; id < EntityCount; id++)
             {
                 RemoteEntity e; bool st;
-                if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || !Rules.IsHostile(Faction, e.Faction)) continue;
+                if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || e.Room != Predicted.Room || !Rules.IsHostile(Faction, e.Faction)) continue;
                 float off;
                 int part; Vec2 aimPos; float aimY;
-                if (!HitGeometry.AimUnit(Rules, Shape, a, ay, dir, cp, sp, autoPitch, range, Rules.Units[e.Unit], e.Size, null, e.Pos, e.Y, e.Facing, out off, out part, out aimPos, out aimY) || off >= bestOff) continue;
-                if (!Terrain.Los(a, ay, aimPos, aimY)) continue;
+                if (!HitGeometry.AimUnit(Rules, OwnShape, a, ay, dir, cp, sp, autoPitch, range, Rules.Units[e.Unit], e.Size, null, e.Pos, e.Y, e.Facing, out off, out part, out aimPos, out aimY) || off >= bestOff) continue;
+                if (!Terrain.Los(Predicted.Room, a, ay, aimPos, aimY)) continue;
                 bestOff = off; best = id;
             }
             return best;
@@ -879,11 +888,11 @@ namespace StarStaker.Sim.Net
             for (int id = 0; id < EntityCount; id++)
             {
                 RemoteEntity e; bool st;
-                if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || !Rules.IsHostile(Faction, e.Faction)) continue;
+                if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || e.Room != Predicted.Room || !Rules.IsHostile(Faction, e.Faction)) continue;
                 float d2;
                 int part;
-                if (!HitGeometry.MeleeUnit(Rules, Shape, from, fromY, dir, range, Rules.Units[e.Unit], e.Size, e.Pos, e.Y, e.Facing, out d2, out part)) continue;
-                if (!Terrain.Los(from, fromY + Rules.SightHeight, e.Pos, e.Y + Rules.SightHeight)) continue;
+                if (!HitGeometry.MeleeUnit(Rules, OwnShape, from, fromY, dir, range, Rules.Units[e.Unit], e.Size, e.Pos, e.Y, e.Facing, out d2, out part)) continue;
+                if (!Terrain.Los(Predicted.Room, from, fromY + Rules.SightHeight, e.Pos, e.Y + Rules.SightHeight)) continue;
                 if (d2 < bestD) { bestD = d2; best = id; }
             }
             return best;
@@ -896,15 +905,16 @@ namespace StarStaker.Sim.Net
             for (int i = ghosts.Count - 1; i >= 0; i--)
             {
                 var g = ghosts[i];
+                var shape = rooms.Shape(g.Room); // 自己的子弹在出手时的那个房间里飞
                 if (!g.Done && g.Lock >= 0)
                 {
                     // 锁定的出手：自己的子弹追向目标在画面上的位置
                     RemoteEntity te; bool st2;
-                    if (nowMs >= g.DieAt || !GetRemote(g.Lock, rt, out te, out st2) || !te.Alive) g.Done = true;
+                    if (nowMs >= g.DieAt || !GetRemote(g.Lock, rt, out te, out st2) || !te.Alive || te.Room != g.Room) g.Done = true;
                     else
                     {
                         float sp3 = (float)Math.Sqrt(g.Vel.LenSq + g.VelY * g.VelY);
-                        if (HitGeometry.Chase(Shape, ref g.Pos, ref g.Y, ref g.Vel, ref g.VelY, te.Pos, te.Y + Rules.SightHeight, sp3, dt, 0f))
+                        if (HitGeometry.Chase(shape, ref g.Pos, ref g.Y, ref g.Vel, ref g.VelY, te.Pos, te.Y + Rules.SightHeight, sp3, dt, 0f))
                         {
                             g.Pos = te.Pos; g.Y = te.Y + Rules.SightHeight; g.Done = true;
                         }
@@ -913,22 +923,22 @@ namespace StarStaker.Sim.Net
                 }
                 else if (!g.Done)
                 {
-                    if (g.Arc > 0f) g.VelY -= g.Arc * Shape.GravityScale(g.Y) * dt;
+                    if (g.Arc > 0f) g.VelY -= g.Arc * shape.GravityScale(g.Y) * dt;
                     Vec2 a = g.Pos, b; float gya = g.Y, gyb;
-                    Shape.FromLocal(a, gya, g.Vel * dt, g.VelY * dt, out b, out gyb);
+                    shape.FromLocal(a, gya, g.Vel * dt, g.VelY * dt, out b, out gyb);
                     float gym = (gya + gyb) * 0.5f;
-                    if (nowMs >= g.DieAt || !Terrain.Los(a, gya, b, gyb) || Terrain.BlocksAt(b, gyb)) g.Done = true; // BlocksAt 含“落到地面以下”
+                    if (nowMs >= g.DieAt || !Terrain.Los(g.Room, a, gya, b, gyb) || Terrain.BlocksAt(g.Room, b, gyb)) g.Done = true; // BlocksAt 含“落到地面以下”
                     else
                     {
                         // 对着画面上的敌人做线段检测（与服务器同一个几何函数）
                         for (int id = 0; id < EntityCount && !g.Done; id++)
                         {
                             RemoteEntity e; bool st; float t;
-                            if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || !Rules.IsHostile(Faction, e.Faction)) continue;
+                            if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || e.Room != g.Room || !Rules.IsHostile(Faction, e.Faction)) continue;
                             int part;
-                            if (HitGeometry.SegmentUnit(Rules, Shape, a, b, gym, Rules.Units[e.Unit], e.Size, e.Pos, e.Y, e.Facing, out t, out part)) { g.Hit = id; g.Done = true; }
+                            if (HitGeometry.SegmentUnit(Rules, shape, a, b, gym, Rules.Units[e.Unit], e.Size, e.Pos, e.Y, e.Facing, out t, out part)) { g.Hit = id; g.Done = true; }
                         }
-                        Shape.Carry(a, b, ref g.Vel, ref g.VelY);
+                        shape.Carry(a, b, ref g.Vel, ref g.VelY);
                         g.Pos = b; g.Y = gyb;
                     }
                     ghosts[i] = g;

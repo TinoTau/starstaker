@@ -17,7 +17,7 @@ namespace StarStaker.Sim.Tests
             var s = new Simulation(r);
             a = s.JoinPlayer(0, 0); b = s.JoinPlayer(1, 0);
             s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
-            s.E[a].M.Pos = s.Terrain.Shape.ChartOf(0.1f, 1f, 0.2f);
+            s.E[a].M.Pos = s.Terrain.ShapeOf(0).ChartOf(0.1f, 1f, 0.2f);
             s.Step(); s.Step();
             return s;
         }
@@ -30,7 +30,7 @@ namespace StarStaker.Sim.Tests
         static void Place(Simulation s, int from, int who, float ahead, float y)
         {
             Vec2 p; float py;
-            s.Terrain.Shape.FromLocal(s.E[from].M.Pos, 0f, new Vec2(ahead, 0f), 0f, out p, out py);
+            s.Terrain.ShapeOf(0).FromLocal(s.E[from].M.Pos, 0f, new Vec2(ahead, 0f), 0f, out p, out py);
             s.E[who].M.Pos = p; s.E[who].M.Y = y; s.E[who].M.PeakY = y;
         }
 
@@ -49,7 +49,7 @@ namespace StarStaker.Sim.Tests
             {
                 Assert.Equal(4, r.Factions.Length);
                 Assert.Equal(4, r.Zones.Count);
-                var sh = r.MakeShape();
+                var sh = r.MakeRooms().Shape(0);
                 for (int i = 0; i < 4; i++)
                     for (int j = i + 1; j < 4; j++)
                     {
@@ -64,7 +64,7 @@ namespace StarStaker.Sim.Tests
         public void YouStandOnTheOutsideAndGravityPullsYouBack()
         {
             int a, b; var s = Open(out a, out b);
-            var sh = s.Terrain.Shape;
+            var sh = s.Terrain.ShapeOf(0);
             Assert.True(sh.Outer);
             V3 eu, up, ev; sh.Frame(s.E[a].M.Pos, out eu, out up, out ev);
             Assert.True(V3.Dot(up, sh.World(s.E[a].M.Pos, 0f)) > 0f);                 // “上”背离球心
@@ -82,10 +82,10 @@ namespace StarStaker.Sim.Tests
             int a, b; var s = Open(out a, out b);
             var t = s.Terrain;
             Place(s, a, b, 8f, 0f);
-            Assert.True(t.Los(s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 0.8f));       // 近处看得见
+            Assert.True(t.Los(0, s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 0.8f));       // 近处看得见
             Place(s, a, b, 20f, 0f);
-            Assert.False(t.Los(s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 0.8f));      // 20 米外已经在地平线下面
-            Assert.True(t.Los(s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 10f));        // 对方升到 10 米就露出来了：飞得高看得远，也被看得远
+            Assert.False(t.Los(0, s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 0.8f));      // 20 米外已经在地平线下面
+            Assert.True(t.Los(0, s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 10f));        // 对方升到 10 米就露出来了：飞得高看得远，也被看得远
             // 地平线下面的人打不到
             var log = new EventLog(); s.Events = log;
             s.Rules.Weapons[1].Range = 40f;
@@ -99,7 +99,7 @@ namespace StarStaker.Sim.Tests
         public void WalkingStraightGoesAroundThePlanet()
         {
             int a, b; var s = Open(out a, out b);
-            var sh = s.Terrain.Shape;
+            var sh = s.Terrain.ShapeOf(0);
             s.E[a].M.Pos = sh.ChartOf(0f, 1f, 0f);
             V3 start = sh.World(s.E[a].M.Pos, 0f);
             float far = 0f; int back = -1;
@@ -130,7 +130,7 @@ namespace StarStaker.Sim.Tests
         public void RoofedCoverSheltersFromAboveOnThePlanetToo() // ARN-38
         {
             int a, b; var s = Open(out a, out b, true);
-            var sh = s.Terrain.Shape; var t = s.Terrain;
+            var sh = s.Terrain.ShapeOf(0); var t = s.Terrain;
             Assert.True(t.Covers.Length > 40, "covers " + t.Covers.Length);
             var c = t.Covers[0];
             for (int i = t.Covers.Length / 3; i < t.Covers.Length; i++) if (t.Covers[i].Type == 0) { c = t.Covers[i]; break; }
@@ -138,9 +138,9 @@ namespace StarStaker.Sim.Tests
             Vec2 under, side; float y;
             V3 wu = c.Base + c.Eu * 1.5f; sh.ToChart(wu.X, wu.Y, wu.Z, out under, out y);
             V3 ws = c.Base + c.Eu * 1.5f + c.Ev * 5f; sh.ToChart(ws.X, ws.Y, ws.Z, out side, out y);
-            Assert.False(t.Blocked3(under.X, under.Z, 0.45f, 0f));
-            Assert.True(t.Los(side, 0.8f, under, 0.8f));
-            Assert.False(t.Los(under, 8f, under, 0.8f));
+            Assert.False(t.Blocked3(0, under.X, under.Z, 0.45f, 0f));
+            Assert.True(t.Los(0, side, 0.8f, under, 0.8f));
+            Assert.False(t.Los(0, under, 8f, under, 0.8f));
         }
 
         [Fact]

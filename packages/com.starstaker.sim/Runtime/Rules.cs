@@ -196,11 +196,15 @@ namespace StarStaker.Sim
         public ZoneFlags Flags;
         public int Owner; // 安全区所属阵营；敌方玩家不能进入（ARE-26）
         public Vec2 Center; public float Radius; // 圆形区域（弯曲的场地上用）：Radius 大于 0 时生效，按真实距离算
-        public bool Contains(Vec2 p) { return p.X >= Min.X && p.X <= Max.X && p.Z >= Min.Z && p.Z <= Max.Z; }
-        public bool Contains(Vec2 p, ArenaShape s) { return Radius > 0f ? s.GroundDist(Center, p) <= Radius : Contains(p); }
-        public bool Overlaps(float x, float z, float r, ArenaShape s)
+        public byte Room;                        // 在哪个房间（Terrain.ShapeOf 的下标；不写就是 0 号，也就是 Terrain.MainRoom）；别的房间里的位置一律不在区域里
+        /// <summary>只看方框（Min、Max），不看房间、不看圆形。</summary>
+        public bool InBox(Vec2 p) { return p.X >= Min.X && p.X <= Max.X && p.Z >= Min.Z && p.Z <= Max.Z; }
+        /// <summary>room 号房间里的位置 p 在不在区域里：圆形区域按那个房间的形状量真实距离。</summary>
+        public bool Contains(int room, Vec2 p, Terrain t) { return room == Room && (Radius > 0f ? t.ShapeOf(Room).GroundDist(Center, p) <= Radius : InBox(p)); }
+        public bool Overlaps(int room, float x, float z, float r, Terrain t)
         {
-            if (Radius > 0f) return s.GroundDist(Center, new Vec2(x, z)) <= Radius + r;
+            if (room != Room) return false;
+            if (Radius > 0f) return t.ShapeOf(Room).GroundDist(Center, new Vec2(x, z)) <= Radius + r;
             return x + r > Min.X && x - r < Max.X && z + r > Min.Z && z - r < Max.Z;
         }
     }
@@ -341,10 +345,16 @@ namespace StarStaker.Sim
         public float ShellCirc, ShellWidth;        // 圆筒壳体：内壁一圈的长度与轴向宽度；0 为不是圆筒
         public float SphereRadius;                 // 球面场地的半径：壳中斗（ARN-32）是内壁到中心的距离，迷你星球是星球的半径；0 为不是球面
         public bool SphereOuter;                   // 迷你星球：站在球的外面
-        public ArenaShape MakeShape()
+        /// <summary>
+        /// 这一局的房间表（ARC-R155）。服务器与客户端都只从这里拿，交给 Terrain.SetRooms。
+        /// 内部关卡：按关卡蓝图里的房间（0 号是房间外面，星球、壳的房间各是一个球面；摊开的正方形边长取关卡边长 ArenaSize）；
+        /// 别的玩法只有 0 号：有 SphereRadius 是球面，有 ShellCirc 是圆筒，否则是平的。
+        /// </summary>
+        public RoomTable MakeRooms()
         {
-            if (SphereRadius > 0f) return new ArenaShape(SphereRadius, ArenaSize, SphereOuter);
-            return ShellCirc > 0f ? new ArenaShape(ShellCirc, ShellWidth) : ArenaShape.Flat;
+            if (SolidLevel != null && SolidLevel != SolidLevels.YardName) return RoomTable.ForLevel(SolidLevels.Blueprint(SolidLevel).Rooms, ArenaSize);
+            if (SphereRadius > 0f) return RoomTable.Single(new ArenaShape(SphereRadius, ArenaSize, SphereOuter));
+            return RoomTable.Single(ShellCirc > 0f ? new ArenaShape(ShellCirc, ShellWidth) : ArenaShape.Flat);
         }
         public bool DynamicJoin;                   // 席位初始为空，玩家随时加入和退出（ARE-02）
         public float SafeInvulnSec = 0f;           // 入场或复活后在安全区内的无敌时限（ARE-18）；0 为无
@@ -1014,7 +1024,7 @@ namespace StarStaker.Sim
             var r = Base("solid-yard", 48f);
             r.DynamicJoin = true;
             r.WallDensity = 0f;
-            r.SolidLevel = "yard";
+            r.SolidLevel = SolidLevels.YardName;
             r.Factions = new[]
             {
                 new FactionSetup { Players = 4, Spawn = new Vec2(5, 24) },
@@ -1066,7 +1076,7 @@ namespace StarStaker.Sim
         /// <summary>四支队伍同时进入（ARN-37、ARN-38）：四个安全区放在球面上彼此距离相等的四处（正四面体的四个顶点）。</summary>
         static void FourTeams(MatchRuleSet r, float zoneRadius)
         {
-            var sh = r.MakeShape();
+            var sh = r.MakeRooms().Shape(Terrain.MainRoom);
             float[,] d = { { 1, 1, 1 }, { 1, -1, -1 }, { -1, 1, -1 }, { -1, -1, 1 } };
             r.Factions = new FactionSetup[4];
             r.Zones.Clear();

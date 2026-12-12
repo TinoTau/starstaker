@@ -348,8 +348,10 @@ namespace StarStaker.Sim.Tests
             Put(s, p, 16f, 2f, 20f); Idle(s, p, 0.3);
             Assert.NotEqual(0, s.MechState[plateK]); Assert.NotEqual(0, s.MechState[doorK]);
             Assert.Equal(0, LevelBlueprint.RoomAt(s.Terrain.Course.Rooms, new Vec3(s.E[p].M.Pos.X, s.E[p].M.Y + 0.5f, s.E[p].M.Pos.Z)));
+            Assert.Equal(1, (int)s.E[p].M.Room);   // ARC-R155 第 2 步：起点在蓝图的第 1 个房间里，也就是 1 号房间（0 号是房间外面）
             Put(s, p, 21f, 2f, 16f); Idle(s, p, 0.3);
             Assert.Equal(1, LevelBlueprint.RoomAt(s.Terrain.Course.Rooms, new Vec3(s.E[p].M.Pos.X, s.E[p].M.Y + 0.5f, s.E[p].M.Pos.Z)));
+            Assert.Equal(2, (int)s.E[p].M.Room);   // 传送装置连房间一起换
             Assert.True(tpK >= 0);
         }
 

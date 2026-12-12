@@ -109,14 +109,14 @@ namespace StarStaker.Sim
         /// shooter 是出手的人：自己头上的那只不算——这一击从自己身上出发，必然“穿过”自己，算进去的话他的每一枪、每一刀都被自己头上的眼吃掉，
         /// 而眼被打掉后马上又会被附着上，结果是带着眼的人谁也打不死（2026-12-11 实测双方带真眼 B 套时步枪、榴弹 0 击杀）。自己头上的眼要靠队友打掉，或者进烟雾清除。
         /// </summary>
-        bool HitAttachedEye(int attackerFaction, int shooter, Vec2 a, Vec2 b, float damage)
+        bool HitAttachedEye(int room, int attackerFaction, int shooter, Vec2 a, Vec2 b, float damage)
         {
             if (Status == null || statusActive[(int)StatusKind.EyeTag] == 0) return false;
             var tags = Status[(int)StatusKind.EyeTag];
             for (int e = 0; e < Count; e++)
             {
-                if (e == shooter || tags[e].UntilTick <= Tick || !Body(e) || Rules.IsHostile(attackerFaction, E[e].Faction) || !Rules.IsHostile(attackerFaction, tags[e].Faction)) continue;
-                if (!SegCircle(a, b, E[e].M.Pos, Rules.Units[E[e].Unit].Radius) || !EyeSees(attackerFaction, E[e].M.Pos)) continue;
+                if (e == shooter || tags[e].UntilTick <= Tick || !Body(e) || E[e].M.Room != room || Rules.IsHostile(attackerFaction, E[e].Faction) || !Rules.IsHostile(attackerFaction, tags[e].Faction)) continue;
+                if (!SegCircle(a, b, E[e].M.Pos, Rules.Units[E[e].Unit].Radius) || !EyeSees(attackerFaction, room, E[e].M.Pos)) continue;
                 tags[e].Hp -= damage;
                 if (tags[e].Hp <= 0f) ClearStatus(e, StatusKind.EyeTag);
                 return true;
@@ -163,10 +163,10 @@ namespace StarStaker.Sim
             if (st.InsideTick >= Tick - 1) st.RevealUntil = Tick + Ticks(Rules.Growth.Statuses[(int)StatusKind.Cloak].RevealSec);
         }
 
-        bool InAnySmoke(Vec2 p)
+        bool InAnySmoke(int room, Vec2 p)
         {
             for (int k = 0; k < ObjectCount; k++)
-                if (Objects[k].Kind == SecondaryKind.Smoke && InSmoke(in Objects[k], p)) return true;
+                if (Objects[k].Room == room && Objects[k].Kind == SecondaryKind.Smoke && InSmoke(in Objects[k], p)) return true;
             return false;
         }
 
@@ -181,12 +181,12 @@ namespace StarStaker.Sim
                 for (int e = 0; e < Count; e++)
                 {
                     if (row[e].UntilTick == 0) continue;
-                    if (Tick >= row[e].UntilTick || (def.ClearedBySmoke && smokeCount > 0 && InAnySmoke(E[e].M.Pos))) { ClearStatus(e, (StatusKind)k); continue; }
+                    if (Tick >= row[e].UntilTick || (def.ClearedBySmoke && smokeCount > 0 && InAnySmoke(E[e].M.Room, E[e].M.Pos))) { ClearStatus(e, (StatusKind)k); continue; }
                     if (!row[e].Contagious || def.Spread == SpreadBy.None || row[e].SinceTick >= Tick) continue; // 当个 tick 新得上的，下个 tick 才能传（R017）
                     float mine = Rules.Units[E[e].Unit].Radius;
                     for (int j = 0; j < Count; j++)
                     {
-                        if (j == e || row[j].UntilTick > Tick || !Body(j) || !Rules.IsHostile(row[e].Faction, E[j].Faction)) continue; // 只在释放者的敌对方之间传（R012.4）
+                        if (j == e || row[j].UntilTick > Tick || !Body(j) || E[j].M.Room != E[e].M.Room || !Rules.IsHostile(row[e].Faction, E[j].Faction)) continue; // 只在释放者的敌对方之间传（R012.4）
                         float reach = def.Spread == SpreadBy.Touch ? mine + Rules.Units[E[j].Unit].Radius + def.TouchGap : row[e].Radius;
                         if (Vec2.DistSq(E[e].M.Pos, E[j].M.Pos) > reach * reach) continue;
                         if (row[j].UntilTick != 0) ClearStatus(j, (StatusKind)k); // 刚到期、还没轮到清的：到期即可再感染（R013.3）
@@ -198,14 +198,14 @@ namespace StarStaker.Sim
         }
 
         /// <summary>f 一方的真眼（放在场上的，和附着在别人身上的）看不看得到位置 p。</summary>
-        bool EyeSees(int f, Vec2 p)
+        bool EyeSees(int f, int room, Vec2 p)
         {
             for (int k = 0; k < ObjectCount; k++)
-                if (Objects[k].Kind == SecondaryKind.Eye && !Rules.IsHostile(f, Objects[k].Faction) && Vec2.DistSq(Objects[k].Pos, p) <= Objects[k].Radius * Objects[k].Radius) return true;
+                if (Objects[k].Room == room && Objects[k].Kind == SecondaryKind.Eye && !Rules.IsHostile(f, Objects[k].Faction) && Vec2.DistSq(Objects[k].Pos, p) <= Objects[k].Radius * Objects[k].Radius) return true;
             if (statusActive[(int)StatusKind.EyeTag] == 0) return false;
             var tags = Status[(int)StatusKind.EyeTag];
             for (int e = 0; e < Count; e++)
-                if (tags[e].UntilTick > Tick && !Rules.IsHostile(f, tags[e].Faction) && Vec2.DistSq(E[e].M.Pos, p) <= tags[e].Radius * tags[e].Radius) return true;
+                if (tags[e].UntilTick > Tick && E[e].M.Room == room && !Rules.IsHostile(f, tags[e].Faction) && Vec2.DistSq(E[e].M.Pos, p) <= tags[e].Radius * tags[e].Radius) return true;
             return false;
         }
 
@@ -225,7 +225,7 @@ namespace StarStaker.Sim
                     if ((fx & StatusEffect.Revealed) != 0) vis[e] = true;
                     if ((fx & StatusEffect.Sight) == 0) continue;
                     float r2 = row[e].Radius * row[e].Radius;
-                    for (int t = 0; t < Count; t++) if (cellOf[t] >= 0 && Vec2.DistSq(E[e].M.Pos, E[t].M.Pos) <= r2) vis[t] = true;
+                    for (int t = 0; t < Count; t++) if (cellOf[t] >= 0 && E[t].M.Room == E[e].M.Room && Vec2.DistSq(E[e].M.Pos, E[t].M.Pos) <= r2) vis[t] = true;
                 }
             }
             for (int k = 0; k < Status.Length; k++)
@@ -236,14 +236,14 @@ namespace StarStaker.Sim
                 {
                     if (row[e].UntilTick <= Tick || row[e].RevealUntil > Tick) continue;
                     for (int f = 0; f < Vis.Length; f++)
-                        if (Vis[f][e] && Rules.IsHostile(f, E[e].Faction) && !EyeSees(f, E[e].M.Pos)) Vis[f][e] = false;
+                        if (Vis[f][e] && Rules.IsHostile(f, E[e].Faction) && !EyeSees(f, E[e].M.Room, E[e].M.Pos)) Vis[f][e] = false;
                 }
             }
             for (int k = 0; k < ObjectCount; k++)
             {
                 if ((Objects[k].Flags & ObjFlags.Hidden) == 0) continue;
                 for (int f = 0; f < Vis.Length; f++)
-                    if ((Objects[k].SeenBy & (1u << f)) == 0 && Rules.IsHostile(f, Objects[k].Faction) && EyeSees(f, Objects[k].Pos)) Objects[k].SeenBy |= 1u << f;
+                    if ((Objects[k].SeenBy & (1u << f)) == 0 && Rules.IsHostile(f, Objects[k].Faction) && EyeSees(f, Objects[k].Room, Objects[k].Pos)) Objects[k].SeenBy |= 1u << f;
             }
         }
 
@@ -251,7 +251,7 @@ namespace StarStaker.Sim
         public bool ObjectSentTo(int viewer, int f, in FieldObject o)
         {
             if (ObjectVisibleTo(f, in o)) return true;
-            if (o.Gravity <= 0f || viewer < 0 || !E[viewer].Alive) return false;
+            if (o.Gravity <= 0f || viewer < 0 || !E[viewer].Alive || E[viewer].M.Room != o.Room) return false;
             float reach = o.Gravity + 2f;
             return Vec2.DistSq(E[viewer].M.Pos, o.Pos) <= reach * reach;
         }

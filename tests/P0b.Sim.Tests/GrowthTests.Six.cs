@@ -48,8 +48,8 @@ namespace StarStaker.Sim.Tests
             var def = r.Units[Elite]; Vec2 c = s.E[t].M.Pos; float y = s.E[t].M.Y + r.SightHeight, off = def.Radius * 0.85f;
             Vec2 a = new Vec2(c.X - 5f, c.Z + off), b = new Vec2(c.X + 5f, c.Z + off);
             float at; int part;
-            Assert.True(HitGeometry.SegmentUnit(r, s.Terrain.Shape, a, b, y, def, 1f, c, s.E[t].M.Y, 0f, out at, out part));
-            Assert.False(HitGeometry.SegmentUnit(r, s.Terrain.Shape, a, b, y, def, s.SizeOf(t), c, s.E[t].M.Y, 0f, out at, out part));
+            Assert.True(HitGeometry.SegmentUnit(r, s.Terrain.ShapeOf(0), a, b, y, def, 1f, c, s.E[t].M.Y, 0f, out at, out part));
+            Assert.False(HitGeometry.SegmentUnit(r, s.Terrain.ShapeOf(0), a, b, y, def, s.SizeOf(t), c, s.E[t].M.Y, 0f, out at, out part));
         }
 
         [Fact]
@@ -96,7 +96,7 @@ namespace StarStaker.Sim.Tests
             Assert.True(sawQuarter, "no afterimage ever hit for a quarter of a light attack");
             // 被打掉：主人扣最大护盾的 10%
             s.E[p].Shield = max; float before = s.E[p].Shield;
-            Assert.True(s.ObjectStops(r.WildFaction, s.Objects[img].Pos + new Vec2(2f, 0f), s.Objects[img].Pos - new Vec2(2f, 0f), 1e6f));
+            Assert.True(s.ObjectStops(0, r.WildFaction, s.Objects[img].Pos + new Vec2(2f, 0f), s.Objects[img].Pos - new Vec2(2f, 0f), 1e6f));
             Assert.InRange(before - s.E[p].Shield, max * x.ImageDeathCost - 0.5f, max * x.ImageDeathCost + 0.5f);
             Wait(s, p, x.ImageSec + 0.5);                                                 // 各自 3 秒后消失
             int left = 0; for (int j = 0; j < s.ObjectCount; j++) if (s.Objects[j].Kind == SecondaryKind.Afterimage) left++;

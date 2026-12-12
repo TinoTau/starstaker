@@ -38,16 +38,16 @@ namespace StarStaker.NetBench
             for (int id = 0; id < c.EntityCount; id++)
             {
                 RemoteEntity e;
-                if (id == c.Entity || !c.GetRemote(id, now, out e) || !e.Alive || e.Hidden || !c.Rules.IsHostile(c.Faction, e.Faction)) continue;
-                float d = c.Shape.Delta(me, e.Pos).LenSq;
+                if (id == c.Entity || !c.GetRemote(id, now, out e) || !e.Alive || e.Hidden || e.Room != c.Predicted.Room || !c.Rules.IsHostile(c.Faction, e.Faction)) continue;
+                float d = c.OwnShape.Delta(me, e.Pos).LenSq;
                 if (d < bd) { bd = d; best = id; be = e; }
             }
             if (now >= nextStrafe) { strafe = -strafe; nextStrafe = now + rng.Range(600f, 1800f); }
             if (best >= 0)
             {
-                Vec2 to = c.Shape.Delta(me, be.Pos); float d = to.Len; Vec2 dir = to.Normalized;
+                Vec2 to = c.OwnShape.Delta(me, be.Pos); float d = to.Len; Vec2 dir = to.Normalized;
                 aim = (float)Math.Atan2(to.Z, to.X);
-                bool los = c.Terrain.Los(me, be.Pos);
+                bool los = c.Terrain.Los(c.Predicted.Room, me, be.Pos);
                 Vec2 side = new Vec2(-dir.Z, dir.X) * strafe;
                 if (d > w.Range * 0.7f || !los) move = dir + side * 0.3f;
                 else if (w.ProjectileSpeed > 0f && d < w.Range * 0.35f) move = dir * -1f + side * 0.6f;
@@ -60,11 +60,11 @@ namespace StarStaker.NetBench
             }
             else
             {
-                if (roam.LenSq == 0 || c.Shape.Delta(me, roam).LenSq < 9f || rng.Next01() < 0.004f)
-                    roam = c.Shape.Sphere ? new Vec2(rng.Range(0f, c.Shape.Chart), rng.Range(0f, c.Shape.Chart))
-                         : c.Shape.Shell ? new Vec2(rng.Range(0f, c.Shape.Circ), 2f + rng.Range(0f, c.Shape.Width - 4f))
+                if (roam.LenSq == 0 || c.OwnShape.Delta(me, roam).LenSq < 9f || rng.Next01() < 0.004f)
+                    roam = c.OwnShape.Sphere ? new Vec2(rng.Range(0f, c.OwnShape.Chart), rng.Range(0f, c.OwnShape.Chart))
+                         : c.OwnShape.Shell ? new Vec2(rng.Range(0f, c.OwnShape.Circ), 2f + rng.Range(0f, c.OwnShape.Width - 4f))
                                          : RoamCentre(c) + new Vec2(rng.Range(-RoamSpread, RoamSpread), rng.Range(-RoamSpread, RoamSpread));
-                move = c.Shape.Delta(me, roam).Normalized;
+                move = c.OwnShape.Delta(me, roam).Normalized;
                 aim = (float)Math.Atan2(move.Z, move.X);
             }
             // 时不时跳一下（包括跳上掩体）：检验纵向移动的预测
@@ -224,7 +224,7 @@ namespace StarStaker.NetBench
                         if (y < r.MinY) r.MinY = y;
                         if (y > r.MaxY) r.MaxY = y;
                         if (c.Terrain.WaterLevel - y > c.Rules.ShallowWaterDepth) r.WadeTicks++;
-                        if (y > c.Terrain.Ground(c.Predicted.Pos.X, c.Predicted.Pos.Z, c.Rules.Units[c.Unit].Radius, y) + PlayerMotor.GroundEps) r.AirTicks++;
+                        if (y > c.Terrain.Ground(c.Predicted.Room, c.Predicted.Pos.X, c.Predicted.Pos.Z, c.Rules.Units[c.Unit].Radius, y) + PlayerMotor.GroundEps) r.AirTicks++;
                     }
                 }
             }

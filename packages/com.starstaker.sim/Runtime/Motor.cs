@@ -7,6 +7,7 @@ namespace StarStaker.Sim
 {
     public struct MotorState
     {
+        public byte Room;              // 在哪个房间（Terrain.ShapeOf 的下标；ARC-R155）：Pos、Y 是相对这个房间的形状说的。只通过传送装置换（ARC-R157）
         public Vec2 Pos, Vel;
         public float Facing;
         public int DodgeCd, InvulnLeft, DashLeft, AttackCd, SafeLeft;
@@ -45,11 +46,12 @@ namespace StarStaker.Sim
 
         /// <summary>
         /// 两份运动状态是否一致：客户端校正时拿“当时预测的”与“服务器发来的”比，唯一的比较函数。
-        /// 位置与高度允许 posEps 以内的误差（posErr 返回实际误差，按场地形状算）；其余字段必须逐个相等。
+        /// 房间必须相同；位置与高度允许 posEps 以内的误差（posErr 返回实际误差，按所在房间的形状算：shape 由调用方按 a.Room 取）；其余字段必须逐个相等。
         /// 新增字段时在这里加一行；测试 MotorStateTests 会逐字段检查有没有漏。
         /// </summary>
         public static bool Same(in MotorState a, in MotorState b, ArenaShape shape, float posEps, out float posErr)
         {
+            if (a.Room != b.Room) { posErr = float.PositiveInfinity; return false; } // 不在同一个房间：位置没法比，一定不一致
             float errY = a.Y - b.Y;
             posErr = (float)Math.Sqrt(shape.Delta(a.Pos, b.Pos).LenSq + errY * errY);
             return posErr <= posEps
@@ -120,25 +122,24 @@ namespace StarStaker.Sim
             return spent;
         }
 
-        public static bool InsideOwnSafeZone(Vec2 p, List<ZoneVolume> zones, int faction) { return InsideOwnSafeZone(p, zones, faction, ArenaShape.Flat); }
-
-        public static bool InsideOwnSafeZone(Vec2 p, List<ZoneVolume> zones, int faction, ArenaShape shape)
+        /// <summary>room 号房间里的位置 p 在不在 faction 一方自己的安全区里。</summary>
+        public static bool InsideOwnSafeZone(int room, Vec2 p, List<ZoneVolume> zones, int faction, Terrain t)
         {
             for (int i = 0; i < zones.Count; i++)
-                if ((zones[i].Flags & ZoneFlags.SafeZone) != 0 && zones[i].Owner == faction && zones[i].Contains(p, shape)) return true;
+                if ((zones[i].Flags & ZoneFlags.SafeZone) != 0 && zones[i].Owner == faction && zones[i].Contains(room, p, t)) return true;
             return false;
         }
 
         /// <summary>从 from 走到 (x,z) 会不会被挡住：地形（掩体、陡坡、深水，Terrain.MoveBlocked），或对方的安全区（ARE-26：敌方玩家本人不能进入对方安全区）。</summary>
-        public static bool Blocked(Vec2 from, float x, float z, float r, Terrain t, List<ZoneVolume> zones, int faction, float y)
+        public static bool Blocked(int room, Vec2 from, float x, float z, float r, Terrain t, List<ZoneVolume> zones, int faction, float y)
         {
-            if (t.MoveBlocked(from.X, from.Z, x, z, r, y)) return true;
+            if (t.MoveBlocked(room, from.X, from.Z, x, z, r, y)) return true;
             if (t.EdgeBuffer > 0f) { float d = t.EdgeDistance(x, z); if (d < t.EdgeBuffer && d < t.EdgeDistance(from.X, from.Z)) return true; } // 边缘缓冲带：不能主动往里走得更深（PVE-53）
             for (int i = 0; i < zones.Count; i++)
             {
                 var zv = zones[i];
                 if ((zv.Flags & ZoneFlags.SafeZone) == 0 || zv.Owner == faction) continue;
-                if (zv.Overlaps(x, z, r, t.Shape)) return true;
+                if (zv.Overlaps(room, x, z, r, t)) return true;
             }
             return false;
         }
@@ -159,6 +160,8 @@ namespace StarStaker.Sim
         public static MotorResult Step(ref MotorState s, InputCmd c, Terrain terrain, MatchRuleSet rules, UnitDef def, int faction, MotorField around)
         {
             // 横版的内部关卡（ARC-R60）：人完全锁在一个竖直的平面上——纵深方向的输入不算数，位置与速度的纵深分量每步清掉
+            // 关卡里的东西（方块体、会动的方块体、机关、箱子）都写在关卡坐标里：人在球面的房间里时一样都不碰（ARC-R155 第 2 步）
+            bool level = terrain.LevelSpace(s.Room);
             var course = terrain.Course;
             bool side = course != null && course.Side;
             float upDown = side ? c.MoveZ / 127f : 0f;   // 横版里“上、下”键不走路：留给贴着磁性表面爬（ARC-R94）、离开载具（ARC-R95）用
@@ -176,9 +179,9 @@ namespace StarStaker.Sim
             if (s.LungeCd > 0) s.LungeCd--;
             if (s.HangLeft > 0) s.HangLeft--;
             // 站在会动的方块体上：先被它带着走（位置、高度、起落点一起动，不算坠落也不算起跳）
-            if (terrain.Movers.Length > 0) s.PeakY += terrain.CarryOnMovers(ref s.Pos, ref s.Y, def.Radius);
-            bool onCover = around != null && around.Count > 0 && s.Y <= around.TopUnder(s.Pos, s.Y) + GroundEps; // 站在物理掩体的顶面上
-            bool grounded = onCover || s.Y <= terrain.Ground(s.Pos.X, s.Pos.Z, def.Radius, s.Y) + GroundEps;
+            if (level && terrain.Movers.Length > 0) s.PeakY += terrain.CarryOnMovers(ref s.Pos, ref s.Y, def.Radius);
+            bool onCover = around != null && around.Count > 0 && s.Y <= around.TopUnder(s.Room, s.Pos, s.Y) + GroundEps; // 站在物理掩体的顶面上
+            bool grounded = onCover || s.Y <= terrain.Ground(s.Room, s.Pos.X, s.Pos.Z, def.Radius, s.Y) + GroundEps;
             bool onField = grounded && s.Y <= terrain.FieldHeight(s.Pos.X, s.Pos.Z) + GroundEps; // 站在地面（高度场）上，而不是掩体或顶棚上
             bool staggered = s.StaggerLeft > 0;
             if (staggered) { s.StaggerLeft--; s.ChargeTicks = 0; }
@@ -358,17 +361,17 @@ namespace StarStaker.Sim
             // 涉水（WLD-87）：脚底在水面以下超过浅水深度就减速。飞在水面上不受影响
             if (terrain.WaterLevel - s.Y > rules.ShallowWaterDepth) s.Vel = s.Vel * rules.ShallowWaterSpeedFactor;
             float r = def.Radius;
-            var shape = terrain.Shape;
+            var shape = terrain.ShapeOf(s.Room);
             // 沿地面走：高度不变，平行于内壁；壳体里离内壁越高，同样的速度扫过的内壁越长（ARN-10）。两个方向分开试，贴着障碍物可以滑过去。
             // 上坡时每走成一步，脚底就按新位置的地面抬高，第二个方向的坡度从那里量起
             Vec2 prePos = s.Pos; float walkY = s.Y;
             // 推箱子（ARC-R73）：这一步会顶上的箱子先被推着走一点，然后人照常移动（服务器与客户端预测是这同一段）
-            if (terrain.FreeCount > 0 && s.Vel.LenSq > 0f) terrain.PushFree(s.Pos, r, s.Y, rules.BodyHeight, s.Vel * dt, rules.Inner.CratePushSpeed * dt);
+            if (level && terrain.FreeCount > 0 && s.Vel.LenSq > 0f) terrain.PushFree(s.Pos, r, s.Y, rules.BodyHeight, s.Vel * dt, rules.Inner.CratePushSpeed * dt);
             // 顶着方块体的墙面走（墙可以是任意朝向的，两个方向分开试会在斜墙上卡死）：去掉朝墙里的那一部分速度，沿着墙面走。
             // 没有方块体的场地不走这一段；这一步走不成（墙角、别的东西挡着）就退回下面两个方向分开试
             bool alongWall = false;
             Vec2 wallN;
-            if (terrain.Solids != null && s.Vel.LenSq > 0f)
+            if (level && terrain.Solids != null && s.Vel.LenSq > 0f)
             {
                 Vec2 full = shape.Step(s.Pos, s.Y, s.Vel * dt);
                 if (terrain.SolidWallNormal(full.X, full.Z, r, walkY, out wallN))
@@ -377,21 +380,21 @@ namespace StarStaker.Sim
                     if (into < 0f)
                     {
                         Vec2 to = shape.Step(s.Pos, s.Y, (s.Vel - wallN * into) * dt);
-                        if (!Blocked(s.Pos, to.X, to.Z, r, terrain, rules.Zones, faction, walkY)) { s.Pos = to; alongWall = true; }
+                        if (!Blocked(s.Room, s.Pos, to.X, to.Z, r, terrain, rules.Zones, faction, walkY)) { s.Pos = to; alongWall = true; }
                     }
                 }
             }
             if (!alongWall)
             {
                 Vec2 n1 = shape.Step(s.Pos, s.Y, new Vec2(s.Vel.X * dt, 0f));
-                if (!Blocked(s.Pos, n1.X, n1.Z, r, terrain, rules.Zones, faction, walkY))
+                if (!Blocked(s.Room, s.Pos, n1.X, n1.Z, r, terrain, rules.Zones, faction, walkY))
                 {
                     s.Pos = n1;
                     float f1 = terrain.FieldHeight(n1.X, n1.Z);
                     if (f1 > walkY) walkY = f1;
                 }
                 Vec2 n2 = shape.Step(s.Pos, s.Y, new Vec2(0f, s.Vel.Z * dt));
-                if (!Blocked(s.Pos, n2.X, n2.Z, r, terrain, rules.Zones, faction, walkY)) s.Pos = n2;
+                if (!Blocked(s.Room, s.Pos, n2.X, n2.Z, r, terrain, rules.Zones, faction, walkY)) s.Pos = n2;
             }
 
             // ---- 纵向 ----
@@ -404,7 +407,7 @@ namespace StarStaker.Sim
             if (staggered) jump = false;
             if (jump && rules.CanFly(s.Flight)) vert = 1f;
             // 颠倒重力的范围（ARC-R90）：头顶到板底就算站着
-            bool onCeiling = terrain.HasZones && terrain.ZonesOn != 0 && terrain.InvertedAt(s.Pos, s.Y, rules.BodyHeight) && s.Y >= terrain.Headroom(s.Pos.X, s.Pos.Z, r, s.Y) - GroundEps;
+            bool onCeiling = level && terrain.HasZones && terrain.ZonesOn != 0 && terrain.InvertedAt(s.Pos, s.Y, rules.BodyHeight) && s.Y >= terrain.Headroom(s.Room, s.Pos.X, s.Pos.Z, r, s.Y) - GroundEps;
             if (s.DashLeft > 0 && s.DashFloat) s.VelY = s.DashVelY; // 闪避：横移，不升不降（ARN-14）；空中突进：按突进方向升降（ARN-28）
             else if (s.HangLeft > 0) s.VelY = 0f;
             else if (rules.CanFly(s.Flight) && (vert > 0f || (s.Hover && !grounded)))
@@ -430,19 +433,19 @@ namespace StarStaker.Sim
                 if (s.Flight > 0 && vert < 0f) s.VelY += vert * rules.DiveAccel * dt;
             }
             // 弹跳垫、气流（ARC-R86）：改纵向速度；横着的气流把人推着走（前面有东西挡着就推不动）
-            if (terrain.HasZones && terrain.ZonesOn != 0)
+            if (level && terrain.HasZones && terrain.ZonesOn != 0)
             {
                 Vec2 blown = terrain.ApplyZones(s.Pos, s.Y, rules.BodyHeight, grounded, dt, rules.Inner, ref s.VelY, rules.Gravity * rules.GravityScale(s.Flight) * gscale);
                 if (blown.LenSq > 0f && !terrain.BlocksBodyAt(s.Pos.X + blown.X, s.Pos.Z + blown.Z, r, s.Y, rules.BodyHeight)) s.Pos = s.Pos + blown;
             }
             // 滑轨（ARC-R93）：踩上去就被带着滑到头
-            if (terrain.HasRails && terrain.ZonesOn != 0 && terrain.RideRail(prePos, ref s.Pos, ref s.Y, ref s.VelY, jump, rules.JumpSpeed, dt, rules.Inner)) s.PeakY = s.Y;
+            if (level && terrain.HasRails && terrain.ZonesOn != 0 && terrain.RideRail(prePos, ref s.Pos, ref s.Y, ref s.VelY, jump, rules.JumpSpeed, dt, rules.Inner)) s.PeakY = s.Y;
             // 磁性表面（ARC-R94、R98）：带近战武器的人被吸住
-            if (terrain.HasMagnets && terrain.ZonesOn != 0 && rules.Weapons[def.Weapon].Class == DamageClass.Melee
+            if (level && terrain.HasMagnets && terrain.ZonesOn != 0 && rules.Weapons[def.Weapon].Class == DamageClass.Melee
                 && terrain.StickToMagnet(ref s.Pos, ref s.Y, ref s.VelY, rules.BodyHeight, r, upDown, jump, def.Speed, rules.JumpSpeed, dt, rules.Inner)) s.PeakY = s.Y;
             float ny = s.Y + s.VelY * dt;
             // 抓钩摆荡点（ARC-R92）：按住跳跃键、够得着就被绳子拴住，离点不超过绳长
-            if (terrain.HasSwings && jump && !grounded && terrain.ZonesOn != 0 && terrain.HangOnSwing(ref s.Pos, ref ny, ref s.VelY, rules.Inner)) s.PeakY = ny;
+            if (level && terrain.HasSwings && jump && !grounded && terrain.ZonesOn != 0 && terrain.HangOnSwing(ref s.Pos, ref ny, ref s.VelY, rules.Inner)) s.PeakY = ny;
             if (shape.Inner && ny > shape.Radius)
             {
                 // 越过中心：到了对面的内壁上方，原来的“上”变成“下”（ARN-02）。速度方向在真实空间里不变，换到对面的坐标系里
@@ -456,10 +459,10 @@ namespace StarStaker.Sim
             }
             else if (ny > rules.Ceiling) { ny = rules.Ceiling; if (s.VelY > 0f) s.VelY = 0f; }
             // 头顶有顶棚：顶到板底为止
-            float head = terrain.Headroom(s.Pos.X, s.Pos.Z, r, s.Y);
+            float head = terrain.Headroom(s.Room, s.Pos.X, s.Pos.Z, r, s.Y);
             if (ny > head) { ny = head; if (s.VelY > 0f) s.VelY = 0f; }
-            float ground = terrain.Ground(s.Pos.X, s.Pos.Z, r, s.Y);
-            if (around != null && around.Count > 0) { float coverTop = around.TopUnder(s.Pos, s.Y); if (coverTop > ground) ground = coverTop; }
+            float ground = terrain.Ground(s.Room, s.Pos.X, s.Pos.Z, r, s.Y);
+            if (around != null && around.Count > 0) { float coverTop = around.TopUnder(s.Room, s.Pos, s.Y); if (coverTop > ground) ground = coverTop; }
             float field = terrain.FieldHeight(s.Pos.X, s.Pos.Z);
             if (ny < field && s.VelY > 0f) ny = field; // 起跳时迎着上坡走：不钻进地面
             // 陡坡（崖壁）不是能站稳的地面：落在上面不结算坠落，也不重置起落点，落差一直累计到踩上可行走的地面为止（顺着崖壁蹭下去一样会摔伤）
@@ -482,16 +485,16 @@ namespace StarStaker.Sim
 
             // 踩在站不住的方块体表面上（太陡，或者容不下身体）：从一边滑下去（ARC-R17、R22）。滑出去之后脚下空了，下一个 tick 起照常下落
             Vec2 slide;
-            if (terrain.SlidesOffSolid(s.Pos.X, s.Pos.Z, r, s.Y, out slide))
+            if (terrain.SlidesOffSolid(s.Room, s.Pos.X, s.Pos.Z, r, s.Y, out slide))
             {
                 Vec2 to = s.Pos + slide * (rules.SolidSlideSpeed / rules.TickHz);
-                if (!Blocked(s.Pos, to.X, to.Z, r, terrain, rules.Zones, faction, s.Y)) s.Pos = to;
+                if (!Blocked(s.Room, s.Pos, to.X, to.Z, r, terrain, rules.Zones, faction, s.Y)) s.Pos = to;
             }
 
             if (around != null && around.Count > 0) around.Apply(ref s, startPos, terrain, rules, def, faction);
 
             // 离开安全区即失去无敌，回来也不再获得（ARE-19）
-            if (s.SafeLeft > 0 && !InsideOwnSafeZone(s.Pos, rules.Zones, faction, terrain.Shape)) s.SafeLeft = 0;
+            if (s.SafeLeft > 0 && !InsideOwnSafeZone(s.Room, s.Pos, rules.Zones, faction, terrain)) s.SafeLeft = 0;
 
             if (side) { s.Pos = new Vec2(s.Pos.X, course.PlaneZ); s.Vel = new Vec2(s.Vel.X, 0f); }
             return res;
@@ -502,6 +505,7 @@ namespace StarStaker.Sim
     public struct Obstacle
     {
         public SecondaryKind Kind; public ObjFlags Flags; public int Faction;
+        public int Room;        // 在哪个房间：只挡同一个房间里的人
         public Vec2 Pos; public float Facing, Width, Arc;
         public float Body;      // 实体半径（巨大化的三角雷）；0 为没有
         public float Gravity;   // 引力范围（三角雷 B2）；0 为没有
@@ -574,6 +578,7 @@ namespace StarStaker.Sim
     }
 
     /// <summary>这一刻场上会影响玩家移动的实体。</summary>
+    /// <remarks>一局里所有房间的实体放在同一张表里，每一项记着自己的房间；每个查询都带着“在哪个房间问”，只看那个房间里的（ARC-R155：不同房间的东西互相不算）。</remarks>
     public sealed class MotorField
     {
         public Obstacle[] Items = new Obstacle[32];
@@ -585,16 +590,17 @@ namespace StarStaker.Sim
         /// faction 一方从 a 到 b 的一击会不会被场上的实体挡下（屏障的折线、物理掩体的圆）。只问不记：不扣实体的护盾。
         /// 服务器判定陷阱的伤害、客户端画射击装置的弹丸，用的是这同一条。
         /// </summary>
-        public bool StopsAttack(MatchRuleSet rules, int faction, Vec2 a, Vec2 b) { return StopsAttack(rules, faction, a, float.NaN, b, float.NaN); }
+        public bool StopsAttack(MatchRuleSet rules, int room, int faction, Vec2 a, Vec2 b) { return StopsAttack(rules, room, faction, a, float.NaN, b, float.NaN); }
 
         /// <summary>
         /// 同上，带这一击两端的高度：打得中的敌方实体（能量站；真眼是隐形的，不算）是空间里的一个球，这一击穿过它也算被它挡下（打在它身上）。
         /// 高度是 NaN 时不看这一类。
         /// </summary>
-        public bool StopsAttack(MatchRuleSet rules, int faction, Vec2 a, float ya, Vec2 b, float yb)
+        public bool StopsAttack(MatchRuleSet rules, int room, int faction, Vec2 a, float ya, Vec2 b, float yb)
         {
             for (int k = 0; k < Count; k++)
             {
+                if (Items[k].Room != room) continue;
                 if (!float.IsNaN(ya) && (Items[k].Flags & ObjFlags.Hittable) != 0 && (Items[k].Flags & ObjFlags.Hidden) == 0 && Items[k].Kind != SecondaryKind.Barrier
                     && rules.IsHostile(faction, Items[k].Faction) && ObjectShape.SegSphere(a, ya, b, yb, Items[k].Pos, Items[k].Y + Items[k].Lift, rules.Growth.ObjectBodyRadius)) return true;
                 if (ObjectShape.Crosses(rules, Items[k].Kind, Items[k].Pos, Items[k].Facing, Items[k].Width, Items[k].Arc, Items[k].Body, a, b)
@@ -608,12 +614,12 @@ namespace StarStaker.Sim
         /// 脚底在 y 高度、站在 pos 的人，脚下有没有物理掩体的顶面可以站（ARC-R104，用户 2026-12-12 13:01：“三角类掩体能够作为高台使用”）：
         /// 有就返回最高的那个顶面，没有返回负无穷。只有有顶面（Top 大于 0）、有实体半径的掩体算；谁放的都能站。
         /// </summary>
-        public float TopUnder(Vec2 pos, float y)
+        public float TopUnder(int room, Vec2 pos, float y)
         {
             float best = float.NegativeInfinity;
             for (int k = 0; k < Count; k++)
             {
-                if (Items[k].Top <= 0f || Items[k].Body <= 0f || (Items[k].Flags & ObjFlags.Solid) == 0) continue;
+                if (Items[k].Room != room || Items[k].Top <= 0f || Items[k].Body <= 0f || (Items[k].Flags & ObjFlags.Solid) == 0) continue;
                 if (y < Items[k].Top - Terrain.StepEps || Vec2.DistSq(pos, Items[k].Pos) >= Items[k].Body * Items[k].Body) continue;
                 if (Items[k].Top > best) best = Items[k].Top;
             }
@@ -635,16 +641,16 @@ namespace StarStaker.Sim
             float dt = 1f / rules.TickHz;
             for (int k = 0; k < Count; k++)
             {
-                if (Items[k].Gravity <= 0f || !rules.IsHostile(faction, Items[k].Faction) || s.InvulnLeft > 0) continue;
+                if (Items[k].Room != s.Room || Items[k].Gravity <= 0f || !rules.IsHostile(faction, Items[k].Faction) || s.InvulnLeft > 0) continue;
                 Vec2 d = Items[k].Pos - s.Pos;
                 float d2 = d.LenSq;
                 if (d2 > Items[k].Gravity * Items[k].Gravity || d2 < 0.25f) continue;
                 Vec2 to = s.Pos + d * (rules.Growth.SetNumbers.GravityPull * dt / (float)Math.Sqrt(d2));
-                if (!terrain.MoveBlocked(s.Pos.X, s.Pos.Z, to.X, to.Z, def.Radius, s.Y)) s.Pos = to;
+                if (!terrain.MoveBlocked(s.Room, s.Pos.X, s.Pos.Z, to.X, to.Z, def.Radius, s.Y)) s.Pos = to;
             }
             for (int k = 0; k < Count; k++)
             {
-                if ((Items[k].Flags & ObjFlags.Solid) == 0 || !ObjectShape.Stops(rules, faction, Items[k].Faction, Items[k].Flags)) continue;
+                if (Items[k].Room != s.Room || (Items[k].Flags & ObjFlags.Solid) == 0 || !ObjectShape.Stops(rules, faction, Items[k].Faction, Items[k].Flags)) continue;
                 if (Items[k].Top > 0f && s.Y >= Items[k].Top - Terrain.StepEps) continue; // 有顶面的掩体：人在它上面，不挡
                 bool inside = Items[k].Body > 0f && Vec2.DistSq(s.Pos, Items[k].Pos) < Items[k].Body * Items[k].Body;
                 bool wasInside = Items[k].Body > 0f && Vec2.DistSq(from, Items[k].Pos) < Items[k].Body * Items[k].Body;

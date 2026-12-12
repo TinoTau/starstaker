@@ -12,6 +12,7 @@ namespace StarStaker.Sim
         public int Id;             // 这一局里不重复的编号（从 1 起）：机器人、怪物用它记住自己在打哪一个
         public int Owner;          // 放它的玩家（实体编号）
         public byte Faction;
+        public byte Room;          // 在哪个房间（放它的人当时所在的房间，跟着走的就是跟着的那个实体的房间）
         public Vec2 Pos; public float Y;
         public float Facing;       // 屏障朝哪边
         public float Radius;       // 三角雷：爆炸半径；烟：散开之后的半径；真眼：侦测范围；能量站：触碰范围；屏障：弯曲时的半径（平直为 0）
@@ -43,6 +44,7 @@ namespace StarStaker.Sim
         public const byte FlaskCharge = 3;   // Dim 的取值：0 到 2 是肉鸽元素的三种，3 是血瓶的一次充能
         public const byte MaterialBase = 16; // Dim = MaterialBase + 素材序号（MatchRuleSet.Materials）
         public const byte Gear = 255;        // 一件装备：哪一件看 Item（装备清单里的序号）
+        public byte Room;        // 在哪个房间（掉它、扔它的那个实体的房间）
         public Vec2 Pos; public byte Dim; public int DieTick;
         public byte HolderPlus1; // 玩家扔下的：扔它的那个席位（编号加 1）在走开之前不会把它又捡回去；0 为怪物掉的
         public byte Count;       // 同一种素材掉在近处叠成一堆：这一堆有几份（其余种类恒为 1）
@@ -104,7 +106,7 @@ namespace StarStaker.Sim
         public void Apply(Simulation s, ref DamageCtx c)
         {
             if (c.Class != DamageClass.Melee || c.Source < 0 || s.E[c.Target].Kind == EntityKind.Structure) return;
-            if (s.ObjectStops(c.SourceFaction, c.Source, s.E[c.Source].M.Pos, s.E[c.Source].M.Y + s.Rules.SightHeight, s.E[c.Target].M.Pos, s.E[c.Target].M.Y + s.Rules.SightHeight, c.Amount)) { c.Cancelled = true; c.Verdict = HitVerdict.Blocked; }
+            if (s.ObjectStops(s.E[c.Source].M.Room, c.SourceFaction, c.Source, s.E[c.Source].M.Pos, s.E[c.Source].M.Y + s.Rules.SightHeight, s.E[c.Target].M.Pos, s.E[c.Target].M.Y + s.Rules.SightHeight, c.Amount)) { c.Cancelled = true; c.Verdict = HitVerdict.Blocked; }
         }
     }
 
@@ -245,7 +247,7 @@ namespace StarStaker.Sim
             int q = SlotOf[entity];
             if (q < 0 || !E[entity].Deployed || !E[entity].Alive || !Carry[q][dim] || PickupCount == Pickups.Length) return;
             Carry[q][dim] = false; BagSerial[q]++;
-            Pickups[PickupCount++] = new Pickup { Pos = E[entity].M.Pos, Dim = (byte)dim, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec), HolderPlus1 = (byte)(q + 1), Count = 1 };
+            Pickups[PickupCount++] = new Pickup { Room = E[entity].M.Room, Pos = E[entity].M.Pos, Dim = (byte)dim, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec), HolderPlus1 = (byte)(q + 1), Count = 1 };
             Emit(MatchEventType.ElementDropped, dim, entity, E[entity].M.Pos);
         }
 
@@ -262,7 +264,7 @@ namespace StarStaker.Sim
             if (PickupCount == Pickups.Length) { Emit(MatchEventType.LootRefused, entity, Pickup.Gear, E[entity].M.Pos, (int)LootRefusal.GroundFull); return; } // 地上放满了：不扔，告诉他
             if (Pack[q][item] > 0) Pack[q][item]--; else Bag[q][item]--; // 先扔这一局捡到的那一件（腾出背包的格子）
             BagSerial[q]++;
-            Pickups[PickupCount++] = new Pickup { Pos = E[entity].M.Pos, Dim = Pickup.Gear, Item = (ushort)item, Count = 1, DieTick = int.MaxValue, HolderPlus1 = (byte)(q + 1) };
+            Pickups[PickupCount++] = new Pickup { Room = E[entity].M.Room, Pos = E[entity].M.Pos, Dim = Pickup.Gear, Item = (ushort)item, Count = 1, DieTick = int.MaxValue, HolderPlus1 = (byte)(q + 1) };
             Emit(MatchEventType.LootDropped, entity, Pickup.Gear, E[entity].M.Pos, item);
         }
 
@@ -279,7 +281,7 @@ namespace StarStaker.Sim
             while (left > 0 && PickupCount < Pickups.Length)
             {
                 int n = Math.Min(left, byte.MaxValue);
-                Pickups[PickupCount++] = new Pickup { Pos = E[entity].M.Pos, Dim = (byte)(Pickup.MaterialBase + material), Count = (byte)n, DieTick = int.MaxValue, HolderPlus1 = (byte)(q + 1) };
+                Pickups[PickupCount++] = new Pickup { Room = E[entity].M.Room, Pos = E[entity].M.Pos, Dim = (byte)(Pickup.MaterialBase + material), Count = (byte)n, DieTick = int.MaxValue, HolderPlus1 = (byte)(q + 1) };
                 left -= n;
             }
             MaterialsOf[q][material] = left;
@@ -307,13 +309,13 @@ namespace StarStaker.Sim
         /// 一份素材掉在地上（PVE-128）。近处已经有一堆同一种的就叠上去（地上不会铺满一片），否则另起一堆；地上放满了就叠到最近的同种那一堆上，
         /// 连同种的都没有才算丢了（记在 MaterialsLost 里，不悄悄吞掉）。
         /// </summary>
-        void DropMaterialAt(Vec2 at, int material)
+        void DropMaterialAt(int room, Vec2 at, int material)
         {
             var g = Rules.Growth;
             int near = -1, any = -1; float best = g.MaterialStackRadius * g.MaterialStackRadius, bestAny = float.MaxValue;
             for (int k = 0; k < PickupCount; k++)
             {
-                if (Pickups[k].Dim != Pickup.MaterialBase + material || Pickups[k].Count == byte.MaxValue || Pickups[k].HolderPlus1 != 0) continue; // 玩家刚扔下的那一堆不往上叠
+                if (Pickups[k].Room != room || Pickups[k].Dim != Pickup.MaterialBase + material || Pickups[k].Count == byte.MaxValue || Pickups[k].HolderPlus1 != 0) continue; // 玩家刚扔下的那一堆不往上叠
                 float d = Vec2.DistSq(Pickups[k].Pos, at);
                 if (d <= best) { best = d; near = k; }
                 if (d < bestAny) { bestAny = d; any = k; }
@@ -321,7 +323,7 @@ namespace StarStaker.Sim
             if (near < 0 && PickupCount == Pickups.Length) near = any;
             if (near >= 0) { Pickups[near].Count++; return; }
             if (PickupCount == Pickups.Length) { MaterialsLost++; return; }
-            Pickups[PickupCount++] = new Pickup { Pos = at, Dim = (byte)(Pickup.MaterialBase + material), Count = 1, DieTick = int.MaxValue };
+            Pickups[PickupCount++] = new Pickup { Room = (byte)room, Pos = at, Dim = (byte)(Pickup.MaterialBase + material), Count = 1, DieTick = int.MaxValue };
             Emit(MatchEventType.LootDropped, -1, Pickup.MaterialBase + material, at, material);
         }
 
@@ -355,10 +357,10 @@ namespace StarStaker.Sim
         }
 
         /// <summary>地上掉一个血瓶的充能（小怪有概率掉，EQP-33）。不占肉鸽元素的掉落上限。</summary>
-        void DropFlaskCharge(Vec2 at)
+        void DropFlaskCharge(int room, Vec2 at)
         {
             if (PickupCount == Pickups.Length) return;
-            Pickups[PickupCount++] = new Pickup { Pos = at, Dim = Pickup.FlaskCharge, Count = 1, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec) };
+            Pickups[PickupCount++] = new Pickup { Room = (byte)room, Pos = at, Dim = Pickup.FlaskCharge, Count = 1, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec) };
         }
 
         /// <summary>
@@ -373,7 +375,7 @@ namespace StarStaker.Sim
             if (q >= 0) { FlaskUses[q]++; FlaskHealed[q] += E[player].Shield - before; }
         }
 
-        void DropElement(Vec2 at, bool paced)
+        void DropElement(int room, Vec2 at, bool paced)
         {
             var g = Rules.Growth;
             int cap = g.MaxElements(Rules.Pve.Party);
@@ -388,14 +390,14 @@ namespace StarStaker.Sim
             if (PickupCount == Pickups.Length) return;
             ElementsDropped++;
             byte dim = (byte)growthRng.Range(0, Rog.Dims);
-            Pickups[PickupCount++] = new Pickup { Pos = at, Dim = dim, Count = 1, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec) };
+            Pickups[PickupCount++] = new Pickup { Room = (byte)room, Pos = at, Dim = dim, Count = 1, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec) };
             Emit(MatchEventType.ElementDropped, dim, 0, at);
         }
 
         /// <summary>被打死的单位掉一份素材：落在它倒下的地方，谁走过去谁捡，谁捡归谁（PVE-128、EQP-65）。</summary>
         void DropMaterial(int source, int target, int material)
         {
-            DropMaterialAt(E[target].M.Pos, material);
+            DropMaterialAt(E[target].M.Room, E[target].M.Pos, material);
             if (Events == null) return;
             var e = new MatchEvent { Tick = Tick, Type = MatchEventType.MaterialDrop, A = source >= 0 && E[source].Kind == EntityKind.Player ? source : -1, B = target, C = material, D = 255, X = E[target].M.Pos.X, Z = E[target].M.Pos.Z };
             Events.OnEvent(in e);
@@ -418,16 +420,16 @@ namespace StarStaker.Sim
             }
             if (E[target].Faction != Rules.WildFaction || IsBoss(target) || sourceFaction < 0 || Rules.IsHostile(sourceFaction, Rules.Pve.Defenders)) return;
             var g = Rules.Growth;
-            Vec2 at = E[target].M.Pos;
+            Vec2 at = E[target].M.Pos; int room = E[target].M.Room;
             if (E[target].Unit == Rules.Pve.NativeElite)
             {
-                for (int k = 0; k < g.EliteElements; k++) DropElement(k == 0 ? at : new Vec2(at.X + growthRng.Range(-g.DropSpread, g.DropSpread), at.Z + growthRng.Range(-g.DropSpread, g.DropSpread)), false);
+                for (int k = 0; k < g.EliteElements; k++) DropElement(room, k == 0 ? at : new Vec2(at.X + growthRng.Range(-g.DropSpread, g.DropSpread), at.Z + growthRng.Range(-g.DropSpread, g.DropSpread)), false);
                 for (int k = 0; k < g.EliteRareDrops; k++) DropMaterial(source, target, MatchRuleSet.MatCore);
-                for (int k = 0; k < g.Flask.EliteDrops; k++) DropFlaskCharge(new Vec2(at.X + growthRng.Range(-g.DropSpread, g.DropSpread), at.Z + growthRng.Range(-g.DropSpread, g.DropSpread)));
+                for (int k = 0; k < g.Flask.EliteDrops; k++) DropFlaskCharge(room, new Vec2(at.X + growthRng.Range(-g.DropSpread, g.DropSpread), at.Z + growthRng.Range(-g.DropSpread, g.DropSpread)));
                 return;
             }
-            if (growthRng.Next01() < g.ElementDropChance) DropElement(at, true);
-            if (g.Flask.DropChance > 0f && growthRng.Next01() < g.Flask.DropChance) DropFlaskCharge(at);
+            if (growthRng.Next01() < g.ElementDropChance) DropElement(room, at, true);
+            if (g.Flask.DropChance > 0f && growthRng.Next01() < g.Flask.DropChance) DropFlaskCharge(room, at);
             if (growthRng.Next01() < g.CommonDropChance) DropMaterial(source, target, MatchRuleSet.MatHide);
             if (growthRng.Next01() < g.RareDropChance) DropMaterial(source, target, MatchRuleSet.MatCore);
         }
@@ -462,7 +464,7 @@ namespace StarStaker.Sim
         /// 从 from（扔的人脚底在 fromY）朝 dir 扔出 dist 远：落在路上最后一处没被挡住的地方。
         /// 方块体按扔的人所在的那一层来看（离地面多高就按多高）：站在方块体搭的地板上扔，不会因为“地面那一层是地板的内部”而扔不出去。
         /// </summary>
-        Vec2 ThrowPoint(Vec2 from, float fromY, Vec2 dir, float dist)
+        Vec2 ThrowPoint(int room, Vec2 from, float fromY, Vec2 dir, float dist)
         {
             const float step = 0.5f, clear = 0.3f;
             float above = fromY - Terrain.FieldHeight(from.X, from.Z);
@@ -470,7 +472,7 @@ namespace StarStaker.Sim
             for (float d = step; d <= dist + 1e-3f; d += step)
             {
                 var p = from + dir * d;
-                if (p.X < clear || p.Z < clear || p.X > Rules.ArenaSize - clear || p.Z > Rules.ArenaSize - clear || Terrain.CircleBlocked(p.X, p.Z, clear, Terrain.FieldHeight(p.X, p.Z) + above)) break;
+                if (p.X < clear || p.Z < clear || p.X > Rules.ArenaSize - clear || p.Z > Rules.ArenaSize - clear || Terrain.CircleBlocked(room, p.X, p.Z, clear, Terrain.FieldHeight(p.X, p.Z) + above)) break;
                 at = p;
             }
             return at;
@@ -510,12 +512,12 @@ namespace StarStaker.Sim
             int found = -1;
             for (int k = 0; k < ObjectCount; k++)
             {
-                if (Objects[k].Kind != SecondaryKind.Barrier && Objects[k].Kind != SecondaryKind.Station) continue;
+                if (Objects[k].Room != E[i].M.Room || (Objects[k].Kind != SecondaryKind.Barrier && Objects[k].Kind != SecondaryKind.Station)) continue;
                 if ((Objects[k].Flags & ObjFlags.Indestructible) != 0) continue; // 打不坏的不去打（假设：规则库没有写土著对不可破坏屏障的反应）
                 if (!Rules.IsHostile(E[i].Faction, Objects[k].Faction)) continue;
                 if (E[i].Posted && (E[i].Homing || PostDistSq(i, Objects[k].Pos) > Rules.RobotLeashDist * Rules.RobotLeashDist || PostDistSq(i, p) > Rules.RobotLeashDist * Rules.RobotLeashDist)) continue; // 守卫：追踪距离之外的实体不去打
                 float d = Vec2.DistSq(p, Objects[k].Pos);
-                if (d >= best || (smokeCount > 0 && SmokeHides(E[i].Faction, p, Objects[k].Pos))) continue;
+                if (d >= best || (smokeCount > 0 && SmokeHides(E[i].Faction, E[i].M.Room, p, Objects[k].Pos))) continue;
                 best = d; found = k;
             }
             E[i].ObjTarget = found >= 0 ? Objects[found].Id : 0;
@@ -565,7 +567,7 @@ namespace StarStaker.Sim
             if (Vec2.DistSq(p, smoke.Pos) > r * r) return false;
             if (barrierCount == 0) return true;
             for (int k = 0; k < ObjectCount; k++)
-                if (Objects[k].Kind == SecondaryKind.Barrier && BarrierShape.Crossed(Objects[k].Pos, Objects[k].Facing, Objects[k].Width, Objects[k].Arc, Rules.Growth.Barrier, smoke.Pos, p)) return false;
+                if (Objects[k].Room == smoke.Room && Objects[k].Kind == SecondaryKind.Barrier && BarrierShape.Crossed(Objects[k].Pos, Objects[k].Facing, Objects[k].Width, Objects[k].Arc, Rules.Growth.Barrier, smoke.Pos, p)) return false;
             return true;
         }
 
@@ -578,19 +580,19 @@ namespace StarStaker.Sim
             return InSmoke(in smoke, from + d * t);
         }
 
-        /// <summary>from 看 to 是不是被烟挡着（faction 一方的眼光）。烟只挡视线，不挡子弹和刀：看不见的地方照样打得到。</summary>
-        public bool SmokeBlocksSight(int faction, Vec2 from, Vec2 to) { return smokeCount > 0 && SmokeHides(faction, from, to); }
+        /// <summary>room 号房间里 from 看 to 是不是被烟挡着（faction 一方的眼光）。烟只挡视线，不挡子弹和刀：看不见的地方照样打得到。</summary>
+        public bool SmokeBlocksSight(int faction, int room, Vec2 from, Vec2 to) { return smokeCount > 0 && SmokeHides(faction, room, from, to); }
 
-        bool SmokeHides(int faction, Vec2 from, Vec2 to)
+        bool SmokeHides(int faction, int room, Vec2 from, Vec2 to)
         {
             var sm = Rules.Growth.Smoke;
             if (Vec2.DistSq(from, to) <= sm.SeeDist * sm.SeeDist) return false;
             bool hidden = false;
             for (int k = 0; k < ObjectCount && !hidden; k++)
-                if (Objects[k].Kind == SecondaryKind.Smoke && SmokeCuts(in Objects[k], from, to)) hidden = true;
+                if (Objects[k].Room == room && Objects[k].Kind == SecondaryKind.Smoke && SmokeCuts(in Objects[k], from, to)) hidden = true;
             if (!hidden) return false;
             for (int k = 0; k < ObjectCount; k++)
-                if (Objects[k].Kind == SecondaryKind.Eye && faction >= 0 && !Rules.IsHostile(faction, Objects[k].Faction) && Vec2.DistSq(Objects[k].Pos, to) <= Objects[k].Radius * Objects[k].Radius) return false;
+                if (Objects[k].Room == room && Objects[k].Kind == SecondaryKind.Eye && faction >= 0 && !Rules.IsHostile(faction, Objects[k].Faction) && Vec2.DistSq(Objects[k].Pos, to) <= Objects[k].Radius * Objects[k].Radius) return false;
             return true;
         }
 
@@ -608,7 +610,7 @@ namespace StarStaker.Sim
                 int mark = Objects[k].LvTrack > 0 ? Tick + Ticks(GrowthRules.Stepped(Objects[k].LvTrack, Rules.Growth.SecMax, 0f, eye.MarkMinSec, eye.MarkMaxSec)) : 0;
                 for (int t = 0; t < Count; t++)
                 {
-                    if (cellOf[t] < 0 || Vec2.DistSq(Objects[k].Pos, E[t].M.Pos) > r2) continue;
+                    if (cellOf[t] < 0 || E[t].M.Room != Objects[k].Room || Vec2.DistSq(Objects[k].Pos, E[t].M.Pos) > r2) continue;
                     vis[t] = true;
                     if (mark > 0 && Objects[k].Faction == f && Rules.IsHostile(f, E[t].Faction)) { markUntil[t] = mark; anyMarks = true; }
                 }
@@ -646,12 +648,12 @@ namespace StarStaker.Sim
             {
                 bool gone = Tick >= Pickups[k].DieTick;
                 int holder = Pickups[k].HolderPlus1 - 1;
-                if (holder >= 0 && (!E[SlotEntity[holder]].Alive || Vec2.DistSq(E[SlotEntity[holder]].M.Pos, Pickups[k].Pos) > pr2)) Pickups[k].HolderPlus1 = 0; // 扔的人走开了：之后他也可以再捡
+                if (holder >= 0 && (!E[SlotEntity[holder]].Alive || E[SlotEntity[holder]].M.Room != Pickups[k].Room || Vec2.DistSq(E[SlotEntity[holder]].M.Pos, Pickups[k].Pos) > pr2)) Pickups[k].HolderPlus1 = 0; // 扔的人走开了：之后他也可以再捡
                 for (int q = 0; q < SlotEntity.Length && !gone; q++)
                 {
                     int p = SlotEntity[q];
                     if (q == Pickups[k].HolderPlus1 - 1) continue;
-                    if (!E[p].Alive || !E[p].Deployed || Vec2.DistSq(E[p].M.Pos, Pickups[k].Pos) > pr2) continue;
+                    if (!E[p].Alive || !E[p].Deployed || E[p].M.Room != Pickups[k].Room || Vec2.DistSq(E[p].M.Pos, Pickups[k].Pos) > pr2) continue;
                     if (Pickups[k].IsMaterial)
                     {
                         // 素材：归捡的人（EQP-65）；背包放不下的留在地上

@@ -49,8 +49,8 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(s.Tick + 10 * 30, o.DieTick);
             // 物理掩体：双方的攻击都穿不过去，打它也打不坏
             Vec2 left = new Vec2(o.Pos.X - 5f, o.Pos.Z), right = new Vec2(o.Pos.X + 5f, o.Pos.Z);
-            Assert.True(s.ObjectStops(s.Rules.WildFaction, right, left, 50f)); Assert.True(s.ObjectStops(0, left, right, 50f));
-            Assert.False(s.ObjectStops(0, new Vec2(left.X, left.Z + 6f), new Vec2(right.X, right.Z + 6f), 50f)); // 从旁边过去的不挡
+            Assert.True(s.ObjectStops(0, s.Rules.WildFaction, right, left, 50f)); Assert.True(s.ObjectStops(0, 0, left, right, 50f));
+            Assert.False(s.ObjectStops(0, 0, new Vec2(left.X, left.Z + 6f), new Vec2(right.X, right.Z + 6f), 50f)); // 从旁边过去的不挡
             // 怪物走不进去
             s.E[near].M.StaggerLeft = 0;
             Put(s, p, o.Pos.X - 4f, o.Pos.Z);                                                             // 玩家躲在掩体后面，怪物从另一边直线过来
@@ -88,9 +88,9 @@ namespace StarStaker.Sim.Tests
             Wait(s, p, 0.5); Assert.Equal(top, s.E[p].M.Y, 3);
             // 攻击：高度以内的被挡；整段在顶面之上的过去
             Vec2 left = new Vec2(o.Pos.X - 5f, o.Pos.Z), right = new Vec2(o.Pos.X + 5f, o.Pos.Z);
-            Assert.True(s.ObjectStops(s.Rules.WildFaction, -1, right, o.Y + 0.5f, left, o.Y + 0.5f, 50f));
-            Assert.False(s.ObjectStops(s.Rules.WildFaction, -1, right, top + 0.5f, left, top + 0.5f, 50f));
-            Assert.True(s.ObjectStops(s.Rules.WildFaction, -1, right, top + 2f, left, o.Y + 0.2f, 50f));      // 从上面斜着打下来、穿过它的高度
+            Assert.True(s.ObjectStops(0, s.Rules.WildFaction, -1, right, o.Y + 0.5f, left, o.Y + 0.5f, 50f));
+            Assert.False(s.ObjectStops(0, s.Rules.WildFaction, -1, right, top + 0.5f, left, top + 0.5f, 50f));
+            Assert.True(s.ObjectStops(0, s.Rules.WildFaction, -1, right, top + 2f, left, o.Y + 0.2f, 50f));      // 从上面斜着打下来、穿过它的高度
         }
 
         [Fact]
@@ -223,7 +223,7 @@ namespace StarStaker.Sim.Tests
             Press(s, p, InputCmd.Secondary);
             var o = s.Objects[0];
             Vec2 inner = new Vec2(o.Pos.X - 1.5f, o.Pos.Z), outer = new Vec2(o.Pos.X + 1.5f, o.Pos.Z);
-            Assert.True(s.ObjectStops(s.Rules.WildFaction, outer, inner, 500f)); Assert.True(s.ObjectStops(0, inner, outer, 500f)); // 双方的攻击都挡
+            Assert.True(s.ObjectStops(0, s.Rules.WildFaction, outer, inner, 500f)); Assert.True(s.ObjectStops(0, 0, inner, outer, 500f)); // 双方的攻击都挡
             Assert.Equal(o.MaxHp, s.Objects[0].Hp);                                                    // 打不坏
             int n = Native(s, p, Grunt, 6f, 0f, false); s.E[n].M.StaggerLeft = 0;
             Wait(s, p, 4);
@@ -234,7 +234,7 @@ namespace StarStaker.Sim.Tests
             Press(s, p, InputCmd.Secondary);
             o = s.Objects[0];
             inner = new Vec2(o.Pos.X - 1.5f, o.Pos.Z); outer = new Vec2(o.Pos.X + 1.5f, o.Pos.Z);
-            Assert.False(s.ObjectStops(0, inner, outer, 500f)); Assert.True(s.ObjectStops(s.Rules.WildFaction, outer, inner, 500f));
+            Assert.False(s.ObjectStops(0, 0, inner, outer, 500f)); Assert.True(s.ObjectStops(0, s.Rules.WildFaction, outer, inner, 500f));
             Assert.Equal(o.MaxHp, s.Objects[0].Hp);
         }
 
@@ -302,13 +302,13 @@ namespace StarStaker.Sim.Tests
             Press(s, p, InputCmd.Secondary); Wait(s, p, 0.2);
             var eye = s.Objects[0];
             Vec2 a = eye.Pos + new Vec2(3f, 0f), b = eye.Pos - new Vec2(3f, 0f);
-            Assert.False(s.ObjectStops(wild, a, b, 30f));                                             // 隐形、没被发现：打不中（R012.2）
+            Assert.False(s.ObjectStops(0, wild, a, b, 30f));                                             // 隐形、没被发现：打不中（R012.2）
             s.Objects[0].SeenBy |= 1u << wild;                                                         // 被敌方真眼发现过：永久显形
-            Assert.True(s.ObjectStops(wild, a, b, 30f)); Assert.Equal(eye.MaxHp - 30f, s.Objects[0].Hp);
-            Assert.False(s.ObjectStops(0, a, b, 30f));                                                 // 自己一方的攻击不打它
+            Assert.True(s.ObjectStops(0, wild, a, b, 30f)); Assert.Equal(eye.MaxHp - 30f, s.Objects[0].Hp);
+            Assert.False(s.ObjectStops(0, 0, a, b, 30f));                                                 // 自己一方的攻击不打它
             int ready = s.SecReadyTick[q];
             Assert.True(ready > 0);
-            Assert.True(s.ObjectStops(wild, a, b, 500f));
+            Assert.True(s.ObjectStops(0, wild, a, b, 500f));
             Assert.Equal(0, s.ObjectCount);                                                            // 打坏了
             Assert.Equal(ready - s.Ticks(20f), s.SecReadyTick[q]);                                     // 速度 3 级：冷却减 20 秒（1 级 10、满级 5 级 30，R012.3）
 
@@ -319,12 +319,12 @@ namespace StarStaker.Sim.Tests
             Press(s, p, InputCmd.Secondary); Wait(s, p, 0.2);
             Assert.True(s.HasStatus(carrier, StatusKind.EyeTag));
             Vec2 c = s.E[carrier].M.Pos;
-            Assert.False(s.ObjectStops(wild, c + new Vec2(3f, 0f), c - new Vec2(3f, 0f), 500f));       // 土著没有自己的真眼：子眼不显形，打不到
+            Assert.False(s.ObjectStops(0, wild, c + new Vec2(3f, 0f), c - new Vec2(3f, 0f), 500f));       // 土著没有自己的真眼：子眼不显形，打不到
             s.Objects[s.ObjectCount++] = new FieldObject { Kind = SecondaryKind.Eye, Faction = (byte)wild, Owner = carrier, Pos = c, Radius = 10f, DieTick = int.MaxValue, AspectSet = s.Objects[0].AspectSet, Id = 999 };
             float hp = s.Status[(int)StatusKind.EyeTag][carrier].Hp;
             Assert.Equal(s.MaxShieldOf(p) * r.Growth.Eye.AttachedShieldFraction, hp);
-            Assert.True(s.ObjectStops(wild, c + new Vec2(3f, 0f), c - new Vec2(3f, 0f), hp - 1f)); Assert.True(s.HasStatus(carrier, StatusKind.EyeTag));
-            Assert.True(s.ObjectStops(wild, c + new Vec2(3f, 0f), c - new Vec2(3f, 0f), 2f)); Assert.False(s.HasStatus(carrier, StatusKind.EyeTag));
+            Assert.True(s.ObjectStops(0, wild, c + new Vec2(3f, 0f), c - new Vec2(3f, 0f), hp - 1f)); Assert.True(s.HasStatus(carrier, StatusKind.EyeTag));
+            Assert.True(s.ObjectStops(0, wild, c + new Vec2(3f, 0f), c - new Vec2(3f, 0f), 2f)); Assert.False(s.HasStatus(carrier, StatusKind.EyeTag));
 
             // 自己头上的子眼不吃自己的出手（2026-12-11）：这一击从携带者自己身上出发，必然穿过自己；算进去的话他每一枪都打在自己头上的眼上
             int carrier2 = Native(s, p, Grunt, r.Growth.Eye.ThrowDist + 2f);
@@ -334,9 +334,9 @@ namespace StarStaker.Sim.Tests
             Vec2 c2 = s.E[carrier2].M.Pos;
             s.Objects[s.ObjectCount++] = new FieldObject { Kind = SecondaryKind.Eye, Faction = (byte)wild, Owner = carrier2, Pos = c2, Radius = 10f, DieTick = int.MaxValue, AspectSet = s.Objects[0].AspectSet, Id = 998 };
             float hp2 = s.Status[(int)StatusKind.EyeTag][carrier2].Hp;
-            Assert.False(s.ObjectStops(wild, carrier2, c2, c2 + new Vec2(0f, 6f), 5f));               // 携带者自己朝外打：不被自己头上的眼挡
+            Assert.False(s.ObjectStops(0, wild, carrier2, c2, c2 + new Vec2(0f, 6f), 5f));               // 携带者自己朝外打：不被自己头上的眼挡
             Assert.Equal(hp2, s.Status[(int)StatusKind.EyeTag][carrier2].Hp);
-            Assert.True(s.ObjectStops(wild, carrier, c2 + new Vec2(0f, 3f), c2 - new Vec2(0f, 3f), 5f)); // 队友的一击穿过他（横着穿，不经过地上那只母眼）：照旧先打在子眼上
+            Assert.True(s.ObjectStops(0, wild, carrier, c2 + new Vec2(0f, 3f), c2 - new Vec2(0f, 3f), 5f)); // 队友的一击穿过他（横着穿，不经过地上那只母眼）：照旧先打在子眼上
             Assert.Equal(hp2 - 5f, s.Status[(int)StatusKind.EyeTag][carrier2].Hp);
 
             // 屏障阻挡烟雾扩散（R016.3）：烟在屏障这一边，屏障另一边不在烟里
@@ -409,7 +409,7 @@ namespace StarStaker.Sim.Tests
             for (float z = 12f; z <= 36f && row < 0f; z += 1f)
             {
                 bool free = true;
-                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !sim.Terrain.CircleBlocked(x, z, 0.8f);
+                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !sim.Terrain.CircleBlocked(0, x, z, 0.8f);
                 if (free) row = z;
             }
             Assert.True(row > 0f, "no clear lane in the arena");
@@ -481,7 +481,7 @@ namespace StarStaker.Sim.Tests
             for (float z = 12f; z <= 36f && row < 0f; z += 1f)
             {
                 bool free = true;
-                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(x, z, 0.8f);
+                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(0, x, z, 0.8f);
                 if (free) row = z;
             }
             Assert.True(row > 0f, "no clear lane in the arena");
@@ -572,7 +572,7 @@ namespace StarStaker.Sim.Tests
             for (float z = 12f; z <= 36f && row < 0f; z += 1f)
             {
                 bool free = true;
-                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(x, z, 0.8f);
+                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(0, x, z, 0.8f);
                 if (free) row = z;
             }
             Put(s, a, 16f, row); Put(s, b, 28f, row); s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;

@@ -205,8 +205,8 @@ namespace StarStaker.Sim.Tests
             foreach (var c in s.Terrain.Covers) if (c.Type == 0) { roofed = c; found = true; break; }
             Assert.True(found, "no roofed cover on the sphere");
             Vec2 under; float y;
-            V3 wu = roofed.Base + roofed.Eu * 1.5f; s.Terrain.Shape.ToChart(wu.X, wu.Y, wu.Z, out under, out y);
-            Assert.Equal(s.Terrain.RoofBottom - 1.5f, s.Terrain.Headroom(under.X, under.Z, 0.45f, 0f), 3);
+            V3 wu = roofed.Base + roofed.Eu * 1.5f; s.Terrain.ShapeOf(0).ToChart(wu.X, wu.Y, wu.Z, out under, out y);
+            Assert.Equal(s.Terrain.RoofBottom - 1.5f, s.Terrain.Headroom(0, under.X, under.Z, 0.45f, 0f), 3);
         }
 
         // ---------------------------------------------------------------- 数值在规则集里

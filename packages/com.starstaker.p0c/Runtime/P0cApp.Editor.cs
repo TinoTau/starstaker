@@ -405,7 +405,7 @@ namespace StarStaker.P0c
                     // 房间：大小可以自己放大、缩小（ARC-R145）
                     GUILayout.Label(LevelEditor.RoomName(ed.RoomOf(it) < 0 ? EdRoomIndex(it) : -1) + "   " + (it.HalfX * 2f).ToString("0") + " x " + (it.HalfY * 2f).ToString("0") + (ed.Side ? "" : " x " + (it.HalfZ * 2f).ToString("0")) + " m", small);
                     if (!ed.Side && GUILayout.Button("floor: " + RoomFloors.Names[(int)it.Floor] + "  (click to change)")) { ed.NextFloor(it.Id); ch = true; }
-                    if (it.Floor != RoomFloor.Flat) GUILayout.Label("planet / shell floors are saved with the level\nbut not playable yet", small);
+                    if (it.Floor != RoomFloor.Flat) GUILayout.Label("planet / shell: walkable; put only start, checkpoints,\ngoal and teleporter ends in it for now", small);
                     string[] axes = ed.Side ? new[] { "width", "height" } : new[] { "width", "height", "depth" };
                     for (int a = 0; a < axes.Length; a++)
                     {
@@ -499,6 +499,7 @@ namespace StarStaker.P0c
             if (GUILayout.Button("puzzle test")) EditorLoad(Levels.PuzzleTest());
             if (GUILayout.Button("box test (3D)")) EditorLoad(Levels.BoxTest());
             if (GUILayout.Button("rooms test (3D, two rooms)")) EditorLoad(Levels.RoomsTest());
+            if (GUILayout.Button("curved rooms test (3D, planet + shell)")) EditorLoad(Levels.CurvedRoomsTest());
             if (GUILayout.Button("showcase (every mechanism)")) EditorLoad(Levels.Showcase());
             GUILayout.Label("saved on this device", small);
             if (Directory.Exists(LevelDir))

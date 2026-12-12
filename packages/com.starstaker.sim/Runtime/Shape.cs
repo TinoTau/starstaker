@@ -213,5 +213,92 @@ namespace StarStaker.Sim
             if (!Shell) return (float)Math.Sqrt(Vec2.DistSq(a, b));
             return (World(a, 0f) - World(b, 0f)).Len;
         }
+
+        /// <summary>两处（地面坐标加高度）在真实空间里的距离的平方。平面场地上就是三个方向的差的平方和。</summary>
+        public float DistSq3(Vec2 a, float ay, Vec2 b, float by)
+        {
+            if (!Shell) { float dx = a.X - b.X, dy = ay - by, dz = a.Z - b.Z; return dx * dx + dy * dy + dz * dz; }
+            V3 d = World(a, ay) - World(b, by);
+            return V3.Dot(d, d);
+        }
+    }
+
+    /// <summary>房间里的一处：哪个房间，那个房间的地面坐标，离那里地面的高度（ARC-R155）。单位、弹道等的位置都是这样记的（MotorState.Room、Pos、Y）。</summary>
+    public struct Spot
+    {
+        public int Room; public Vec2 Pos; public float Y;
+        public Spot(int room, Vec2 pos, float y) { Room = room; Pos = pos; Y = y; }
+    }
+
+    /// <summary>
+    /// 一局的房间表（ARC-R155、R144、R154）：每个房间的形状，和它在关卡里的摆放。房间编号就是这张表的下标。
+    /// 只有一个房间的玩法（八角笼、壳中斗、迷你星球……）：只有 0 号。
+    /// 内部关卡：0 号是“房间外面”（关卡里不在任何房间范围里的地方，平的），关卡蓝图里的第 k 个房间（LevelBlueprint.Rooms[k]）是 k+1 号。
+    /// 平的房间与 0 号共用关卡坐标（方块体、机关都写在关卡坐标里）；星球、壳的房间各有一个球面，球心在房间的中心，
+    /// 半径是房间三个方向里最小的那个半宽，地面坐标是相对这个球说的（球面摊开的正方形，边长取关卡的边长，好让快照的量化照旧）。
+    /// 圆筒的“首尾相接”是整张格子网格的性质，所以圆筒只能是唯一的房间。
+    /// </summary>
+    public sealed class RoomTable
+    {
+        /// <summary>一局最多几个房间：房间编号在运动状态里、线上都是一个字节。Claude 先定的，不是玩法数值。</summary>
+        public const int MaxRooms = 256;
+        readonly ArenaShape[] shapes;
+        readonly Vec3[] origins;      // 房间在关卡里的原点：球面房间是球心；平的房间是关卡原点
+        readonly LevelRoom[] ranges;  // 关卡里的房间范围（只有关卡有；第 k 个是 k+1 号房间）
+
+        RoomTable(ArenaShape[] s, Vec3[] o, LevelRoom[] r)
+        {
+            if (s.Length == 0) throw new ArgumentException("a match has at least one room");
+            if (s.Length > MaxRooms) throw new ArgumentException("a match has at most " + MaxRooms + " rooms (room numbers are one byte on the wire and in MotorState), got " + s.Length);
+            for (int i = 0; i < s.Length; i++)
+                if (s[i].Shell && !s[i].Sphere && s.Length != 1) throw new ArgumentException("a cylinder room must be the only room of its match (the grid wraps as a whole)");
+            shapes = s; origins = o; ranges = r;
+        }
+
+        /// <summary>只有一个房间（0 号）的玩法。</summary>
+        public static RoomTable Single(ArenaShape shape) { return new RoomTable(new[] { shape }, new[] { new Vec3(0f, 0f, 0f) }, new LevelRoom[0]); }
+
+        /// <summary>内部关卡：0 号是房间外面，第 k 个房间是 k+1 号。chart：球面房间摊开后正方形的边长（关卡的边长）。</summary>
+        public static RoomTable ForLevel(LevelRoom[] rooms, float chart)
+        {
+            var s = new ArenaShape[rooms.Length + 1]; var o = new Vec3[rooms.Length + 1];
+            s[0] = ArenaShape.Flat;
+            for (int k = 0; k < rooms.Length; k++)
+            {
+                var rm = rooms[k];
+                if (rm.Floor == RoomFloor.Flat) { s[k + 1] = ArenaShape.Flat; continue; }
+                float radius = Math.Min(rm.Half.X, Math.Min(rm.Half.Y, rm.Half.Z));
+                s[k + 1] = new ArenaShape(radius, chart, rm.Floor == RoomFloor.Planet);
+                o[k + 1] = rm.Pos;
+            }
+            return new RoomTable(s, o, (LevelRoom[])rooms.Clone());
+        }
+
+        public int Count { get { return shapes.Length; } }
+        public ArenaShape Shape(int room) { return shapes[room]; }
+        /// <summary>这个房间的坐标是不是就是关卡坐标（平的房间、圆筒与 0 号；只有球面房间不是）：方块体、会动的方块体、格子、机关、高度场都在关卡坐标里。</summary>
+        public bool LevelSpace(int room) { return !shapes[room].Sphere; }
+
+        /// <summary>关卡里的一点（编辑器、蓝图里写的位置）在哪个房间：落在哪个房间的范围里；都不在是 0 号。范围只在这里用。</summary>
+        public int RoomOfPoint(Vec3 p) { return LevelBlueprint.RoomAt(ranges, p) + 1; }
+
+        /// <summary>关卡里写的一点换成房间里的一处：先看它在哪个房间，再换成那个房间的坐标（球面房间：从球心看它的方向与离球面的高度）。</summary>
+        public Spot ToRoom(Vec3 p)
+        {
+            int r = RoomOfPoint(p); var s = shapes[r];
+            if (!s.Sphere) return new Spot(r, new Vec2(p.X, p.Z), p.Y);
+            Vec2 c; float y; var o = origins[r];
+            s.ToChart(p.X - o.X, p.Y - o.Y, p.Z - o.Z, out c, out y);
+            return new Spot(r, c, y);
+        }
+
+        /// <summary>反过来：房间里的一处在关卡里是哪一点（画面、编辑器用）。</summary>
+        public Vec3 ToLevel(Spot at)
+        {
+            var s = shapes[at.Room];
+            if (!s.Sphere) return new Vec3(at.Pos.X, at.Y, at.Pos.Z);
+            V3 w = s.World(at.Pos, at.Y); var o = origins[at.Room];
+            return new Vec3(w.X + o.X, w.Y + o.Y, w.Z + o.Z);
+        }
     }
 }

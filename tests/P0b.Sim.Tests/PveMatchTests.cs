@@ -503,9 +503,9 @@ namespace StarStaker.Sim.Tests
             int sw = t.FortBuildingAt(false, false);
             var inside = new Vec2(cx - half + 5f, cz - 10f); var outside = new Vec2(cx - half - 6f, cz - 10f);
 
-            Assert.False(t.Los(inside, eye, outside, eye)); Assert.False(t.Los(inside, high, outside, high));
-            Assert.True(t.MoveBlocked(cx - half + 2.6f, cz - 10f, cx - half + 2.3f, cz - 10f, 0.45f, t.FortBase));
-            Assert.False(t.WalkClear(inside, outside));
+            Assert.False(t.Los(0, inside, eye, outside, eye)); Assert.False(t.Los(0, inside, high, outside, high));
+            Assert.True(t.MoveBlocked(0, cx - half + 2.6f, cz - 10f, cx - half + 2.3f, cz - 10f, 0.45f, t.FortBase));
+            Assert.False(t.WalkClear(0, inside, outside));
             Press(s, p, 3.14159265f, InputCmd.Light, 45);          // 朝西连发
             Assert.Equal(EliteFull, s.E[m].Shield);                    // 全打在墙上
             Assert.Equal(FortFull(s), FortTotal(s));                    // 自己的墙不掉耐久
@@ -513,17 +513,17 @@ namespace StarStaker.Sim.Tests
             // 打到只剩一点：仍然完整地挡路、挡视线
             s.Damage(-1, -1, 0, s.FortBuildingEntity(sw), W(s, MatchRuleSet.WeaponEnvironment), WallFull * 0.9f, 0, 0, -1);
             Assert.True(t.FortBuildingAlive(sw));
-            Assert.False(t.Los(inside, eye, outside, eye)); Assert.False(t.WalkClear(inside, outside));
+            Assert.False(t.Los(0, inside, eye, outside, eye)); Assert.False(t.WalkClear(0, inside, outside));
             // 打到 0：整栋变成废墟，走得过去、打得过去，从多高看都不挡
             s.Damage(-1, -1, 0, s.FortBuildingEntity(sw), W(s, MatchRuleSet.WeaponEnvironment), WallFull, 0, 0, -1);
             Assert.False(s.E[s.FortBuildingEntity(sw)].Alive); Assert.False(t.FortBuildingAlive(sw));
-            Assert.True(t.Los(inside, eye, outside, eye)); Assert.True(t.Los(inside, high, outside, high));
-            Assert.False(t.MoveBlocked(cx - half + 2.6f, cz - 10f, cx - half + 2.3f, cz - 10f, 0.45f, t.FortBase));
-            Assert.True(t.WalkClear(inside, outside));
+            Assert.True(t.Los(0, inside, eye, outside, eye)); Assert.True(t.Los(0, inside, high, outside, high));
+            Assert.False(t.MoveBlocked(0, cx - half + 2.6f, cz - 10f, cx - half + 2.3f, cz - 10f, 0.45f, t.FortBase));
+            Assert.True(t.WalkClear(0, inside, outside));
             // 整个拐角都没了：同一栋的南墙西半段也不挡了
-            Assert.True(t.Los(new Vec2(cx - 10f, cz - half + 5f), eye, new Vec2(cx - 10f, cz - half - 6f), eye));
+            Assert.True(t.Los(0, new Vec2(cx - 10f, cz - half + 5f), eye, new Vec2(cx - 10f, cz - half - 6f), eye));
             // 别的拐角不受影响
-            Assert.False(t.Los(new Vec2(cx + half - 5f, cz - 10f), eye, new Vec2(cx + half + 6f, cz - 10f), eye));
+            Assert.False(t.Los(0, new Vec2(cx + half - 5f, cz - 10f), eye, new Vec2(cx + half + 6f, cz - 10f), eye));
             float before = s.E[m].Shield;
             Press(s, p, 3.14159265f, InputCmd.Light, 45);
             Assert.True(s.E[m].Shield < before, "shots through the ruined wall did not reach the monster");
@@ -1356,10 +1356,10 @@ namespace StarStaker.Sim.Tests
             var t = s.Terrain; float b = r.EdgeBuffer, z = 384f, y = t.FieldHeight(b + 1f, z);
             Assert.True(b > 0f);
             var zones = new List<ZoneVolume>();
-            Assert.False(PlayerMotor.Blocked(new Vec2(b + 2f, z), b + 1f, z, 0.45f, t, zones, 0, y));   // 缓冲带之外：照常走
-            Assert.True(PlayerMotor.Blocked(new Vec2(b + 0.2f, z), b - 0.2f, z, 0.45f, t, zones, 0, y)); // 往缓冲带里走：挡住
-            Assert.True(PlayerMotor.Blocked(new Vec2(b - 2f, z), b - 2.5f, z, 0.45f, t, zones, 0, y));   // 已经在里面：不能更深
-            Assert.False(PlayerMotor.Blocked(new Vec2(b - 2f, z), b - 1.5f, z, 0.45f, t, zones, 0, y));  // 但可以往外走
+            Assert.False(PlayerMotor.Blocked(0, new Vec2(b + 2f, z), b + 1f, z, 0.45f, t, zones, 0, y));   // 缓冲带之外：照常走
+            Assert.True(PlayerMotor.Blocked(0, new Vec2(b + 0.2f, z), b - 0.2f, z, 0.45f, t, zones, 0, y)); // 往缓冲带里走：挡住
+            Assert.True(PlayerMotor.Blocked(0, new Vec2(b - 2f, z), b - 2.5f, z, 0.45f, t, zones, 0, y));   // 已经在里面：不能更深
+            Assert.False(PlayerMotor.Blocked(0, new Vec2(b - 2f, z), b - 1.5f, z, 0.45f, t, zones, 0, y));  // 但可以往外走
             Assert.Equal(0f, MatchRuleSet.PublicArena().EdgeBuffer);                                      // 八角笼没有缓冲带
         }
 
@@ -1431,7 +1431,7 @@ namespace StarStaker.Sim.Tests
             Assert.True(found);
             float ry = t.FieldHeight(ridge.X, ridge.Z);
             foreach (float radius in new[] { r.Units[Rifle].Radius, r.Units[r.Pve.NativeGrunt].Radius, r.Units[MatchRuleSet.UnitRobotMelee].Radius })
-                Assert.False(t.MoveBlocked(ridge.X - 0.3f, ridge.Z, ridge.X, ridge.Z, radius, t.FieldHeight(ridge.X - 0.3f, ridge.Z)));
+                Assert.False(t.MoveBlocked(0, ridge.X - 0.3f, ridge.Z, ridge.X, ridge.Z, radius, t.FieldHeight(ridge.X - 0.3f, ridge.Z)));
             var tide = log.Of(MatchEventType.ZoneEvent);
             Assert.Single(tide); Assert.Equal((int)ZoneEvent.Tide, tide[0].A); Assert.Equal((int)ZoneStage.Start, tide[0].B);
             Run(s, 250);                                           // 第 851 秒：潮水回来了
@@ -2018,9 +2018,9 @@ namespace StarStaker.Sim.Tests
             var u = t.Fort.Units[fac[0]];
             float midZ = (u.Min.Z + u.Max.Z) * 0.5f;
             var west = new Vec2(u.Min.X - 2f, midZ); var east = new Vec2(u.Max.X + 2f, midZ);
-            Assert.False(t.WalkClear(west, east));
+            Assert.False(t.WalkClear(0, west, east));
             Raze(s, fac[0]);
-            Assert.False(t.FortBuildingAlive(fac[0])); Assert.True(t.WalkClear(west, east));
+            Assert.False(t.FortBuildingAlive(fac[0])); Assert.True(t.WalkClear(0, west, east));
             Assert.False(s.Ended);
         }
 

@@ -70,7 +70,7 @@ namespace StarStaker.Sim
                 float gone = (tick - shot * period) * step;
                 if (gone > range) { if (aims) continue; break; }
                 Vec3 at = p.Pos + dir * gone;
-                if (field != null && field.Count > 0 && field.StopsAttack(match, match.WildFaction, new Vec2(p.Pos.X, p.Pos.Z), p.Pos.Y, new Vec2(at.X, at.Z), at.Y)) continue;
+                if (field != null && field.Count > 0 && field.StopsAttack(match, t.Rooms.RoomOfPoint(t.Mech[k].Pos), match.WildFaction, new Vec2(p.Pos.X, p.Pos.Z), p.Pos.Y, new Vec2(at.X, at.Z), at.Y)) continue;
                 now.Add(at);
                 if (prev != null) prev.Add(p.Pos + dir * Math.Max(0f, gone - step));
             }

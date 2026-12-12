@@ -56,13 +56,13 @@ namespace StarStaker.Sim
                 }
                 for (int k = 0; k < pts.Length; k++) ClearDisc(pts[k], q.SpawnClear);
                 bool good = true;
-                for (int k = 0; k + 1 < pts.Length && good; k++) good = !Los(pts[k], pts[k + 1]);
+                for (int k = 0; k + 1 < pts.Length && good; k++) good = !Los(MainRoom, pts[k], pts[k + 1]);
                 // 掩体砌好之后每个出生点还得站得住、走得到中场（掩体可能正好把路堵死）
                 if (good)
                 {
                     Version++;
                     toFlag.Build(this, (int)Math.Floor(FlagSpot.X / NavCell), (int)Math.Floor(FlagSpot.Z / NavCell));
-                    for (int k = 0; k < pts.Length && good; k++) good = !CircleBlocked(pts[k].X, pts[k].Z, 0.6f) && toFlag.Reached(pts[k]);
+                    for (int k = 0; k < pts.Length && good; k++) good = !CircleBlocked(MainRoom, pts[k].X, pts[k].Z, 0.6f) && toFlag.Reached(pts[k]);
                 }
                 if (!good)
                 {
@@ -75,7 +75,7 @@ namespace StarStaker.Sim
             // 摆完之后再查一遍：每个出生点都站得住、走得到中场
             toFlag.Build(this, (int)Math.Floor(FlagSpot.X / NavCell), (int)Math.Floor(FlagSpot.Z / NavCell));
             for (int k = 0; k < pts.Length; k++)
-                if (CircleBlocked(pts[k].X, pts[k].Z, 0.6f) || !toFlag.Reached(pts[k]))
+                if (CircleBlocked(MainRoom, pts[k].X, pts[k].Z, 0.6f) || !toFlag.Reached(pts[k]))
                     throw new InvalidOperationException("spawn point " + k + " at (" + pts[k].X + ", " + pts[k].Z + ") is blocked or cannot reach the middle of the arena");
             var mirrored = new Vec2[pts.Length];
             for (int k = 0; k < pts.Length; k++) mirrored[k] = new Vec2(Size - pts[k].X, pts[k].Z);
@@ -93,7 +93,7 @@ namespace StarStaker.Sim
                 {
                     if (step == 0 && sign > 0) continue;
                     var at = new Vec2(x, mid + sign * step);
-                    if (!CircleBlocked(at.X, at.Z, radius) && NavOpen((int)Math.Floor(at.X / NavCell), (int)Math.Floor(at.Z / NavCell))) return at;
+                    if (!CircleBlocked(MainRoom, at.X, at.Z, radius) && NavOpen((int)Math.Floor(at.X / NavCell), (int)Math.Floor(at.Z / NavCell))) return at;
                 }
             throw new InvalidOperationException("no standable ground anywhere on the centre line");
         }
@@ -110,7 +110,7 @@ namespace StarStaker.Sim
                     double ang = k * Math.PI / 8.0;
                     var at = new Vec2(want.X + ring * (float)Math.Cos(ang), want.Z + ring * (float)Math.Sin(ang));
                     if (at.X < radius + 1f || at.Z < radius + 1f || at.X > half - radius - 1f || at.Z > Size - radius - 1f) continue;
-                    if (CircleBlocked(at.X, at.Z, radius) || !Dry(at)) continue;
+                    if (CircleBlocked(MainRoom, at.X, at.Z, radius) || !Dry(at)) continue;
                     bool open = true;
                     for (int p = 0; p < q.SpawnPoints && open; p++)
                     {

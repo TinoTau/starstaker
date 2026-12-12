@@ -158,7 +158,7 @@ static class Program
         {
             int i = sim.SlotEntity[q]; var e = sim.E[i];
             if (!e.Deployed) continue;
-            int h = e.Alive ? sim.NearestHostile(e.M.Pos, 200f, e.Faction, -1) : -1;
+            int h = e.Alive ? sim.NearestHostile(e.M.Room, e.M.Pos, 200f, e.Faction, -1) : -1;
             Console.WriteLine(string.Format("        player {0}: {1} at ({2:F0},{3:F0}) y {4:F1} band {5} shield {6:F0} | nearest enemy {7}", q, e.Alive ? "alive" : "dead ", e.M.Pos.X, e.M.Pos.Z, e.M.Y, sim.BandOf(i), e.Shield,
                 h < 0 ? "none within 200 m" : string.Format("{0:F0} m away, band {1}, y {2:F1}", (sim.E[h].M.Pos - e.M.Pos).Len, sim.BandOf(h), sim.E[h].M.Y)));
         }

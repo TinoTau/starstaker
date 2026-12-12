@@ -108,7 +108,7 @@ namespace StarStaker.Sim.Tests
             {
                 double ang = k * Math.PI / 8.0;
                 from = new Vec2(at.X + 8f * (float)Math.Cos(ang), at.Z + 8f * (float)Math.Sin(ang));
-                found = from.X > 1f && from.Z > 1f && from.X < s.Rules.ArenaSize - 1f && from.Z < s.Rules.ArenaSize - 1f && !s.Terrain.CircleBlocked(from.X, from.Z, 0.6f) && s.Terrain.Los(from, 1f, at, 1f);
+                found = from.X > 1f && from.Z > 1f && from.X < s.Rules.ArenaSize - 1f && from.Z < s.Rules.ArenaSize - 1f && !s.Terrain.CircleBlocked(0, from.X, from.Z, 0.6f) && s.Terrain.Los(0, from, 1f, at, 1f);
             }
             Assert.True(found, "no clear line to the ship");
             s.E[a].M.Pos = from; s.E[a].M.SafeLeft = 0;
@@ -152,7 +152,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(600f, MatchRuleSet.Create("squad-4v4").Squad.FlagHoldSec);              // 默认是 10 分钟
             var r = s.Rules;
             Func<int, float, float, bool> put = (e, dx, dz) => { s.E[e].M.Pos = new Vec2(s.FlagPos.X + dx, s.FlagPos.Z + dz); s.E[e].M.Vel = new Vec2(0, 0); return true; };
-            Assert.False(s.Terrain.CircleBlocked(s.FlagPos.X, s.FlagPos.Z, 0.6f), "the flag sits inside a wall");
+            Assert.False(s.Terrain.CircleBlocked(0, s.FlagPos.X, s.FlagPos.Z, 0.6f), "the flag sits inside a wall");
             // 只有红方的人在圈里：红方在占，累计
             put(a, 0, 0); put(b, 30, 0);
             Run(s, 1);
@@ -225,10 +225,10 @@ namespace StarStaker.Sim.Tests
             for (int k = -20; k <= 20; k++)
             {
                 float dz = k * 0.013f;
-                Assert.True(t.Los(new Vec2(71.05f, 40f + dz), ship1), "towards +X, offset " + dz);
-                Assert.True(t.Los(new Vec2(8.95f, 40f + dz), ship0), "towards -X, offset " + dz);
-                Assert.True(t.Los(new Vec2(40f + dz, 71.05f), new Vec2(40f, 74f)), "towards +Z, offset " + dz);
-                Assert.True(t.Los(new Vec2(40f + dz, 8.95f), new Vec2(40f, 6f)), "towards -Z, offset " + dz);
+                Assert.True(t.Los(0, new Vec2(71.05f, 40f + dz), ship1), "towards +X, offset " + dz);
+                Assert.True(t.Los(0, new Vec2(8.95f, 40f + dz), ship0), "towards -X, offset " + dz);
+                Assert.True(t.Los(0, new Vec2(40f + dz, 71.05f), new Vec2(40f, 74f)), "towards +Z, offset " + dz);
+                Assert.True(t.Los(0, new Vec2(40f + dz, 8.95f), new Vec2(40f, 6f)), "towards -Z, offset " + dz);
             }
         }
 
@@ -305,7 +305,7 @@ namespace StarStaker.Sim.Tests
                 {
                     Vec2 p0 = s.SquadSpawns[0][k], p1 = s.SquadSpawns[1][k];
                     Assert.True(Math.Abs(p0.X + p1.X - r.ArenaSize) < 0.01f && Math.Abs(p0.Z - p1.Z) < 0.01f);
-                    Assert.False(t.CircleBlocked(p0.X, p0.Z, 0.6f)); Assert.False(t.CircleBlocked(p1.X, p1.Z, 0.6f));
+                    Assert.False(t.CircleBlocked(0, p0.X, p0.Z, 0.6f)); Assert.False(t.CircleBlocked(0, p1.X, p1.Z, 0.6f));
                     Assert.True(toFlag.Reached(p0) && toFlag.Reached(p1), "spawn point " + k + " cannot reach the flag");
                     Assert.True(t.FieldHeight(p0.X, p0.Z) >= t.WaterLevel - 0.01f, "spawn point " + k + " is under water");
                 }
@@ -478,13 +478,13 @@ namespace StarStaker.Sim.Tests
                         for (int k = 0; k < pts.Length; k++)
                         {
                             string what = name + " seed " + seed + " side " + f + " point " + k;
-                            Assert.False(t.CircleBlocked(pts[k].X, pts[k].Z, 1f), what + " is inside a wall");
+                            Assert.False(t.CircleBlocked(0, pts[k].X, pts[k].Z, 1f), what + " is inside a wall");
                             Assert.True(toFlag.Reached(pts[k]), what + " cannot reach the middle of the arena");
                             // 两方的出生点左右对称（SQD-13：场地是左右翻过去的）
                             var mirror = s.SquadSpawns[1 - f][k];
                             Assert.True(Math.Abs(pts[k].X + mirror.X - 2f * c.X) < 0.01f && Math.Abs(pts[k].Z - mirror.Z) < 0.01f, what + " has no mirror image");
                             // 相邻的出生点互相看不见：中间隔着掩体
-                            if (k + 1 < pts.Length) Assert.False(t.Los(pts[k], pts[k + 1]), what + " sees the next spawn point");
+                            if (k + 1 < pts.Length) Assert.False(t.Los(0, pts[k], pts[k + 1]), what + " sees the next spawn point");
                         }
                     }
                 }
@@ -537,20 +537,20 @@ namespace StarStaker.Sim.Tests
             t.AddWall(new Vec2(20.5f, 10.5f), new Vec2(20.5f, 10.5f));     // 一格墙：格子 (20, 10)
             Assert.True(t.Solid(20, 10));
             var a = new Vec2(15f, 11.09f); var b = new Vec2(30f, 11.2f);   // 这条线从墙格上方 0.09 米擦过去
-            Assert.True(t.WalkClear(a, b));                                 // 中线走得通
-            Assert.True(t.CircleBlocked(20.5f, 11.09f, 0.45f));             // 但身体过不去
-            Assert.False(t.WalkClear(a, b, 0.5f));
+            Assert.True(t.WalkClear(0, a, b));                                 // 中线走得通
+            Assert.True(t.CircleBlocked(0, 20.5f, 11.09f, 0.45f));             // 但身体过不去
+            Assert.False(t.WalkClear(0, a, b, 0.5f));
             // 离墙角够远就没问题；没有墙的地方也没问题
-            Assert.True(t.WalkClear(new Vec2(15f, 12f), new Vec2(30f, 12f), 0.5f));
-            Assert.True(t.WalkClear(new Vec2(15f, 20f), new Vec2(30f, 25f), 0.5f));
+            Assert.True(t.WalkClear(0, new Vec2(15f, 12f), new Vec2(30f, 12f), 0.5f));
+            Assert.True(t.WalkClear(0, new Vec2(15f, 20f), new Vec2(30f, 25f), 0.5f));
             // 终点正好在格子边上（整数坐标）、后面紧挨着墙：从两个方向走过去都走得通（直线检查不能越过终点接着查）
             var u = new Terrain(40f);
             u.AddWall(new Vec2(30.5f, 20.5f), new Vec2(30.5f, 20.5f)); u.AddWall(new Vec2(9.5f, 20.5f), new Vec2(9.5f, 20.5f));
             for (int k = -10; k <= 10; k++)
             {
                 float dz = k * 0.013f;
-                Assert.True(u.WalkClear(new Vec2(25f, 20.5f + dz), new Vec2(30f, 20.5f)), "towards +X, offset " + dz);
-                Assert.True(u.WalkClear(new Vec2(15f, 20.5f + dz), new Vec2(10f, 20.5f)), "towards -X, offset " + dz);
+                Assert.True(u.WalkClear(0, new Vec2(25f, 20.5f + dz), new Vec2(30f, 20.5f)), "towards +X, offset " + dz);
+                Assert.True(u.WalkClear(0, new Vec2(15f, 20.5f + dz), new Vec2(10f, 20.5f)), "towards -X, offset " + dz);
             }
         }
     }

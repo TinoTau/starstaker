@@ -31,7 +31,8 @@ namespace StarStaker.Sim
             for (int i = 0; i < Count && g < guards.Length; i++)
             {
                 if (E[i].Kind != EntityKind.Monster) continue;
-                Spawn(i, EntityKind.Monster, Rules.WildFaction, GuardKinds.Unit(guards[g].Kind), new Vec2(guards[g].Pos.X, guards[g].Pos.Z), true);
+                var post = Terrain.Rooms.ToRoom(guards[g].Pos);   // 守卫在蓝图写的那个房间里（球面的房间里暂时不能放守卫，见 LevelBlueprint.Validate）
+                Spawn(i, EntityKind.Monster, Rules.WildFaction, GuardKinds.Unit(guards[g].Kind), post.Room, post.Pos, true);
                 E[i].M.Y = guards[g].Pos.Y; E[i].M.PeakY = guards[g].Pos.Y;
                 E[i].Posted = true;   // 守在蓝图写的位置：追踪有距离，丢了目标走回去（ARC-R106）
                 E[i].Cloaked = guards[g].Cloaked; E[i].PostY = guards[g].Pos.Y;
@@ -46,7 +47,8 @@ namespace StarStaker.Sim
             for (int i = 0; i < Count && nc < cars.Length; i++)
             {
                 if (E[i].Kind != EntityKind.Monster || E[i].Posted) continue;
-                Spawn(i, EntityKind.Monster, CarFaction, (short)MatchRuleSet.UnitCar, new Vec2(cars[nc].X, cars[nc].Z), true);
+                var park = Terrain.Rooms.ToRoom(cars[nc]);
+                Spawn(i, EntityKind.Monster, CarFaction, (short)MatchRuleSet.UnitCar, park.Room, park.Pos, true);
                 E[i].M.Y = cars[nc].Y; E[i].M.PeakY = cars[nc].Y; E[i].IsCar = true;
                 nc++;
             }
@@ -54,14 +56,12 @@ namespace StarStaker.Sim
             if (g != guards.Length) throw new InvalidOperationException("level '" + Rules.SolidLevel + "' has " + guards.Length + " guards but the rule set left room for " + g + " (Rules.Monsters)");
         }
 
-        /// <summary>这名玩家此刻该出现在哪：起点，或他碰到过的最后一个检查点（ARC-R63）。</summary>
-        Vec2 InnerSpawn(int i) { Vec3 at = InnerMark(i); return new Vec2(at.X, at.Z); }
 
         /// <summary>
         /// 这名玩家此刻的复活点：他自己放的能量站还在，就是那座站（ARC-R109，用户 2026-12-12 14:49：“能量站在内部世界起到临时复活点的作用即可……
         /// 让玩家能够给自己准备一个缩短跑路时间的选择”）；否则是他碰到过的最后一个检查点；都没有就是起点。
         /// </summary>
-        public Vec3 InnerMark(int i)
+        public Spot InnerMark(int i)
         {
             if (Rules.Growth.Station.RespawnPoint)
             {
@@ -73,16 +73,16 @@ namespace StarStaker.Sim
                     if (Objects[k].Owner == i) { best = k; break; }
                     if (best < 0 || Objects[k].BornTick > Objects[best].BornTick) best = k;
                 }
-                if (best >= 0) return new Vec3(Objects[best].Pos.X, Objects[best].Y, Objects[best].Pos.Z);
+                if (best >= 0) return new Spot(Objects[best].Room, Objects[best].Pos, Objects[best].Y);
             }
             var c = Terrain.Course; int cp = InnerCheckpoint[SlotOf[i]];
-            return cp < 0 ? c.Start : c.Checkpoints[cp];
+            return Terrain.Rooms.ToRoom(cp < 0 ? c.Start : c.Checkpoints[cp]);   // 起点、检查点在关卡里写的那一点所在的房间
         }
 
         /// <summary>刚被放到复活点的玩家：站在复活点那一层的地板上（复活点头顶上还有一层时，不会被放到上面那一层去）。</summary>
         void InnerPlace(int i)
         {
-            float y = Terrain.FloorBelow(E[i].M.Pos.X, E[i].M.Pos.Z, InnerMark(i).Y + 0.1f);
+            float y = Terrain.FloorBelow(E[i].M.Room, E[i].M.Pos.X, E[i].M.Pos.Z, InnerMark(i).Y + 0.1f);
             E[i].M.Y = y; E[i].M.PeakY = y;
         }
 
@@ -105,7 +105,7 @@ namespace StarStaker.Sim
             Driving[q] = car; drivingOwnUnit[q] = E[i].Unit; drivingOwnShield[q] = E[i].Shield;
             ChangeUnit(i, MatchRuleSet.UnitCar);
             E[i].Shield = E[car].Shield;
-            E[i].M.Pos = E[car].M.Pos; E[i].M.Y = E[car].M.Y; E[i].M.PeakY = E[i].M.Y; E[i].M.VelY = 0f;
+            E[i].M.Room = E[car].M.Room; E[i].M.Pos = E[car].M.Pos; E[i].M.Y = E[car].M.Y; E[i].M.PeakY = E[i].M.Y; E[i].M.VelY = 0f;
             E[car].Alive = false; E[car].Deployed = false;
         }
 
@@ -122,7 +122,7 @@ namespace StarStaker.Sim
             E[i].Shield = drivingOwnShield[q];
             if (destroyed) return;
             E[car].Alive = true; E[car].Deployed = true; E[car].Shield = left;
-            E[car].M.Pos = E[i].M.Pos; E[car].M.Y = E[i].M.Y; E[car].M.PeakY = E[i].M.Y; E[car].M.Vel = new Vec2(0f, 0f); E[car].M.VelY = 0f;
+            E[car].M.Room = E[i].M.Room; E[car].M.Pos = E[i].M.Pos; E[car].M.Y = E[i].M.Y; E[car].M.PeakY = E[i].M.Y; E[car].M.Vel = new Vec2(0f, 0f); E[car].M.VelY = 0f;
             E[i].M.VelY = Rules.JumpSpeed;
         }
 
@@ -146,7 +146,7 @@ namespace StarStaker.Sim
                         float mine = Rules.Units[E[i].Unit].Radius;
                         for (int j = 0; j < Count; j++)
                         {
-                            if (j == i || !Body(j) || !Rules.IsHostile(E[i].Faction, E[j].Faction)) continue;
+                            if (j == i || !Body(j) || E[j].M.Room != E[i].M.Room || !Rules.IsHostile(E[i].Faction, E[j].Faction)) continue;
                             float reach = mine + Rules.Units[E[j].Unit].Radius + inner.CarCrushReach;   // 身体互相挤开之后正好隔着两个半径：再多算一点才碰得到
                             if (Vec2.DistSq(E[i].M.Pos, E[j].M.Pos) > reach * reach || Math.Abs(E[j].M.Y - E[i].M.Y) > Rules.BodyHeight) continue;
                             Damage(i, E[i].Faction, 0, j, Rules.Weapons[MatchRuleSet.WeaponEnvironment], inner.CarCrushDamage, 0, 0, -1);
@@ -158,7 +158,7 @@ namespace StarStaker.Sim
                 // 从上面落到车顶上：坐进去
                 for (int c = 0; c < Count; c++)
                 {
-                    if (!E[c].IsCar || !E[c].Alive) continue;
+                    if (!E[c].IsCar || !E[c].Alive || E[c].M.Room != E[i].M.Room) continue;
                     float top = E[c].M.Y + inner.CarTopHeight, r = Rules.Units[E[c].Unit].Radius;
                     if (Vec2.DistSq(E[i].M.Pos, E[c].M.Pos) > r * r || E[i].M.Y > top + 0.05f || E[i].M.Y < top - inner.CarEnterBand) continue;
                     if (E[i].M.VelY >= 0f && E[i].M.PeakY < top) continue;   // 没有从车顶以上落下来过：是从旁边走进来的
@@ -168,10 +168,11 @@ namespace StarStaker.Sim
             }
         }
 
-        static bool Near(Vec3 mark, Vec2 pos, float y, float r)
+        /// <summary>实体 i 在不在关卡里写的那一点（起点、检查点、终点）r 以内：要在那一点所在的房间里，距离按那个房间的形状量。</summary>
+        bool AtMark(int i, Vec3 mark, float r)
         {
-            float dx = mark.X - pos.X, dy = mark.Y - y, dz = mark.Z - pos.Z;
-            return dx * dx + dy * dy + dz * dz <= r * r;
+            var at = Terrain.Rooms.ToRoom(mark);
+            return E[i].M.Room == at.Room && Terrain.ShapeOf(at.Room).DistSq3(at.Pos, at.Y, E[i].M.Pos, E[i].M.Y) <= r * r;
         }
 
         void StepInner()
@@ -199,11 +200,11 @@ namespace StarStaker.Sim
                 int i = SlotEntity[q];
                 if (!E[i].Deployed || !E[i].Alive) continue;
                 // 掉下去了：算一次失败，过 RetrySec 回到检查点。被打倒走的是原有的死亡，同样在 Die 里记一次失败
-                if (E[i].M.Y < c.FailBelowY) { Die(-1, -1, i); continue; }
+                if (Terrain.LevelSpace(E[i].M.Room) && E[i].M.Y < c.FailBelowY) { Die(-1, -1, i); continue; }   // 失败线是关卡坐标里的高度；球面的房间里掉不下去
                 // 检查点只往前记：碰到编号更大的才换
                 for (int k = c.Checkpoints.Length - 1; k > InnerCheckpoint[q]; k--)
-                    if (Near(c.Checkpoints[k], E[i].M.Pos, E[i].M.Y, r)) { InnerCheckpoint[q] = k; Emit(MatchEventType.InnerCheckpoint, i, k, E[i].M.Pos); break; }
-                if (InnerClearedTick < 0 && Near(c.Goal, E[i].M.Pos, E[i].M.Y, r)) { InnerClearedTick = Tick; Emit(MatchEventType.InnerCleared, i, InnerFails[q], E[i].M.Pos); }
+                    if (AtMark(i, c.Checkpoints[k], r)) { InnerCheckpoint[q] = k; Emit(MatchEventType.InnerCheckpoint, i, k, E[i].M.Pos); break; }
+                if (InnerClearedTick < 0 && AtMark(i, c.Goal, r)) { InnerClearedTick = Tick; Emit(MatchEventType.InnerCleared, i, InnerFails[q], E[i].M.Pos); }
             }
         }
     }

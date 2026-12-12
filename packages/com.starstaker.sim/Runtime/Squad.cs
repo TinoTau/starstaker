@@ -155,7 +155,7 @@ namespace StarStaker.Sim
             {
                 ShipEntity[f] = -1;
                 if (Rules.Factions[f].Players <= 0) continue;
-                Spawn(idx, EntityKind.Monster, f, MatchRuleSet.UnitShip, Terrain.ShipSpots[f], true);
+                Spawn(idx, EntityKind.Monster, f, MatchRuleSet.UnitShip, Terrain.MainRoom, Terrain.ShipSpots[f], true);
                 ShipEntity[f] = idx++;
             }
             SpawnChoice = new int[SlotEntity.Length];

@@ -86,7 +86,7 @@ namespace StarStaker.Sim.Tests
             var sent = AllSet();
             var got = RoundTrip(sent, out n);
             foreach (var g in Fields) Assert.True(FieldEquals(g, sent, got), g.Name + " came back different");
-            Assert.Equal(87, n); // 玩家运动状态在线上的长度：改了就要升 Proto.Version
+            Assert.Equal(88, n); // 玩家运动状态在线上的长度：改了就要升 Proto.Version（v62 加了 1 字节的房间编号，87 → 88；ARC-R155）
         }
 
         [Fact]

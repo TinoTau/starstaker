@@ -514,9 +514,10 @@ namespace StarStaker.Sim.Tests
                     // 场地形状与地形也相同（球面场地的掩体由两边各自按模板名生成）
                     var st = host.Sim.Terrain; var ct = c.Terrain;
                     Assert.NotNull(ct);
-                    Assert.Equal(st.Shape.Shell, ct.Shape.Shell); Assert.Equal(st.Shape.Sphere, ct.Shape.Sphere); Assert.Equal(st.Shape.Radius, ct.Shape.Radius);
+                    Assert.Equal(st.RoomCount, ct.RoomCount);
+                    for (int rm = 0; rm < st.RoomCount; rm++) { Assert.Equal(st.ShapeOf(rm).Shell, ct.ShapeOf(rm).Shell); Assert.Equal(st.ShapeOf(rm).Sphere, ct.ShapeOf(rm).Sphere); Assert.Equal(st.ShapeOf(rm).Radius, ct.ShapeOf(rm).Radius); }
                     Assert.Equal(st.N, ct.N); Assert.Equal(st.BodyHeight, ct.BodyHeight); Assert.Equal(st.SightHeight, ct.SightHeight); Assert.Equal(st.CoverHeight, ct.CoverHeight);
-                    if (st.Shape.Sphere) Assert.Equal(st.Covers.Length, ct.Covers.Length);
+                    if (st.ShapeOf(Terrain.MainRoom).Sphere) Assert.Equal(st.Covers.Length, ct.Covers.Length);
                     else for (int zc = 0; zc < st.N; zc++) for (int xc = 0; xc < st.N; xc++) Assert.True(st.Kind(xc, zc) == ct.Kind(xc, zc), name + " terrain cell " + xc + "," + zc);
                 }
             }

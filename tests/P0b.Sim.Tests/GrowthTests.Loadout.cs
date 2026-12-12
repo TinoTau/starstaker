@@ -383,7 +383,7 @@ namespace StarStaker.Sim.Tests
             Press(s, p, InputCmd.Secondary);
             Assert.InRange(s.Effects[q][13].Special, 199f, 201f);                                                    // 位 13 分发：玩家从 100 回到 300
             float before = s.Effects[q][13].Blocked;
-            Assert.True(s.ObjectStops(r.WildFaction, s.Objects[0].Pos + new Vec2(1.5f, 0f), s.Objects[0].Pos - new Vec2(1.5f, 0f), 40f));
+            Assert.True(s.ObjectStops(0, r.WildFaction, s.Objects[0].Pos + new Vec2(1.5f, 0f), s.Objects[0].Pos - new Vec2(1.5f, 0f), 40f));
             Assert.Equal(before + 40f, s.Effects[q][13].Blocked);                                                    // 带着它的屏障挡下的伤害
         }
     }

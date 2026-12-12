@@ -31,9 +31,11 @@ namespace StarStaker.Sim
             }
         }
 
-        Vec2 SpawnPoint(int i)
+        /// <summary>实体 i 出生、复活的地方；room 是那个地方所在的房间。</summary>
+        Vec2 SpawnPoint(int i, out int room)
         {
-            if (Rules.Inner.Enabled) return InnerSpawn(i);
+            room = Terrain.MainRoom; // 阵营与小队的出生点、安全区以外的出生点都在主房间（单房间玩法）
+            if (Rules.Inner.Enabled) { var mark = InnerMark(i); room = mark.Room; return mark.Pos; }   // 内部关卡：起点、检查点或能量站所在的房间
             int f = E[i].Faction;
             // 有安全区则在己方安全区内（ARE-04）
             for (int z = 0; z < Rules.Zones.Count; z++)
@@ -47,15 +49,15 @@ namespace StarStaker.Sim
                     {
                         // 圆形安全区：在圆内随机取一点
                         float q = (zv.Radius - Rules.SafeSpawnMargin) * Rules.SafeSpawnRadiusFraction, py;
-                        Terrain.Shape.FromLocal(zv.Center, 0f, new Vec2(rng.Range(-q, q), rng.Range(-q, q)), 0f, out p, out py);
+                        Terrain.ShapeOf(zv.Room).FromLocal(zv.Center, 0f, new Vec2(rng.Range(-q, q), rng.Range(-q, q)), 0f, out p, out py);
                     }
                     else { float m = Rules.SafeSpawnMargin; p = new Vec2(rng.Range(zv.Min.X + m, zv.Max.X - m), rng.Range(zv.Min.Z + m, zv.Max.Z - m)); }
-                    if (!Terrain.CircleBlocked(p.X, p.Z, Rules.SafeSpawnClearRadius)) return p;
+                    if (!Terrain.CircleBlocked(zv.Room, p.X, p.Z, Rules.SafeSpawnClearRadius)) { room = zv.Room; return p; }
                 }
             }
             if (Rules.Squad.Active && SquadSpawns.Length > f && SquadSpawns[f] != null && SlotOf[i] >= 0)
-                return FindFree(SquadSpawns[f][SpawnChoice[SlotOf[i]]], Math.Min(Rules.SpawnSpread, Rules.Squad.SpawnClear - 1f)); // 自己选的那个出生点（SQD-11）
-            return FindFree(Rules.Factions[f].Spawn, Rules.SpawnSpread);
+                return FindFree(room, SquadSpawns[f][SpawnChoice[SlotOf[i]]], Math.Min(Rules.SpawnSpread, Rules.Squad.SpawnClear - 1f)); // 自己选的那个出生点（SQD-11）
+            return FindFree(room, Rules.Factions[f].Spawn, Rules.SpawnSpread);
         }
 
         /// <summary>
@@ -65,7 +67,7 @@ namespace StarStaker.Sim
         void ResetPlayerCombatState(int i)
         {
             E[i].Shield = MaxShieldOf(i);
-            E[i].M = new MotorState { Pos = E[i].M.Pos, Facing = E[i].M.Facing, Flight = E[i].M.Flight, SafeLeft = Ticks(Rules.SafeInvulnSec), RogSpeed = (byte)MainLevel(i, Rog.Speed), AttrSpeed = AttrOf(i, Attr.Speed),
+            E[i].M = new MotorState { Room = E[i].M.Room, Pos = E[i].M.Pos, Facing = E[i].M.Facing, Flight = E[i].M.Flight, SafeLeft = Ticks(Rules.SafeInvulnSec), RogSpeed = (byte)MainLevel(i, Rog.Speed), AttrSpeed = AttrOf(i, Attr.Speed),
                 FlaskCharges = E[i].M.FlaskCharges };   // 血瓶剩几次不因死亡而变（EQP-33；2026-12-10 实测发现复活后变成 0）
             E[i].PendLeft = 0;
             E[i].FocusTicks = 0; E[i].FocusTarget = -1; E[i].BeamUntilTick = 0;
@@ -105,7 +107,7 @@ namespace StarStaker.Sim
                 E[i].Kills = E[i].Deaths = E[i].RoundKills = E[i].RoundDeaths = 0; // 再次进入重新统计（ARE-10）
                 E[i].Golden = false; prevRoundGolden[i] = false;
                 ResetPlayerCombatState(i);
-                E[i].M = OnGround(E[i].M, SpawnPoint(i));
+                { int room; Vec2 at = SpawnPoint(i, out room); E[i].M = OnGround(E[i].M, room, at); }
                 if (Rules.Inner.Enabled) InnerPlace(i);
                 if (RogMain != null) E[i].M.FlaskCharges = (byte)Rules.Growth.Flask.Charges; // 血瓶：入场时满的（EQP-33）
                 inCount[q] = 0; LastInput[q] = default(InputCmd); LastSeq[q] = 0; LastClientTime[q] = 0;
@@ -191,7 +193,7 @@ namespace StarStaker.Sim
             int next = TerrainIndex;
             if (tpl.Length > 1) { next = rng.Range(0, tpl.Length - 1); if (next >= TerrainIndex) next++; }
             TerrainIndex = next;
-            Terrain.LoadArenaTemplate(tpl[next], Rules.Octagon, Rules.Zones);
+            Terrain.LoadArenaTemplate(Terrain.MainRoom, tpl[next], Rules.Octagon, Rules.Zones);
             ProjCount = 0; // 清除残留弹道
             for (int q = 0; q < SlotEntity.Length; q++)
             {
@@ -200,7 +202,7 @@ namespace StarStaker.Sim
                 // 全员满状态回到己方安全区；复活倒计时中的玩家取消倒计时，不计额外死亡（MAP-11）；视同复活，重新获得无敌（ARE-27）
                 E[i].Alive = true;
                 ResetPlayerCombatState(i);
-                E[i].M = OnGround(E[i].M, SpawnPoint(i));
+                { int room; Vec2 at = SpawnPoint(i, out room); E[i].M = OnGround(E[i].M, room, at); }
                 if (Rules.Inner.Enabled) InnerPlace(i);
             }
             Emit(MatchEventType.TerrainChanged, next, 0, new Vec2(0, 0));

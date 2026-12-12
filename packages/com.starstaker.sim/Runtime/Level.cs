@@ -347,6 +347,14 @@ namespace StarStaker.Sim
             return Dist3(g.Pos + d * t, p);
         }
 
+        /// <summary>what 在 p：落在星球、壳的房间里就记一条问题（见 Validate 里的说明）。</summary>
+        void NotOnCurvedYet(List<string> problems, string what, Vec3 p)
+        {
+            int r = RoomAt(Rooms, p);
+            if (r >= 0 && Rooms[r].Floor != RoomFloor.Flat)
+                problems.Add(what + " is in room " + (r + 1) + ", which has a " + RoomFloors.Names[(int)Rooms[r].Floor] + " floor; for now only the start, checkpoints, goal and teleporter ends can be there (blocks and other parts on a curved floor come in the next step)");
+        }
+
         public List<string> Validate()
         {
             var problems = new List<string>();
@@ -370,6 +378,13 @@ namespace StarStaker.Sim
                     if (Math.Abs(Rooms[a].Pos.X - Rooms[b].Pos.X) < Rooms[a].Half.X + Rooms[b].Half.X - 1e-3f && Math.Abs(Rooms[a].Pos.Y - Rooms[b].Pos.Y) < Rooms[a].Half.Y + Rooms[b].Half.Y - 1e-3f && Math.Abs(Rooms[a].Pos.Z - Rooms[b].Pos.Z) < Rooms[a].Half.Z + Rooms[b].Half.Z - 1e-3f)
                         problems.Add("rooms " + (a + 1) + " and " + (b + 1) + " overlap");
             }
+            // 星球、壳的房间（ARC-R154、R156）：重构第 2 步做到“走得进去、绕着球走、从传送装置进出”。里面暂时只能放起点、检查点、终点和传送装置的两头；
+            // 方块体、别的机关、守卫、车贴着球面摆是第 3 步（R158 的弯方块）。在那之前放进去的东西会按关卡坐标算，和球面对不上，所以这里先拦下
+            for (int s = 0; s < Solids.Length; s++) NotOnCurvedYet(problems, "solid " + s, Solids[s].Pos);
+            for (int m = 0; m < Movers.Length; m++) NotOnCurvedYet(problems, "mover " + m, Movers[m].A);
+            for (int k = 0; k < Mech.Length; k++) if (Mech[k].Kind != MechKind.Teleport) NotOnCurvedYet(problems, "mechanism " + k + " (" + Mech[k].Kind + ")", Mech[k].Pos);
+            for (int g = 0; g < Guards.Length; g++) { NotOnCurvedYet(problems, "guard " + g, Guards[g].Pos); if (Guards[g].Patrols) NotOnCurvedYet(problems, "guard " + g + "'s patrol end", Guards[g].PatrolTo); }
+            for (int c = 0; c < Cars.Length; c++) NotOnCurvedYet(problems, "car " + c, Cars[c]);
             for (int h = 0; h < HiddenSolids.Length; h++)
             {
                 if (HiddenSolids[h] < 0 || HiddenSolids[h] >= Solids.Length) problems.Add("hidden solid " + HiddenSolids[h] + " does not exist");
@@ -407,11 +422,20 @@ namespace StarStaker.Sim
             var marks = new List<KeyValuePair<string, Vec3>> { new KeyValuePair<string, Vec3>("start", Start) };
             for (int k = 0; k < Checkpoints.Length; k++) marks.Add(new KeyValuePair<string, Vec3>("checkpoint " + k, Checkpoints[k]));
             marks.Add(new KeyValuePair<string, Vec3>("goal", Goal));
+            var table = Rooms.Length <= MaxRooms ? RoomTable.ForLevel(Rooms, Size) : null;
             foreach (var mk in marks)
             {
                 Vec3 at = mk.Value; float y;
                 if (at.X < 1f || at.Z < 1f || at.X > Size - 1f || at.Z > Size - 1f) { problems.Add("the " + mk.Key + " is outside the level"); continue; }
                 if (Side && Math.Abs(at.Z - PlaneZ) > 1e-3f) problems.Add("the " + mk.Key + " is not on the side-scroller's plane");
+                // 星球、壳的房间里（ARC-R155 第 2 步）：地面就是那个球面。起点、检查点要站在球面上（与“站在方块体顶面上”同一个容差）；终点可以悬空，但不能钻进球面里
+                var spot = table != null ? table.ToRoom(at) : new Spot(0, new Vec2(at.X, at.Z), at.Y);
+                if (table != null && !table.LevelSpace(spot.Room))
+                {
+                    bool ok = mk.Key == "goal" ? spot.Y >= -0.05f : Math.Abs(spot.Y) <= 0.05f;
+                    if (!ok) problems.Add("the " + mk.Key + " does not stand on the " + RoomFloors.Names[(int)Rooms[spot.Room - 1].Floor] + " floor of room " + spot.Room + " (it is " + spot.Y.ToString("0.00", CultureInfo.InvariantCulture) + " m above it)");
+                    continue;
+                }
                 if (mk.Key == "goal") { if (at.Y < FailBelowY) problems.Add("the goal is below the fail line"); continue; }   // 终点可以悬空（跳起来碰到、坐升降机上去）
                 if (!level.Statics.GroundBelow(at.X, at.Z, 1e4f, out y) || Math.Abs(y - at.Y) > 0.05f) problems.Add("the " + mk.Key + " does not stand on top of a solid with open sky above it");
                 else if (at.Y < FailBelowY) problems.Add("the " + mk.Key + " is below the fail line");
@@ -624,6 +648,31 @@ namespace StarStaker.Sim
             string why = ed.Connect(plate.Id, door.Id);
             if (why != null) throw new InvalidOperationException(why);
             return ed.ToBlueprint();
+        }
+
+        /// <summary>
+        /// 星球、壳房间的测试关（ARC-R155 第 2 步）：三个“room 24x10”——平地（1 号）、星球（2 号）、壳（3 号），球的半径 5 米（盒子上下的半宽）。
+        /// 起点在平地上；两个传送装置分别通到星球的 -X 一侧、壳底部的内壁上方。检查点在星球的 +X 一侧，终点在星球的 +Z 一侧。
+        /// 编辑器摆东西还不会贴着球面吸附（第 5 步），所以星球上的检查点、终点直接写准坐标。
+        /// </summary>
+        public static LevelBlueprint CurvedRoomsTest()
+        {
+            var ed = new LevelEditor { Name = "curved-rooms", Side = false, Size = 96f };
+            Func<string, int> piece = name => { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new InvalidOperationException("no editor piece named " + name); };
+            Func<string, float, float, float, EditItem> at = (name, x, y, z) => ed.Place(piece(name), x, y, z);
+            const float top = 2f;
+            for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) at("floor 8x2", 12f + 8f * i, top - 1f, 12f + 8f * j);
+            at("room 24x10", 16f, 6f, 16f);
+            var planet = at("room 24x10", 60f, 6f, 16f); ed.NextFloor(planet.Id);                         // 星球
+            var shell = at("room 24x10", 60f, 6f, 60f); ed.NextFloor(shell.Id); ed.NextFloor(shell.Id);   // 壳
+            at("START", 11f, top + 0.9f, 11f);
+            var toPlanet = at("teleporter", 21f, top + 0.1f, 16f); ed.MoveEnd(toPlanet.Id, 54.6f, 6f, 16f);   // 落在星球的 -X 一侧、离球面 0.4 米
+            var toShell = at("teleporter", 21f, top + 0.1f, 22f); ed.MoveEnd(toShell.Id, 60f, 1.5f, 60f);      // 落在壳底部的内壁上方 0.5 米
+            at("checkpoint", 65f, 6f, 16f);
+            at("GOAL", 60f, 6f, 21.5f);
+            var bp = ed.ToBlueprint();
+            bp.Checkpoints[0] = new Vec3(65f, 6f, 16f); bp.Goal = new Vec3(60f, 6f, 21.5f);   // 星球的 +X 一侧、+Z 一侧，正好在球面上
+            return bp;
         }
 
         public static LevelBlueprint Showcase()

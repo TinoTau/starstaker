@@ -45,7 +45,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void ChartCoversTheWholeSphereAndFramesAreConsistent()
         {
-            var sh = MatchRuleSet.SphereArena().MakeShape();
+            var sh = MatchRuleSet.SphereArena().MakeRooms().Shape(0);
             var rng = new Rng(7);
             for (int k = 0; k < 2000; k++)
             {
@@ -74,7 +74,7 @@ namespace StarStaker.Sim.Tests
         public void WalkingStraightGoesAroundTheSphereAndComesBack()
         {
             int a, b; var s = Open(0, out a, out b);
-            var sh = s.Terrain.Shape;
+            var sh = s.Terrain.ShapeOf(0);
             // 走一条不经过两个安全区的大圆（会经过球面摊开后的各条接缝和两个“极点”）
             s.E[a].M.Pos = sh.ChartOf(0f, 1f, 0f);
             V3 start = sh.World(s.E[a].M.Pos, 0f);
@@ -99,7 +99,7 @@ namespace StarStaker.Sim.Tests
         public void FlyingUpThroughTheCentreLandsOnTheOppositeSide() // ARN-02
         {
             int a, b; var s = Open(0, out a, out b);
-            var sh = s.Terrain.Shape;
+            var sh = s.Terrain.ShapeOf(0);
             s.E[a].M.Flight = 10; s.E[a].M.Pos = sh.ChartOf(0.3f, 1f, 0.2f);
             V3 start = sh.World(s.E[a].M.Pos, 0f);
             for (int k = 0; k < 600; k++) { In(s, a, new Vec2(0, 0), 0, 1f); s.Step(); }
@@ -112,7 +112,7 @@ namespace StarStaker.Sim.Tests
         public void MovingBackwardInTheAirKeepsTheAltitude() // 用户反馈：空中后退应平行于壳体，不应落到地面
         {
             int a, b; var s = Open(0, out a, out b);
-            var sh = s.Terrain.Shape;
+            var sh = s.Terrain.ShapeOf(0);
             s.E[a].M.Flight = 10; s.E[a].M.Hover = true; s.E[a].M.Pos = sh.ChartOf(0.3f, 1f, 0.2f); s.E[a].M.Y = 12f; s.E[a].M.PeakY = 12f;
             V3 w0 = sh.World(s.E[a].M.Pos, s.E[a].M.Y);
             for (int k = 0; k < 300; k++) { In(s, a, new Vec2(-1, 0), 0); s.Step(); Assert.Equal(12f, s.E[a].M.Y, 2); }
@@ -122,7 +122,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void HigherUpTurnsFasterButNeverSpins() // 用户反馈：空中比地面转得快，但不能到某处突然很快
         {
-            var sh = MatchRuleSet.SphereArena().MakeShape();
+            var sh = MatchRuleSet.SphereArena().MakeRooms().Shape(0);
             float ground = 1f / sh.Radius * sh.USpeedScale(0f);
             Assert.Equal(1f, sh.USpeedScale(0f), 3);
             float prev = sh.USpeedScale(0f);
@@ -140,19 +140,19 @@ namespace StarStaker.Sim.Tests
         public void RoofedCoverOnTheSphereSheltersFromAbove() // ARN-30
         {
             int a, b; var s = Open(0, out a, out b, true);
-            var sh = s.Terrain.Shape; var t = s.Terrain;
+            var sh = s.Terrain.ShapeOf(0); var t = s.Terrain;
             Assert.True(t.Covers.Length > 60, "covers " + t.Covers.Length);
             var c = First(t, 0);
             Vec2 under, side, pillar; float y;
             V3 wu = c.Base + c.Eu * 1.5f; sh.ToChart(wu.X, wu.Y, wu.Z, out under, out y);
             V3 ws = c.Base + c.Eu * 1.5f + c.Ev * 6f; sh.ToChart(ws.X, ws.Y, ws.Z, out side, out y);
             sh.ToChart(c.Base.X, c.Base.Y, c.Base.Z, out pillar, out y);
-            Assert.True(t.Blocked3(pillar.X, pillar.Z, 0.45f, 0f));      // 柱子挡路
-            Assert.False(t.Blocked3(under.X, under.Z, 0.45f, 0f));       // 顶棚下面可以站
-            Assert.Equal(t.RoofBottom - s.Rules.BodyHeight, t.Headroom(under.X, under.Z, 0.45f, 0f), 3);
-            Assert.True(t.Los(side, 0.8f, under, 0.8f));                 // 贴地从旁边看得见
-            Assert.False(t.Los(under, 8f, under, 0.8f));                 // 从正上方看不见
-            Assert.Equal(t.RoofTop, t.Ground(under.X, under.Z, 0.45f, 6f), 3); // 从上面落下来会落在顶上
+            Assert.True(t.Blocked3(0, pillar.X, pillar.Z, 0.45f, 0f));      // 柱子挡路
+            Assert.False(t.Blocked3(0, under.X, under.Z, 0.45f, 0f));       // 顶棚下面可以站
+            Assert.Equal(t.RoofBottom - s.Rules.BodyHeight, t.Headroom(0, under.X, under.Z, 0.45f, 0f), 3);
+            Assert.True(t.Los(0, side, 0.8f, under, 0.8f));                 // 贴地从旁边看得见
+            Assert.False(t.Los(0, under, 8f, under, 0.8f));                 // 从正上方看不见
+            Assert.Equal(t.RoofTop, t.Ground(0, under.X, under.Z, 0.45f, 6f), 3); // 从上面落下来会落在顶上
         }
 
         static Terrain.CoverObj First(Terrain t, int type)
@@ -165,7 +165,7 @@ namespace StarStaker.Sim.Tests
         {
             V3 w = c.Base + c.Eu * ou + c.Ev * ov;
             Vec2 p; float y;
-            t.Shape.ToChart(w.X, w.Y, w.Z, out p, out y);
+            t.ShapeOf(0).ToChart(w.X, w.Y, w.Z, out p, out y);
             return p;
         }
 
@@ -175,11 +175,11 @@ namespace StarStaker.Sim.Tests
             int a, b; var s = Open(0, out a, out b, true);
             var t = s.Terrain; var c = First(t, 1);
             Vec2 inside = At(t, c, -0.9f, -0.9f);
-            Assert.False(t.Blocked3(inside.X, inside.Z, 0.45f, 0f));
-            Assert.False(t.Los(At(t, c, -5f, -0.9f), 0.8f, inside, 0.8f));   // 隔着一面墙
-            Assert.False(t.Los(At(t, c, -0.9f, -5f), 0.8f, inside, 0.8f));   // 隔着另一面墙
-            Assert.True(t.Los(At(t, c, 4f, 3f), 0.8f, inside, 0.8f));        // 开口的方向看得见
-            Assert.False(t.Los(inside, 8f, inside, 0.8f));                    // 头顶有顶棚
+            Assert.False(t.Blocked3(0, inside.X, inside.Z, 0.45f, 0f));
+            Assert.False(t.Los(0, At(t, c, -5f, -0.9f), 0.8f, inside, 0.8f));   // 隔着一面墙
+            Assert.False(t.Los(0, At(t, c, -0.9f, -5f), 0.8f, inside, 0.8f));   // 隔着另一面墙
+            Assert.True(t.Los(0, At(t, c, 4f, 3f), 0.8f, inside, 0.8f));        // 开口的方向看得见
+            Assert.False(t.Los(0, inside, 8f, inside, 0.8f));                    // 头顶有顶棚
         }
 
         [Fact]
@@ -188,19 +188,19 @@ namespace StarStaker.Sim.Tests
             int a, b; var s = Open(0, out a, out b, true);
             var t = s.Terrain; var c = First(t, 3);
             Vec2 inside = At(t, c, 0f, 0f);
-            Assert.False(t.Blocked3(inside.X, inside.Z, 0.45f, 0f));
-            Assert.True(t.Los(At(t, c, 6f, 0f), 0.8f, inside, 0.8f));
-            Assert.False(t.Los(At(t, c, -6f, 0f), 0.8f, inside, 0.8f));
-            Assert.False(t.Los(At(t, c, 0f, 6f), 0.8f, inside, 0.8f));
-            Assert.False(t.Los(At(t, c, 0f, -6f), 0.8f, inside, 0.8f));
-            Assert.False(t.Los(inside, 8f, inside, 0.8f));
+            Assert.False(t.Blocked3(0, inside.X, inside.Z, 0.45f, 0f));
+            Assert.True(t.Los(0, At(t, c, 6f, 0f), 0.8f, inside, 0.8f));
+            Assert.False(t.Los(0, At(t, c, -6f, 0f), 0.8f, inside, 0.8f));
+            Assert.False(t.Los(0, At(t, c, 0f, 6f), 0.8f, inside, 0.8f));
+            Assert.False(t.Los(0, At(t, c, 0f, -6f), 0.8f, inside, 0.8f));
+            Assert.False(t.Los(0, inside, 8f, inside, 0.8f));
         }
 
         [Fact]
         public void TwoTierPlatformGivesHighGroundByJumping() // ARN-39：高低差
         {
             int a, b; var s = Open(0, out a, out b, true);
-            var t = s.Terrain; var sh = t.Shape; var c = First(t, 2);
+            var t = s.Terrain; var sh = t.ShapeOf(0); var c = First(t, 2);
             // 从平台外面朝它走，走不上去；跳一下上第一级（1 米），再跳一下上第二级（2 米）
             s.E[a].M.Pos = At(t, c, -4.5f, 0f);
             for (int k = 0; k < 60; k++)
@@ -219,7 +219,7 @@ namespace StarStaker.Sim.Tests
         public void PressingJumpDuringADiveFliesUpAgain() // ARN-40
         {
             int a, b; var s = Open(0, out a, out b);
-            s.E[a].M.Flight = 10; s.E[a].M.Hover = true; s.E[a].M.Pos = s.Terrain.Shape.ChartOf(0.3f, 1f, 0.2f); s.E[a].M.Y = 10f; s.E[a].M.PeakY = 10f;
+            s.E[a].M.Flight = 10; s.E[a].M.Hover = true; s.E[a].M.Pos = s.Terrain.ShapeOf(0).ChartOf(0.3f, 1f, 0.2f); s.E[a].M.Y = 10f; s.E[a].M.PeakY = 10f;
             for (int k = 0; k < 15; k++) { In(s, a, new Vec2(0, 0), 0, -1f); s.Step(); }
             float low = s.E[a].M.Y;
             Assert.True(low < 6f && low > 0f, "dive " + low);
@@ -236,7 +236,7 @@ namespace StarStaker.Sim.Tests
         public void ShotsWorkOnTheSphere()
         {
             int a, b; var s = Open(0, out a, out b);
-            var sh = s.Terrain.Shape;
+            var sh = s.Terrain.ShapeOf(0);
             s.E[a].M.Pos = sh.ChartOf(0.2f, 1f, 0.3f);
             Vec2 pb; float pby; sh.FromLocal(s.E[a].M.Pos, 0f, new Vec2(6f, 5f), 0f, out pb, out pby);
             s.E[b].M.Pos = pb; s.E[b].M.Y = 0f;

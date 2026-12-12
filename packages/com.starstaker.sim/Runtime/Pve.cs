@@ -107,18 +107,18 @@ namespace StarStaker.Sim
             var p = Rules.Pve;
             int wild = Rules.WildFaction;
             monFirst = idx; monCount = p.MaxMonsters;
-            for (int k = 0; k < monCount; k++) Spawn(idx++, EntityKind.Monster, wild, (short)p.NativeGrunt, new Vec2(0, 0), false);
+            for (int k = 0; k < monCount; k++) Spawn(idx++, EntityKind.Monster, wild, (short)p.NativeGrunt, Terrain.MainRoom, new Vec2(0, 0), false);
             eliteFirst = idx; eliteCount = EliteWaves(p) * MaxEliteGroup(p);
-            for (int k = 0; k < eliteCount; k++) Spawn(idx++, EntityKind.Monster, wild, (short)p.NativeElite, new Vec2(0, 0), false);
+            for (int k = 0; k < eliteCount; k++) Spawn(idx++, EntityKind.Monster, wild, (short)p.NativeElite, Terrain.MainRoom, new Vec2(0, 0), false);
             bossFirst = idx;
-            for (int k = 0; k < p.BossSquadMax; k++) Spawn(idx++, EntityKind.Monster, wild, (short)p.NativeBoss, new Vec2(0, 0), false);
+            for (int k = 0; k < p.BossSquadMax; k++) Spawn(idx++, EntityKind.Monster, wild, (short)p.NativeBoss, Terrain.MainRoom, new Vec2(0, 0), false);
             animalFirst = idx; animalCount = p.Animals.MaxAlive;
-            for (int k = 0; k < animalCount; k++) Spawn(idx++, EntityKind.Monster, Rules.NeutralFaction, MatchRuleSet.UnitAnimalLow, new Vec2(0, 0), false);
+            for (int k = 0; k < animalCount; k++) Spawn(idx++, EntityKind.Monster, Rules.NeutralFaction, MatchRuleSet.UnitAnimalLow, Terrain.MainRoom, new Vec2(0, 0), false);
             octFirst = idx;
             if (Terrain.FortBuildings > BuildingHitTick.Length) throw new InvalidOperationException("the fortress has " + Terrain.FortBuildings + " wall buildings; the wall-under-attack record holds " + BuildingHitTick.Length);
             for (int k = 0; k < Terrain.FortBuildings; k++)
             {
-                Spawn(idx++, EntityKind.Structure, p.Defenders, MatchRuleSet.UnitFortBuilding, Terrain.FortBuildingCorner(k, 0f), true);
+                Spawn(idx++, EntityKind.Structure, p.Defenders, MatchRuleSet.UnitFortBuilding, Terrain.MainRoom, Terrain.FortBuildingCorner(k, 0f), true);
                 E[octFirst + k].M.Y = Terrain.FortBase;
             }
             InitFortPower();
@@ -171,7 +171,7 @@ namespace StarStaker.Sim
                 float br = Rules.Units[p.NativeBoss].Radius;
                 Vec2 entry = BigEntry(br, p.BossEntryDist);
                 for (int k = 0; k < BossCount; k++)
-                    Place(bossFirst + k, p.NativeBoss, k == 0 ? entry : FindFree(entry + new Vec2((float)Math.Cos(k * 2.0943951f), (float)Math.Sin(k * 2.0943951f)) * (br * 2.5f), br * 2f));
+                    Place(bossFirst + k, p.NativeBoss, k == 0 ? entry : FindFree(Terrain.MainRoom, entry + new Vec2((float)Math.Cos(k * 2.0943951f), (float)Math.Sin(k * 2.0943951f)) * (br * 2.5f), br * 2f));
                 bossesOut = true;
                 EmitPhase(1, bossFirst);
             }
@@ -184,7 +184,7 @@ namespace StarStaker.Sim
                 {
                     // 每一队从自己的一侧来：成队进攻的文明（3 级起）这一刻集中在 squadSide 那一侧，后面的队依次换到对面、两旁
                     Vec2 at = BigEntry(Rules.Units[p.NativeElite].Radius, 0f);
-                    for (int k = 0; k < per; k++) Place(first + q * per + k, p.NativeElite, FindFree(at, p.LandingSpread));
+                    for (int k = 0; k < per; k++) Place(first + q * per + k, p.NativeElite, FindFree(Terrain.MainRoom, at, p.LandingSpread));
                     if (q == 0) side = squadSide;
                     squadSide = (side + (q + 1) * 2 + (q + 1) / 2) % 4;
                 }
@@ -241,7 +241,7 @@ namespace StarStaker.Sim
 
         void Place(int i, int unit, Vec2 at)
         {
-            Spawn(i, EntityKind.Monster, E[i].Faction, (short)unit, at, true);
+            Spawn(i, EntityKind.Monster, E[i].Faction, (short)unit, Terrain.MainRoom, at, true);
             if (RogMain != null) GiveNpcSecondary(i);
         }
 
@@ -258,7 +258,7 @@ namespace StarStaker.Sim
             bool fly = !groundOk || (flyOk && rng.Next01() < land.FlyerShare);
             int unit = fly ? p.NativeFlyer : p.Behaviour.Shooters && rng.Next01() < p.ShooterShare ? p.NativeShooter : p.NativeGrunt;
             Vec2 at;
-            if (fly) at = RoofBroken ? FindFree(Terrain.RoofHole, p.LandingSpread) : EdgePoint(Rules.Units[unit].Radius); // 破顶之后，飞行怪物从破口涌入（WLD-117）
+            if (fly) at = RoofBroken ? FindFree(Terrain.MainRoom, Terrain.RoofHole, p.LandingSpread) : EdgePoint(Rules.Units[unit].Radius); // 破顶之后，飞行怪物从破口涌入（WLD-117）
             else if (!GroundEntry(Rules.Units[unit].Radius, out at)) return;
             int free = -1;
             int reuse = Ticks(p.SlotReuseSec);
@@ -302,7 +302,7 @@ namespace StarStaker.Sim
                     float r = Terrain.IslandRadius[isle] * 0.5f;
                     edge = new Vec2(Terrain.Islands[isle].X + rng.Range(-r, r), Terrain.Islands[isle].Z + rng.Range(-r, r));
                 }
-                if (Terrain.CircleBlocked(edge.X, edge.Z, radius) || !fortField.Reached(edge)) continue;
+                if (Terrain.CircleBlocked(Terrain.MainRoom, edge.X, edge.Z, radius) || !fortField.Reached(edge)) continue;
                 at = edge;
                 return true;
             }
@@ -322,7 +322,7 @@ namespace StarStaker.Sim
                 float a = rng.Range(0f, 6.2831853f);
                 at = new Vec2(Terrain.FortCentre.X + (float)Math.Cos(a) * dist, Terrain.FortCentre.Z + (float)Math.Sin(a) * dist);
                 if (at.X > radius && at.Z > radius && at.X < Rules.ArenaSize - radius && at.Z < Rules.ArenaSize - radius
-                    && !Terrain.CircleBlocked(at.X, at.Z, radius) && fortField.Reached(at)) return at;
+                    && !Terrain.CircleBlocked(Terrain.MainRoom, at.X, at.Z, radius) && fortField.Reached(at)) return at;
             }
             return DefaultBeacon(p.Defenders);
         }
@@ -440,7 +440,7 @@ namespace StarStaker.Sim
         /// <summary>放信标（指令 SubmitDeployPod 在 PvE 里的含义）：位置不合法就拒绝并说明原因；rally 是机器人落地后去的集合点（R052：两者是两个东西）。</summary>
         void PlaceBeacon(int f, Vec2 pos, Vec2 rally)
         {
-            int refuse = Terrain.CircleBlocked(pos.X, pos.Z, Rules.SpawnClearRadius) ? RefusedBlocked : !BeaconValid(f, pos) ? RefusedNoFriendly : 0;
+            int refuse = Terrain.CircleBlocked(Terrain.MainRoom, pos.X, pos.Z, Rules.SpawnClearRadius) ? RefusedBlocked : !BeaconValid(f, pos) ? RefusedNoFriendly : 0;
             if (refuse != 0) { Emit(MatchEventType.PodRefused, f, refuse, pos); return; }
             Beacon[f] = pos; Rally[f] = rally; Pods[f].RallySet = true;
             Emit(MatchEventType.BeaconPlaced, f, 0, pos);
@@ -457,7 +457,7 @@ namespace StarStaker.Sim
                 int e = octFirst + k;
                 if (!Terrain.FortBuildingIsWall(k)) continue; // 占位的炮台只长在外墙上；功能设施没有武器
                 if (!FortBuildingWorking(k) || Tick < E[e].NextAttackTick) continue; // 被毁、断电、被渗透都不开火（ARC-06）
-                int t = NearestHostile(Terrain.FortBuildingCorner(k, 0f), w.Range, E[e].Faction, -1);
+                int t = NearestHostile(E[e].M.Room, Terrain.FortBuildingCorner(k, 0f), w.Range, E[e].Faction, -1);
                 if (t < 0) continue;
                 E[e].NextAttackTick = Tick + Ticks(w.CooldownSec);
                 Damage(e, E[e].Faction, BandOf(e), t, w, w.Damage, 0, 0, -1);
@@ -514,13 +514,13 @@ namespace StarStaker.Sim
         Vec2 Shore(Vec2 p, float radius)
         {
             var r = Rules.Pve;
-            if (!Terrain.CircleBlocked(p.X, p.Z, radius)) return p;
+            if (!Terrain.CircleBlocked(Terrain.MainRoom, p.X, p.Z, radius)) return p;
             for (int ring = 1; ring <= r.ShoreRings; ring++)
                 for (int k = 0; k < r.ShoreDirections; k++)
                 {
                     float a = 6.2831853f * k / r.ShoreDirections;
                     float x = p.X + (float)Math.Cos(a) * ring * r.ShoreStep, z = p.Z + (float)Math.Sin(a) * ring * r.ShoreStep;
-                    if (x > r.SpawnEdgeInset && z > r.SpawnEdgeInset && x < Rules.ArenaSize - r.SpawnEdgeInset && z < Rules.ArenaSize - r.SpawnEdgeInset && !Terrain.CircleBlocked(x, z, radius)) return new Vec2(x, z);
+                    if (x > r.SpawnEdgeInset && z > r.SpawnEdgeInset && x < Rules.ArenaSize - r.SpawnEdgeInset && z < Rules.ArenaSize - r.SpawnEdgeInset && !Terrain.CircleBlocked(Terrain.MainRoom, x, z, radius)) return new Vec2(x, z);
                 }
             throw new InvalidOperationException("no dry ground within " + r.ShoreRings * r.ShoreStep + " m of (" + p.X + ", " + p.Z + ") to put a unit swept by the water");
         }
@@ -576,7 +576,7 @@ namespace StarStaker.Sim
                 Vec2 at = E[i].M.Pos;
                 if (Math.Abs(at.X - c) >= Math.Abs(at.Z - c)) at.X = at.X >= c ? Rules.ArenaSize - edge : edge;
                 else at.Z = at.Z >= c ? Rules.ArenaSize - edge : edge;
-                Displace(i, FindFree(at, p.HurricaneEdgeSpread), ZoneEvent.Hurricane);
+                Displace(i, FindFree(Terrain.MainRoom, at, p.HurricaneEdgeSpread), ZoneEvent.Hurricane);
             }
             if (Terrain.HasFort && Math.Abs(HurricanePos.X - Terrain.FortCentre.X) < Terrain.FortHalf + p.HurricaneRadius && Math.Abs(HurricanePos.Z - Terrain.FortCentre.Z) < Terrain.FortHalf + p.HurricaneRadius)
             {
@@ -638,7 +638,7 @@ namespace StarStaker.Sim
                     if (!Body(i)) continue;
                     int curve = Terrain.NearestCurve(E[i].M.Pos.X, E[i].M.Pos.Z);
                     float x = Rules.ArenaSize - p.FloodMouthInset - rng.Next01() * p.FloodMouthSpread;
-                    Displace(i, FindFree(new Vec2(x, Terrain.Curve(curve, x) + p.FloodBankOffset + rng.Next01() * p.FloodBankSpread), p.LandingSpread), ZoneEvent.Flood);
+                    Displace(i, FindFree(Terrain.MainRoom, new Vec2(x, Terrain.Curve(curve, x) + p.FloodBankOffset + rng.Next01() * p.FloodBankSpread), p.LandingSpread), ZoneEvent.Flood);
                 }
             }
             if (!Flooded) return;
@@ -664,7 +664,7 @@ namespace StarStaker.Sim
             var at = new Vec2(E[near].M.Pos.X + (float)Math.Cos(ang) * dist, E[near].M.Pos.Z + (float)Math.Sin(ang) * dist);
             at.X = Math.Max(a.EdgeMargin, Math.Min(max, at.X)); at.Z = Math.Max(a.EdgeMargin, Math.Min(max, at.Z));
             bool high = rng.Next01() < a.HighShare;
-            Place(free, high ? MatchRuleSet.UnitAnimalHigh : MatchRuleSet.UnitAnimalLow, FindFree(at, Rules.Pve.LandingSpread));
+            Place(free, high ? MatchRuleSet.UnitAnimalHigh : MatchRuleSet.UnitAnimalLow, FindFree(Terrain.MainRoom, at, Rules.Pve.LandingSpread));
             // 要紧跟这么久才抓得到（PVE-12：10 到 20 秒；低级短，高级长）
             float need = high ? rng.Range(a.HighNeedMinSec, a.HighNeedMaxSec) : rng.Range(a.LowNeedMinSec, a.LowNeedMaxSec);
             animals[free - animalFirst] = new AnimalState { NeedTicks = Ticks(need), LeaveTick = MatchTick + Ticks(a.LifeSec) };

@@ -21,44 +21,45 @@ namespace StarStaker.Sim
             if (!CanSee(e)) { copy = default(Entity); return false; }
             copy = s.E[e]; return true;
         }
-        public int NearestVisibleHostile(Vec2 p, float range) { return s.NearestHostile(p, range, Faction, Faction); }
-        /// <summary>从 from 看 to 是不是被烟挡着。</summary>
-        public bool SmokeBlocksSight(Vec2 from, Vec2 to) { return s.SmokeBlocksSight(Faction, from, to); }
+        /// <summary>room 号房间里离 p 最近、看得见的敌人。</summary>
+        public int NearestVisibleHostile(int room, Vec2 p, float range) { return s.NearestHostile(room, p, range, Faction, Faction); }
+        /// <summary>room 号房间里从 from 看 to 是不是被烟挡着。</summary>
+        public bool SmokeBlocksSight(int room, Vec2 from, Vec2 to) { return s.SmokeBlocksSight(Faction, room, from, to); }
         /// <summary>己方单位 e 够得着的、看得见的最近敌人（地面近战单位不算天生会飞的目标，与它自己找目标同一个判断）；没有返回 -1。</summary>
-        public int NearestHostileFor(int e, float range) { return s.NearestHostile(s.E[e].M.Pos, range, Faction, Faction, s.GroundMelee(s.E[e].Unit)); }
+        public int NearestHostileFor(int e, float range) { return s.NearestHostile(s.E[e].M.Room, s.E[e].M.Pos, range, Faction, Faction, s.GroundMelee(s.E[e].Unit)); }
         /// <summary>看得见（烟也算）、离 p 不超过 range 的敌方近战单位里最近的一个；没有返回 -1。</summary>
-        public int NearestVisibleMeleeHostile(Vec2 p, float range)
+        public int NearestVisibleMeleeHostile(int room, Vec2 p, float range)
         {
             int best = -1; float bestD = range * range;
             for (int j = 0; j < s.Count; j++)
             {
-                if (!s.E[j].Alive || !s.E[j].Deployed || !s.Vis[Faction][j] || !s.Rules.IsHostile(Faction, s.E[j].Faction)) continue;
+                if (s.E[j].M.Room != room || !s.E[j].Alive || !s.E[j].Deployed || !s.Vis[Faction][j] || !s.Rules.IsHostile(Faction, s.E[j].Faction)) continue;
                 if (s.Rules.Weapons[s.Rules.Units[s.E[j].Unit].Weapon].Class != DamageClass.Melee) continue;
                 float d = Vec2.DistSq(p, s.E[j].M.Pos);
-                if (d >= bestD || s.SmokeBlocksSight(Faction, p, s.E[j].M.Pos)) continue;
+                if (d >= bestD || s.SmokeBlocksSight(Faction, room, p, s.E[j].M.Pos)) continue;
                 bestD = d; best = j;
             }
             return best;
         }
         /// <summary>看得见、离 p 不超过 range 的敌方单位里，单位种类是 unit、护盾最少的那个（并列取编号小的）；没有返回 -1。几个人都问它就会打同一个：集火。</summary>
-        public int WeakestVisibleOfUnit(Vec2 p, float range, int unit)
+        public int WeakestVisibleOfUnit(int room, Vec2 p, float range, int unit)
         {
             int best = -1; float bestShield = float.MaxValue;
             for (int j = 0; j < s.Count; j++)
             {
-                if (!s.E[j].Alive || !s.E[j].Deployed || s.E[j].Unit != unit || !s.Vis[Faction][j] || !s.Rules.IsHostile(Faction, s.E[j].Faction)) continue;
+                if (s.E[j].M.Room != room || !s.E[j].Alive || !s.E[j].Deployed || s.E[j].Unit != unit || !s.Vis[Faction][j] || !s.Rules.IsHostile(Faction, s.E[j].Faction)) continue;
                 if (Vec2.DistSq(p, s.E[j].M.Pos) > range * range) continue;
                 if (s.E[j].Shield < bestShield) { bestShield = s.E[j].Shield; best = j; }
             }
             return best;
         }
-        public int NearestWindingHostile(Vec2 p, float range) { return s.NearestWindingHostile(p, range, Faction); }
+        public int NearestWindingHostile(int room, Vec2 p, float range) { return s.NearestWindingHostile(room, p, range, Faction); }
         public int EntityCount { get { return s.Count; } }
         public int PodCharges { get { return Faction < s.Pods.Length ? s.Pods[Faction].Charges : 0; } }
         public int PodUnitsRemaining { get { return Faction < s.Pods.Length ? s.Pods[Faction].Remaining : 0; } }
         public Vec2 SpawnOf(int faction) { return s.Rules.Factions[faction].Spawn; }
         /// <summary>地面上从 from 去 to 该往哪个方向走：能直走就直走，否则沿寻路场绕开墙、深水与崖壁（与机器人、怪物用的是同一个函数）。</summary>
-        public Vec2 WalkDir(Vec2 from, Vec2 to) { return s.WalkDir(from, to, null); }
+        public Vec2 WalkDir(int room, Vec2 from, Vec2 to) { return s.WalkDir(room, from, to, null); }
 
         /// <summary>
         /// from 是不是站在走不了的地方（寻路格不通：深水边上或深水里、陡坡上）。是的话 escape 给出照通行规则（Terrain.MoveBlocked）能走出去的方向：
@@ -193,7 +194,7 @@ namespace StarStaker.Sim
             float best = range * range; bool found = false;
             for (int k = 0; k < s.ObjectCount; k++)
             {
-                if ((s.Objects[k].Flags & ObjFlags.Hittable) == 0 || !s.Rules.IsHostile(Faction, s.Objects[k].Faction) || !s.ObjectVisibleTo(Faction, in s.Objects[k])) continue;
+                if (s.Objects[k].Room != s.E[e].M.Room || (s.Objects[k].Flags & ObjFlags.Hittable) == 0 || !s.Rules.IsHostile(Faction, s.Objects[k].Faction) || !s.ObjectVisibleTo(Faction, in s.Objects[k])) continue;
                 float d = Vec2.DistSq(s.E[e].M.Pos, s.Objects[k].Pos);
                 if (d < best) { best = d; pos = s.Objects[k].Pos; y = s.Objects[k].Y + s.Objects[k].Lift; found = true; }
             }
@@ -211,7 +212,7 @@ namespace StarStaker.Sim
             {
                 if (s.Objects[k].Owner != e || (s.Objects[k].Flags & ObjFlags.Remote) == 0) continue;
                 state = 1;
-                if ((s.Objects[k].Flags & ObjFlags.NoBlast) == 0 && s.NearestHostile(s.Objects[k].Pos, s.Objects[k].Radius, Faction, -1) >= 0) return 2;
+                if ((s.Objects[k].Flags & ObjFlags.NoBlast) == 0 && s.NearestHostile(s.Objects[k].Room, s.Objects[k].Pos, s.Objects[k].Radius, Faction, -1) >= 0) return 2;
             }
             return state;
         }
@@ -224,7 +225,7 @@ namespace StarStaker.Sim
             for (int k = 0; k < s.PickupCount; k++)
             {
                 int dim = s.Pickups[k].Dim;
-                if (dim == Pickup.Gear) continue;                 // 别人扔在地上的装备：代打不去捡（那是玩家之间递东西用的）
+                if (s.Pickups[k].Room != s.E[e].M.Room || dim == Pickup.Gear) continue;                 // 别人扔在地上的装备：代打不去捡（那是玩家之间递东西用的）
                 if (s.Pickups[k].IsMaterial) { if (s.MaterialRoom(s.SlotOf[e], s.Pickups[k].Material) <= 0) continue; } // 素材：背包里放得下就值得捡（EQP-65）
                 else if (dim == Pickup.FlaskCharge) { if (s.E[e].M.FlaskCharges >= s.Rules.Growth.Flask.Charges) continue; } // 血瓶的充能：没满就值得去捡
                 else if (Carries(e, dim) || (MainFull(e, dim) && SecFull(e, dim)) || s.PackUsed(s.SlotOf[e]) >= s.Rules.Equip.PackSlots) continue; // 元素也占一格（EQP-67）
@@ -334,16 +335,17 @@ namespace StarStaker.Sim
             }
             var def = v.Rules.Units[me.Unit];
             var w = v.Rules.Weapons[def.Weapon];
+            int room = me.M.Room; var shape = v.Terrain.ShapeOf(room); // 自己所在房间的形状（ARC-R155）
             bool hover = diff.FlyHover && v.Rules.CanFly(me.M.Flight) && w.Class == DamageClass.Ranged;
             if ((v.Tick + entity) % PlayerMotor.Ticks(diff.ReactionSec, v.TickHz) == 0)
             {
-                int seen = v.NearestVisibleHostile(me.M.Pos, def.SightRange);
+                int seen = v.NearestVisibleHostile(room, me.M.Pos, def.SightRange);
                 Entity lost;
                 // 没有看得见的敌人，而刚才的目标是被烟挡住的：留着它，朝最后看见的地方打
-                blind = seen < 0 && target >= 0 && v.Tick - lastSeenTick <= PlayerMotor.Ticks(diff.BlindFireSec, v.TickHz) && v.TryGet(target, out lost) && lost.Alive && v.SmokeBlocksSight(me.M.Pos, lost.M.Pos);
+                blind = seen < 0 && target >= 0 && v.Tick - lastSeenTick <= PlayerMotor.Ticks(diff.BlindFireSec, v.TickHz) && v.TryGet(target, out lost) && lost.Alive && lost.M.Room == room && v.SmokeBlocksSight(room, me.M.Pos, lost.M.Pos);
                 if (!blind) target = seen;
-                if (hover && seen >= 0) { int melee = v.NearestVisibleMeleeHostile(me.M.Pos, def.SightRange); if (melee >= 0) target = melee; }
-                if (diff.FocusEliteRange > 0f && v.Rules.Pve.Active) { int elite = v.WeakestVisibleOfUnit(me.M.Pos, diff.FocusEliteRange, v.Rules.Pve.NativeElite); if (elite >= 0) target = elite; }
+                if (hover && seen >= 0) { int melee = v.NearestVisibleMeleeHostile(room, me.M.Pos, def.SightRange); if (melee >= 0) target = melee; }
+                if (diff.FocusEliteRange > 0f && v.Rules.Pve.Active) { int elite = v.WeakestVisibleOfUnit(room, me.M.Pos, diff.FocusEliteRange, v.Rules.Pve.NativeElite); if (elite >= 0) target = elite; }
             }
             Entity leashed;
             if (diff.LeashRange > 0f && target >= 0 && v.TryGet(target, out leashed) && (leashed.M.Pos - v.Roam).LenSq > diff.LeashRange * diff.LeashRange) target = -1; // 太远的不追：回去守着
@@ -355,15 +357,15 @@ namespace StarStaker.Sim
             float pitch = 0f; bool ownPitch = false; // 打带部位的目标时自己取俯仰，瞄准选中的那个部位
             float targetDist = -1f;
             Entity t;
-            if (target >= 0 && v.TryGet(target, out t) && t.Alive)
+            if (target >= 0 && v.TryGet(target, out t) && t.Alive && t.M.Room == room)
             {
                 if (blind) t.M.Pos = lastSeen; else { lastSeen = t.M.Pos; lastSeenTick = v.Tick; }
-                Vec2 to = v.Terrain.Shape.Delta(me.M.Pos, t.M.Pos);
+                Vec2 to = shape.Delta(me.M.Pos, t.M.Pos);
                 float d = to.Len;
                 targetDist = d;
                 float aimError = rng.Range(-diff.AimErrorRad, diff.AimErrorRad);
                 aim = (float)Math.Atan2(to.Z, to.X) + aimError;
-                bool los = v.Terrain.Los(me.M.Pos, t.M.Pos);
+                bool los = v.Terrain.Los(room, me.M.Pos, t.M.Pos);
                 var parts = v.Rules.Units[t.Unit].Parts;
                 if (parts.Length > 0 && w.Class == DamageClass.Ranged && w.ArcGravity <= 0f)
                 {
@@ -377,13 +379,13 @@ namespace StarStaker.Sim
                     }
                     Vec2 centre; float centreY;
                     HitGeometry.PartCentre(parts[pick], t.M.Pos, t.M.Y, t.M.Facing, out centre, out centreY);
-                    Vec2 toPart = v.Terrain.Shape.Delta(me.M.Pos, centre);
+                    Vec2 toPart = shape.Delta(me.M.Pos, centre);
                     aim = (float)Math.Atan2(toPart.Z, toPart.X) + aimError;
                     pitch = (float)Math.Atan2(centreY - (me.M.Y + v.Rules.SightHeight), toPart.Len);
                     ownPitch = true;
-                    los = v.Terrain.Los(me.M.Pos, me.M.Y + v.Rules.SightHeight, centre, centreY);
+                    los = v.Terrain.Los(room, me.M.Pos, me.M.Y + v.Rules.SightHeight, centre, centreY);
                 }
-                if (d > w.Range * diff.ApproachRangeFraction || !los) move = Toward(v, me.M.Pos, t.M.Pos, to);
+                if (d > w.Range * diff.ApproachRangeFraction || !los) move = Toward(v, room, me.M.Pos, t.M.Pos, to);
                 else if (w.ProjectileSpeed > 0f && d < w.Range * diff.RetreatRangeFraction) move = to.Normalized * -1f;
                 if (hover && d > w.Range * diff.ApproachRangeFraction) move = new Vec2(0f, 0f); // 悬停：不追
                 // 横扫接照射的武器（激光）：目标已经在横扫的距离里、还没被自己扫过、聚焦也没满，就先扫一下。不为了扫而特意贴上去
@@ -393,7 +395,7 @@ namespace StarStaker.Sim
                 if (w.Momentum)
                 {
                     float reach = w.Range + (canLunge ? w.LungeMax : 0f);
-                    if (d > w.Range * diff.ComboApproachRangeFraction) move = Toward(v, me.M.Pos, t.M.Pos, to);
+                    if (d > w.Range * diff.ComboApproachRangeFraction) move = Toward(v, room, me.M.Pos, t.M.Pos, to);
                     buttons |= ComboAi.Pick(diff, w, me.M.LastAct, me.M.Momentum, me.M.DodgeCd, me.M.ChargeTicks, d, reach, los, v.TickHz, rng.Next01());
                     if ((buttons & InputCmd.Light) != 0 && canLunge) { lunge = Math.Min(w.LungeMax, d - w.Range * w.LungeStopRangeFraction); if (lunge < InputCmd.LungeUnit) lunge = 0f; }
                 }
@@ -409,23 +411,23 @@ namespace StarStaker.Sim
             else
             {
                 target = -1;
-                if (roam.LenSq == 0 || v.Terrain.Shape.Delta(me.M.Pos, roam).LenSq < diff.RoamArriveDist * diff.RoamArriveDist || v.Tick % PlayerMotor.Ticks(diff.RoamRepickSec, v.TickHz) == 0)
+                if (roam.LenSq == 0 || shape.Delta(me.M.Pos, roam).LenSq < diff.RoamArriveDist * diff.RoamArriveDist || v.Tick % PlayerMotor.Ticks(diff.RoamRepickSec, v.TickHz) == 0)
                 {
                     // 没有目标时朝集合点附近游走
                     Vec2 c = v.RoamFor(entity, diff);
                     roam = new Vec2(c.X + rng.Range(-diff.RoamSpread, diff.RoamSpread), c.Z + rng.Range(-diff.RoamSpread, diff.RoamSpread));
-                    if (v.Terrain.Shape.Sphere) roam = new Vec2(rng.Range(0f, v.Terrain.Shape.Chart), rng.Range(0f, v.Terrain.Shape.Chart)); // 球壳：整个内壁都可以去
-                    else if (v.Terrain.Shape.Shell) roam = new Vec2(v.Terrain.Shape.WrapU(c.X + rng.Range(-diff.ShellRoamSpread, diff.ShellRoamSpread)), diff.ShellRoamEdgeMargin + rng.Range(0f, v.Terrain.Shape.Width - 2f * diff.ShellRoamEdgeMargin));
+                    if (shape.Sphere) roam = new Vec2(rng.Range(0f, shape.Chart), rng.Range(0f, shape.Chart)); // 球壳：整个内壁都可以去
+                    else if (shape.Shell) roam = new Vec2(shape.WrapU(c.X + rng.Range(-diff.ShellRoamSpread, diff.ShellRoamSpread)), diff.ShellRoamEdgeMargin + rng.Range(0f, shape.Width - 2f * diff.ShellRoamEdgeMargin));
                 }
-                move = Toward(v, me.M.Pos, roam, v.Terrain.Shape.Delta(me.M.Pos, roam));
+                move = Toward(v, room, me.M.Pos, roam, shape.Delta(me.M.Pos, roam));
                 aim = (float)Math.Atan2(move.Z, move.X);
             }
             Vec2 element;
-            if (diff.UseGrowth && v.NearestPickup(entity, diff.PickupSeekRange, out element)) move = Toward(v, me.M.Pos, element, v.Terrain.Shape.Delta(me.M.Pos, element));
+            if (diff.UseGrowth && v.NearestPickup(entity, diff.PickupSeekRange, out element)) move = Toward(v, room, me.M.Pos, element, shape.Delta(me.M.Pos, element));
             if (diff.EvadeWindupRange > 0f)
             {
                 Entity threat;
-                int wi = v.NearestWindingHostile(me.M.Pos, diff.EvadeWindupRange);
+                int wi = v.NearestWindingHostile(room, me.M.Pos, diff.EvadeWindupRange);
                 if (wi >= 0 && v.TryGet(wi, out threat)) { Vec2 away = me.M.Pos - threat.M.Pos; if (away.LenSq > 1e-6f) move = away.Normalized; }
             }
             if (diff.UseGrowth && v.GrowthOn)
@@ -467,7 +469,7 @@ namespace StarStaker.Sim
                 if (diff.HuntEyesRange > 0f && v.NearestHostileObject(entity, diff.HuntEyesRange, out eyePos, out eyeY))
                 {
                     var n = v.Rules.Growth.SetNumbers;
-                    Vec2 to = v.Terrain.Shape.Delta(me.M.Pos, eyePos);
+                    Vec2 to = shape.Delta(me.M.Pos, eyePos);
                     float dist = to.Len, dy = eyeY - (me.M.Y + v.Rules.SightHeight);
                     if (dist > 0.3f) aim = (float)Math.Atan2(to.Z, to.X);
                     buttons &= unchecked((byte)~(InputCmd.Light | InputCmd.Heavy | InputCmd.Dodge | InputCmd.Jump));
@@ -476,7 +478,7 @@ namespace StarStaker.Sim
                     if (melee)
                     {
                         float reach = w.Range + v.Rules.Growth.ObjectBodyRadius - 0.3f;
-                        move = dist > reach ? Toward(v, me.M.Pos, eyePos, to) : new Vec2(0f, 0f);
+                        move = dist > reach ? Toward(v, room, me.M.Pos, eyePos, to) : new Vec2(0f, 0f);
                         if (dist <= reach + 0.5f)
                         {
                             // 离地的高度要超过“眼离出手高度的差”，这一下才是冲着眼去的（否则打的是底下的人）
@@ -488,7 +490,7 @@ namespace StarStaker.Sim
                     }
                     else
                     {
-                        move = dist > w.Range * 0.8f ? Toward(v, me.M.Pos, eyePos, to) : new Vec2(0f, 0f);
+                        move = dist > w.Range * 0.8f ? Toward(v, room, me.M.Pos, eyePos, to) : new Vec2(0f, 0f);
                         ownPitch = true; pitch = (float)Math.Atan2(dy, Math.Max(0.5f, dist));
                         if (dist <= w.Range) buttons |= InputCmd.Light;
                     }
@@ -535,7 +537,7 @@ namespace StarStaker.Sim
         /// 朝 to 走的方向。delta 是按场地形状算好的位移（直走时用它）；打开了绕路的机器人玩家改问寻路。
         /// 要去的地方本身走不了（对手站在深水边上、陡坡上，寻路没有那一格）时，改去离它最近的一格能走的地。
         /// </summary>
-        Vec2 Toward(WorldView v, Vec2 from, Vec2 to, Vec2 delta) { return diff.Pathfind ? v.WalkDir(from, v.NearestWalkable(to)) : delta.Normalized; }
+        Vec2 Toward(WorldView v, int room, Vec2 from, Vec2 to, Vec2 delta) { return diff.Pathfind ? v.WalkDir(room, from, v.NearestWalkable(to)) : delta.Normalized; }
     }
 
     /// <summary>指挥层（机器人玩家一方）：投放运兵舱，集合点定在 objective。落地后的机器人由 RobotCommander 调度（PVE-122）。</summary>

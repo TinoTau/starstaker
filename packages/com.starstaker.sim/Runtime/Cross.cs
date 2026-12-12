@@ -139,13 +139,14 @@ namespace StarStaker.Sim
             if (layers > 0 && CrossRules.OfUnit(E[i].Unit) == MainWeapon.Sword)
                 lateBlasts.Add(new LateBlast { Tick = Tick + Ticks(x.SwordBlastDelaySec), Owner = i, Target = target, Amount = amount * x.SwordBlastPerLayer * layers, Radius = x.SwordBlastRadius + x.SwordBlastRadiusPerLayer * layers });
             else if (charge >= 0f && CrossRules.OfUnit(E[i].Unit) == MainWeapon.Hammer)
-                CrossBlast(i, E[target].M.Pos, E[target].M.Y + Rules.SightHeight, amount * (x.HammerBlastMin + (x.HammerBlastMax - x.HammerBlastMin) * charge), x.HammerBlastRadiusMin + (x.HammerBlastRadiusMax - x.HammerBlastRadiusMin) * charge);
+                CrossBlast(E[target].M.Room, i, E[target].M.Pos, E[target].M.Y + Rules.SightHeight, amount * (x.HammerBlastMin + (x.HammerBlastMax - x.HammerBlastMin) * charge), x.HammerBlastRadiusMin + (x.HammerBlastRadiusMax - x.HammerBlastRadiusMin) * charge);
         }
 
-        void CrossBlast(int owner, Vec2 at, float y, float amount, float radius)
+        /// <summary>在 room 号房间的 at 处炸一次（主武器交叉特性的爆炸）。</summary>
+        void CrossBlast(int room, int owner, Vec2 at, float y, float amount, float radius)
         {
             tallyOn = true; dmgTally = 0f;
-            BlastAt(owner, E[owner].Faction, BandOf(owner), Rules.Cross.Blast, amount, radius, 0, 0, at, y);
+            BlastAt(room, owner, E[owner].Faction, BandOf(owner), Rules.Cross.Blast, amount, radius, 0, 0, at, y);
             tallyOn = false;
             CrossUsed(owner, dmgTally);
         }
@@ -159,7 +160,7 @@ namespace StarStaker.Sim
                 if (Tick < b.Tick) continue;
                 lateBlasts.RemoveAt(k);
                 if (!E[b.Owner].Alive || SlotOf[b.Owner] < 0) continue;
-                if (E[b.Target].Alive && E[b.Target].Deployed) CrossBlast(b.Owner, E[b.Target].M.Pos, E[b.Target].M.Y + Rules.SightHeight, b.Amount, b.Radius);
+                if (E[b.Target].Alive && E[b.Target].Deployed) CrossBlast(E[b.Target].M.Room, b.Owner, E[b.Target].M.Pos, E[b.Target].M.Y + Rules.SightHeight, b.Amount, b.Radius);
             }
         }
 
@@ -203,7 +204,7 @@ namespace StarStaker.Sim
             if (t < 0 || !E[t].Alive || !E[t].Deployed) return;
             var x = Rules.Cross;
             float sec = Math.Min(x.LaserBlastCapSec, E[i].FocusTicks / (float)Rules.TickHz);
-            CrossBlast(i, E[t].M.Pos, E[t].M.Y + Rules.SightHeight, x.LaserBlastPerFocusSec * sec, x.LaserBlastRadius + x.LaserBlastRadiusPerSec * sec);
+            CrossBlast(E[t].M.Room, i, E[t].M.Pos, E[t].M.Y + Rules.SightHeight, x.LaserBlastPerFocusSec * sec, x.LaserBlastRadius + x.LaserBlastRadiusPerSec * sec);
         }
 
         /// <summary>远程弹道出膛之后：步枪移植的特性记在弹道上（过热重击带冲击 R018；飞得越久越痛 R020）；榴弹移植锤的特性扩大爆炸范围（R026）、移植剑的特性记下是不是高抛（R025）。</summary>

@@ -323,7 +323,7 @@ namespace StarStaker.Sim.Tests
             for (float z = 12f; z <= 36f && row < 0f; z += 1f)
             {
                 bool free = true;
-                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(x, z, 0.8f);
+                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(0, x, z, 0.8f);
                 if (free) row = z;
             }
             Put(s, a, 14f, row); Put(s, b, 32f, row); s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
@@ -356,7 +356,7 @@ namespace StarStaker.Sim.Tests
             for (float z = 12f; z <= 36f && row < 0f; z += 1f)
             {
                 bool free = true;
-                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(x, z, 0.8f);
+                for (float x = 10f; x <= 34f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(0, x, z, 0.8f);
                 if (free) row = z;
             }
             Put(s, a, 14f, row); Put(s, b, 28f, row); s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
@@ -372,8 +372,8 @@ namespace StarStaker.Sim.Tests
             run(45, 0);                                                 // 先看见、开打
             Assert.True(s.E[a].Shield < 1e6f, "the bot did not open fire before the smoke");
             run(30 * 3, InputCmd.Secondary);                            // 朝对手扔烟，等它散开
-            Assert.True(view.SmokeBlocksSight(s.E[b].M.Pos, s.E[a].M.Pos), "the smoke is not between the two");
-            Assert.Equal(-1, view.NearestVisibleHostile(s.E[b].M.Pos, 100f));
+            Assert.True(view.SmokeBlocksSight(0, s.E[b].M.Pos, s.E[a].M.Pos), "the smoke is not between the two");
+            Assert.Equal(-1, view.NearestVisibleHostile(0, s.E[b].M.Pos, 100f));
             float before = s.E[a].Shield;
             run(30, 0);
             Assert.True(s.E[a].Shield < before, "shots stopped landing once the target was behind smoke");
@@ -390,7 +390,7 @@ namespace StarStaker.Sim.Tests
             for (float z = 12f; z <= 36f && row < 0f; z += 1f)
             {
                 bool free = true;
-                for (float x = 8f; x <= 36f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(x, z, 0.8f);
+                for (float x = 8f; x <= 36f && free; x += 0.5f) free = !s.Terrain.CircleBlocked(0, x, z, 0.8f);
                 if (free) row = z;
             }
             Assert.True(row > 0f, "no clear row in this arena");
