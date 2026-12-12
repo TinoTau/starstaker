@@ -104,7 +104,7 @@ namespace StarStaker.Sim
         public void Apply(Simulation s, ref DamageCtx c)
         {
             if (c.Class != DamageClass.Melee || c.Source < 0 || s.E[c.Target].Kind == EntityKind.Structure) return;
-            if (s.ObjectStops(c.SourceFaction, c.Source, s.E[c.Source].M.Pos, s.E[c.Target].M.Pos, c.Amount)) { c.Cancelled = true; c.Verdict = HitVerdict.Blocked; }
+            if (s.ObjectStops(c.SourceFaction, c.Source, s.E[c.Source].M.Pos, s.E[c.Source].M.Y + s.Rules.SightHeight, s.E[c.Target].M.Pos, s.E[c.Target].M.Y + s.Rules.SightHeight, c.Amount)) { c.Cancelled = true; c.Verdict = HitVerdict.Blocked; }
         }
     }
 
@@ -458,15 +458,19 @@ namespace StarStaker.Sim
         }
 
         // ------------------------------------------------------------------ 副武器（GDD-03）
-        /// <summary>从 from 朝 dir 扔出 dist 远：落在路上最后一处没被挡住的地方。</summary>
-        Vec2 ThrowPoint(Vec2 from, Vec2 dir, float dist)
+        /// <summary>
+        /// 从 from（扔的人脚底在 fromY）朝 dir 扔出 dist 远：落在路上最后一处没被挡住的地方。
+        /// 方块体按扔的人所在的那一层来看（离地面多高就按多高）：站在方块体搭的地板上扔，不会因为“地面那一层是地板的内部”而扔不出去。
+        /// </summary>
+        Vec2 ThrowPoint(Vec2 from, float fromY, Vec2 dir, float dist)
         {
             const float step = 0.5f, clear = 0.3f;
+            float above = fromY - Terrain.FieldHeight(from.X, from.Z);
             Vec2 at = from;
             for (float d = step; d <= dist + 1e-3f; d += step)
             {
                 var p = from + dir * d;
-                if (p.X < clear || p.Z < clear || p.X > Rules.ArenaSize - clear || p.Z > Rules.ArenaSize - clear || Terrain.CircleBlocked(p.X, p.Z, clear)) break;
+                if (p.X < clear || p.Z < clear || p.X > Rules.ArenaSize - clear || p.Z > Rules.ArenaSize - clear || Terrain.CircleBlocked(p.X, p.Z, clear, Terrain.FieldHeight(p.X, p.Z) + above)) break;
                 at = p;
             }
             return at;
@@ -509,6 +513,7 @@ namespace StarStaker.Sim
                 if (Objects[k].Kind != SecondaryKind.Barrier && Objects[k].Kind != SecondaryKind.Station) continue;
                 if ((Objects[k].Flags & ObjFlags.Indestructible) != 0) continue; // 打不坏的不去打（假设：规则库没有写土著对不可破坏屏障的反应）
                 if (!Rules.IsHostile(E[i].Faction, Objects[k].Faction)) continue;
+                if (E[i].Posted && (E[i].Homing || PostDistSq(i, Objects[k].Pos) > Rules.RobotLeashDist * Rules.RobotLeashDist || PostDistSq(i, p) > Rules.RobotLeashDist * Rules.RobotLeashDist)) continue; // 守卫：追踪距离之外的实体不去打
                 float d = Vec2.DistSq(p, Objects[k].Pos);
                 if (d >= best || (smokeCount > 0 && SmokeHides(E[i].Faction, p, Objects[k].Pos))) continue;
                 best = d; found = k;

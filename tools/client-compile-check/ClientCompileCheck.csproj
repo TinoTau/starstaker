@@ -4,6 +4,7 @@
     <PackageReference Include="UnityEngine.Modules" Version="2021.3.33" IncludeAssets="compile" />
     <ProjectReference Include="../../server/StarStaker.Sim/StarStaker.Sim.csproj" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/P0cApp.cs" />
+    <Compile Include="../../packages/com.starstaker.p0c/Runtime/P0cApp.Editor.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/GearUi.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/RobotCommandUi.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/ArenaView.cs" />

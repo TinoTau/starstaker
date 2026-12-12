@@ -15,7 +15,7 @@ namespace StarStaker.P0c
 {
     public sealed partial class P0cApp : MonoBehaviour
     {
-        enum Phase { Menu, Connecting, Playing, Lost }
+        enum Phase { Menu, Connecting, Playing, Lost, Editor }
         Phase phase = Phase.Menu;
         string status = "";
 
@@ -35,7 +35,8 @@ namespace StarStaker.P0c
         /// <summary>稀有程度（0 到 3）的颜色：地上的光柱与背包里的格子用同一份。</summary>
         public static Color LootColor(int rarity) { return LootColors[Mathf.Clamp(rarity, 0, LootColors.Length - 1)]; }
         // 六种玩法，两排各三个。原来还有一项“server default”（不带玩法、进服务器默认的那个房间）：服务器入口只剩一个之后它就是八角笼，留着只是多一个选项（2026-12-11 清掉）
-        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "inner world: side test" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship", "solidyard", "innerside" };
+        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "inner world: side test", "inner world: puzzle test" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship", "solidyard", "innerside", "innerpuzzle" };
+        static bool InnerModeKey(string k) { return k == "innerside" || k == "innerpuzzle"; }
         static readonly string[] LandformKeys = { "plain", "desert", "canyon", "archipelago", "ruins" };
         bool wantRtc = NetSocket.RtcSupported; // 网页版默认同时开不可靠通道；编辑器里没有
         int rtcPhase;   // 0 未开始 1 已启动，等 offer 2 offer 已发出
@@ -162,6 +163,7 @@ namespace StarStaker.P0c
         // 三种视角（GDD-01-R002.1）：0 俯视（MOBA），1 第三人称，2 第一人称。V 键切换；触屏只有俯视。切换视角不改变服务器的判定
         int viewMode;
         int innerCheckpoint = -1;   // 内部关卡里自己碰到过的最后一个检查点（-1：还在起点）
+        bool[] unseenSolids;   // 这一刻看不见的隐形方块体（每帧重算）
         const float SideCamDist = 22f, SideCamLift = 2f;   // 横版镜头离平面多远、比人高多少（占位）
         // 视线和镜头的方向都记在真实空间里：壳体里脚下的“上”一直在变，记在真实空间里才能随着移动连续地转，不会在某些位置突然甩一下
         Vector3 lookW = Vector3.forward;   // 第一、第三人称的视线方向
@@ -287,7 +289,7 @@ namespace StarStaker.P0c
                     GUI.Label(r, T("spawn ", "出生点 ") + (k + 1), inkCentre);
                     if (Event.current.type == EventType.MouseDown && Event.current.button == 0 && r.Contains(Event.current.mousePosition))
                     {
-                        int nb = core.WriteSpawnChoice(gearBuf, k); sock.Send(gearBuf, nb);
+                        int nb = core.WriteSpawnChoice(gearBuf, k); NetSend(gearBuf, nb);
                         Event.current.Use();
                     }
                 }
@@ -341,8 +343,11 @@ namespace StarStaker.P0c
             float dtf = Time.unscaledDeltaTime;
             clockMs += dtf * 1000.0;
             if (phase == Phase.Menu || phase == Phase.Lost) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; DrawIdle(); return; }
+            if (phase == Phase.Editor) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; EditorUpdate(); return; }
+            if (localMatch != null) { localMatch.Pump(clockMs); PlaytestWatch(); }   // 本机试玩：房间就开在这个进程里，按真实时间往前走
+            if (localMatch != null && Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) { NetClose(); phase = Phase.Editor; status = ""; return; }   // 试玩里按 Esc 回编辑器
 
-            var st = sock.Status;
+            var st = NetStatus;
             if (st == NetSocket.State.Closed)
             {
                 status = phase == Phase.Connecting ? "cannot join " + url + ": the server is not running, or it refused this room (the reason is in the server window)" : "connection closed";
@@ -352,7 +357,7 @@ namespace StarStaker.P0c
             if (st == NetSocket.State.Open && !helloSent)
             {
                 int n = core.WriteHello(sendBuf, side, tier, SystemInfo.deviceName ?? "player");
-                sock.Send(sendBuf, n);
+                NetSend(sendBuf, n);
                 helloSent = true;
             }
 
@@ -360,7 +365,7 @@ namespace StarStaker.P0c
             int len;
             Vec2 before = core.Predicted.Pos;
             int corrBefore = core.M.Corrections;
-            while ((len = sock.Receive(recvBuf)) > 0)
+            while ((len = NetReceive(recvBuf)) > 0)
             {
                 if (len >= 3 && recvBuf[0] == Proto.SRtcAnswer)
                 {
@@ -374,7 +379,7 @@ namespace StarStaker.P0c
             if (core.Rejected != 0 && !core.Welcomed)
             {
                 // 服务器拒绝了握手（协议版本不符、单位或阵营无效）：它不会再发别的，停下来把原因显示出来
-                status = core.RejectText; sock.Close(); phase = Phase.Lost;
+                status = core.RejectText; NetClose(); phase = Phase.Lost;
                 return;
             }
             PumpRtc();
@@ -417,7 +422,7 @@ namespace StarStaker.P0c
                 prevPos = core.Predicted.Pos; prevY = core.Predicted.Y;
                 // MOBA 视角：升降来自 E/Q 键（ARN-20）
                 int n = core.Tick(clockMs, inMove, inAim, b, sendBuf, inMoveY, inPitch, inAutoPitch);
-                if (n > 0) { if (core.Unreliable) sock.RtcSend(sendBuf, n); else sock.Send(sendBuf, n); }
+                if (n > 0) { if (core.Unreliable) sock.RtcSend(sendBuf, n); else NetSend(sendBuf, n); }
                 currPos = core.Predicted.Pos; currY = core.Predicted.Y;
                 TraceTick(b);
                 if (!wasAlive || core.LastResult.Flipped || FarApart(prevPos, prevY, currPos, currY)) { prevPos = currPos; prevY = currY; }
@@ -443,7 +448,7 @@ namespace StarStaker.P0c
         /// <summary>建立不可靠通道：握手完成后启动，offer 准备好就通过 WebSocket 发给服务器；通道打开后输入改走它。</summary>
         void PumpRtc()
         {
-            if (!wantRtc || !NetSocket.RtcSupported || !core.Welcomed) { core.Unreliable = false; return; }
+            if (localMatch != null || !wantRtc || !NetSocket.RtcSupported || !core.Welcomed) { core.Unreliable = false; return; }
             int st = sock.RtcState;
             if (rtcPhase == 0) { sock.RtcStart(); rtcPhase = 1; }
             else if (rtcPhase == 1 && st == 2)
@@ -453,7 +458,7 @@ namespace StarStaker.P0c
                 {
                     sendBuf2[0] = Proto.CRtcOffer; sendBuf2[1] = (byte)n; sendBuf2[2] = (byte)(n >> 8);
                     Buffer.BlockCopy(sdpBuf, 0, sendBuf2, 3, n);
-                    sock.Send(sendBuf2, n + 3);
+                    NetSend(sendBuf2, n + 3);
                 }
                 rtcPhase = 2;
             }
@@ -483,7 +488,7 @@ namespace StarStaker.P0c
                 if (kb.leftShiftKey.wasPressedThisFrame) dodgeLatch = true;
                 if (kb.spaceKey.wasPressedThisFrame) jumpLatch = true;
                 if (kb.eKey.wasPressedThisFrame) flyDir = 1;
-                if (kb.bKey.wasPressedThisFrame && core.Rules != null && core.Rules.Pve.Active && core.Entity >= 0) { int bn = core.WriteBeacon(sendBuf, core.Predicted.Pos); sock.Send(sendBuf, bn); } // PvE：把信标放到自己脚下
+                if (kb.bKey.wasPressedThisFrame && core.Rules != null && core.Rules.Pve.Active && core.Entity >= 0) { int bn = core.WriteBeacon(sendBuf, core.Predicted.Pos); NetSend(sendBuf, bn); } // PvE：把信标放到自己脚下
                 if (kb.qKey.wasPressedThisFrame) flyDir = -1;
                 // 降落途中按空格：恢复飞行，重新升回飞行高度，而不是继续降到落地（ARN-41）。在地面上按空格同样直接起飞
                 if (kb.spaceKey.wasPressedThisFrame && core.Predicted.Flight >= MatchRuleSet.MaxFlight) flyDir = 1;
@@ -504,10 +509,10 @@ namespace StarStaker.P0c
                     if (kb.rKey.isPressed) inButtons |= InputCmd.Flask;      // 血瓶（EQP-33）
                     int use = kb.digit1Key.wasPressedThisFrame ? 0 : kb.digit2Key.wasPressedThisFrame ? 1 : kb.digit3Key.wasPressedThisFrame ? 2
                             : kb.digit4Key.wasPressedThisFrame ? 3 : kb.digit5Key.wasPressedThisFrame ? 4 : kb.digit6Key.wasPressedThisFrame ? 5 : -1;
-                    if (use >= 0) { int un = core.WriteUseElement(sendBuf, use % 3, use >= 3); sock.Send(sendBuf, un); }
+                    if (use >= 0) { int un = core.WriteUseElement(sendBuf, use % 3, use >= 3); NetSend(sendBuf, un); }
                     // 7、8、9：把带着的范围、速度、追踪元素扔在脚下给队友（PVE-88）
                     int drop = kb.digit7Key.wasPressedThisFrame ? 0 : kb.digit8Key.wasPressedThisFrame ? 1 : kb.digit9Key.wasPressedThisFrame ? 2 : -1;
-                    if (drop >= 0) { int dn = core.WriteDropElement(sendBuf, drop); sock.Send(sendBuf, dn); }
+                    if (drop >= 0) { int dn = core.WriteDropElement(sendBuf, drop); NetSend(sendBuf, dn); }
                 }
                 showScore = kb.tabKey.isPressed;
                 if (kb.vKey.wasPressedThisFrame && !touchUi)
@@ -772,10 +777,20 @@ namespace StarStaker.P0c
 
             DrawCommandMarkers();
 
-            if (core.Terrain != null && core.Terrain.Solids != null && !core.Terrain.HasFort) view.DrawSolids(core.Terrain.Solids);   // 堡垒的围墙由 DrawFort 画（带破损的阶段）
+            if (core.Terrain != null && core.Terrain.Solids != null && !core.Terrain.HasFort)   // 堡垒的围墙由 DrawFort 画（带破损的阶段）
+            {
+                var course = core.Terrain.Course;
+                if (course != null && course.HiddenSolid.Length > 0)
+                {
+                    // 隐形的平台：己方的眼照到才画（ARC-R110）
+                    unseenSolids = HiddenSolids.Unseen(course, core.Terrain.Solids, core.Growth.Obj, core.Growth.Seen ? core.Growth.Objects : 0, core.Rules, core.Faction, unseenSolids);
+                    view.DrawSolids(core.Terrain.Solids, course.HiddenSolid, unseenSolids);
+                }
+                else view.DrawSolids(core.Terrain.Solids);
+            }
             if (core.Terrain != null && core.Terrain.Movers.Length > 0) view.DrawMovers(core.Terrain.Movers);
             if (core.Terrain != null && core.Terrain.Course != null) view.DrawCourse(core.Terrain.Course, innerCheckpoint);
-            if (core.Terrain != null && core.Terrain.Mech != null && core.MechState != null) view.DrawMech(core.Terrain, core.MechState, core.MechKeyAt);
+            if (core.Terrain != null && core.Terrain.Mech != null && core.MechState != null) view.DrawMech(core.Terrain, core.MechState, core.MechKeyAt, core.Rules.Inner, core.Rules.TickHz, core.FieldNow(), core.Rules);
             if (cam != null) view.BarFacing = cam.transform.rotation;   // 头顶的条正对相机（UI-04）
             view.ViewerFaction = core.Faction;
             for (int k = carried.Count - 1; k >= 0; k--)
@@ -1522,6 +1537,7 @@ namespace StarStaker.P0c
                 boxStyle = new GUIStyle(GUI.skin.box);
             }
             if (phase == Phase.Menu || phase == Phase.Lost) { Menu(w, h); return; }
+            if (phase == Phase.Editor) { EditorGui(w, h); return; }
             TraceGui(s);
             if (phase == Phase.Connecting) { GUI.Label(new Rect(12, 8, w - 24, 30), status, big); return; }
             Hud(w, h);
@@ -1532,7 +1548,7 @@ namespace StarStaker.P0c
         {
             string q = "?mode=" + ModeKeys[mode];
             bool pveMode = ModeKeys[mode] == "pve";
-            if (ModeKeys[mode] == "innerside") return q + "&bots=0";   // 内部关卡：合作闯关，没有代打；成长线由规则集关着，没有别的选项
+            if (InnerModeKey(ModeKeys[mode])) return q + "&bots=0";   // 内部关卡：合作闯关，没有代打；成长线由规则集关着，没有别的选项
             if (ModeKeys[mode] == "solidyard") return q + "&bots=0";   // 测试场用来试走方块体：不要代打（进去就被打死，什么也试不了）
             if (ModeKeys[mode] == "squad" || ModeKeys[mode] == "dualship") return q;   // 战术小队：成长线与 15 个升级道具是这个玩法自带的，没有别的选项
             if (!pveMode && !pvpGrowth) return q;
@@ -1577,8 +1593,8 @@ namespace StarStaker.P0c
             }
             if (ModeKeys[mode] == "squad") GUILayout.Label("tactical squad: no robots, 15 upgrade items each (keys 1-6 spend them). Win: destroy the enemy ship, hold the flag 10 min in total, or wipe them after minute 20.", small);
             if (ModeKeys[mode] == "dualship") GUILayout.Label("dual ship: 100 robots a side from drop pods (B places the beacon), no items at the start: kill enemy robots to earn them (keys 1-6 spend them). Win: destroy the enemy ship, or wipe them after minute 20.", small);
-            if (ModeKeys[mode] == "innerside") GUILayout.Label("inner world, side-scroller test level: A/D walk, Space jump, mouse aims in the plane of the screen. Fall and you return to the last checkpoint. Reach the gold marker to clear it.");
-            if (ModeKeys[mode] != "pve" && ModeKeys[mode] != "squad" && ModeKeys[mode] != "dualship" && ModeKeys[mode] != "innerside")
+            if (InnerModeKey(ModeKeys[mode])) GUILayout.Label("inner world test level: A/D walk, Space jump, mouse aims in the plane of the screen. Fall and you return to the last checkpoint. Reach the gold marker to clear it.");
+            if (ModeKeys[mode] != "pve" && ModeKeys[mode] != "squad" && ModeKeys[mode] != "dualship" && !InnerModeKey(ModeKeys[mode]))
                 pvpGrowth = Choice(new[] { "PvP: no growth", "PvP: with growth (secondary, sets, roguelike, flask)" }, new[] { 0, 1 }, pvpGrowth ? 1 : 0) == 1;
             if (ModeKeys[mode] == "pve" || pvpGrowth)
             {
@@ -1586,6 +1602,7 @@ namespace StarStaker.P0c
                 pveRogue = Choice(new[] { "level 0", "3", "5", "6" }, new[] { 0, 3, 5, 6 }, pveRogue);
             }
             if (GUILayout.Button("JOIN  " + ModeNames[mode], GUILayout.Height(40))) Connect(); // 放在玩法选择下面：选项多的时候不会被挤出屏幕
+            if (GUILayout.Button("LEVEL EDITOR (inner world, side-scroller; no server needed)", GUILayout.Height(30))) EditorOpen();
             GUILayout.Label("You enter wearing what you wore at the end of your last match (first time: a one-handed sword). Change it inside the fortress or your safe zone: I opens the gear screen.", small);
             GUILayout.Label("simulated network (server side)");
             tier = Choice(new[] { "none", "T1 20ms", "T2 80ms 0.5%", "T3 150ms 1%" }, new[] { (int)Proto.TierNone, 0, 1, 2 }, tier);
@@ -1702,7 +1719,7 @@ namespace StarStaker.P0c
                 GUI.Label(new Rect(18, h - 72, 500, 26), c.RemovedReason != 0 ? "You held the gold edge two rounds in a row and were sent out." : c.Rejected != 0 ? c.RejectText : (c.Full ? "Arena is full: watching." : "Watching."), inkBold);
                 var er = new Rect(18f, h - 44f, 160f, 32f);
                 Panel(er, new Color(0.75f, 0.95f, 0.78f)); GUI.Label(er, T("enter arena", "进场"), inkCentre);
-                if (Event.current.type == EventType.MouseDown && Event.current.button == 0 && er.Contains(Event.current.mousePosition)) { Event.current.Use(); int n = c.WriteJoin(sendBuf, side == Proto.SideSpectator ? Proto.SideAuto : side); sock.Send(sendBuf, n); }
+                if (Event.current.type == EventType.MouseDown && Event.current.button == 0 && er.Contains(Event.current.mousePosition)) { Event.current.Use(); int n = c.WriteJoin(sendBuf, side == Proto.SideSpectator ? Proto.SideAuto : side); NetSend(sendBuf, n); }
             }
 
             if (noteTimer > 0f) GUI.Label(new Rect(w * 0.5f - 150, h * 0.5f - 90, 300, 30), note, big);
@@ -1724,7 +1741,7 @@ namespace StarStaker.P0c
             float by = pve ? 100f : 136f;
             // 装备界面开着的时候不画这两个按钮：它们正好压在仓库的页签上，会把点击吃掉
             if (!gearOpen && GUI.Button(new Rect(w - 250, by, 116, 26), "save stats")) SaveStats();
-            if (!gearOpen && GUI.Button(new Rect(w - 128, by, 116, 26), "leave")) { SaveStats(); sock.Close(); phase = Phase.Menu; status = ""; return; }
+            if (!gearOpen && GUI.Button(new Rect(w - 128, by, 116, 26), "leave")) { bool test = localMatch != null; if (!test) SaveStats(); NetClose(); phase = test ? Phase.Editor : Phase.Menu; status = ""; return; }
             if (lastSaved.Length > 0 && !pve) GUI.Label(new Rect(w - 250, 164, 244, 22), lastSaved, small);
 
             // 击杀信息
@@ -1838,7 +1855,7 @@ namespace StarStaker.P0c
             }
         }
 
-        void OnDestroy() { TraceClose(); sock.Close(); }
+        void OnDestroy() { TraceClose(); NetClose(); }
     }
 
     /// <summary>

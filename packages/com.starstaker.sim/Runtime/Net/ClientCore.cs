@@ -169,14 +169,14 @@ namespace StarStaker.Sim.Net
         /// 预测自己的移动时用的“场上会挡人、拉人的实体”：取自最近一次快照里的副武器实体，与服务器给玩家用的是同一种数据（Simulation.Field）。
         /// 快照里的位置、尺寸是量化过的，又晚一点，所以贴着掩体边上走偶尔会被服务器校正一小下；看不见的敌方引力雷不在快照里，被它拉动只能靠校正。
         /// </summary>
-        MotorField FieldNow()
+        public MotorField FieldNow()
         {
             field.Clear();
             if (!Growth.Seen || Growth.Obj == null) return field;
             for (int k = 0; k < Growth.Objects; k++)
             {
                 var o = Growth.Obj[k];
-                field.Add(new Obstacle { Kind = o.Kind, Flags = o.Flags, Faction = o.Faction, Pos = o.Pos, Facing = o.Facing, Width = o.Width, Arc = o.Arc, Body = o.Body, Gravity = o.Gravity });
+                field.Add(new Obstacle { Kind = o.Kind, Flags = o.Flags, Faction = o.Faction, Pos = o.Pos, Facing = o.Facing, Width = o.Width, Arc = o.Arc, Body = o.Body, Gravity = o.Gravity, Y = o.Y, Lift = o.Lift, Top = ObjectShape.TopOf(Rules, o.Kind, o.Y, o.Body) });
             }
             return field;
         }
@@ -471,7 +471,12 @@ namespace StarStaker.Sim.Net
             }
 
             ReadEvents(ref r, nowMs);
-            if (Rules.Inner.Enabled) Proto.ReadMech(ref r, Terrain, tick, ref MechState, ref MechKeyAt);
+            if (Rules.Inner.Enabled)
+            {
+                Proto.ReadMech(ref r, Terrain, tick, ref MechState, ref MechKeyAt);
+                // 有箱子的关卡：上面刚把箱子放回服务器说的位置，把还没确认的输入重放一遍（重放里自己推的那几下又推回去），预测才与箱子对得上
+                if (Terrain != null && Terrain.FreeCount > 0 && Entity >= 0 && Alive && haveReplay) Replay(replayFrom, replayAck);
+            }
             if (Rules.Pve.Active) { if (Proto.ReadPve(ref r, Rules.ArenaSize, ref Pve) && Rules.Growth.Enabled) Proto.ReadGrowth(ref r, Rules.ArenaSize, ref Growth); }
             else if (Rules.Growth.Enabled && r.U8() != 0) Proto.ReadGrowth(ref r, Rules.ArenaSize, ref Growth);   // 开了成长的 PvP 对局（协议 38）
             r.Done();
@@ -528,6 +533,7 @@ namespace StarStaker.Sim.Net
                 rttAvg = rttAvg <= 0f ? rtt : rttAvg + (rtt - rttAvg) * 0.1f;
                 lastAck = ack;
             }
+            haveReplay = false;
             if (!alive || nextSeq - ack > Hist - 2)
             {
                 // 死亡、积压过多：直接采用服务器状态
@@ -540,7 +546,11 @@ namespace StarStaker.Sim.Net
             if (wasAlive && hSeq[h] == ack && hLive[h])
             {
                 float err;
-                if (MotorState.Same(in hState[h], in sv, Shape, CorrectionEps, out err)) return; // 预测正确，什么都不用做
+                if (MotorState.Same(in hState[h], in sv, Shape, CorrectionEps, out err))
+                {
+                    replayFrom = hState[h]; replayAck = ack; haveReplay = true;   // 有箱子的关卡读完机关还要重放一遍（见 ReadSnapshot）：从自己当时的状态起，结果与没重放逐位相同
+                    return; // 预测正确，什么都不用做
+                }
                 if (err > CorrectionEps)
                 {
                     M.Corrections++; M.CorrectionSum += err;
@@ -548,7 +558,15 @@ namespace StarStaker.Sim.Net
                     if (err > 0.5f) M.LargeCorrections++;
                 }
             }
-            // 回到服务器状态，把尚未确认的输入重放一遍
+            Replay(sv, ack);
+        }
+
+        MotorState replayFrom; uint replayAck; bool haveReplay;
+
+        /// <summary>回到服务器状态，把尚未确认的输入重放一遍。</summary>
+        void Replay(MotorState sv, uint ack)
+        {
+            replayFrom = sv; replayAck = ack; haveReplay = true;
             var s = sv;
             var def = Rules.Units[Unit];
             for (uint q = ack + 1; q < nextSeq; q++)

@@ -43,6 +43,7 @@ namespace StarStaker.Sim
         /// 第一次进游戏的玩家身上的装备（EQP-69：“用户第一次进游戏默认给实物单手剑作为占位武器”）：一把实物单手剑，别的什么都没有。
         /// 之后每名玩家用的是他上一次对局结束时身上的那一身（服务器按玩家存着），直到他自己回堡垒换。
         /// </summary>
+        public bool StandardValues;   // 内部世界：装备的词条、武器自带的肉鸽等级、交叉特性不起作用，数值全用标准值（ARC-R62）；套装效果与副武器照常（ARC-R104）
         public string FirstLoadout = "weapon:sword:1-0-0";
         /// <summary>装备清单里第一把这种主武器的文本写法（自动对局、测试给玩家指定主武器时用：指定的也是一件实物）。清单里没有这种武器就报错。</summary>
         public string WeaponItem(int unit)

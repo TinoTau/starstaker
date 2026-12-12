@@ -34,6 +34,13 @@ namespace StarStaker.Sim
         public Vec2 ChaseFrom; public bool Chasing; public int NoChaseUntil; // 成队的小怪追玩家：从哪里开始追的、是不是正在追、放弃之后到哪个 tick 之前不再追（PVE-114）
         public RobotOrderKind Order;
         public Vec2 OrderPos, OrderPos2;
+        public bool IsCar;       // 停着的车（ARC-R99）：场上的一个单位，不动、不出手；玩家坐进去的时候它从场上取下
+        public int TrapHitTick;  // 停着的车上一次被陷阱打到是哪个 tick（同一件陷阱的间隔，占位：所有陷阱共用一个）
+        public int PulledTick;   // 守卫：上一次被引力雷拉着是哪个 tick（被拉着的时候不往回走）
+        public bool Homing;      // 守卫：出了缓冲距离，正在归位——跑回岗位之前不理人（ARC-R115、R119）
+        public float PostY;      // 守卫的岗位有多高（归位时放回去用）
+        public bool Cloaked;     // 隐形的守卫：每个 tick 续上迷彩
+        public bool Posted;      // 守在 OrderPos 的非机器人单位（内部关卡的守卫，ARC-R106）：与“奉命去某处的机器人”同一条规则——不追出那一点 RobotLeashDist 以外，没有目标就走回去
         public int OrderTarget;
         public bool PatrolBack;
         /// <summary>机器人正在跳（PVE-132：滞空强化就是玩家的跳跃滞空）：这期间按 JumpVel 水平移动，落地为止。</summary>
@@ -353,6 +360,20 @@ namespace StarStaker.Sim
         }
 
         /// <summary>把一份运动状态放到 pos 处的地面上（出生、复活、换地形、运兵舱落地都用它）。平地上高度就是 0。</summary>
+        /// <summary>
+        /// 点 p 离守卫 i 的岗位多远（平方）：站岗的守卫，岗位是一个点；巡逻的守卫（ARC-R122），岗位是它来回走的那一段路。
+        /// 追踪距离、缓冲距离、被引力雷拉走的上限，量的都是这个距离。
+        /// </summary>
+        public float PostDistSq(int i, Vec2 p)
+        {
+            Vec2 a = E[i].OrderPos, b = E[i].Order == RobotOrderKind.Patrol ? E[i].OrderPos2 : a, d = b - a;
+            float len2 = d.LenSq;
+            if (len2 < 1e-6f) return Vec2.DistSq(p, a);
+            float t = ((p.X - a.X) * d.X + (p.Z - a.Z) * d.Z) / len2;
+            t = t < 0f ? 0f : t > 1f ? 1f : t;
+            return Vec2.DistSq(p, a + d * t);
+        }
+
         MotorState OnGround(MotorState m, Vec2 pos)
         {
             m.Pos = pos; m.Y = Terrain.StandHeight(pos.X, pos.Z); m.PeakY = m.Y;
@@ -372,11 +393,15 @@ namespace StarStaker.Sim
         }
 
         // ------------------------------------------------------------------ 指令入口（ICommandSink）
+        /// <summary>试玩录像用（LocalMatch）：玩家进场、每一条交进来的输入各通知一次。平时为 null。</summary>
+        public IPlayTap PlayTap;
+
         public void SubmitInput(int entity, InputCmd input, uint seq, uint clientTimeMs, float viewTick)
         {
             if ((uint)entity >= (uint)Count) return;
             int q = SlotOf[entity];
             if (q < 0) return;
+            if (PlayTap != null) PlayTap.Input(Tick, entity, input);
             if (inCount[q] == InputQueueSize) { inHead[q] = (inHead[q] + 1) % InputQueueSize; inCount[q]--; } // 队列满：丢最旧的
             int at = (inHead[q] + inCount[q]) % InputQueueSize;
             inQ[q][at] = input; inSeq[q][at] = seq; inTime[q][at] = clientTimeMs; inView[q][at] = viewTick;
@@ -670,6 +695,7 @@ namespace StarStaker.Sim
                 }
                 E[i].Alive = true;
                 E[i].M = OnGround(E[i].M, at);
+                if (Rules.Inner.Enabled && SlotOf[i] >= 0) InnerPlace(i);
                 Emit(MatchEventType.Respawn, i, 0, E[i].M.Pos);
             }
         }
@@ -880,7 +906,7 @@ namespace StarStaker.Sim
                 if (E[i].Jumping) { E[i].M.Vel = E[i].JumpVel; continue; } // 跳在空中的机器人：按起跳时定好的水平速度飞，落地之前不索敌、不出手、不转向
                 if (def.Brain == UnitBrain.Animal) { AnimalBrain(i, def); continue; }
                 int f = E[i].Faction;
-                bool robot = E[i].Kind == EntityKind.Robot;
+                bool robot = E[i].Kind == EntityKind.Robot || E[i].Posted;   // 守卫按机器人的指令规则走（守在一点）
                 bool canFight = !(robot && E[i].Order == RobotOrderKind.Repair);
 
                 if ((Tick + i) % retargetTicks == 0 || (E[i].Target >= 0 && !ValidTarget(E[i].Target)))
@@ -902,6 +928,9 @@ namespace StarStaker.Sim
                     if (E[i].Squad != 0) SquadChase(i);
                     // 奉命去某处（移动指令）的机器人不追出离那一点 RobotLeashDist 以外：否则会被引得越走越远，丢下要守的地方
                     if (robot && E[i].Order == RobotOrderKind.Move && E[i].Target >= 0 && Vec2.DistSq(E[E[i].Target].M.Pos, E[i].OrderPos) > Rules.RobotLeashDist * Rules.RobotLeashDist) E[i].Target = -1;
+                    // 守卫自己在追踪距离之外（被引力雷吸出去了）：不找目标，先走回去（ARC-R115）
+                    if (E[i].Posted && (E[i].Homing || PostDistSq(i, E[i].M.Pos) > Rules.RobotLeashDist * Rules.RobotLeashDist
+                        || (E[i].Target >= 0 && PostDistSq(i, E[E[i].Target].M.Pos) > Rules.RobotLeashDist * Rules.RobotLeashDist))) E[i].Target = -1;
                 }
 
                 Vec2 desired = new Vec2(0, 0);
@@ -977,6 +1006,12 @@ namespace StarStaker.Sim
                 }
                 else if (f == Rules.WildFaction && Terrain.HasFort) desired = NativeAdvance(i, def); // 土著没有可打的单位：去拆堡垒（PVE-08、10）
                 float speed = def.Speed * Rules.Equip.SpeedMul(AttrOf(i, Attr.Speed)) * PartMul(i, PartEffect.SpeedMul);
+                if (E[i].Posted && t < 0)
+                {
+                    // 守卫没有目标：被引力雷拉着的时候不往回走；否则是在回岗位——快速跑回去（ARC-R119）
+                    if (E[i].PulledTick >= Tick - 1 && !E[i].Homing) desired = new Vec2(0f, 0f);
+                    else if (E[i].Homing || PostDistSq(i, E[i].M.Pos) > Rules.RobotArriveDist * Rules.RobotArriveDist) speed *= Rules.Inner.GuardReturnSpeedMul;   // 离了岗位（或巡逻的那段路）：跑回去；在路上巡逻是平常的速度
+                }
                 E[i].M.Vel = desired * speed;
                 if (robot && desired.LenSq > 0f && E[i].SteerTick == Tick)
                 {
@@ -1291,7 +1326,7 @@ namespace StarStaker.Sim
             E[i].BeamAim = aimNow; E[i].BeamPitch = pitch;
             if (t >= 0 && !c.AutoPitch && AimsAtObject(i, dir, pitch, w.Range * rmul)) t = -1; // 自己抬枪瞄着真眼：照在眼上，不照人
             // 俯视（自动俯仰）：这一束到目标的路上有打得中的敌方实体、或穿过身上挂着敌方子眼的队友，先照在眼上（“MOBA 模式下都应该先打眼”），与子弹同一个判断
-            if (t >= 0 && c.AutoPitch && AnyStoppers && ObjectStops(E[i].Faction, i, E[i].M.Pos, E[t].M.Pos, amount)) { E[i].BeamTarget = -1; E[i].BeamUntilTick = Tick + pulse + Ticks(w.BeamShowGraceSec); return; }
+            if (t >= 0 && c.AutoPitch && AnyStoppers && ObjectStops(E[i].Faction, i, E[i].M.Pos, E[i].M.Y + Rules.SightHeight, E[t].M.Pos, E[t].M.Y + Rules.SightHeight, amount)) { E[i].BeamTarget = -1; E[i].BeamUntilTick = Tick + pulse + Ticks(w.BeamShowGraceSec); return; }
             // 横扫接照射（EQP-62）：照到的是刚被自己横扫打中的人，直接从满聚焦开始；用掉即止
             if (t >= 0 && E[t].SweptBy == i && Tick <= E[t].SweptUntil)
             {
@@ -1803,6 +1838,8 @@ namespace StarStaker.Sim
 
         void Die(int source, int sourceFaction, int target)
         {
+            // 开着车的人护盾归零：坏的是车，人被弹出来、不算被打倒（ARC-R95“有血量……最后被破坏”）
+            if (Driving != null && SlotOf[target] >= 0 && Driving[SlotOf[target]] >= 0) { LeaveCar(target, true); return; }
             // 护盾归零即死亡（GDD-01-R003.2）
             E[target].Shield = 0f; E[target].Alive = false; E[target].M.Vel = new Vec2(0, 0);
             E[target].M.Y = Terrain.Ground(E[target].M.Pos.X, E[target].M.Pos.Z, 0.1f); E[target].M.VelY = 0f; E[target].M.HangLeft = 0; E[target].M.Hover = false; E[target].M.DashVelY = 0f;
@@ -1901,6 +1938,8 @@ namespace StarStaker.Sim
                         UnitDef di = Rules.Units[E[i].Unit], dj = Rules.Units[E[j].Unit];
                         if (di.Immovable && dj.Immovable) continue;
                         bool solid = di.Immovable || dj.Immovable;
+                        // 正在归位的守卫（ARC-R115、R119）从玩家身上穿过去：横版里它绕不开、跳不过，不然路上站个人它就回不了岗位
+                        if ((pi || pj) && !solid && (E[i].Homing || E[j].Homing)) continue;
                         if ((pi || pj) && !solid && !Rules.IsHostile(E[i].Faction, E[j].Faction) && (pi ? dj : di).Brain != UnitBrain.Animal) continue;
                         float rr = ri + dj.Radius;
                         Vec2 d = E[j].M.Pos - E[i].M.Pos;
@@ -1960,7 +1999,8 @@ namespace StarStaker.Sim
                         // 屏障挡敌方的弹道（GDD-03-R016.2）：这一步要走的那一小段穿过屏障就停在那里
                         Vec2 toAim = aimAt - a; float al = toAim.Len;
                         Vec2 stepEnd = al <= speed * Dt ? aimAt : a + toAim * (speed * Dt / al);
-                        if (ObjectStops(Proj[p].Faction, Proj[p].Owner, a, stepEnd, Proj[p].Damage)) { gone = true; EmitHit(Proj[p].Owner, t, Proj[p].ShotSeq, Proj[p].Id, HitVerdict.Blocked, 0f); }
+                        float frac = al <= speed * Dt ? 1f : speed * Dt / al;   // 这一步走到瞄准点的几分之几：高度按同样的比例算（屏障、掩体有高度，ARC-R116）
+                        if (ObjectStops(Proj[p].Faction, Proj[p].Owner, a, Proj[p].Y, stepEnd, Proj[p].Y + (aimY - Proj[p].Y) * frac, Proj[p].Damage)) { gone = true; EmitHit(Proj[p].Owner, t, Proj[p].ShotSeq, Proj[p].Id, HitVerdict.Blocked, 0f); }
                     }
                     if (!gone && HitGeometry.Chase(Shape, ref Proj[p].Pos, ref Proj[p].Y, ref Proj[p].Vel, ref Proj[p].VelY, aimAt, aimY, speed, Dt, aimRadius))
                     {
@@ -2087,6 +2127,8 @@ namespace StarStaker.Sim
             }
             for (int b = 0; b < FortDown.Length; b++) h = (h ^ (uint)FortDown[b]) * 1099511628211UL;
             for (int k = 0; k < MechState.Length; k++) h = (h ^ MechState[k]) * 1099511628211UL;
+            for (int m = 0; m < Terrain.FreePos.Length; m++)
+                if (Terrain.Drive[m].Free) { h = (h ^ (uint)BitConverter.SingleToInt32Bits(Terrain.FreePos[m].X)) * 1099511628211UL; h = (h ^ (uint)BitConverter.SingleToInt32Bits(Terrain.FreePos[m].Y)) * 1099511628211UL; h = (h ^ (uint)BitConverter.SingleToInt32Bits(Terrain.FreePos[m].Z)) * 1099511628211UL; }
             return h;
         }
 

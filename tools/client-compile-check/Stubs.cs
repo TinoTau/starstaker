@@ -13,7 +13,7 @@ namespace UnityEngine.InputSystem
     public class Keyboard
     {
         public static Keyboard current;
-        public KeyControl wKey, aKey, sKey, dKey, qKey, eKey, rKey, fKey, bKey, vKey, iKey, tabKey, spaceKey, leftShiftKey, rightShiftKey, escapeKey, enterKey, leftCtrlKey, leftAltKey, cKey, xKey, zKey, gKey, hKey, tKey, mKey, nKey, pKey, kKey, lKey, oKey, uKey, yKey, jKey;
+        public KeyControl wKey, aKey, sKey, dKey, qKey, eKey, rKey, fKey, bKey, vKey, iKey, tabKey, spaceKey, leftShiftKey, rightShiftKey, escapeKey, enterKey, deleteKey, leftCtrlKey, leftAltKey, cKey, xKey, zKey, gKey, hKey, tKey, mKey, nKey, pKey, kKey, lKey, oKey, uKey, yKey, jKey;
         public KeyControl digit0Key, digit1Key, digit2Key, digit3Key, digit4Key, digit5Key, digit6Key, digit7Key, digit8Key, digit9Key, f1Key, f2Key, f3Key, f4Key, f5Key, upArrowKey, downArrowKey, leftArrowKey, rightArrowKey, backquoteKey, minusKey, equalsKey;
         public ButtonControl anyKey;
     }

@@ -136,7 +136,7 @@ static class Program
         if (roomOptions == 0) return rooms[0];
         if (!roomsEnabled) throw new ArgumentException("this server was started without --rooms; connect to /ws without a query");
         string mode = q["mode"].ToString();
-        if (mode != "octagon" && mode != "shell" && mode != "planet" && mode != "pve" && mode != "squad" && mode != "dualship" && mode != "solidyard" && mode != "innerside") throw new ArgumentException("mode must be octagon, shell, planet, pve, squad, dualship, solidyard or innerside, got '" + mode + "'");
+        if (mode != "octagon" && mode != "shell" && mode != "planet" && mode != "pve" && mode != "squad" && mode != "dualship" && mode != "solidyard" && mode != "innerside" && mode != "innerpuzzle") throw new ArgumentException("mode must be octagon, shell, planet, pve, squad, dualship, solidyard, innerside or innerpuzzle, got '" + mode + "'");
         string landform = q.ContainsKey("landform") ? q["landform"].ToString() : null;
         int civ = q.ContainsKey("civ") ? int.Parse(q["civ"].ToString(), CultureInfo.InvariantCulture) : -1;
         int bots = q.ContainsKey("bots") ? int.Parse(q["bots"].ToString(), CultureInfo.InvariantCulture) : -1;
@@ -149,7 +149,7 @@ static class Program
         string key = mode + "|" + landform + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
         foreach (var r in rooms) if (r.Key == key) return r;
         if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
-        var h = MakeHost(mode == "pve" ? "pve-zone" : mode == "squad" ? "squad-4v4" : mode == "dualship" ? "dualship-4v4" : mode == "solidyard" ? "solid-yard" : mode == "innerside" ? "inner-side-test" : mode, landform, -1, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
+        var h = MakeHost(mode == "pve" ? "pve-zone" : mode == "squad" ? "squad-4v4" : mode == "dualship" ? "dualship-4v4" : mode == "solidyard" ? "solid-yard" : mode == "innerside" ? "inner-side-test" : mode == "innerpuzzle" ? "inner-puzzle-test" : mode, landform, -1, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
         if (h.Rules.TickHz != rooms[0].Host.Rules.TickHz) throw new ArgumentException("rule set '" + h.Rules.Name + "' ticks at " + h.Rules.TickHz + " Hz, the server loop at " + rooms[0].Host.Rules.TickHz);
         Console.WriteLine("room opened: " + key);
         return AddRoom(key, h);

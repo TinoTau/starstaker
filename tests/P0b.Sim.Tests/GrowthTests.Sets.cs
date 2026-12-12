@@ -60,6 +60,39 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(0, s.ObjectCount); Assert.Equal(0, log.Count(MatchEventType.Explode));
         }
 
+        // ARC-R120（用户 2026-12-12 15:59）：“外部世界的屏障和掩体也要改高度设定，允许跳上巨大化的三角雷”
+        // 在外面（PvE 场地）：巨大化的三角雷平地上走不进去，跳得上去、站得住；从它上面整段飞过去的一击不挡，高度以内的照样挡
+        [Fact]
+        public void OutsideTheGiantMineCanBeJumpedOntoAndAttacksAboveItPass()
+        {
+            Log log; int p;
+            var r = WithSet(SecondaryKind.Mine, 2, 0);
+            var s = Start(r, out log, out p);
+            Press(s, p, InputCmd.Secondary);
+            var o = s.Objects[0];
+            float top = o.Y + r.Growth.SetNumbers.CoverTopHeight;
+            Assert.True(r.Growth.SetNumbers.CoverTopHeight > 0f && r.Growth.SetNumbers.CoverTopHeight < r.JumpHeight);
+            // 从外面平着走：被挡在边上
+            Put(s, p, o.Pos.X - o.Body - 1.5f, o.Pos.Z);
+            for (int k = 0; k < 40; k++) { s.SubmitInput(p, InputCmd.From(new Vec2(1f, 0f), 0f, 0), seq++, 0, -1f); s.Step(); }
+            Assert.True(s.E[p].M.Pos.X < o.Pos.X - o.Body + 0.05f, "walked into the giant mine at ground level");
+            // 跳着走：上到顶面，站得住
+            bool stood = false;
+            for (int k = 0; k < 90 && !stood; k++)
+            {
+                bool onGround = s.E[p].M.Y <= s.Terrain.FieldHeight(s.E[p].M.Pos.X, s.E[p].M.Pos.Z) + 0.001f;
+                s.SubmitInput(p, InputCmd.From(new Vec2(1f, 0f), 0f, onGround ? InputCmd.Jump : (byte)0), seq++, 0, -1f); s.Step();
+                stood = Math.Abs(s.E[p].M.Y - top) < 1e-3f && s.E[p].M.VelY == 0f;
+            }
+            Assert.True(stood, "never stood on the giant mine: y=" + s.E[p].M.Y + " top=" + top);
+            Wait(s, p, 0.5); Assert.Equal(top, s.E[p].M.Y, 3);
+            // 攻击：高度以内的被挡；整段在顶面之上的过去
+            Vec2 left = new Vec2(o.Pos.X - 5f, o.Pos.Z), right = new Vec2(o.Pos.X + 5f, o.Pos.Z);
+            Assert.True(s.ObjectStops(s.Rules.WildFaction, -1, right, o.Y + 0.5f, left, o.Y + 0.5f, 50f));
+            Assert.False(s.ObjectStops(s.Rules.WildFaction, -1, right, top + 0.5f, left, top + 0.5f, 50f));
+            Assert.True(s.ObjectStops(s.Rules.WildFaction, -1, right, top + 2f, left, o.Y + 0.2f, 50f));      // 从上面斜着打下来、穿过它的高度
+        }
+
         [Fact]
         public void MineA4ExplodesAndSplitsIntoSixOrdinaryMines()
         {

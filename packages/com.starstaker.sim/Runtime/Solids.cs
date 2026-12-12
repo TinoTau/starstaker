@@ -504,5 +504,6 @@ namespace StarStaker.Sim
     public sealed class SolidMover
     {
         public SolidGroup Group; public SolidTrack Track; public SolidPose Prev;
+        public bool Water;   // 画成水（规则上没有区别）
     }
 }

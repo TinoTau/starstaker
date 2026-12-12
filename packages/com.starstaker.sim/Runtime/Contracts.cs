@@ -10,6 +10,8 @@ namespace StarStaker.Sim
     /// <summary>
     /// 一个 tick 的玩家输入。字段就是线上传输的量化值：客户端预测和服务器用完全相同的数，结果逐位一致。
     /// </summary>
+    public interface IPlayTap { void Joined(int tick, int entity, int unit); void Input(int tick, int entity, InputCmd input); }
+
     public struct InputCmd
     {
         public sbyte MoveX, MoveZ; // -127..127

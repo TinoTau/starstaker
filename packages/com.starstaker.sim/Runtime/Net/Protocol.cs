@@ -13,7 +13,7 @@ namespace StarStaker.Sim.Net
 
     public static class Proto
     {
-        public const byte Version = 51;
+        public const byte Version = 59;
         // 客户端 -> 服务器
         public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CSpawn = 13 /* 选出生点（SQD-11）：u8 己方出生点的序号 */, CDropGear = 12 /* 把背包里的一件装备扔在脚下：u16 装备清单里的序号 */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
@@ -295,7 +295,7 @@ namespace StarStaker.Sim.Net
         //   u8 能源动物数、每只 u16 实体 + u8 捕获进度（0 到 255）。
         public const int ZoneHurricane = 1, ZoneFlooded = 2, ZoneRoofBroken = 4, ZoneLandBridges = 8;
 
-        // 内部关卡的机关（协议 51）：u8 件数；每件 u8 状态；受控的平台再带 u32：它在这一个 tick 的轨迹时间；钥匙再带三个 f32：它此刻在哪。没有机关的关卡件数为 0。
+        // 内部关卡的机关（协议 52；箱子也带三个 f32：它的位置）：u8 件数；每件 u8 状态；受控的平台再带 u32：它在这一个 tick 的轨迹时间；钥匙再带三个 f32：它此刻在哪。没有机关的关卡件数为 0。
         static void WriteMech(ref W w, Simulation sim)
         {
             var parts = sim.Terrain.Mech;
@@ -305,7 +305,9 @@ namespace StarStaker.Sim.Net
             {
                 w.U8(sim.MechState[k]);
                 if (parts[k].Kind == MechKind.Platform) w.U32((uint)sim.Terrain.MoverPhase(parts[k].Mover, sim.Tick));
+                if (parts[k].Kind == MechKind.Seesaw) { w.U32((uint)sim.Terrain.MoverPhase(parts[k].Mover, sim.Tick)); w.U32((uint)sim.Terrain.MoverPhase(parts[k].Mover2, sim.Tick)); }
                 if (parts[k].Kind == MechKind.Key) { w.F32(sim.KeyAt[k].X); w.F32(sim.KeyAt[k].Y); w.F32(sim.KeyAt[k].Z); }
+                if (parts[k].Kind == MechKind.Crate) { var c = sim.Terrain.FreePos[parts[k].Mover]; w.F32(c.X); w.F32(c.Y); w.F32(c.Z); }
             }
         }
 
@@ -329,9 +331,20 @@ namespace StarStaker.Sim.Net
                     // 只在与自己推算的不一样时才改：一样的话不动它，免得把“上一个 tick 在哪”冲掉
                     if (d.Rate != rate || t.MoverPhase(t.Mech[k].Mover, tick) != phase) t.SetMoverDrive(t.Mech[k].Mover, phase, tick, rate, rate);
                 }
+                if (t.Mech[k].Kind == MechKind.Seesaw)
+                {
+                    // 跷跷板的两头：状态减 1 是这一头的速率，另一头相反（与 Simulation.StepMech 同一条规则）
+                    int ph1 = (int)r.U32(), ph2 = (int)r.U32(), rate = state[k] - 1;
+                    if (t.Drive[t.Mech[k].Mover].Rate != rate || t.MoverPhase(t.Mech[k].Mover, tick) != ph1) t.SetMoverDrive(t.Mech[k].Mover, ph1, tick, rate, rate);
+                    if (t.Drive[t.Mech[k].Mover2].Rate != -rate || t.MoverPhase(t.Mech[k].Mover2, tick) != ph2) t.SetMoverDrive(t.Mech[k].Mover2, ph2, tick, -rate, -rate);
+                }
                 if (t.Mech[k].Kind == MechKind.Key) keyAt[k] = new Vec3(r.F32(), r.F32(), r.F32());
+                if (t.Mech[k].Kind == MechKind.Crate) t.SetFree(t.Mech[k].Mover, new Vec3(r.F32(), r.F32(), r.F32()));   // 箱子回到服务器说的位置；之后把还没确认的输入重放一遍（ClientCore）
             }
             t.SetDoorsOpen(doors);
+            int zones = 0;
+            for (int k = 0; k < t.Mech.Length; k++) if (t.Mech[k].IsZone && state[k] != 0) zones |= 1 << k;
+            t.ZonesOn = zones;
         }
 
         static void WritePve(ref W w, Simulation sim, bool full)
@@ -436,6 +449,8 @@ namespace StarStaker.Sim.Net
                 w.U8((int)Math.Min(255f, (float)Math.Round(o.Body * 10f))); w.U8((int)Math.Min(255f, (float)Math.Round(o.Gravity * 10f))); w.U8((int)Math.Min(255f, (float)Math.Round(o.Lift * 10f)));
                 // 放它的那个人用的机体：残影照着这个模型画（ROG-07）。主人不在了记 255
                 w.U8(o.Owner >= 0 && o.Owner < sim.Count ? sim.E[o.Owner].Unit : 255);
+                // 它立在多高（厘米，带符号）：有顶面的物理掩体，客户端要用它预测“站上去”（ARC-R104）
+                w.U16((ushort)(short)Math.Max(-32768f, Math.Min(32767f, (float)Math.Round(o.Y * 100f))));
             }
             // v40：自己背包里的素材（谁捡归谁，没有全队合计，EQP-65）；观战的没有背包，全是 0
             int vq = viewer >= 0 ? sim.SlotOf[viewer] : -1;
@@ -509,6 +524,7 @@ namespace StarStaker.Sim.Net
                 o.Width = r.U16() * 0.01f; o.Arc = r.U8() * (6.28318548f / 255f); o.TicksLeft = r.U16();
                 o.Body = r.U8() * 0.1f; o.Gravity = r.U8() * 0.1f; o.Lift = r.U8() * 0.1f;
                 o.OwnerUnit = r.U8();
+                o.Y = (short)r.U16() * 0.01f;
                 v.Obj[k] = o;
             }
             int mats = r.U8();
@@ -702,6 +718,7 @@ namespace StarStaker.Sim.Net
     {
         public SecondaryKind Kind; public ObjFlags Flags; public int Faction; public Vec2 Pos;
         public float Facing, Radius, Hp01, Width, Arc;
+        public float Y;                   // 它立在多高（精度 1 厘米）
         public float Body, Gravity, Lift; // 实体半径、引力范围、身体中心离地多高（精度 0.1 米）
         public int OwnerUnit;             // 放它的人用的机体（255 为不知道）：残影照着画
         public int TicksLeft;             // 三角雷：离爆炸；别的：离消失；65535 为不会自己消失

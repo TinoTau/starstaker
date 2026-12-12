@@ -170,6 +170,15 @@ namespace StarStaker.Sim
         {
             if (!E[player].Alive || !E[player].Deployed) return false;
             Vec2 at = E[player].M.Pos;
+            if (Rules.Inner.Enabled)
+            {
+                // 内部世界（ARC-R89，用户 2026-12-12：“只在起点和检查点”）：起点，或者自己到过的检查点跟前
+                var course = Terrain.Course; float y = E[player].M.Y, rr = Rules.Inner.SwitchRadius;
+                if (Near(course.Start, at, y, rr)) return true;
+                int reached = InnerCheckpoint[SlotOf[player]];
+                for (int c = 0; c <= reached && c < course.Checkpoints.Length; c++) if (Near(course.Checkpoints[c], at, y, rr)) return true;
+                return false;
+            }
             if (Rules.Pve.Active)
             {
                 Vec2 c = Terrain.FortCentre; float h = Rules.Pve.Fort.HalfSize;
@@ -188,7 +197,8 @@ namespace StarStaker.Sim
             why = "";
             int q = player >= 0 && player < SlotOf.Length ? SlotOf[player] : -1;
             if (RogMain == null || q < 0) { why = "not in a match with equipment"; return WearResult.NotInMatch; }
-            if (!CanSwitchHere(player)) { why = "equipment can only be changed inside your fortress"; return WearResult.NotInFort; }
+            if (Rules.Inner.Enabled && IsDriving(player)) { why = "leave the vehicle before changing equipment"; return WearResult.NotInFort; }
+            if (!CanSwitchHere(player)) { why = Rules.Inner.Enabled ? "equipment can only be changed at the start or at a checkpoint you have reached" : "equipment can only be changed inside your fortress"; return WearResult.NotInFort; }
             if (Tick < SwitchReadyTick[q]) { why = "equipment was changed a moment ago; wait " + ((SwitchReadyTick[q] - Tick + Rules.TickHz - 1) / Rules.TickHz) + " s"; return WearResult.Cooldown; }
             if (lo.Items[(int)Slot.Weapon] == null) { why = "you need a main weapon: pick one before taking this one off"; return WearResult.Invalid; } // 手上的主武器就是武器格里的那一件实物（EQP-69）
             why = Rules.Equip.Check(lo, Rules.Growth);
@@ -196,7 +206,7 @@ namespace StarStaker.Sim
             why = "";
             Wear(player, lo);
             // PvE 里在堡垒中随时切换，PvP 里共享 60 秒冷却（EQP-58）
-            SwitchReadyTick[q] = Tick + Ticks(Rules.Pve.Active ? Rules.Equip.SwitchCooldownPveSec : Rules.Equip.SwitchCooldownSec);
+            SwitchReadyTick[q] = Tick + Ticks(Rules.Pve.Active || Rules.Inner.Enabled ? Rules.Equip.SwitchCooldownPveSec : Rules.Equip.SwitchCooldownSec);
             return WearResult.Ok;
         }
 
@@ -210,7 +220,9 @@ namespace StarStaker.Sim
             if (RogMain == null || q < 0) throw new InvalidOperationException("Wear needs a player in a match with the growth line on");
             string problem = Rules.Equip.Check(lo, Rules.Growth);
             if (problem != null) throw new ArgumentException("this loadout is not allowed: " + problem);
-            int[] total = Rules.Equip.Totals(lo);
+            // 内部世界：数值用标准值（ARC-R62、IW-010）——词条、武器自带的肉鸽等级、交叉特性都不带进来；带进来的是主武器的种类、副武器和套装效果（ARC-R104）
+            bool standard = Rules.Equip.StandardValues;
+            int[] total = standard ? new int[Attr.All] : Rules.Equip.Totals(lo);
             for (int a = 0; a < Attr.Count; a++) Attrs[q][a] = (byte)total[a];
             E[player].M.Flight = (byte)total[Attr.Flight];
             var weapon = lo.Items[(int)Slot.Weapon];
@@ -219,19 +231,16 @@ namespace StarStaker.Sim
                 if (weapon.Unit != E[player].Unit)
                 {
                     // 换了主武器：出手相关的运动状态清零（弹匣、热量、前摇、连发、势能、连招、蓄力），位置与移动不动
-                    E[player].Unit = (short)weapon.Unit;
-                    ref MotorState m = ref E[player].M;
-                    m.Heat = 0; m.Ammo = 0; m.AttackCd = 0; m.StallLeft = 0; m.WindLeft = 0; m.WindHeavy = false; m.WindLunge = 0; m.BurstLeft = 0; m.Bursting = false;
-                    m.Momentum = 0; m.LastAct = 0; m.ChainLeft = 0; m.ChargeTicks = 0;
+                    ChangeUnit(player, weapon.Unit);
                 }
                 // 这把武器自带的肉鸽等级（R005）；测试用的开局等级（Growth.Start…）比它高时取高的，和开局时一样
                 var g = Rules.Growth;
-                RogMain[q][Rog.Range] = (byte)Math.Max(weapon.RogRange, Math.Max(g.StartMainLevel, g.StartRange));
-                RogMain[q][Rog.Speed] = (byte)Math.Max(weapon.RogSpeed, Math.Max(g.StartMainLevel, g.StartSpeed));
-                RogMain[q][Rog.Track] = (byte)Math.Max(weapon.RogTrack, Math.Max(g.StartMainLevel, g.StartTrack));
+                RogMain[q][Rog.Range] = (byte)Math.Max(standard ? 0 : weapon.RogRange, Math.Max(g.StartMainLevel, g.StartRange));
+                RogMain[q][Rog.Speed] = (byte)Math.Max(standard ? 0 : weapon.RogSpeed, Math.Max(g.StartMainLevel, g.StartSpeed));
+                RogMain[q][Rog.Track] = (byte)Math.Max(standard ? 0 : weapon.RogTrack, Math.Max(g.StartMainLevel, g.StartTrack));
             }
             var necklace = lo.Items[(int)Slot.Necklace];
-            SetCross(player, necklace != null && !necklace.SetNecklace ? necklace.CrossTrait : -1); // 特性项链的交叉特性：手上的主武器正是它指定的那种才生效
+            SetCross(player, !standard && necklace != null && !necklace.SetNecklace ? necklace.CrossTrait : -1); // 特性项链的交叉特性：手上的主武器正是它指定的那种才生效
             int setA, setB;
             Rules.Equip.SetPieces(lo, lo.Secondary, out setA, out setB);
             if (SecKind[q] != lo.Secondary) Equip(player, lo.Secondary, setA, setB);

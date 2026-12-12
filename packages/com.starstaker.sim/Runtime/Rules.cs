@@ -245,6 +245,37 @@ namespace StarStaker.Sim
         public float SwitchRearmSec = 0.4f;     // 开关挨了一下之后，这么久之内再挨不算（同一下攻击只切换一次）
         public float KeyReturnSec = 20f;        // 掉在地上的钥匙这么久没人捡就回到原来的地方（ARC-R68，用户：“一定时间内（20秒）”）
         public float KeyLostReturnSec = 5f;     // 掉到够不着的地方的钥匙这么久就回去（ARC-R70）
+        public float CratePushSpeed = 2.5f;     // 推着箱子走的速度（米/秒；比人走得慢）
+        public float CrateLiftStep = 0.6f;      // 箱子一个 tick 最多被底下升上来的东西顶高这么多
+        public int Cars;                        // 这张关卡有几辆车（由关卡蓝图定）
+        public float CarTopHeight = 1.0f;       // 占位：车顶离它停的地面多高——从上面落到车顶上就坐进去（ARC-R95“跳到载具头上就坐进去”）
+        public float CarEnterBand = 0.3f;       // 占位：脚落在车顶以下这么多以内都算落在车顶上（下落一步最多走这么远）
+        public float CarCrushDamage = 60f;      // 占位：碾压——开着车碰到敌人，每隔 CarCrushSec 扣它这么多（ARC-R95“碾压能力”）
+        public float CarCrushSec = 0.5f;
+        public float CarCrushReach = 0.6f;      // 占位：车身之外这么远以内的敌人算被碾到
+        public float CarReenterSec = 1f;        // 占位：下车之后这么久之内不会又坐回去
+        public float MagnetReach = 0.8f;        // 占位：身体离磁性表面这么近（再加半个身体）就被吸住（ARC-R94）
+        public float MagnetLetGoSpeed = 1f;     // 占位：离开磁性表面的速度超过这么多，就不再被它吸回去
+        public float MagnetLaunchSpeed = 9f;    // 占位：从天花板、地板一类的磁性表面弹开时的纵向速度
+        public float GuardPullFar = 14f;        // 占位：引力雷最多能把小怪、精英守卫拉到离岗位这么远（ARC-R118“小怪精英守卫被拉得最远”）
+        public float GuardPullNear = 3f;        // 占位：首领守卫最多被拉到离岗位这么远（ARC-R118“首领守卫拉得近”）
+        public float GuardReturnSpeedMul = 3f;  // 占位：守卫跑回岗位时的速度是平常的这么多倍（ARC-R119“快速跑回去”）
+        public float GuardBuffer = 4f;          // 占位：缓冲距离——守卫被弄到离岗位“追踪距离 + 这么多”以内，自己走回去；再远就直接归位（ARC-R115）
+        public float GuardLeash = 8f;           // 占位：守卫的追踪距离——只打离它的岗位这么近以内的目标，丢了目标走回岗位（ARC-R106）
+        public int Guards;                      // 这张关卡有几个守卫（由关卡蓝图定；规则集按它留出敌人的位置）
+        public float SwitchRadius = 2f;         // 离起点、到过的检查点这么近才能换装（ARC-R89“只在起点和检查点”）
+        public float SwingCatch = 1.5f;         // 离摆荡点比绳长多出这么远以内按跳跃键就钩得上（占位）
+        public float RailReach = 0.5f;          // 脚离滑轨不超过这么远就算踩上了（占位）
+        public float WindAccel = 40f;           // 气流把人加速到它的速度有多快（米/秒²，占位）
+        public float BoltSpeed = 12f;           // 射击装置的弹丸速度（米/秒，占位）
+        public float BoltRadius = 0.2f;         // 弹丸的半径（占位）
+        public float BoltMaxLen = 60f;          // 弹丸最多飞多远
+        public float TeleportRearmSec = 1.5f;   // 传送之后这么久之内同一个人不再被这台装置传送（免得两头来回弹）
+        public const int CountdownSteps = 16;   // 倒计时压力板的状态分几档发给客户端（画剩下多少用）
+        public int CrateBreakHits = 3;          // 箱子挨几下打破、回到原处（ARC-R77）
+        public float CrateFallSpeed = 8f;       // 箱子没有托着时往下掉的速度（匀速，占位）
+        public float BeamMaxLen = 80f;          // 能源光束最多照多远
+        public int BeamMaxBounces = 16;         // 一束最多反射几次
         public float KeyUseReach = 1.2f;        // 带着钥匙的人离门这么近，门就开
         public float HazardRearmSec = 1f;       // 同一个人被同一件周期障碍碰到之后，这么久之内不再扣（占位；要比它从人身上扫过去的时间长，否则扫一次扣两下）
         public float HazardReach = 0.1f;        // 身体离周期障碍这么近就算碰到
@@ -417,7 +448,7 @@ namespace StarStaker.Sim
         public const int WeaponSword = 0, WeaponRifle = 1, WeaponClaw = 2, WeaponBolter = 3, WeaponLaser = 4, WeaponGrenade = 5, WeaponHammer = 6,
                          WeaponNativeClaw = 7, WeaponNativeDart = 8, WeaponNativeSling = 9, WeaponEliteMaul = 10, WeaponBossFist = 11, WeaponNone = 12, WeaponEnvironment = 13, WeaponFortTurret = 14, WeaponTriMine = 15, WeaponMarkShot = 16, WeaponCount = 17;
         public const int UnitRifle = 0, UnitSword = 1, UnitMonster = 2, UnitRobotMelee = 3, UnitRobotRanged = 4, UnitLaser = 5, UnitGrenade = 6, UnitHammer = 7,
-                         UnitNativeGrunt = 8, UnitNativeFlyer = 9, UnitNativeShooter = 10, UnitNativeElite = 11, UnitNativeBoss = 12, UnitAnimalLow = 13, UnitAnimalHigh = 14, UnitFortBuilding = 15, UnitShip = 16, UnitCount = 17;
+                         UnitNativeGrunt = 8, UnitNativeFlyer = 9, UnitNativeShooter = 10, UnitNativeElite = 11, UnitNativeBoss = 12, UnitAnimalLow = 13, UnitAnimalHigh = 14, UnitFortBuilding = 15, UnitShip = 16, UnitCar = 17, UnitCount = 18;
         /// <summary>玩家入场时可选的单位：步枪、剑、激光枪、榴弹炮、双手锤（CMB-08：目前只在入场时选）。陪练机器人也按这个次序轮换。</summary>
         public static readonly int[] PlayerUnits = { UnitRifle, UnitSword, UnitLaser, UnitGrenade, UnitHammer };
         public static bool IsPlayerUnit(int u) { return Array.IndexOf(PlayerUnits, u) >= 0; }
@@ -541,6 +572,9 @@ namespace StarStaker.Sim
             // 堡垒的一个象限（PVE-07、08）：2000 耐久，按“20 只小怪（每秒 5）围攻 20 秒”算出；不恢复
             u[UnitFortBuilding]        = new UnitDef { Name = "fortress-building", MaxShield = 16000f /* 由 ApplyFortHealth 按 Pve.FortHealth ÷ 建筑数 改写（ARC-R44）；这里只是没有 PvE 的规则集里的默认值 */, Radius = 1f, Weapon = WeaponNone };
             u[UnitShip]          = new UnitDef { Name = "transport-ship", MaxShield = 30000f /* 占位（SQD-03）：归档没有给运输船的耐久；30000 是自动对局里两边胜率持平、平均 12 分钟一局的值（docs/reports/2026-12-11-02-squad-balance.md） */, Radius = 2.5f, Weapon = WeaponNone, Immovable = true, Brain = UnitBrain.Inert, Structure = true };
+            // 内部世界的占位小车（ARC-R99，用户 2026-12-12：“内部世界载具先做一个占位吧……只需要一个能驾驶的小车就可以进行一些验证了”）。数值全是占位。
+            // 停着的时候是场上的一个单位（不动、不出手）；玩家坐进去之后，玩家自己就用这个单位（它的护盾就是车的血量）
+            u[UnitCar]           = new UnitDef { Name = "inner-car", MaxShield = 400f, Speed = 7f, Radius = 0.9f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponBolter, Brain = UnitBrain.Inert, Height = 1.2f };
             return u;
         }
 
@@ -577,7 +611,7 @@ namespace StarStaker.Sim
         // ---------- 规则集的身份：名字 + MatchParams。按名字取规则集只有这一个入口 ----------
         public static readonly string[] Names =
         {
-            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "inner-side-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots",
+            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "inner-side-test", "inner-puzzle-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots",
         };
 
         /// <summary>按名字取规则集（各量取默认值）。不认识的名字直接报错。</summary>
@@ -593,6 +627,7 @@ namespace StarStaker.Sim
                 case "squad-4v4": return Squad4v4();
                 case "solid-yard": return SolidYard();
                 case "inner-side-test": return InnerSideTest();
+                case "inner-puzzle-test": return InnerLevel("inner-puzzle-test", "puzzle-test");   // 箱子与能源光束的测试关（ARC-R73、R74）
                 case "dualship-4v4": return DualShip4v4();
                 case "arena-4v4v4v4": return ArenaFourWay();
                 case "raid-12v4": return Raid();
@@ -601,7 +636,10 @@ namespace StarStaker.Sim
                 case "zone-4v4-400robots": return ZoneDouble();
                 case "pve-zone": return PveZone();
                 case "pve-zone-400robots": return PveZoneStress();
-                default: throw new ArgumentException("unknown rule set '" + name + "'. Known rule sets: " + string.Join(", ", Names));
+                default:
+                    // 一份登记过的关卡蓝图的规则集（玩家搭的、试玩的）：名字里带着蓝图的名字，所以两端按名字造出来的是同一份。蓝图没登记过会报错
+                    if (name.StartsWith(InnerLevelPrefix, StringComparison.Ordinal)) return InnerLevel(name, name.Substring(InnerLevelPrefix.Length));
+                    throw new ArgumentException("unknown rule set '" + name + "'. Known rule sets: " + string.Join(", ", Names));
             }
         }
 
@@ -609,7 +647,8 @@ namespace StarStaker.Sim
         public static MatchRuleSet Create(string name, in MatchParams p)
         {
             var r = Create(name);
-            r.Seed = p.Seed; r.Monsters = p.Monsters; r.DynamicJoin = p.DynamicJoin;
+            r.Seed = p.Seed; r.Monsters = r.Inner.Enabled ? r.Inner.Guards + r.Inner.Cars : p.Monsters;   // 内部关卡的敌人数量由关卡蓝图定（守卫），不由开局参数定
+             r.DynamicJoin = p.DynamicJoin;
             r.LagCompMaxMs = p.LagCompMaxMs; r.RoundSec = p.RoundSec; r.RoundsPerTerrain = p.RoundsPerTerrain;
             r.Landform = p.Landform; r.TerrainSeed = p.TerrainSeed;
             if (p.CivLevel < 0 || p.CivLevel >= r.Pve.Civ.Length) throw new ArgumentException("civilisation level " + p.CivLevel + " is not one of 0 to " + (r.Pve.Civ.Length - 1));
@@ -941,12 +980,26 @@ namespace StarStaker.Sim
         /// 成长线整个关着，所以没有装备词条、套装、肉鸽、装备给的滞空——角色用的就是单位表里的标准数值（IW-010、011、012）；
         /// 玩家带进来的只有“主武器是哪一种”（ARC-R62）。合作闯关：只有一方，最多 4 人（人数上限没有裁定，占位）。
         /// </summary>
-        public static MatchRuleSet InnerSideTest()
+        public static MatchRuleSet InnerSideTest() { return InnerLevel("inner-side-test", "side-test"); }
+
+        /// <summary>一份内部关卡的规则集：规则都一样，只是用哪一份关卡蓝图不同。</summary>
+        public const string InnerLevelPrefix = "inner-level:";
+
+        static MatchRuleSet InnerLevel(string name, string level)
         {
-            var r = Base("inner-side-test", 64f);
+            var r = Base(name, SolidLevels.Blueprint(level).Size);
+            // 内部世界里带得进副武器与套装效果（ARC-R104，用户 2026-12-12 13:01：“我甚至觉得套装效果也应该能带进内部世界，使套装效果参与解谜”）：
+            // 成长线打开——副武器、身上装备的套装效果、血瓶都按外面的同一套逻辑起作用；肉鸽元素不掉（IW-011 仍然有效：关卡里不靠打怪升级）
+            r.Growth.Enabled = true; r.Growth.ElementDropChance = 0f; r.Growth.EliteElements = 0;
+            r.Equip.StandardValues = true;
+            r.RobotLeashDist = r.Inner.GuardLeash;
+            r.Growth.Station.RespawnPoint = true;
+            r.Growth.Flask.Charges = 0; r.Growth.Flask.DropChance = 0f; r.Growth.Flask.EliteDrops = 0;   // 血瓶不带进来：ARC-R104 只说了副武器和套装效果，血瓶没有规定，保持原样（没有）
+            r.Inner.Guards = SolidLevels.Blueprint(level).Guards.Length; r.Inner.Cars = SolidLevels.Blueprint(level).Cars.Length; r.Monsters = r.Inner.Guards + r.Inner.Cars;
+            r.Ceiling = r.ArenaSize;   // 关卡有多大就能上多高：八角笼的天花板（5.61 米）不适用（2026-12-12 做弹跳垫时发现人弹不过 5.61 米）
             r.DynamicJoin = true;
             r.WallDensity = 0f;
-            r.SolidLevel = "side-test";
+            r.SolidLevel = level;
             r.Inner.Enabled = true;
             r.WinEvaluator = "inner-goal";
             r.PlayersRespawn = true; r.RespawnSec = r.Inner.RetrySec;

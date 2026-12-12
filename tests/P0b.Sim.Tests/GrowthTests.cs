@@ -127,7 +127,7 @@ namespace StarStaker.Sim.Tests
         public void OnlyThePveZoneHasGrowthAndTheOctagonKeepsItsFeel()
         {
             foreach (string name in MatchRuleSet.Names)
-                Assert.Equal(name == "pve-zone" || name == "squad-4v4" || name == "dualship-4v4", MatchRuleSet.Create(name).Growth.Enabled); // 战术小队（15 个升级道具，SQD-02）、双船（击杀机器人得道具，DSH-04）也有局内成长
+                Assert.Equal(name == "pve-zone" || name == "squad-4v4" || name == "dualship-4v4" || name.StartsWith("inner-"), MatchRuleSet.Create(name).Growth.Enabled); // 内部世界带得进副武器和套装效果（ARC-R104） // 战术小队（15 个升级道具，SQD-02）、双船（击杀机器人得道具，DSH-04）也有局内成长
             var oct = new Simulation(MatchRuleSet.PublicArena());
             Assert.False(oct.GrowthOn); Assert.Null(oct.Objects); Assert.Null(oct.MaterialsOf);
             Assert.Equal(0, oct.MainLevel(0, Rog.Speed));

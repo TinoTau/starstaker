@@ -59,6 +59,7 @@ namespace StarStaker.Sim
     {
         public float GiantRadius = 2.5f;       // 占位：巨大化的三角雷的半径
         public float GiantSec = 10f;           // GDD-03-R005.1：持续 10 秒
+        public float CoverTopHeight = 1.0f;    // 占位。所有模式都一样（ARC-R120，用户 2026-12-12 15:59：“外部世界的屏障和掩体也要改高度设定，允许跳上巨大化的三角雷”）。原注释：有实体半径的物理掩体的顶面离它脚下多高；0 为没有顶面（无限高）。内部世界里给一个跳得上去的高度（ARC-R104）
         public int SplitCount = 6;             // GDD-03-R005.3：分裂为 6 枚普通子雷
         public float SplitRing = 3.5f;         // 占位：子雷落在母雷周围这么远的一圈上
         public float GravityRadiusMul = 1.2f;  // GDD-03-R006.3：引力范围略大于爆炸范围（“略大”取 1.2 倍，占位）
@@ -115,7 +116,7 @@ namespace StarStaker.Sim
             {
                 var m = s.Rules.Growth.Mine;
                 Vec2 from = s.E[o.Owner].M.Pos;
-                o.Pos = s.ThrowPoint(from, Dir(o.Facing), m.ThrowDist * (1f + m.ThrowPerTrack * o.LvTrack));
+                o.Pos = s.ThrowPoint(from, s.E[o.Owner].M.Y, Dir(o.Facing), m.ThrowDist * (1f + m.ThrowPerTrack * o.LvTrack));
                 o.Radius = s.Rules.Weapons[MatchRuleSet.WeaponTriMine].BlastRadius * (1f + m.BlastPerRange * o.LvRange);
                 o.DieTick = s.Tick + s.Ticks(m.FlightSec) + s.Ticks(Math.Max(m.FuseMinSec, m.FuseSec - m.FusePerSpeed * o.LvSpeed));
             }
@@ -152,7 +153,7 @@ namespace StarStaker.Sim
                 {
                     float a = 6.2831853f * c / n.SplitCount;
                     var child = new FieldObject { Kind = SecondaryKind.Mine, Owner = o.Owner, Faction = o.Faction, Facing = a, BornTick = s.Tick, LvRange = o.LvRange, LvSpeed = o.LvSpeed, LvTrack = o.LvTrack, Credit = Trait.MineSplit };
-                    child.Pos = s.ThrowPoint(o.Pos, Dir(a), n.SplitRing);
+                    child.Pos = s.ThrowPoint(o.Pos, o.Y, Dir(a), n.SplitRing);
                     child.Radius = o.Radius;
                     child.DieTick = s.Tick + s.Ticks(m.FlightSec) + s.Ticks(Math.Max(m.FuseMinSec, m.FuseSec - m.FusePerSpeed * o.LvSpeed));
                     s.AddObject(child, Trait.None, false); // 普通子雷：只有基础行为，位置与引信已经定好
@@ -188,7 +189,7 @@ namespace StarStaker.Sim
             public override void Deploy(Simulation s, ref FieldObject o)
             {
                 var m = s.Rules.Growth.Smoke;
-                o.Pos = s.ThrowPoint(s.E[o.Owner].M.Pos, Dir(o.Facing), m.ThrowDist);
+                o.Pos = s.ThrowPoint(s.E[o.Owner].M.Pos, s.E[o.Owner].M.Y, Dir(o.Facing), m.ThrowDist);
                 o.Radius = m.Radius * (1f + m.RadiusPerRange * o.LvRange);
                 o.ArmTick = s.Tick + Math.Max(1, s.Ticks(m.SpreadSec / (1f + m.SpreadPerSpeed * o.LvSpeed)));
                 o.DieTick = s.Tick + s.Ticks(m.LifeSec + m.LifePerTrack * o.LvTrack);
@@ -298,7 +299,7 @@ namespace StarStaker.Sim
             public override void Deploy(Simulation s, ref FieldObject o)
             {
                 var m = s.Rules.Growth.Eye;
-                o.Pos = s.ThrowPoint(s.E[o.Owner].M.Pos, Dir(o.Facing), m.ThrowDist);
+                o.Pos = s.ThrowPoint(s.E[o.Owner].M.Pos, s.E[o.Owner].M.Y, Dir(o.Facing), m.ThrowDist);
                 o.Radius = m.Radius * (1f + m.RadiusPerRange * o.LvRange);
                 o.Hp = o.MaxHp = s.MaxShieldOf(o.Owner) * m.ShieldFraction;
                 o.Flags |= ObjFlags.Hidden | ObjFlags.Hittable; // 真眼隐形（R012.2）；被敌方真眼发现之后打得中
@@ -373,11 +374,17 @@ namespace StarStaker.Sim
             public override void Deploy(Simulation s, ref FieldObject o)
             {
                 var g = s.Rules.Growth; var m = g.Station;
-                o.Pos = s.ThrowPoint(s.E[o.Owner].M.Pos, Dir(o.Facing), m.Ahead);
+                o.Pos = s.ThrowPoint(s.E[o.Owner].M.Pos, s.E[o.Owner].M.Y, Dir(o.Facing), m.Ahead);
                 o.Radius = m.TouchRadius * (1f + m.TouchPerRange * o.LvRange);
                 o.Hp = o.MaxHp = s.MaxShieldOf(o.Owner) * m.ShieldFraction;
                 o.Flags |= ObjFlags.Hittable; o.Lift = s.Rules.Growth.SetNumbers.GroundEyeHeight;
                 o.Uses = m.Uses;
+                if (m.RespawnPoint)
+                {
+                    // 临时复活点（ARC-R109）：没有时间限制；一人一座，放新的旧的就没了（把复活点往前挪）
+                    for (int k = 0; k < s.ObjectCount; k++) if (s.Objects[k].Kind == SecondaryKind.Station && s.Objects[k].Owner == o.Owner) { s.RemoveObject(k); k--; }
+                    return;
+                }
                 o.DieTick = s.Tick + s.Ticks(GrowthRules.Linear(o.LvSpeed, g.SecMax, m.LifeMinSec, m.LifeMaxSec));
             }
 
@@ -385,6 +392,7 @@ namespace StarStaker.Sim
             public override bool Tick(Simulation s, int k)
             {
                 var g = s.Rules.Growth;
+                if (g.Station.RespawnPoint) return false;   // 临时复活点：碰它不给任何东西
                 float r2 = s.Objects[k].Radius * s.Objects[k].Radius;
                 for (int q = 0; q < s.SlotEntity.Length && s.Objects[k].Uses > 0; q++)
                 {
@@ -478,7 +486,7 @@ namespace StarStaker.Sim
             o.AspectSet = AspectSetOf(o.Kind, traits);
             var aspects = aspectSets[o.AspectSet];
             for (int a = thrown ? 0 : 1; a < aspects.Length; a++) aspects[a].Deploy(this, ref o);
-            o.Y = Terrain.FieldHeight(o.Pos.X, o.Pos.Z);
+            o.Y = Terrain.FloorBelow(o.Pos.X, o.Pos.Z, E[o.Owner].M.Y);
             o.Id = ++nextObjectId;
             CreditEach(o.Owner, traits, 0, 0f);
             if (ObjectCount == Objects.Length) RemoveObject(0); // 满了：最旧的消失
@@ -654,10 +662,19 @@ namespace StarStaker.Sim
             float pull = Rules.Growth.SetNumbers.GravityPull * Dt, r2 = o.Gravity * o.Gravity;
             for (int j = 0; j < Count; j++)
             {
-                if (!Body(j) || E[j].Kind == EntityKind.Player || !Rules.IsHostile(o.Faction, E[j].Faction) || Rules.Units[E[j].Unit].Immovable) continue;
+                // 守卫（ARC-R118，用户 2026-12-12 15:43：“小怪精英守卫被拉得最远，首领守卫拉得近”）：挤不动的首领当守卫时也拉得动，只是拉不远
+                if (!Body(j) || E[j].Kind == EntityKind.Player || !Rules.IsHostile(o.Faction, E[j].Faction) || (Rules.Units[E[j].Unit].Immovable && !E[j].Posted)) continue;
                 Vec2 d = o.Pos - E[j].M.Pos;
                 float d2 = d.LenSq;
                 if (d2 > r2 || d2 < 0.25f) continue;
+                if (E[j].Posted)
+                {
+                    E[j].PulledTick = Tick;
+                    // 拉到离岗位最远多远：这一步会让它超出去，就不拉了
+                    float limit = Rules.Units[E[j].Unit].Immovable ? Rules.Inner.GuardPullNear : Rules.Inner.GuardPullFar;
+                    Vec2 next = E[j].M.Pos + d * (pull / (float)Math.Sqrt(d2));
+                    if (PostDistSq(j, next) > limit * limit && PostDistSq(j, next) > PostDistSq(j, E[j].M.Pos)) continue;
+                }
                 TryNudge(j, d * (pull / (float)Math.Sqrt(d2)), Rules.Units[E[j].Unit].Radius);
                 CreditSpecial(o.Owner, Trait.MineStealth, Dt);
             }
@@ -681,13 +698,16 @@ namespace StarStaker.Sim
 
         public bool ObjectStops(int attackerFaction, int shooter, Vec2 a, Vec2 b, float damage)
         {
-            // 不知道高度的调用：按“从一个身体中心到另一个身体中心”的高度算（离地 SightHeight），头顶的真眼不会被这样的一击碰到
+            // 不知道高度的调用：按“从一个身体中心到另一个身体中心”的高度算（离地 SightHeight），头顶的真眼不会被这样的一击碰到；
+            // 屏障、掩体的高度不看（不知道这一击真正的高度）
             float ya = Terrain.FieldHeight(a.X, a.Z) + Rules.SightHeight, yb = Terrain.FieldHeight(b.X, b.Z) + Rules.SightHeight;
-            return ObjectStops(attackerFaction, shooter, a, ya, b, yb, damage);
+            return ObjectStops(attackerFaction, shooter, a, ya, b, yb, damage, false);
         }
 
         /// <summary>同上，带这一击两端的高度：打得中的实体（真眼、能量站）是空间里的一个球，要高度也对上才打得中。</summary>
-        public bool ObjectStops(int attackerFaction, int shooter, Vec2 a, float ya, Vec2 b, float yb, float damage)
+        public bool ObjectStops(int attackerFaction, int shooter, Vec2 a, float ya, Vec2 b, float yb, float damage) { return ObjectStops(attackerFaction, shooter, a, ya, b, yb, damage, true); }
+
+        bool ObjectStops(int attackerFaction, int shooter, Vec2 a, float ya, Vec2 b, float yb, float damage, bool heights)
         {
             if (attackerFaction < 0 || !AnyStoppers) return false;
             for (int k = 0; k < ObjectCount; k++)
@@ -700,6 +720,8 @@ namespace StarStaker.Sim
                     return true;
                 }
                 if (!Crosses(in Objects[k], a, b)) continue;
+                // 屏障、掩体有高度（ARC-R116）：这一击整段从它上面过去，碰不到它
+                if (heights && !ObjectShape.HeightReaches(Objects[k].Y, ObjectShape.TopOf(Rules, Objects[k].Kind, Objects[k].Y, Objects[k].Body), ya, yb)) continue;
                 if (!Stops(in Objects[k], attackerFaction)) { if ((Objects[k].Flags & ObjFlags.FriendPass) != 0) CreditSpecial(Objects[k].Owner, Trait.BarrierFriendPass, 1f); continue; }
                 CreditEach(Objects[k].Owner, Objects[k].Traits, 2, damage);
                 HitObject(k, damage);
@@ -708,15 +730,7 @@ namespace StarStaker.Sim
             return HitAttachedEye(attackerFaction, shooter, a, b, damage);
         }
 
-        static bool SegSphere(Vec2 a, float ya, Vec2 b, float yb, Vec2 c, float yc, float r)
-        {
-            float dx = b.X - a.X, dy = yb - ya, dz = b.Z - a.Z;
-            float len2 = dx * dx + dy * dy + dz * dz;
-            float t = len2 > 1e-9f ? ((c.X - a.X) * dx + (yc - ya) * dy + (c.Z - a.Z) * dz) / len2 : 0f;
-            t = t < 0f ? 0f : t > 1f ? 1f : t;
-            float px = a.X + dx * t - c.X, py = ya + dy * t - yc, pz = a.Z + dz * t - c.Z;
-            return px * px + py * py + pz * pz <= r * r;
-        }
+        static bool SegSphere(Vec2 a, float ya, Vec2 b, float yb, Vec2 c, float yc, float r) { return ObjectShape.SegSphere(a, ya, b, yb, c, yc, r); }
 
         /// <summary>近战的范围攻击打敌方实体（真眼、能量站）：只要高度够得着（用户 2026-12-10：“近战横扫只要高度够就可以”），与单体近战同一个纵向范围。</summary>
         void AreaObjects(int attacker, Vec2 from, float fromY, Vec2 dir, float reach, float arcCos, float amount)
@@ -789,7 +803,7 @@ namespace StarStaker.Sim
             Field.Clear();
             if (RogMain == null) return;
             for (int k = 0; k < ObjectCount; k++)
-                Field.Add(new Obstacle { Kind = Objects[k].Kind, Flags = Objects[k].Flags, Faction = Objects[k].Faction, Pos = Objects[k].Pos, Facing = Objects[k].Facing, Width = Objects[k].Width, Arc = Objects[k].Arc, Body = Objects[k].Body, Gravity = Objects[k].Gravity });
+                Field.Add(new Obstacle { Kind = Objects[k].Kind, Flags = Objects[k].Flags, Faction = Objects[k].Faction, Pos = Objects[k].Pos, Facing = Objects[k].Facing, Width = Objects[k].Width, Arc = Objects[k].Arc, Body = Objects[k].Body, Gravity = Objects[k].Gravity, Y = Objects[k].Y, Lift = Objects[k].Lift, Top = ObjectShape.TopOf(Rules, Objects[k].Kind, Objects[k].Y, Objects[k].Body) });
         }
 
         /// <summary>机器人、怪物这一步（from → 现在的位置）有没有撞上物理掩体：撞上就退回原处。玩家的移动走 MotorField.Apply（客户端预测用同一段）。</summary>
@@ -853,6 +867,7 @@ namespace StarStaker.Sim
         bool RegenBlocked(int e)
         {
             if (RogMain == null) return false;
+            if (Rules.Inner.Enabled && IsDriving(e)) return true;   // 开着车：护盾就是车的血量，不会自己回（ARC-R95）
             if (HasEffect(e, StatusEffect.NoRegen)) return true;
             int q = SlotOf[e];
             if (q < 0 || Tick >= BuffUntilTick[q]) return false;

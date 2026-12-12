@@ -510,14 +510,19 @@ namespace StarStaker.P0c
         /// <summary>
         /// 方块体（统一架构 A1 的测试场）：每块按它自己的朝向画成一个长方体。占位画法，等美术；颜色按它是不是与坐标轴对齐分两种，便于在测试场里辨认。
         /// </summary>
-        public void DrawSolids(SolidSet solids)
+        public void DrawSolids(SolidSet solids) { DrawSolids(solids, null, null); }
+
+        /// <summary>同上；hidden[i] 为真的是隐形的方块体（ARC-R110）：unseen[i] 为真时不画（没有被己方的眼照到），照到了画成发青的半亮色。</summary>
+        public void DrawSolids(SolidSet solids, bool[] hidden, bool[] unseen)
         {
             for (int i = 0; i < solids.Items.Length; i++)
             {
+                bool isHidden = hidden != null && i < hidden.Length && hidden[i];
+                if (isHidden && unseen != null && i < unseen.Length && unseen[i]) continue;
                 var s = solids.Items[i];
                 var rot = Quaternion.LookRotation(new Vector3(s.AxisZ.X, s.AxisZ.Y, s.AxisZ.Z), new Vector3(s.AxisY.X, s.AxisY.Y, s.AxisY.Z));
                 bool aligned = s.AxisX.X == 1f && s.AxisY.Y == 1f;
-                Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), aligned ? WallCol : new Color(0.72f, 0.60f, 0.45f));
+                Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), isHidden ? new Color(0.35f, 0.85f, 0.9f) : aligned ? WallCol : new Color(0.72f, 0.60f, 0.45f));
             }
         }
 
@@ -542,8 +547,25 @@ namespace StarStaker.P0c
         /// 开关是一个斜着的小方块，通了变大变亮；压力板是贴地的一片，踩下去会沉；关着的门正面有一道同色的竖条，开了只剩门槛；
         /// 受控的平台正面有一道同色的横条。
         /// </summary>
-        public void DrawMech(StarStaker.Sim.Terrain t, byte[] state, Vec3[] keyAt)
+        readonly System.Collections.Generic.List<BeamSeg> beamSegs = new System.Collections.Generic.List<BeamSeg>();
+        bool[] beamLit = new bool[0];
+        readonly System.Collections.Generic.List<Vec3> boltDraw = new System.Collections.Generic.List<Vec3>();
+
+        public void DrawMech(StarStaker.Sim.Terrain t, byte[] state, Vec3[] keyAt, InnerRules inner, int tickHz, MotorField field, MatchRuleSet rules)
         {
+            // 能源光束（ARC-R74）：与模拟用同一个函数走一遍，画出每一段。颜色与玩家的子弹、激光都不同（青白色，占位，美术未定）
+            if (state.Length >= t.Mech.Length)
+            {
+                if (beamLit.Length != t.Mech.Length) beamLit = new bool[t.Mech.Length];
+                beamSegs.Clear();
+                Beams.Trace(t, t.Mech, state, inner.BeamMaxLen, inner.BeamMaxBounces, beamSegs, beamLit);
+                foreach (var sg in beamSegs)
+                {
+                    Vector3 a = new Vector3(sg.A.X, sg.A.Y, sg.A.Z), b = new Vector3(sg.B.X, sg.B.Y, sg.B.Z), d3 = b - a; float len = d3.magnitude;
+                    if (len < 0.01f) continue;
+                    Draw(box, lit, Matrix4x4.TRS((a + b) * 0.5f, Quaternion.FromToRotation(Vector3.right, d3 / len), new Vector3(len, 0.09f, 0.09f)), new Color(0.6f, 1f, 0.95f) * (0.9f + 0.1f * Mathf.Sin(Time.unscaledTime * 20f)));
+                }
+            }
             float pulse = 0.75f + 0.25f * Mathf.Sin(Time.unscaledTime * 6f);
             int colour = 0;
             var colourOf = new int[t.Mech.Length];
@@ -557,9 +579,94 @@ namespace StarStaker.P0c
                     Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, on ? 45f : 0f), Vector3.one * (on ? 0.6f : 0.45f)), on ? c * pulse : c * 0.6f);
                     Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y - 0.45f, p.Pos.Z), Quaternion.identity, new Vector3(0.12f, 0.7f, 0.12f)), new Color(0.3f, 0.3f, 0.32f));   // 底下的立柱
                 }
+                else if (p.Kind == MechKind.Bounce)
+                {
+                    // 弹跳垫：一块粉色的厚垫子，一鼓一鼓的；断着的时候是扁的
+                    float puff = on ? 0.12f + 0.06f * Mathf.Sin(Time.unscaledTime * 8f) : 0.04f;
+                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y + puff * 0.5f, p.Pos.Z), Quaternion.identity, new Vector3(p.Radius * 2f, puff, p.Radius * 2f)), on ? new Color(1f, 0.55f, 0.75f) : new Color(0.5f, 0.35f, 0.4f));
+                }
+                else if (p.Kind == MechKind.Swing)
+                {
+                    // 摆荡点：一个绿色的小环（斜着的方块），下面垂着一截短绳示意能钩；断着的时候暗
+                    Color sc = on ? new Color(0.4f, 1f, 0.6f) * pulse : new Color(0.25f, 0.4f, 0.3f);
+                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, 45f), Vector3.one * 0.45f), sc);
+                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y - 0.6f, p.Pos.Z), Quaternion.identity, new Vector3(0.05f, 0.9f, 0.05f)), sc * 0.7f);
+                }
+                else if (p.Kind == MechKind.Magnet)
+                {
+                    // 磁性表面：一条发绿的板（《双影奇境》里是发绿光的表面；占位）
+                    Vector3 ma = new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), mb = new Vector3(p.Track.B.X, p.Track.B.Y, p.Track.B.Z), md = mb - ma; float ml = md.magnitude;
+                    if (ml > 0.01f) Draw(box, lit, Matrix4x4.TRS((ma + mb) * 0.5f, Quaternion.FromToRotation(Vector3.right, md / ml), new Vector3(ml, 0.12f, 1.2f)), on ? new Color(0.3f, 0.95f, 0.45f) * pulse : new Color(0.2f, 0.4f, 0.25f));
+                }
+                else if (p.Kind == MechKind.MagnetSwitch)
+                {
+                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, 45f), Vector3.one * 0.5f), on ? new Color(0.3f, 0.95f, 0.45f) * pulse : new Color(0.2f, 0.5f, 0.3f));
+                }
+                else if (p.Kind == MechKind.Rail)
+                {
+                    // 滑轨：一根金色的细杆，上面几个顺着滑的方向跑的小块（断着的时候暗、不跑）
+                    Vector3 ra = new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), rb = new Vector3(p.Track.B.X, p.Track.B.Y, p.Track.B.Z), rd = rb - ra; float rl = rd.magnitude;
+                    if (rl > 0.01f)
+                    {
+                        var rq = Quaternion.FromToRotation(Vector3.right, rd / rl);
+                        Draw(box, lit, Matrix4x4.TRS((ra + rb) * 0.5f, rq, new Vector3(rl, 0.1f, 0.3f)), on ? new Color(1f, 0.8f, 0.3f) : new Color(0.45f, 0.4f, 0.25f));
+                        if (on) for (int i = 0; i < 4; i++) Draw(box, lit, Matrix4x4.TRS(ra + rd * Mathf.Repeat(Time.unscaledTime * p.Power / rl + i * 0.25f, 1f), rq, new Vector3(0.3f, 0.16f, 0.36f)), new Color(1f, 0.95f, 0.6f));
+                    }
+                }
+                else if (p.Kind == MechKind.Gravity)
+                {
+                    // 低重力的范围：里面几粒慢慢往上飘的小方块（断着的时候不画）
+                    if (on)
+                        for (int i = 0; i < 8; i++)
+                        {
+                            float u = Mathf.Repeat(Time.unscaledTime * 0.15f + i * 0.29f, 1f) * 2f - 1f, v = ((i * 0.618f) % 1f) * 2f - 1f;
+                            Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X + v * p.Half.X * 0.9f, p.Pos.Y + u * p.Half.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, 45f), Vector3.one * 0.12f), new Color(0.75f, 0.6f, 1f) * (1f - Mathf.Abs(u) * 0.6f));
+                        }
+                }
+                else if (p.Kind == MechKind.Wind)
+                {
+                    // 气流：范围里几根顺着风向不停飘过去的细条（断着的时候不画）
+                    if (on)
+                    {
+                        Vec3 wd = Beams.Oriented(new MechPart { Kind = MechKind.Emitter, Pos = p.Pos, Turn = p.Turn }, false).AxisX;
+                        var dir = new Vector3(wd.X, wd.Y, wd.Z); var side = new Vector3(-dir.y, dir.x, 0f);
+                        float along = Mathf.Abs(dir.x) * p.Half.X + Mathf.Abs(dir.y) * p.Half.Y, across = Mathf.Abs(side.x) * p.Half.X + Mathf.Abs(side.y) * p.Half.Y;
+                        for (int i = 0; i < 6; i++)
+                        {
+                            float u = Mathf.Repeat(Time.unscaledTime * p.Power * 0.25f + i * 0.37f, 1f) * 2f - 1f, v = ((i * 0.618f) % 1f) * 2f - 1f;
+                            var c0 = new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z) + dir * (u * along) + side * (v * across * 0.8f);
+                            Draw(box, lit, Matrix4x4.TRS(c0, Quaternion.FromToRotation(Vector3.right, dir), new Vector3(0.7f, 0.05f, 0.05f)), new Color(0.8f, 0.95f, 1f) * (1f - Mathf.Abs(u) * 0.7f));
+                        }
+                    }
+                }
+                else if (p.Kind == MechKind.Shooter)
+                {
+                    // 射击装置：一个朝着射击方向的深色方块；弹丸是橙色的小方块，位置与模拟用同一个函数算
+                    var o = Beams.Oriented(new MechPart { Kind = MechKind.Emitter, Pos = p.Pos, Turn = p.Turn }, false);
+                    var rot = Quaternion.LookRotation(new Vector3(o.AxisZ.X, o.AxisZ.Y, o.AxisZ.Z), new Vector3(o.AxisY.X, o.AxisY.Y, o.AxisY.Z));
+                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), rot, new Vector3(0.8f, 0.6f, 0.6f)), on ? new Color(0.55f, 0.2f, 0.15f) : new Color(0.3f, 0.25f, 0.25f));
+                    if (on)
+                    {
+                        Bolts.At(t, p, t.MoverTick, tickHz, inner, boltDraw, null, field, rules);   // 被屏障、掩体挡下的弹丸不画（ARC-R112）
+                        foreach (var b in boltDraw) Draw(box, lit, Matrix4x4.TRS(new Vector3(b.X, b.Y, b.Z), Quaternion.Euler(0f, 0f, 45f), Vector3.one * (inner.BoltRadius * 2f)), new Color(1f, 0.6f, 0.15f) * pulse);
+                    }
+                }
+                else if (p.Kind == MechKind.Teleport)
+                {
+                    // 传送装置：两头各一块同色的发光垫子，上面一根慢慢转的细柱；断着的时候暗
+                    Color c = new Color(0.6f, 0.4f, 0.95f) * (on ? pulse : 0.4f);
+                    foreach (var end in new[] { p.Pos, p.Track.B })
+                    {
+                        Draw(box, lit, Matrix4x4.TRS(new Vector3(end.X, end.Y + 0.05f, end.Z), Quaternion.identity, new Vector3(p.Radius * 2f, 0.1f, p.Radius * 2f)), c);
+                        if (on) Draw(box, lit, Matrix4x4.TRS(new Vector3(end.X, end.Y + 1f, end.Z), Quaternion.Euler(0f, Time.unscaledTime * 120f, 0f), new Vector3(0.12f, 1.8f, 0.12f)), c * 0.8f);
+                    }
+                    if (!p.Return) { }   // 只能从 Pos 那一头进：另一头画得一样（占位，没有区分入口出口）
+                }
                 else if (p.Kind == MechKind.Plate)
                 {
                     Color c = MechColors[colourOf[k]];
+                    // 倒计时的压力板：板上方一根横条，剩多少时间就有多长（ARC-R83，不给文字）
+                    if (p.HoldSec > 0f && on) Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y + 0.6f, p.Pos.Z), Quaternion.identity, new Vector3(p.Radius * 2f * state[k] / InnerRules.CountdownSteps, 0.12f, 0.12f)), c * pulse);
                     Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y + (on ? 0.02f : 0.07f), p.Pos.Z), Quaternion.identity, new Vector3(p.Radius * 2f, on ? 0.04f : 0.14f, p.Radius * 2f)), on ? c * pulse : c * 0.55f);
                 }
                 else if (p.Kind == MechKind.Key)
@@ -589,11 +696,53 @@ namespace StarStaker.P0c
                         Draw(box, lit, Matrix4x4.TRS((a + b) * 0.5f, Quaternion.FromToRotation(Vector3.right, d3 / len), new Vector3(len, live ? 0.1f : 0.06f, 0.03f)), live ? MechColors[colourOf[src]] * pulse : MechColors[colourOf[src]] * 0.45f);
                     }
                 }
+                else if (p.Kind == MechKind.Crate)
+                {
+                    // 箱子本身由 DrawMovers 画（它是一组会动的方块体）；这里只画挨打留下的裂痕：每挨一下多一道深色的斜条（ARC-R77，不给文字）
+                    int hits = state[k] & CrateState.HitMask; var at = t.FreePos[p.Mover];
+                    for (int h = 0; h < hits && (state[k] & CrateState.Lost) == 0; h++)
+                        Draw(box, lit, Matrix4x4.TRS(new Vector3(at.X + (h - 0.5f) * p.Half.X * 0.6f, at.Y + p.Half.Y, at.Z - p.Half.Z - 0.02f), Quaternion.Euler(0f, 0f, h == 0 ? 55f : -50f), new Vector3(p.Half.X * 1.7f, 0.07f, 0.03f)), new Color(0.08f, 0.1f, 0.15f));
+                }
+                else if (p.Kind == MechKind.Emitter || p.Kind == MechKind.Mirror)
+                {
+                    // 发射器：一个朝着发射方向的小方块；镜子：一块薄板，朝向就是它此刻的朝向，读了别的机关的用那件机关的颜色描一条边
+                    var o = Beams.Oriented(p, on);
+                    var rot = Quaternion.LookRotation(new Vector3(o.AxisZ.X, o.AxisZ.Y, o.AxisZ.Z), new Vector3(o.AxisY.X, o.AxisY.Y, o.AxisY.Z));
+                    var at = new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z);
+                    if (p.Kind == MechKind.Emitter) Draw(box, lit, Matrix4x4.TRS(at, rot, new Vector3(0.7f, 0.45f, 0.45f)), on ? new Color(0.5f, 0.9f, 0.85f) : new Color(0.25f, 0.35f, 0.35f));
+                    else
+                    {
+                        Draw(box, lit, Matrix4x4.TRS(at, rot, new Vector3(p.Half.X * 2f, p.Half.Y * 2f, p.Half.Z * 2f)), new Color(0.85f, 0.92f, 1f));
+                        if (p.Inputs.Length > 0)
+                        {
+                            Color c = MechColors[colourOf[p.Inputs[0]]];
+                            Draw(box, lit, Matrix4x4.TRS(at, rot, new Vector3(p.Half.X * 2f + 0.1f, p.Half.Y * 1.2f, 0.08f)), on ? c * pulse : c * 0.6f);
+                            var sp = t.Mech[p.Inputs[0]];
+                            Vector3 a = new Vector3(sp.Pos.X, sp.Pos.Y, p.Pos.Z - 1.53f), b = new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z - 1.53f), d3 = b - a; float len = d3.magnitude;
+                            if (len > 0.01f) Draw(box, lit, Matrix4x4.TRS((a + b) * 0.5f, Quaternion.FromToRotation(Vector3.right, d3 / len), new Vector3(len, on ? 0.1f : 0.06f, 0.03f)), on ? c * pulse : c * 0.45f);
+                        }
+                    }
+                }
+                else if (p.Kind == MechKind.Receiver)
+                {
+                    // 接收器：一个斜着的小方块，被照到时亮
+                    Color c = MechColors[colourOf[k]];
+                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(45f, 0f, 45f), Vector3.one * (p.Radius * 1.3f)), on ? c * pulse : c * 0.5f);
+                }
                 else if (p.Kind == MechKind.Hazard)
                 {
                     // 周期障碍：红色的长方体，开着的时候一明一暗；位置与会动的方块体用同一个 tick
                     var at = p.Track.At(t.MoverTick).Pos;
-                    Draw(box, lit, Matrix4x4.TRS(new Vector3(at.X, at.Y, at.Z), Quaternion.identity, new Vector3(p.Half.X * 2f, p.Half.Y * 2f, p.Half.Z * 2f)), on ? new Color(0.95f, 0.2f, 0.15f) * pulse : new Color(0.4f, 0.2f, 0.2f));
+                    Color hc = on ? new Color(0.95f, 0.2f, 0.15f) * pulse : new Color(0.4f, 0.2f, 0.2f);
+                    bool spikes = p.Track.A.X == p.Track.B.X && p.Track.A.Y == p.Track.B.Y && p.Track.A.Z == p.Track.B.Z;
+                    if (!spikes) Draw(box, lit, Matrix4x4.TRS(new Vector3(at.X, at.Y, at.Z), Quaternion.identity, new Vector3(p.Half.X * 2f, p.Half.Y * 2f, p.Half.Z * 2f)), hc);
+                    else
+                    {
+                        // 尖刺（不动的障碍）：一排立着的尖角（斜着的小方块露出一个角），断着的时候缩进去
+                        int n = Mathf.Max(2, Mathf.RoundToInt(p.Half.X * 2f / 0.4f)); float w = p.Half.X * 2f / n, rise = on ? 0f : -p.Half.Y * 1.5f;
+                        for (int i = 0; i < n; i++)
+                            Draw(box, lit, Matrix4x4.TRS(new Vector3(at.X - p.Half.X + (i + 0.5f) * w, at.Y - p.Half.Y + rise, at.Z), Quaternion.Euler(0f, 0f, 45f), new Vector3(w * 0.7f, w * 0.7f, p.Half.Z * 1.6f)), on ? new Color(0.85f, 0.85f, 0.9f) : hc);
+                    }
                 }
                 else
                 {
@@ -603,7 +752,13 @@ namespace StarStaker.P0c
                     {
                         var d = t.DoorSolid(k);
                         at = new Vector3(d.Centre.X, d.Centre.Y, d.Centre.Z); front = d.Centre.Z - d.Half.Z - 0.03f;
-                        Color c = MechColors[colourOf[p.Inputs[0]]];
+                        // 能炸开的墙（不读机关的门）：墙面上两道裂纹示意“这堵墙不结实”；炸开之后地上留一片碎渣的颜色
+                        Color c = p.Inputs.Length > 0 ? MechColors[colourOf[p.Inputs[0]]] : new Color(0.55f, 0.4f, 0.3f);
+                        if (p.Inputs.Length == 0 && !on)
+                        {
+                            Draw(box, lit, Matrix4x4.TRS(new Vector3(d.Centre.X, d.Centre.Y + d.Half.Y * 0.3f, front), Quaternion.Euler(0f, 0f, 50f), new Vector3(d.Half.X * 1.6f, 0.06f, 0.04f)), new Color(0.12f, 0.1f, 0.1f));
+                            Draw(box, lit, Matrix4x4.TRS(new Vector3(d.Centre.X, d.Centre.Y - d.Half.Y * 0.3f, front), Quaternion.Euler(0f, 0f, -40f), new Vector3(d.Half.X * 1.6f, 0.06f, 0.04f)), new Color(0.12f, 0.1f, 0.1f));
+                        }
                         if (on) Draw(box, lit, Matrix4x4.TRS(new Vector3(d.Centre.X, d.Min.Y + 0.03f, d.Centre.Z), Quaternion.identity, new Vector3(d.Half.X * 2f, 0.06f, d.Half.Z * 2f)), c * pulse);
                         else Draw(box, lit, Matrix4x4.TRS(new Vector3(d.Centre.X, d.Centre.Y, front), Quaternion.identity, new Vector3(d.Half.X * 0.8f, d.Half.Y * 1.6f, 0.04f)), c * 0.75f);
                     }
@@ -629,6 +784,114 @@ namespace StarStaker.P0c
             }
         }
 
+        // ------------------------------------------------------------------ 关卡编辑器（ARC-R78：横版侧视）
+        // 编辑的时候画的是示意：每件东西一个色块，线是连线。样子全是占位（美术没有定）；试玩的时候画的才是对局里的样子。
+        static readonly Color[] EditColors =
+        {
+            new Color(0.55f, 0.6f, 0.68f),  // Block
+            new Color(0.4f, 0.45f, 0.6f),   // Door
+            new Color(0.5f, 0.6f, 0.5f),    // Platform
+            new Color(0.2f, 0.85f, 0.95f),  // Plate
+            new Color(0.95f, 0.45f, 0.85f), // Switch
+            new Color(0.95f, 0.85f, 0.3f),  // Key
+            new Color(0.95f, 0.2f, 0.15f),  // Hazard
+            new Color(0.4f, 0.9f, 0.5f),    // Sensor
+            new Color(0.9f, 0.6f, 0.3f),    // Relay
+            new Color(0.9f, 0.6f, 0.6f),    // Timer
+            new Color(0.3f, 0.5f, 0.85f),   // Crate
+            new Color(0.5f, 0.9f, 0.85f),   // Emitter
+            new Color(0.85f, 0.92f, 1f),    // Mirror
+            new Color(0.95f, 0.8f, 0.2f),   // Receiver
+            new Color(0.3f, 0.9f, 0.3f),    // Start
+            new Color(1f, 0.82f, 0.15f),    // Goal
+            new Color(0.3f, 0.75f, 0.35f),  // Checkpoint
+            new Color(0.9f, 0.25f, 0.2f),   // Spikes
+            new Color(0.75f, 0.3f, 0.25f),  // Shooter
+            new Color(0.6f, 0.4f, 0.95f),   // Teleporter
+            new Color(1f, 0.55f, 0.75f),    // Bounce
+            new Color(0.7f, 0.9f, 1f),      // Wind
+            new Color(0.75f, 0.6f, 1f),     // LowGravity
+            new Color(1f, 0.8f, 0.3f),      // Rail
+            new Color(0.4f, 1f, 0.6f),      // Swing
+            new Color(0.85f, 0.3f, 0.3f),   // Guard
+            new Color(0.85f, 0.3f, 0.3f),   // GuardPatrol
+            new Color(0.3f, 0.95f, 0.45f),  // Magnet
+            new Color(0.3f, 0.95f, 0.45f),  // MagnetSwitch
+            new Color(0.8f, 0.65f, 0.4f),   // Seesaw
+            new Color(0.95f, 0.75f, 0.2f),  // Car
+        };
+
+        void EditLine(Vector3 a, Vector3 b, float thick, Color c)
+        {
+            Vector3 d = b - a; float len = d.magnitude;
+            if (len < 0.01f) return;
+            DrawRaw(box, lit, Matrix4x4.TRS((a + b) * 0.5f, Quaternion.FromToRotation(Vector3.right, d / len), new Vector3(len, thick, 0.04f)), c);
+        }
+
+        /// <summary>selected：选中的那件（描一圈白边）；wiring：正在拖的线从哪件出发（-1 没有），拖到 wireTo。</summary>
+        public void DrawEditor(LevelEditor ed, int selected, int wiring, Vector3 wireTo)
+        {
+            float pulse = 0.8f + 0.2f * Mathf.Sin(Time.unscaledTime * 6f);
+            float z = ed.PlaneZ, depth = LevelEditor.Depth * 2f;
+            // 失败线
+            EditLine(new Vector3(0f, ed.FailBelowY, z), new Vector3(ed.Size, ed.FailBelowY, z), 0.05f, new Color(0.8f, 0.2f, 0.2f, 1f));
+            foreach (var it in ed.Items)
+            {
+                Color c = it.Water ? new Color(0.15f, 0.45f, 0.8f) : it.Hidden ? new Color(0.35f, 0.85f, 0.9f) * 0.6f : it.Cloaked ? new Color(0.45f, 0.2f, 0.45f) : EditColors[(int)it.Kind];
+                var at = new Vector3(it.Pos.X, it.CentreY, z);
+                bool solid = it.Kind == EditKind.Block || it.Kind == EditKind.Door || it.Kind == EditKind.Platform || it.Kind == EditKind.Crate || it.Kind == EditKind.Hazard || it.Kind == EditKind.Spikes;
+                var size = new Vector3(it.HalfX * 2f, it.HalfY * 2f, solid ? depth : 0.3f);
+                if (it.Kind == EditKind.Sensor) size.z = 0.05f;
+                if (it.Kind == EditKind.LowGravity)
+                {
+                    Vector3 a0 = at + new Vector3(-it.HalfX, -it.HalfY), a1 = at + new Vector3(it.HalfX, -it.HalfY), a2 = at + new Vector3(it.HalfX, it.HalfY), a3 = at + new Vector3(-it.HalfX, it.HalfY);
+                    EditLine(a0, a1, 0.05f, c); EditLine(a1, a2, 0.05f, c); EditLine(a2, a3, 0.05f, c); EditLine(a3, a0, 0.05f, c);
+                }
+                else if (it.Kind == EditKind.Wind)
+                {
+                    // 气流：范围画成四条边的框，里面一支指着风向的箭头
+                    Vector3 a0 = at + new Vector3(-it.HalfX, -it.HalfY), a1 = at + new Vector3(it.HalfX, -it.HalfY), a2 = at + new Vector3(it.HalfX, it.HalfY), a3 = at + new Vector3(-it.HalfX, it.HalfY);
+                    EditLine(a0, a1, 0.05f, c); EditLine(a1, a2, 0.05f, c); EditLine(a2, a3, 0.05f, c); EditLine(a3, a0, 0.05f, c);
+                    Vector3 d = Quaternion.Euler(0f, 0f, it.Roll) * Vector3.right;
+                    EditLine(at - d * 0.8f, at + d * 0.8f, 0.12f, c); EditLine(at + d * 0.8f, at + d * 0.3f + new Vector3(-d.y, d.x) * 0.35f, 0.1f, c); EditLine(at + d * 0.8f, at + d * 0.3f - new Vector3(-d.y, d.x) * 0.35f, 0.1f, c);
+                }
+                else if (it.Kind == EditKind.Seesaw)
+                {
+                    // 跷跷板：两块板和中间一根连杆（示意）
+                    DrawRaw(box, lit, Matrix4x4.TRS(at + Vector3.left * it.Power, Quaternion.identity, new Vector3(it.HalfX * 2f, it.HalfY * 2f, depth)), c);
+                    DrawRaw(box, lit, Matrix4x4.TRS(at + Vector3.right * it.Power, Quaternion.identity, new Vector3(it.HalfX * 2f, it.HalfY * 2f, depth)), c);
+                    EditLine(at + Vector3.left * it.Power, at + Vector3.right * it.Power, 0.06f, c * 0.7f);
+                }
+                else DrawRaw(box, lit, Matrix4x4.TRS(at, Quaternion.Euler(0f, 0f, it.Roll), size), it.Kind == EditKind.Sensor ? c * 0.5f : c);
+                if (it.Kind == EditKind.Shooter) EditLine(at, at + Quaternion.Euler(0f, 0f, it.Roll) * Vector3.right * 1.2f, 0.12f, new Color(1f, 0.6f, 0.2f));
+                if (it.Kind == EditKind.Emitter) EditLine(at, at + Quaternion.Euler(0f, 0f, it.Roll) * Vector3.right * 1.5f, 0.08f, new Color(0.6f, 1f, 0.95f));
+                if (it.Kind == EditKind.Mirror) DrawRaw(box, lit, Matrix4x4.TRS(at, Quaternion.Euler(0f, 0f, it.RollOn), new Vector3(size.x, 0.03f, 0.1f)), new Color(0.95f, 0.45f, 0.85f) * 0.8f);   // 通了之后的角度：一条细线
+                if (LevelEditor.TwoEnded(it.Kind))
+                {
+                    var b = new Vector3(it.PosB.X, it.PosB.Y + (it.Bottom ? it.HalfY : 0f), z);
+                    EditLine(at, b, 0.05f, c * 0.7f);
+                    DrawRaw(box, lit, Matrix4x4.TRS(b, Quaternion.identity, new Vector3(size.x, size.y, 0.2f)), c * 0.45f);     // 另一头：暗一点的影子，可以拖
+                }
+                if (it.Id == selected)
+                {
+                    float hx = it.HalfX + 0.08f, hy = it.HalfY + 0.08f; var q = Quaternion.Euler(0f, 0f, it.Roll); float zf = z - (solid ? depth * 0.5f : 0.15f) - 0.03f;
+                    Vector3 o = new Vector3(at.x, at.y, zf);
+                    EditLine(o + q * new Vector3(-hx, -hy), o + q * new Vector3(hx, -hy), 0.06f, Color.white); EditLine(o + q * new Vector3(-hx, hy), o + q * new Vector3(hx, hy), 0.06f, Color.white);
+                    EditLine(o + q * new Vector3(-hx, -hy), o + q * new Vector3(-hx, hy), 0.06f, Color.white); EditLine(o + q * new Vector3(hx, -hy), o + q * new Vector3(hx, hy), 0.06f, Color.white);
+                }
+                foreach (int src in it.Inputs)
+                {
+                    var s = ed.Find(src); if (s == null) continue;
+                    EditLine(new Vector3(s.Pos.X, s.CentreY, z - depth * 0.5f - 0.06f), new Vector3(at.x, at.y, z - depth * 0.5f - 0.06f), 0.08f, EditColors[(int)s.Kind]);
+                }
+            }
+            if (wiring >= 0)
+            {
+                var s = ed.Find(wiring);
+                if (s != null) EditLine(new Vector3(s.Pos.X, s.CentreY, z - depth * 0.5f - 0.08f), new Vector3(wireTo.x, wireTo.y, z - depth * 0.5f - 0.08f), 0.1f, EditColors[(int)s.Kind] * pulse);
+            }
+        }
+
         public void DrawMovers(SolidMover[] movers)
         {
             for (int m = 0; m < movers.Length; m++)
@@ -639,7 +902,7 @@ namespace StarStaker.P0c
                 {
                     var s = g.Local.Items[i];
                     var rot = Quaternion.LookRotation(new Vector3(s.AxisZ.X, s.AxisZ.Y, s.AxisZ.Z), new Vector3(s.AxisY.X, s.AxisY.Y, s.AxisY.Z));
-                    Draw(box, lit, pose * Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), new Color(0.40f, 0.62f, 0.85f));
+                    Draw(box, lit, pose * Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), movers[m].Water ? new Color(0.15f, 0.45f, 0.8f) * (0.9f + 0.1f * Mathf.Sin(Time.unscaledTime * 2f + i)) : new Color(0.40f, 0.62f, 0.85f));
                 }
             }
         }

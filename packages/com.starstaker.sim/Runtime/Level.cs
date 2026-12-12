@@ -14,13 +14,53 @@ namespace StarStaker.Sim
     {
         public BlueprintPart[] Parts = new BlueprintPart[0];
         public Vec3 A, B; public float PeriodSec, YawDeg, YawDegPerSec;
+        public bool Water;   // 这一组是水（ARC-R91）：规则上与平台一样——人和箱子浮在它的顶面上、它升降就把人托上托下；只是画出来是水
     }
 
     /// <summary>一份通关录像（IWA-08）：创作者用的主武器种类、模拟的帧率、每个 tick 的输入。LevelHash 指明它是在哪一份蓝图上通关的。</summary>
+    /// JoinTick：创作者是在模拟的第几个 tick 进场的（本机试玩时房间先开、人后进）。Counts：从进场起每个 tick 之前交了几条输入（null：每个 tick 正好一条）。
+    /// 重放时照这个节奏交：模拟对“这个 tick 没有输入”“一次来了两条”的处理是确定的，所以结果逐位相同。
     public sealed class LevelProof
     {
-        public ulong LevelHash; public int Unit, TickHz;
+        public ulong LevelHash; public int Unit, TickHz, JoinTick;
         public InputCmd[] Inputs = new InputCmd[0];
+        public byte[] Counts;
+
+        public string ToText()
+        {
+            var raw = new byte[Inputs.Length * 9];
+            for (int i = 0; i < Inputs.Length; i++)
+            {
+                var c = Inputs[i]; int o = i * 9;
+                raw[o] = (byte)c.MoveX; raw[o + 1] = (byte)c.MoveZ; raw[o + 2] = (byte)c.Aim; raw[o + 3] = (byte)(c.Aim >> 8); raw[o + 4] = c.Buttons; raw[o + 5] = c.Lunge;
+                raw[o + 6] = (byte)c.MoveY; raw[o + 7] = (byte)c.Pitch; raw[o + 8] = (byte)c.LungePitch;
+            }
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            return "proof " + LevelHash.ToString("x16", inv) + " " + Unit.ToString(inv) + " " + TickHz.ToString(inv) + " " + JoinTick.ToString(inv) + "\n"
+                 + "counts " + (Counts == null ? "-" : Convert.ToBase64String(Counts)) + "\n"
+                 + "inputs " + Convert.ToBase64String(raw) + "\n";
+        }
+
+        public static LevelProof Parse(string text)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var lines = text.Replace("\r", "").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            if (lines.Length != 3) throw new FormatException("a recording has 3 lines (proof, counts, inputs), got " + lines.Length);
+            var h = lines[0].Split(' ');
+            if (h.Length != 5 || h[0] != "proof" || !lines[1].StartsWith("counts ") || !lines[2].StartsWith("inputs ")) throw new FormatException("not a recording: '" + lines[0] + "'");
+            var p = new LevelProof { LevelHash = ulong.Parse(h[1], System.Globalization.NumberStyles.HexNumber, inv), Unit = int.Parse(h[2], inv), TickHz = int.Parse(h[3], inv), JoinTick = int.Parse(h[4], inv) };
+            string cs = lines[1].Substring(7);
+            p.Counts = cs == "-" ? null : Convert.FromBase64String(cs);
+            var raw = Convert.FromBase64String(lines[2].Substring(7));
+            if (raw.Length % 9 != 0) throw new FormatException("the recording's inputs are " + raw.Length + " bytes, not a multiple of 9");
+            p.Inputs = new InputCmd[raw.Length / 9];
+            for (int i = 0; i < p.Inputs.Length; i++)
+            {
+                int o = i * 9;
+                p.Inputs[i] = new InputCmd { MoveX = (sbyte)raw[o], MoveZ = (sbyte)raw[o + 1], Aim = (ushort)(raw[o + 2] | raw[o + 3] << 8), Buttons = raw[o + 4], Lunge = raw[o + 5], MoveY = (sbyte)raw[o + 6], Pitch = (sbyte)raw[o + 7], LungePitch = (sbyte)raw[o + 8] };
+            }
+            return p;
+        }
     }
 
     public sealed class LevelBlueprint
@@ -33,6 +73,11 @@ namespace StarStaker.Sim
         public MechPart[] Mech = new MechPart[0];
 
         // 数量上限（占位，IW-037“限制组件数量”）：超了保存不了
+        public const int MaxGuards = 12;
+        public LevelGuard[] Guards = new LevelGuard[0];
+        public Vec3[] Cars = new Vec3[0];         // 车停在哪（ARC-R99：占位的小车）
+        public const int MaxCars = 4;
+        public int[] HiddenSolids = new int[0];   // 哪几块不动的方块体是隐形的（ARC-R110），按 Solids 里的序号，从小到大
         public const int MaxSolids = 400, MaxMovers = 40, MaxMech = 30, MaxCheckpoints = 20;
         /// <summary>通关录像最长多少秒（占位）。</summary>
         public const float MaxProofSec = 1800f;
@@ -54,20 +99,25 @@ namespace StarStaker.Sim
               .Append(F(PlaneZ)).Append(' ').Append(F(FailBelowY)).Append(' ').Append(F(Size)).Append('\n');
             sb.Append("start ").Append(V(Start)).Append('\n');
             foreach (var c in Checkpoints) sb.Append("checkpoint ").Append(V(c)).Append('\n');
+            foreach (var g in Guards) sb.Append("guard ").Append(V(g.Pos)).Append(' ').Append(GuardKinds.Names[(int)g.Kind]).Append(g.Cloaked ? " cloaked" : "").Append(g.Patrols ? " patrol " + V(g.PatrolTo) : "").Append('\n');
+            foreach (var c in Cars) sb.Append("car ").Append(V(c)).Append('\n');
+            foreach (int h in HiddenSolids) sb.Append("hidden ").Append(h.ToString(CultureInfo.InvariantCulture)).Append('\n');
             sb.Append("goal ").Append(V(Goal)).Append('\n');
             foreach (var p in Solids) PartText(sb, "solid", p);
             foreach (var m in Movers)
             {
-                sb.Append("mover ").Append(V(m.A)).Append(' ').Append(V(m.B)).Append(' ').Append(F(m.PeriodSec)).Append(' ').Append(F(m.YawDeg)).Append(' ').Append(F(m.YawDegPerSec)).Append('\n');
+                sb.Append("mover ").Append(V(m.A)).Append(' ').Append(V(m.B)).Append(' ').Append(F(m.PeriodSec)).Append(' ').Append(F(m.YawDeg)).Append(' ').Append(F(m.YawDegPerSec)).Append(m.Water ? " water" : "").Append('\n');
                 foreach (var p in m.Parts) PartText(sb, "msolid", p);
             }
             foreach (var p in Mech)
             {
                 sb.Append("mech ").Append(p.Kind.ToString().ToLowerInvariant());
                 sb.Append(" pos=").Append(V(p.Pos)).Append(" radius=").Append(F(p.Radius)).Append(" latch=").Append(B(p.Latch));
-                sb.Append(" solid=").Append(p.Solid.ToString(CultureInfo.InvariantCulture)).Append(" mover=").Append(p.Mover.ToString(CultureInfo.InvariantCulture)).Append(" return=").Append(B(p.Return));
+                sb.Append(" solid=").Append(p.Solid.ToString(CultureInfo.InvariantCulture)).Append(" mover=").Append(p.Mover.ToString(CultureInfo.InvariantCulture)).Append(p.Kind == MechKind.Seesaw ? " mover2=" + p.Mover2.ToString(CultureInfo.InvariantCulture) : "").Append(" return=").Append(B(p.Return));
                 sb.Append(" half=").Append(V(p.Half)).Append(" a=").Append(V(p.Track.A)).Append(" b=").Append(V(p.Track.B)).Append(" period=").Append(F(p.PeriodSec)).Append(" damage=").Append(F(p.Damage));
                 sb.Append(" who=").Append(p.Who.ToString().ToLowerInvariant()).Append(" on=").Append(F(p.OnSec)).Append(" off=").Append(F(p.OffSec)).Append(" hold=").Append(F(p.HoldSec));
+                sb.Append(" turn=").Append(V(p.Turn)).Append(" turnon=").Append(V(p.TurnOn));
+                sb.Append(" power=").Append(F(p.Power)).Append(" people=").Append(p.People.ToString(CultureInfo.InvariantCulture));
                 sb.Append(" all=").Append(B(p.All)).Append(" invert=").Append(B(p.Invert)).Append(" inputs=");
                 for (int k = 0; k < p.Inputs.Length; k++) sb.Append(k > 0 ? "," : "").Append(p.Inputs[k].ToString(CultureInfo.InvariantCulture));
                 sb.Append('\n');
@@ -93,7 +143,7 @@ namespace StarStaker.Sim
         {
             if (text == null) throw new ArgumentNullException("text");
             var bp = new LevelBlueprint(); bool head = false, start = false, goal = false; int line = 0;
-            var solids = new List<BlueprintPart>(); var movers = new List<LevelMover>(); var mparts = new List<BlueprintPart>(); var cps = new List<Vec3>(); var mech = new List<MechPart>();
+            var solids = new List<BlueprintPart>(); var movers = new List<LevelMover>(); var mparts = new List<BlueprintPart>(); var cps = new List<Vec3>(); var mech = new List<MechPart>(); var guards = new List<LevelGuard>(); var hidden = new List<int>(); var cars = new List<Vec3>();
             Action closeMover = () => { if (movers.Count > 0) { movers[movers.Count - 1].Parts = mparts.ToArray(); mparts.Clear(); } };
             foreach (string raw in text.Split('\n'))
             {
@@ -111,12 +161,29 @@ namespace StarStaker.Sim
                         break;
                     case "start": if (start || w.Length != 2) throw new FormatException("line " + line + ": expected exactly one 'start x,y,z'"); bp.Start = PV(w[1], line); start = true; break;
                     case "goal": if (goal || w.Length != 2) throw new FormatException("line " + line + ": expected exactly one 'goal x,y,z'"); bp.Goal = PV(w[1], line); goal = true; break;
+                    case "guard":
+                        GuardKind gk = GuardKind.Melee;
+                        int gw = 3; bool gCloak = false, gPatrol = false; Vec3 gTo = new Vec3(0f, 0f, 0f);
+                        if (w.Length < 3 || !GuardKinds.TryParse(w[2], out gk)) throw new FormatException("line " + line + ": expected 'guard x,y,z " + string.Join("|", GuardKinds.Names) + " [cloaked] [patrol x,y,z]'");
+                        if (gw < w.Length && w[gw] == "cloaked") { gCloak = true; gw++; }
+                        if (gw + 1 < w.Length && w[gw] == "patrol") { gPatrol = true; gTo = PV(w[gw + 1], line); gw += 2; }
+                        if (gw != w.Length) throw new FormatException("line " + line + ": expected 'guard x,y,z " + string.Join("|", GuardKinds.Names) + " [cloaked] [patrol x,y,z]'");
+                        guards.Add(new LevelGuard { Pos = PV(w[1], line), Kind = gk, Cloaked = gCloak, Patrols = gPatrol, PatrolTo = gTo });
+                        break;
+                    case "car":
+                        if (w.Length != 2) throw new FormatException("line " + line + ": expected 'car x,y,z'");
+                        cars.Add(PV(w[1], line));
+                        break;
+                    case "hidden":
+                        if (w.Length != 2) throw new FormatException("line " + line + ": expected 'hidden <solid index>'");
+                        hidden.Add(int.Parse(w[1], CultureInfo.InvariantCulture));
+                        break;
                     case "checkpoint": if (w.Length != 2) throw new FormatException("line " + line + ": expected 'checkpoint x,y,z'"); cps.Add(PV(w[1], line)); break;
                     case "solid": closeMover(); if (movers.Count > 0) throw new FormatException("line " + line + ": 'solid' lines come before the movers"); solids.Add(PPart(w, line)); break;
                     case "mover":
                         closeMover();
-                        if (w.Length != 6) throw new FormatException("line " + line + ": a mover needs a, b, period, yaw and yaw rate");
-                        movers.Add(new LevelMover { A = PV(w[1], line), B = PV(w[2], line), PeriodSec = PF(w[3], line), YawDeg = PF(w[4], line), YawDegPerSec = PF(w[5], line) });
+                        if (w.Length != 6 && !(w.Length == 7 && w[6] == "water")) throw new FormatException("line " + line + ": a mover needs a, b, period, yaw and yaw rate, and may end with 'water'");
+                        movers.Add(new LevelMover { A = PV(w[1], line), B = PV(w[2], line), PeriodSec = PF(w[3], line), YawDeg = PF(w[4], line), YawDegPerSec = PF(w[5], line), Water = w.Length == 7 });
                         break;
                     case "msolid": if (movers.Count == 0) throw new FormatException("line " + line + ": 'msolid' before any 'mover'"); mparts.Add(PPart(w, line)); break;
                     case "mech":
@@ -137,6 +204,7 @@ namespace StarStaker.Sim
                                 case "latch": p.Latch = PB(val, line); break;
                                 case "solid": p.Solid = int.Parse(val, CultureInfo.InvariantCulture); break;
                                 case "mover": p.Mover = int.Parse(val, CultureInfo.InvariantCulture); break;
+                                case "mover2": p.Mover2 = int.Parse(val, CultureInfo.InvariantCulture); break;
                                 case "return": p.Return = PB(val, line); break;
                                 case "half": p.Half = PV(val, line); break;
                                 case "a": p.Track.A = PV(val, line); break;
@@ -147,6 +215,10 @@ namespace StarStaker.Sim
                                 case "on": p.OnSec = PF(val, line); break;
                                 case "off": p.OffSec = PF(val, line); break;
                                 case "hold": p.HoldSec = PF(val, line); break;
+                                case "power": p.Power = PF(val, line); break;
+                                case "people": p.People = int.Parse(val, CultureInfo.InvariantCulture); break;
+                                case "turn": p.Turn = PV(val, line); break;
+                                case "turnon": p.TurnOn = PV(val, line); break;
                                 case "all": p.All = PB(val, line); break;
                                 case "invert": p.Invert = PB(val, line); break;
                                 case "inputs":
@@ -168,7 +240,7 @@ namespace StarStaker.Sim
             closeMover();
             if (!head) throw new FormatException("the text has no 'level' line");
             if (!start || !goal) throw new FormatException("the level needs one 'start' and one 'goal'");
-            bp.Solids = solids.ToArray(); bp.Movers = movers.ToArray(); bp.Checkpoints = cps.ToArray(); bp.Mech = mech.ToArray();
+            bp.Solids = solids.ToArray(); bp.Movers = movers.ToArray(); bp.Checkpoints = cps.ToArray(); bp.Mech = mech.ToArray(); bp.Guards = guards.ToArray(); bp.HiddenSolids = hidden.ToArray(); bp.Cars = cars.ToArray();
             return bp;
         }
 
@@ -195,6 +267,16 @@ namespace StarStaker.Sim
                     else if (doorOf.ContainsKey(p.Solid)) problems.Add(me + " and mechanism " + doorOf[p.Solid] + " are both the door for solid " + p.Solid);
                     else doorOf[p.Solid] = k;
                 }
+                if (p.Kind == MechKind.Seesaw)
+                {
+                    foreach (int m2 in new[] { p.Mover, p.Mover2 })
+                    {
+                        if ((uint)m2 >= (uint)movers.Length) { problems.Add(me + " names mover " + m2 + " of " + movers.Length); continue; }
+                        if (platformOf.ContainsKey(m2)) problems.Add(me + " and mechanism " + platformOf[m2] + " both control mover " + m2); else platformOf[m2] = k;
+                        if (movers[m2].Track.PeriodTicks < 4 || movers[m2].Track.A.Y <= movers[m2].Track.B.Y) problems.Add(me + ": each end of a seesaw travels from its high point (a) down to its low point (b) and needs a travel time");
+                    }
+                    if (p.Mover == p.Mover2) problems.Add(me + " needs two different ends");
+                }
                 if (p.Kind == MechKind.Platform)
                 {
                     if ((uint)p.Mover >= (uint)movers.Length) problems.Add(me + " names mover " + p.Mover + " of " + movers.Length);
@@ -205,11 +287,24 @@ namespace StarStaker.Sim
                     }
                 }
                 if (p.Kind == MechKind.Hazard && (p.Half.X <= 0f || p.Half.Y <= 0f || p.Half.Z <= 0f || p.Damage <= 0f)) problems.Add(me + " needs a size and a damage");
-                if ((p.Kind == MechKind.Plate || p.Kind == MechKind.Switch || p.Kind == MechKind.Key || p.Kind == MechKind.Sensor) && p.Radius <= 0f) problems.Add(me + " needs a radius");
+                if ((p.Kind == MechKind.Plate || p.Kind == MechKind.Switch || p.Kind == MechKind.Key || p.Kind == MechKind.Sensor || p.Kind == MechKind.Receiver) && p.Radius <= 0f) problems.Add(me + " needs a radius");
+                if ((p.Kind == MechKind.Crate || p.Kind == MechKind.Mirror) && (p.Half.X <= 0f || p.Half.Y <= 0f || p.Half.Z <= 0f)) problems.Add(me + " needs a size");
+                if (p.Kind == MechKind.Bounce && (p.Radius <= 0f || p.Power <= 0f)) problems.Add(me + " needs a radius and a height to bounce to");
+                if (p.Kind == MechKind.Gravity && (p.Half.X <= 0f || p.Half.Y <= 0f || p.Half.Z <= 0f || p.Power == 0f || p.Power > 3f || p.Power < -3f)) problems.Add(me + " needs a size and a gravity between -3 and 3 times normal (negative: upside down), not 0");
+                if (p.Kind == MechKind.Magnet && (p.Track.B - p.Pos).Len < 1f) problems.Add(me + " needs to be at least 1 m long");
+                if (p.Kind == MechKind.MagnetSwitch && p.Radius <= 0f) problems.Add(me + " needs a radius");
+                if (p.Kind == MechKind.Door && p.Latch && p.Inputs.Length > 0) problems.Add(me + " is a wall that blasts break, so it cannot also read other parts");
+                if (p.Kind == MechKind.Swing && p.Radius < 1f) problems.Add(me + " needs a rope at least 1 m long");
+                if (p.Kind == MechKind.Rail && (p.Power <= 0f || (p.Track.B - p.Pos).Len < 1f)) problems.Add(me + " needs a speed, and to be at least 1 m long");
+                if (p.Kind == MechKind.Wind && (p.Half.X <= 0f || p.Half.Y <= 0f || p.Half.Z <= 0f || p.Power <= 0f)) problems.Add(me + " needs a size and a speed");
+                if (p.Kind == MechKind.Plate && (p.People < 0 || p.People > 4)) problems.Add(me + " asks for " + p.People + " people; 0 to 4");
+                if (p.Kind == MechKind.Shooter && (p.PeriodSec <= 0f || p.Damage <= 0f)) problems.Add(me + " needs a firing interval and a damage");
+                if (p.Kind == MechKind.Teleport && (p.Radius <= 0f || (p.Track.B - p.Pos).Len < p.Radius * 2f)) problems.Add(me + " needs a radius, and its two ends at least two radii apart");
+                if (p.Kind == MechKind.Plate && (p.HoldSec < 0f || (p.HoldSec > 0f && p.Latch))) problems.Add(me + " is either a countdown plate or one that stays on, not both");
                 if (p.Kind == MechKind.Timer && p.Inputs.Length == 0 && (p.OnSec <= 0f || p.OffSec <= 0f)) problems.Add(me + " reads nothing, so it cycles, and needs an on time and an off time");
                 if (p.Kind == MechKind.Timer && p.Inputs.Length > 0 && p.HoldSec <= 0f) problems.Add(me + " reads other parts, so it is a delay, and needs a hold time");
                 if (p.IsSensing && p.Inputs.Length > 0) problems.Add(me + " senses the world and cannot read other parts");
-                if ((p.Kind == MechKind.Door || p.Kind == MechKind.Platform || p.Kind == MechKind.Relay) && p.Inputs.Length == 0) problems.Add(me + " reads no other part");
+                if (((p.Kind == MechKind.Door && !p.Latch) || p.Kind == MechKind.Platform || p.Kind == MechKind.Relay) && p.Inputs.Length == 0) problems.Add(me + " reads no other part");
                 foreach (int src in p.Inputs)
                 {
                     if ((uint)src >= (uint)mech.Length) problems.Add(me + " reads part " + src + ", which does not exist");
@@ -220,6 +315,18 @@ namespace StarStaker.Sim
         }
 
         /// <summary>这份蓝图合不合规矩：返回每一条问题（一句话一条）；空的就是可以用。保存、登记、定型之前都走这里。</summary>
+        static float Dist3(Vec3 a, Vec3 b) { float dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z; return (float)Math.Sqrt(dx * dx + dy * dy + dz * dz); }
+
+        /// <summary>点 p 离守卫 g 的岗位多远：站岗的是一个点，巡逻的是它来回走的那一段路。</summary>
+        static float PostDist(LevelGuard g, Vec3 p)
+        {
+            if (!g.Patrols) return Dist3(g.Pos, p);
+            Vec3 d = g.PatrolTo - g.Pos; float len2 = Vec3.Dot(d, d);
+            if (len2 < 1e-6f) return Dist3(g.Pos, p);
+            float t = Vec3.Dot(p - g.Pos, d) / len2; t = t < 0f ? 0f : t > 1f ? 1f : t;
+            return Dist3(g.Pos + d * t, p);
+        }
+
         public List<string> Validate()
         {
             var problems = new List<string>();
@@ -228,6 +335,23 @@ namespace StarStaker.Sim
             if (Solids.Length == 0) problems.Add("the level has no solids");
             if (Solids.Length > MaxSolids) problems.Add("the level has " + Solids.Length + " solids; at most " + MaxSolids);
             if (Movers.Length > MaxMovers) problems.Add("the level has " + Movers.Length + " movers; at most " + MaxMovers);
+            if (Guards.Length > MaxGuards) problems.Add("the level has " + Guards.Length + " guards; at most " + MaxGuards);
+            // 守卫追不到重生的地方（ARC-R106，用户 2026-12-12 13:29：“不应该追到重生点”）：起点、检查点都要在每个守卫的追踪距离之外
+            if (Cars.Length > MaxCars) problems.Add("the level has " + Cars.Length + " cars; at most " + MaxCars);
+            for (int c = 0; c < Cars.Length; c++) if (Side && Math.Abs(Cars[c].Z - PlaneZ) > 1e-3f) problems.Add("car " + c + " is not on the side-scroller's plane");
+            for (int h = 0; h < HiddenSolids.Length; h++)
+            {
+                if (HiddenSolids[h] < 0 || HiddenSolids[h] >= Solids.Length) problems.Add("hidden solid " + HiddenSolids[h] + " does not exist");
+                if (h > 0 && HiddenSolids[h] <= HiddenSolids[h - 1]) problems.Add("hidden solids must be listed once each, in rising order");
+            }
+            float leash = new InnerRules().GuardLeash;
+            for (int g = 0; g < Guards.Length; g++)
+            {
+                if (PostDist(Guards[g], Start) <= leash) problems.Add("guard " + g + " can chase players to the start (it is " + PostDist(Guards[g], Start).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " m away; keep guards more than " + leash + " m from it)");
+                for (int c = 0; c < Checkpoints.Length; c++) if (PostDist(Guards[g], Checkpoints[c]) <= leash) problems.Add("guard " + g + " can chase players to checkpoint " + c + " (keep guards more than " + leash + " m from it)");
+            }
+            for (int g = 0; g < Guards.Length; g++) if (Side && Guards[g].Patrols && Math.Abs(Guards[g].PatrolTo.Z - PlaneZ) > 1e-3f) problems.Add("guard " + g + "'s patrol point is not on the side-scroller's plane");
+            for (int g = 0; g < Guards.Length; g++) if (Side && Math.Abs(Guards[g].Pos.Z - PlaneZ) > 1e-3f) problems.Add("guard " + g + " is not on the side-scroller's plane");
             if (Checkpoints.Length > MaxCheckpoints) problems.Add("the level has " + Checkpoints.Length + " checkpoints; at most " + MaxCheckpoints);
             for (int i = 0; i < Solids.Length; i++) if (Solids[i].Half.X <= 0f || Solids[i].Half.Y <= 0f || Solids[i].Half.Z <= 0f) problems.Add("solid " + i + " has no size");
             for (int m = 0; m < Movers.Length; m++)
@@ -239,6 +363,15 @@ namespace StarStaker.Sim
             if (problems.Count > 0) return problems;   // 几何都不成立，后面的检查没有意义
             var level = BuildUnchecked(30);
             CheckMech(Mech, Solids.Length, level.Movers, problems);
+            if (Movers.Length + CrateCount() > MaxMovers) problems.Add("the level has " + Movers.Length + " movers and " + CrateCount() + " crates; at most " + MaxMovers + " together");
+            // 箱子：一开始要放得下（不嵌在方块体里）
+            for (int k = 0; k < Mech.Length; k++)
+            {
+                if (Mech[k].Kind != MechKind.Crate || Mech[k].Half.X <= 0f || Mech[k].Half.Y <= 0f || Mech[k].Half.Z <= 0f) continue;
+                var box = Solid.Aligned(new Vec3(Mech[k].Pos.X, Mech[k].Pos.Y + Mech[k].Half.Y, Mech[k].Pos.Z), Mech[k].Half);
+                foreach (var st in level.Statics.Items) if (box.Touches(st, -Terrain.CrateSkin)) { problems.Add("mechanism " + k + " (Crate) starts inside a solid"); break; }
+                if (Side && Math.Abs(Mech[k].Pos.Z - PlaneZ) > 1e-3f) problems.Add("mechanism " + k + " (Crate) is not on the side-scroller's plane");
+            }
             // 起点、检查点、终点：都要站在某块静止的方块体顶面上、在失败线以上、在场地里；横版的还要在那个平面上
             var marks = new List<KeyValuePair<string, Vec3>> { new KeyValuePair<string, Vec3>("start", Start) };
             for (int k = 0; k < Checkpoints.Length; k++) marks.Add(new KeyValuePair<string, Vec3>("checkpoint " + k, Checkpoints[k]));
@@ -266,17 +399,21 @@ namespace StarStaker.Sim
 
         static Solid ToSolid(BlueprintPart p) { return Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll); }
 
+        int CrateCount() { int n = 0; foreach (var p in Mech) if (p.Kind == MechKind.Crate) n++; return n; }
+
         SolidLevel BuildUnchecked(int tickHz)
         {
             var statics = new Solid[Solids.Length];
             for (int i = 0; i < statics.Length; i++) statics[i] = ToSolid(Solids[i]);
-            var movers = new SolidMover[Movers.Length];
-            for (int m = 0; m < movers.Length; m++)
+            // 会动的方块体：先是蓝图里写的那几组，后面每个箱子一组（箱子的位置由对局记着，不走轨迹）
+            var movers = new SolidMover[Movers.Length + CrateCount()];
+            for (int m = 0; m < Movers.Length; m++)
             {
                 var parts = new Solid[Movers[m].Parts.Length];
                 for (int i = 0; i < parts.Length; i++) parts[i] = ToSolid(Movers[m].Parts[i]);
                 movers[m] = new SolidMover
                 {
+                    Water = Movers[m].Water,
                     Group = new SolidGroup(new SolidSet(parts), new SolidPose()),
                     Track = new SolidTrack { A = Movers[m].A, B = Movers[m].B, PeriodTicks = (int)Math.Round(Movers[m].PeriodSec * tickHz), YawDeg = Movers[m].YawDeg, YawDegPerTick = Movers[m].YawDegPerSec / tickHz },
                 };
@@ -288,12 +425,24 @@ namespace StarStaker.Sim
                 var p = Mech[k];
                 mech[k] = new MechPart
                 {
-                    Kind = p.Kind, Pos = p.Pos, Radius = p.Radius, Latch = p.Latch, Solid = p.Solid, Mover = p.Mover, Return = p.Return, Half = p.Half, Damage = p.Damage,
+                    Kind = p.Kind, Pos = p.Pos, Radius = p.Radius, Latch = p.Latch, Solid = p.Solid, Mover = p.Mover, Mover2 = p.Mover2, Return = p.Return, Half = p.Half, Damage = p.Damage,
                     PeriodSec = p.PeriodSec, Who = p.Who, OnSec = p.OnSec, OffSec = p.OffSec, HoldSec = p.HoldSec, Inputs = (int[])p.Inputs.Clone(), All = p.All, Invert = p.Invert,
+                    Turn = p.Turn, TurnOn = p.TurnOn, Power = p.Power, People = p.People,
                     Track = new SolidTrack { A = p.Track.A, B = p.Track.B, PeriodTicks = (int)Math.Round(p.PeriodSec * tickHz) },
                 };
             }
-            var course = new InnerCourse { Side = Side, PlaneZ = PlaneZ, FailBelowY = FailBelowY, Start = Start, Goal = Goal, Checkpoints = (Vec3[])Checkpoints.Clone() };
+            int nextMover = Movers.Length;
+            for (int k = 0; k < mech.Length; k++)
+            {
+                if (mech[k].Kind != MechKind.Crate) continue;
+                // 箱子自己的那一块：原点在底面中心
+                var box = new SolidSet(new[] { Solid.Aligned(new Vec3(0f, Math.Max(mech[k].Half.Y, 0.01f), 0f), new Vec3(Math.Max(mech[k].Half.X, 0.01f), Math.Max(mech[k].Half.Y, 0.01f), Math.Max(mech[k].Half.Z, 0.01f))) });
+                movers[nextMover] = new SolidMover { Group = new SolidGroup(box, new SolidPose(mech[k].Pos, 0f)), Track = new SolidTrack { A = mech[k].Pos, B = mech[k].Pos } };
+                mech[k].Mover = nextMover++;
+            }
+            var hiddenFlags = new bool[Solids.Length];
+            foreach (int h in HiddenSolids) hiddenFlags[h] = true;
+            var course = new InnerCourse { Side = Side, PlaneZ = PlaneZ, FailBelowY = FailBelowY, Start = Start, Goal = Goal, Checkpoints = (Vec3[])Checkpoints.Clone(), Guards = (LevelGuard[])Guards.Clone(), HiddenSolid = hiddenFlags, Cars = (Vec3[])Cars.Clone() };
             return new SolidLevel { Statics = new SolidSet(statics), Movers = movers, Course = course, Mech = mech.Length > 0 ? mech : null };
         }
 
@@ -302,6 +451,12 @@ namespace StarStaker.Sim
         /// 把一份通关录像在这份蓝图上重放一遍：真的到了终点返回 true。模拟是确定的，所以创作者机器上通关了，这里重放也一定通关；
         /// 蓝图改过（指纹对不上）、录像走不到终点、录像太长，都返回 false，why 说明原因。保存成可以使用、分享的蓝图之前必须过这一关。
         /// </summary>
+        /// <summary>试玩、通关验证用的规则集：两处是同一份（本机试玩的房间 LocalMatch 与 VerifyClear）。蓝图必须合规矩。</summary>
+        public MatchRuleSet PlayRules()
+        {
+            return MatchRuleSet.Create(MatchRuleSet.InnerLevelPrefix + SolidLevels.Register(this), new MatchParams { Seed = 1, DynamicJoin = true });
+        }
+
         public bool VerifyClear(LevelProof proof, out string why)
         {
             why = "";
@@ -309,17 +464,21 @@ namespace StarStaker.Sim
             if (problems.Count > 0) { why = "the level is not valid: " + string.Join("; ", problems.ToArray()); return false; }
             if (proof == null) { why = "there is no recording"; return false; }
             if (proof.LevelHash != Hash()) { why = "the recording was made on a different version of this level"; return false; }
-            var rules = MatchRuleSet.Create("inner-side-test", new MatchParams { Seed = 1, DynamicJoin = true });
+            var rules = PlayRules();
             if (proof.TickHz != rules.TickHz) { why = "the recording was made at " + proof.TickHz + " ticks a second, the game runs at " + rules.TickHz; return false; }
-            if (proof.Inputs.Length > MaxProofSec * rules.TickHz) { why = "the recording is longer than " + MaxProofSec + " s"; return false; }
+            int ticks = proof.Counts == null ? proof.Inputs.Length : proof.Counts.Length;
+            if (proof.JoinTick < 0 || proof.JoinTick + ticks > MaxProofSec * rules.TickHz || proof.Inputs.Length > MaxProofSec * rules.TickHz * 3) { why = "the recording is longer than " + MaxProofSec + " s"; return false; }
+            if (proof.Counts != null) { int sum = 0; foreach (byte c in proof.Counts) sum += c; if (sum != proof.Inputs.Length) { why = "the recording's rhythm does not match its inputs"; return false; } }
             if (!MatchRuleSet.IsPlayerUnit(proof.Unit)) { why = "the recording uses unit " + proof.Unit + ", which a player cannot be"; return false; }
-            rules.SolidLevel = SolidLevels.Register(this); rules.ArenaSize = Size;
             var sim = new Simulation(rules);
+            for (int t = 0; t < proof.JoinTick; t++) sim.Step();
             int p = sim.JoinPlayer(0, proof.Unit);
             if (p < 0) { why = "the recording's player could not enter the level"; return false; }
-            for (int t = 0; t < proof.Inputs.Length; t++)
+            int next = 0;
+            for (int t = 0; t < ticks; t++)
             {
-                sim.SubmitInput(p, proof.Inputs[t], (uint)(t + 1), 0, -1f);
+                int n = proof.Counts == null ? 1 : proof.Counts[t];
+                for (int k = 0; k < n; k++, next++) sim.SubmitInput(p, proof.Inputs[next], (uint)(next + 1), 0, -1f);
                 sim.Step();
                 if (sim.InnerClearedTick >= 0) return true;
             }
@@ -392,6 +551,40 @@ namespace StarStaker.Sim
         /// <summary>
         /// 只给自动测试用的一小段横版：一块地板，上面一块“踩着才通”的压力板，旁边一台升降机——通了升到 3 米高停住，断了自己降回来（MechPart.Return）。
         /// </summary>
+        /// <summary>
+        /// 箱子与能源光束的测试关（ARC-R73、R74）。从左到右：
+        ///   一只箱子、一块要一直压着才通的压力板、第一扇门——把箱子推到板上，门就一直开着，人从箱子上跳过去；
+        ///   一台朝右的发射器、一面镜子（平时把光束反到天上）、一个打一下就翻的开关（让镜子转过去，把光束反到下面的接收器上）、第二扇门。
+        /// 尺寸全是占位。
+        /// </summary>
+        public static LevelBlueprint PuzzleTest()
+        {
+            const float z = 32f, top = 2f;
+            return new LevelBlueprint
+            {
+                Name = "puzzle-test", Version = 1, Side = true, PlaneZ = z, FailBelowY = 0.5f, Size = 64f,
+                Start = new Vec3(6f, top, z), Goal = new Vec3(54f, top, z),
+                Checkpoints = new[] { new Vec3(24f, top, z) },
+                Solids = new[]
+                {
+                    Slab(4f, 60f, 0f, top, z, 1.5f),
+                    Slab(20f, 20.6f, top, top + 3.5f, z, 1.5f),    // 1：第一扇门
+                    Slab(44f, 44.6f, top, top + 3.5f, z, 1.5f),    // 2：第二扇门
+                },
+                Mech = new[]
+                {
+                    new MechPart { Kind = MechKind.Crate, Pos = new Vec3(10f, top, z), Half = new Vec3(0.5f, 0.5f, 0.5f) },
+                    new MechPart { Kind = MechKind.Plate, Pos = new Vec3(16f, top, z), Radius = 0.8f },
+                    new MechPart { Kind = MechKind.Door, Solid = 1, Inputs = new[] { 1 } },
+                    new MechPart { Kind = MechKind.Switch, Pos = new Vec3(30f, top + 1f, z), Radius = 0.5f },
+                    new MechPart { Kind = MechKind.Emitter, Pos = new Vec3(26f, top + 4.5f, z) },
+                    new MechPart { Kind = MechKind.Mirror, Pos = new Vec3(38f, top + 4.5f, z), Half = new Vec3(0.7f, 0.06f, 0.7f), Turn = new Vec3(0f, 0f, 45f), TurnOn = new Vec3(0f, 0f, -45f), Inputs = new[] { 3 } },
+                    new MechPart { Kind = MechKind.Receiver, Pos = new Vec3(38f, top + 0.5f, z), Radius = 0.4f },
+                    new MechPart { Kind = MechKind.Door, Solid = 2, Inputs = new[] { 6 } },
+                },
+            };
+        }
+
         public static LevelBlueprint LiftTest()
         {
             const float z = 32f, top = 2f;

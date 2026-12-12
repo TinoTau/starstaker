@@ -64,6 +64,7 @@ namespace StarStaker.Sim
         public float ShieldFraction = 4f;     // GDD-03-R016.1：护盾为主人最大护盾的 400%
         public float Ahead = 2f;              // 占位：立在面前这么远
         public float Width = 6f;              // 占位：宽度（弯曲时是弧长）
+        public float Height = 2.5f;           // 占位：屏障有多高（比人高一点）；从它上面整段过去的攻击不挡（ARC-R116）。所有模式都一样（ARC-R120）。0 为没有顶面（无限高）
         public float WidthPerRange = 0.15f;
         public float SurroundMinRadius = 2.5f;// 占位：弯成一圈时半径至少这么大，人站得进去
         public float LifeSec = 8f;            // 占位：没有追踪等级时持续这么久
@@ -75,6 +76,7 @@ namespace StarStaker.Sim
     public sealed class StationRules
     {
         public float ChargeSec = 90f; public int Capacity = 1;   // GDD-03-R001
+        public bool RespawnPoint;             // 内部世界（ARC-R109）：能量站只是放它的人的临时复活点——不给增益、不会到时间消失；一人一座，放新的旧的就没了
         public float ShieldFraction = 1f;     // GDD-03-R019.1
         public int Uses = 6;                  // GDD-03-R019.3
         public float Ahead = 2f;

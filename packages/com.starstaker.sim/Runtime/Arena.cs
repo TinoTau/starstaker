@@ -106,9 +106,11 @@ namespace StarStaker.Sim
                 E[i].Golden = false; prevRoundGolden[i] = false;
                 ResetPlayerCombatState(i);
                 E[i].M = OnGround(E[i].M, SpawnPoint(i));
+                if (Rules.Inner.Enabled) InnerPlace(i);
                 if (RogMain != null) E[i].M.FlaskCharges = (byte)Rules.Growth.Flask.Charges; // 血瓶：入场时满的（EQP-33）
                 inCount[q] = 0; LastInput[q] = default(InputCmd); LastSeq[q] = 0; LastClientTime[q] = 0;
                 Emit(MatchEventType.Joined, i, faction, E[i].M.Pos);
+                if (PlayTap != null) PlayTap.Joined(Tick, i, unit);
                 return i;
             }
             return -1;
@@ -199,6 +201,7 @@ namespace StarStaker.Sim
                 E[i].Alive = true;
                 ResetPlayerCombatState(i);
                 E[i].M = OnGround(E[i].M, SpawnPoint(i));
+                if (Rules.Inner.Enabled) InnerPlace(i);
             }
             Emit(MatchEventType.TerrainChanged, next, 0, new Vec2(0, 0));
         }

@@ -388,6 +388,9 @@ namespace StarStaker.Sim
         /// <summary>圆脚下的地面高度（圆盖住的格子里最高的那个；边界墙不算）。</summary>
         public float Ground(float x, float z, float r) { return Ground(x, z, r, 0f); }
 
+        /// <summary>放在 (x,z)、放的人脚底在 y：这个东西落在哪个高度。方块体搭的场地（堡垒、内部关卡）里是脚下那一层的表面；别的场地是高度场（一直如此）。</summary>
+        public float FloorBelow(float x, float z, float y) { return Solids != null ? Ground(x, z, 0f, y) : FieldHeight(x, z); }
+
         /// <summary>脚底在 y 高度时脚下的地面：高度场（圆心处），与圆盖住的掩体顶面里最高的；人在顶棚上方时，顶棚的上表面就是地面。</summary>
         public float Ground(float x, float z, float r, float y)
         {
@@ -517,10 +520,13 @@ namespace StarStaker.Sim
         /// 这个位置能不能放下一个半径 r 的东西（出生点、运兵舱落点用）：与墙重叠（近似为外接正方形），或在深水里、在崖壁上，都不行。
         /// 半径可大于半格，因此按格子范围检查而不是只查四角。
         /// </summary>
-        public bool CircleBlocked(float x, float z, float r)
+        public bool CircleBlocked(float x, float z, float r) { return CircleBlocked(x, z, r, FieldHeight(x, z)); }
+
+        /// <summary>同上，方块体按脚底在 y 的高度来看（人站在方块体搭的楼层上时，看的是那一层，不是地面那一层）。</summary>
+        public bool CircleBlocked(float x, float z, float r, float y)
         {
             if (WaterDepth(x, z) > DeepWaterDepth || Steep(x, z)) return true;
-            if (Solids != null && SolidsBlockBody(x, z, r, FieldHeight(x, z))) return true;
+            if (Solids != null && SolidsBlockBody(x, z, r, y)) return true;
             if (Shape.Sphere) return Blocked3(x, z, r, 0f);
             int x0 = (int)Math.Floor(x - r), x1 = (int)Math.Floor(x + r);
             int z0 = (int)Math.Floor(z - r), z1 = (int)Math.Floor(z + r);
