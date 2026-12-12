@@ -499,6 +499,19 @@ namespace StarStaker.Sim
             return list;
         }
 
+        /// <summary>
+        /// 传送装置的两头在不在同一个房间（ARC-R185：多星球之间穿梭就是两头在不同房间的传送装置，逻辑与跨房间联动一样——同一份关卡、同一份模拟，
+        /// 编辑器里也照跨房间联动那样只提示对面在哪个房间，不把线拉过去）。roomA、roomB 是两头的房间（-1 是房间外面）。
+        /// </summary>
+        public bool TeleportAcross(EditItem it, out int roomA, out int roomB)
+        {
+            roomA = roomB = -1;
+            if (it == null || it.Kind != EditKind.Teleporter) return false;
+            var rooms = RoomList();
+            roomA = LevelBlueprint.RoomAt(rooms, it.Pos); roomB = LevelBlueprint.RoomAt(rooms, it.PosB);
+            return roomA != roomB;
+        }
+
         public Dictionary<int, int> LinkNumbers()
         {
             var read = new HashSet<int>();

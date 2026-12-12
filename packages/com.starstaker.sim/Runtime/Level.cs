@@ -854,6 +854,37 @@ namespace StarStaker.Sim
             return ed.ToBlueprint();
         }
 
+        /// <summary>
+        /// 多星球穿梭的测试关（ARC-R129；ARC-R185：传送门的逻辑和跨房间联动一样，就是两头在不同房间的传送装置）：
+        /// 起点所在的平地房间 → 星球甲（半径 15）→ 星球乙（半径 10）→ 壳（半径 14，站在里面），终点在壳里。每一段都是两头都能进的传送装置。
+        /// </summary>
+        public static LevelBlueprint PlanetsTest()
+        {
+            var ed = new LevelEditor { Name = "planets", Side = false, Size = 180f };
+            Func<string, int> piece = name => { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new InvalidOperationException("no editor piece named " + name); };
+            Func<string, float, float, float, EditItem> at = (name, x, y, z) => ed.Place(piece(name), x, y, z);
+            Func<Vec3, float, float, float, float, Vec3> onSphere = (c, r, ax, ay, az) => { float n = (float)Math.Sqrt(ax * ax + ay * ay + az * az); return c + new Vec3(ax / n * r, ay / n * r, az / n * r); };
+            Func<Vec3, float, RoomFloor, EditItem> sphere = (c, r, floor) =>
+            {
+                var room = at("room 24x10", c.X, c.Y, c.Z); room.HalfX = r; room.HalfY = r; room.HalfZ = r;
+                while (room.Floor != floor) ed.NextFloor(room.Id);
+                return room;
+            };
+            const float top = 2f;
+            for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) at("floor 8x2", 12f + 8f * i, top - 1f, 12f + 8f * j);
+            at("room 24x10", 16f, 6f, 16f);
+            Vec3 a = new Vec3(60f, 30f, 60f), b = new Vec3(130f, 30f, 60f), c3 = new Vec3(60f, 30f, 140f);
+            const float ra = 15f, rb = 10f, rc = 14f;
+            sphere(a, ra, RoomFloor.Planet); sphere(b, rb, RoomFloor.Planet); sphere(c3, rc, RoomFloor.Shell);
+            at("START", 11f, top + 0.9f, 11f);
+            Action<Vec3, Vec3> gate = (from, to) => { var tp = at("teleporter", from.X, from.Y, from.Z); ed.MoveEnd(tp.Id, to.X, to.Y, to.Z); };
+            gate(new Vec3(21f, top + 0.1f, 16f), onSphere(a, ra, -1f, 0f, 0f));                       // 平地 → 星球甲
+            gate(onSphere(a, ra, 1f, 0f, 0f), onSphere(b, rb, -1f, 0f, 0f));                           // 星球甲 → 星球乙
+            gate(onSphere(b, rb, 1f, 0f, 0f), onSphere(c3, rc, 0f, -1f, 0f));                          // 星球乙 → 壳（落在壳的底上，站在里面）
+            var g = onSphere(c3, rc, 0f, -1f, 0.6f); at("GOAL", g.X, g.Y, g.Z);                        // 终点在壳里
+            return ed.ToBlueprint();
+        }
+
         public static LevelBlueprint Showcase()
         {
             const float top = 4f;   // 地板顶面

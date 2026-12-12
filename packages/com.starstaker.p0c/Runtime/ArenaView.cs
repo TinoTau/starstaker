@@ -1128,7 +1128,8 @@ namespace StarStaker.P0c
                         }
                     }
                     // 两头之间的路线：球面房间里沿着弧（与对局里它走的路线同一个换算，RoomTable.Along）；别处是直线
-                    int segs = curved == null ? 1 : Mathf.Clamp(Mathf.CeilToInt((b - at).magnitude / 1.5f), 1, 32);
+                    int ra, rb; bool across = ed.TeleportAcross(it, out ra, out rb);   // 两头在不同房间的传送装置：照跨房间联动，不把线拉过去（ARC-R185），两头的提示由编辑器界面写
+                    int segs = across ? 0 : curved == null ? 1 : Mathf.Clamp(Mathf.CeilToInt((b - at).magnitude / 1.5f), 1, 32);
                     Vec3 pa = new Vec3(at.x, at.y, at.z), pb = new Vec3(b.x, b.y, b.z); Vector3 last = at;
                     for (int sg = 1; sg <= segs; sg++)
                     {

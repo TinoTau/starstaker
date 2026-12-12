@@ -277,7 +277,6 @@ namespace StarStaker.Sim
         public float SwingCatch = 1.5f;         // 离摆荡点比绳长多出这么远以内按跳跃键就钩得上（占位）
         public float RailReach = 0.5f;          // 脚离滑轨不超过这么远就算踩上了（占位）
         public float WindAccel = 40f;           // 气流把人加速到它的速度有多快（米/秒²，占位）
-        public float TeleportRearmSec = 1.5f;   // 传送之后这么久之内同一个人不再被这台装置传送（免得两头来回弹）
         public const int CountdownSteps = 16;   // 倒计时压力板的状态分几档发给客户端（画剩下多少用）
         public int CrateBreakHits = 3;          // 箱子挨几下打破、回到原处（ARC-R77）
         public float CrateFallSpeed = 8f;       // 箱子没有托着时往下掉的速度（匀速，占位）

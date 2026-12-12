@@ -1374,6 +1374,51 @@ namespace StarStaker.Sim.Tests
 
         static Vec3 BodyOf(EditItem it) { return LevelEditor.BodyCentre(it, null); }
 
+        // 多星球穿梭（ARC-R129；ARC-R185，用户 2026-12-13 10:00：“传送门的逻辑和跨房间关联机关一样就可以”）：
+        // 两头在不同房间的传送装置把人从平地送上星球甲、再到星球乙、再进壳里，每一站都站得住；两头都能进的能送回来；编辑器照跨房间联动那样认出它跨了房间
+        [Fact]
+        public void TeleportersCarryYouBetweenPlanetsAndIntoAShellLikeAnyCrossRoomLink()
+        {
+            var bp = Levels.PlanetsTest();
+            Assert.True(bp.Validate().Count == 0, string.Join(" | ", bp.Validate()));
+            Assert.Equal(bp.ToText(), LevelEditor.FromBlueprint(LevelBlueprint.Parse(bp.ToText())).ToBlueprint().ToText());
+            var ed = LevelEditor.FromBlueprint(bp);
+            var gates = ed.Items.FindAll(it => it.Kind == EditKind.Teleporter);
+            Assert.Equal(3, gates.Count);
+            foreach (var gt in gates) { int ra, rb; Assert.True(ed.TeleportAcross(gt, out ra, out rb)); Assert.NotEqual(ra, rb); }
+            int p; var s = Open(bp, out p);
+            var rooms = s.Terrain.Rooms;
+            var tps = new List<int>(); for (int k = 0; k < s.Terrain.Mech.Length; k++) if (s.Terrain.Mech[k].Kind == MechKind.Teleport) tps.Add(k);
+            Assert.Equal(3, tps.Count);
+            int[] expectRoomOf = new int[3];
+            foreach (int k in tps)
+            {
+                var m = s.Terrain.Mech[k];
+                var from = rooms.ToRoom(m.Track.A); var to = rooms.ToRoom(m.Track.B);
+                Assert.NotEqual(from.Room, to.Room);
+                PutAt(s, p, new Spot(from.Room, from.Pos, from.Y)); Idle(s, p, 0.2);
+                Assert.Equal(to.Room, (int)s.E[p].M.Room);
+                Assert.True(rooms.Shape(to.Room).GroundDist(to.Pos, s.E[p].M.Pos) < 0.5f, "did not land on the far pad");
+                // 走开一步，站一会儿：站得住（球面、壳里都贴着地）
+                for (int t = 0; t < 15; t++) Step(s, p, 1f, 0f);   // 走下落点（两头都能进：站在上面过了重新生效的时间会被送回去）
+                Idle(s, p, 2.0);
+                Assert.True(s.E[p].Alive); Assert.Equal(to.Room, (int)s.E[p].M.Room);
+                Assert.InRange(s.E[p].M.Y, to.Y - 0.3f, to.Y + 0.3f);
+            }
+            Assert.True(rooms.Shape(s.E[p].M.Room).Shell && !rooms.Shape(s.E[p].M.Room).Outer, "the last gate does not lead into a shell");
+            // 两头都能进：从壳里踩回去，回到星球乙；落在星球乙的那一头上站着不动，不会又被送回壳里（踩上去的那一下才送）
+            var last = s.Terrain.Mech[tps[2]]; var back = rooms.ToRoom(last.Track.B); var bpad = rooms.ToRoom(last.Track.A);
+            PutAt(s, p, new Spot(back.Room, back.Pos, back.Y)); Idle(s, p, 0.2);
+            Assert.Equal(bpad.Room, (int)s.E[p].M.Room);
+            Idle(s, p, 3.0);
+            Assert.Equal(bpad.Room, (int)s.E[p].M.Room);
+            // 走下来再踩上去：送回壳里
+            for (int t = 0; t < 15; t++) Step(s, p, 1f, 0f);
+            Assert.Equal(bpad.Room, (int)s.E[p].M.Room);
+            PutAt(s, p, new Spot(bpad.Room, bpad.Pos, bpad.Y)); Idle(s, p, 0.2);
+            Assert.Equal(back.Room, (int)s.E[p].M.Room);
+        }
+
         // 地面坐标的反面（对跖点）离原点半圈，不能被当成原点（ARC-R170 重构时查出的）
         [Fact]
         public void TheFarSideOfThePlanetIsHalfARoundAwayNotAtTheOrigin()

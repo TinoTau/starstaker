@@ -337,6 +337,14 @@ namespace StarStaker.P0c
             var sel = ed.Find(edSelected);
             if (sel != null)
             {
+                int tra, trb;
+                if (ed.TeleportAcross(sel, out tra, out trb))
+                {
+                    // 两头在不同房间的传送装置（ARC-R185）：两头各写对面在哪个房间，与跨房间联动同一种写法
+                    Vector3 pa = cam.WorldToScreenPoint(new Vector3(sel.Pos.X, sel.Pos.Y, sel.Pos.Z)), pb = cam.WorldToScreenPoint(new Vector3(sel.PosB.X, sel.PosB.Y, sel.PosB.Z));
+                    if (pa.z > 0f) GUI.Label(new Rect(pa.x / scale + 16f, h - pa.y / scale - 26f, 240f, 20f), "-> to " + LevelEditor.RoomName(trb) + (sel.Return ? " (both ways)" : ""));
+                    if (pb.z > 0f) GUI.Label(new Rect(pb.x / scale + 16f, h - pb.y / scale - 26f, 240f, 20f), (sel.Return ? "<-> " : "<- ") + "from " + LevelEditor.RoomName(tra));
+                }
                 var cross = ed.CrossRoomLinks(sel.Id); var linkNames = ed.LinkNames();
                 Vector3 cp = cam.WorldToScreenPoint(new Vector3(sel.Pos.X, sel.CentreY, sel.Pos.Z));
                 for (int k = 0; k < cross.Count && cp.z > 0f; k++)
@@ -527,6 +535,7 @@ namespace StarStaker.P0c
             if (GUILayout.Button("curved rooms test (3D, planet + shell)")) EditorLoad(Levels.CurvedRoomsTest());
             if (GUILayout.Button("curved blocks test (blocks on the planet and shell)")) EditorLoad(Levels.CurvedBlocksTest());
             if (GUILayout.Button("curved mechanisms test (doors, platform, crate, shooter, beam, water on a planet)")) EditorLoad(Levels.CurvedMechsTest());
+            if (GUILayout.Button("planets test (teleporters between two planets and a shell)")) EditorLoad(Levels.PlanetsTest());
             if (GUILayout.Button("showcase (every mechanism)")) EditorLoad(Levels.Showcase());
             GUILayout.Label("saved on this device", small);
             if (Directory.Exists(LevelDir))

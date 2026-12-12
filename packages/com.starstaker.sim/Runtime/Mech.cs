@@ -75,7 +75,7 @@ namespace StarStaker.Sim
                 if (Terrain.DoorCurved(k, out doorRoom, out doorBox)) mechRoom[k] = doorRoom;   // 星球、壳房间里的门：算在它那块弯方块的房间里（门的方块体才是它）
                 if (parts[k].Kind == MechKind.Teleport) { teleA[k] = Terrain.Rooms.ToRoom(parts[k].Pos); teleB[k] = Terrain.Rooms.ToRoom(parts[k].Track.B); }
                 if (parts[k].Kind == MechKind.Platform) mechRate[k] = parts[k].Return ? -1 : 0;
-                if (parts[k].Kind == MechKind.Shooter || parts[k].Kind == MechKind.Teleport) { hazardHitTick[k] = new int[SlotEntity.Length]; for (int q = 0; q < SlotEntity.Length; q++) hazardHitTick[k][q] = int.MinValue / 2; }
+                if (parts[k].Kind == MechKind.Shooter) { hazardHitTick[k] = new int[SlotEntity.Length]; for (int q = 0; q < SlotEntity.Length; q++) hazardHitTick[k][q] = int.MinValue / 2; }
             }
         }
 
@@ -356,27 +356,45 @@ namespace StarStaker.Sim
             }
         }
 
-        /// <summary>传送装置（ARC-R82）：踩到一头的人出现在另一头，速度清零。传送之后 TeleportRearmSec 之内这台装置不再传送他（不然两头都能进的会来回弹）。只传送玩家，不传送箱子（占位）。</summary>
+        /// <summary>
+        /// 传送装置（ARC-R82）：踩上一头的人出现在另一头，速度清零。只传送玩家，不传送箱子（占位）。
+        /// 踩上去的那一下才送（与尖刺“碰到才开始算”同一个道理，ARC-R181、R183）：站在落点上不会被送回去，要走下来再踩上去才回。
+        /// 原来是“送过之后 1.5 秒内不再送”，站着不动过了 1.5 秒就被送回去（2026-12-13 在多星球测试关里看到）。
+        /// 两头的房间可以不同（多星球之间穿梭，ARC-R129、R185）：和跨房间的联动一样，同一份关卡、同一份模拟，房间跟着位置一起换。
+        /// </summary>
         void StepTeleport(int k)
         {
             var p = Terrain.Mech[k];
             bool active = p.Inputs.Length == 0 || MechInput(p);
             SetMech(k, active);
-            if (!active) return;
             for (int q = 0; q < SlotEntity.Length; q++)
             {
                 int i = SlotEntity[q];
-                if (!E[i].Alive || !E[i].Deployed || Tick - hazardHitTick[k][q] < Ticks(Rules.Inner.TeleportRearmSec)) continue;
-                Spot to;
-                if (OnPad(i, teleA[k], p.Radius)) to = teleB[k];
-                else if (p.Return && OnPad(i, teleB[k], p.Radius)) to = teleA[k];
+                if (!E[i].Alive || !E[i].Deployed) continue;
+                bool onA = OnPad(i, teleA[k], p.Radius), onB = OnPad(i, teleB[k], p.Radius);
+                bool freshA = Stepped(k, 2 * i, onA), freshB = Stepped(k, 2 * i + 1, onB);   // 关着的时候也记着谁站在上面：通了之后站着的人不算“刚踩上”
+                if (!active) continue;
+                Spot to; int arrive;
+                if (freshA) { to = teleB[k]; arrive = 2 * i + 1; }
+                else if (p.Return && freshB) { to = teleA[k]; arrive = 2 * i; }
                 else continue;
-                hazardHitTick[k][q] = Tick;
                 // 换到另一头所在的房间（ARC-R157）：房间与位置一起换，这是单位换房间的唯一一处
                 E[i].M.Room = (byte)to.Room; E[i].M.Pos = to.Pos; E[i].M.Y = to.Y; E[i].M.PeakY = to.Y; E[i].M.Vel = new Vec2(0, 0); E[i].M.VelY = 0f;
                 E[i].M.Warps = (byte)((E[i].M.Warps + 1) & MotorState.WarpMask);   // 客户端预测不做传送：靠这个认出是服务器送走的（不算预测错了）
+                Stepped(k, arrive, true);   // 落在另一头上：算已经站着，不是刚踩上
                 Emit(MatchEventType.MechChanged, k, MechState[k], to.Pos);
             }
+        }
+
+        /// <summary>传送装置的一头：这个人这一 tick 是不是刚踩上（上一 tick 不在上面）。记录与陷阱碰着谁同一份（TrapTouch.Touched）。</summary>
+        bool Stepped(int k, int key, bool on)
+        {
+            if (!on) return false;
+            var d = trapTouch[k]; if (d == null) d = trapTouch[k] = new Dictionary<int, TrapTouch>();
+            TrapTouch t; bool known = d.TryGetValue(key, out t);
+            bool fresh = !known || t.Touched != Tick - 1;
+            t.Touched = Tick; d[key] = t;
+            return fresh;
         }
 
         /// <summary>实体 i 是不是踩在传送装置的这一头上：在这一头的房间里，按那个房间的形状量（地面内离它不超过 radius，脚底贴着它）。</summary>
