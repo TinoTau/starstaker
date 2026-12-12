@@ -1,0 +1,11 @@
+curved blocks  |  300 blocks (2 x 1 x 2 m, can be jumped onto), 4 players walking and jumping, 3000 ticks per round, 5 rounds  |  .NET 8.0.34
+planet radius 41 m (surface 21124 m2)  vs  flat floor 145.3 m square (same area)
+  flat:   walked 615 m per player in 100 s, on top of a block 20.4% of the time, held up (moved < 5 cm in a tick) 4.2%, 0 deaths
+  planet: walked 550 m per player in 100 s, on top of a block 19.7% of the time, held up (moved < 5 cm in a tick) 14.7%, 0 deaths
+
+whole match, mean ms per tick (median of rounds):  flat 0.0147   planet 0.0060   planet / flat = 0.41
+  rounds flat:   0.0143 0.0145 0.0147 0.0344 0.0557
+  rounds planet: 0.0037 0.0053 0.0060 0.0062 0.0135
+  at 30 ticks a second one core runs about 2271 flat or 5568 planet matches like this
+queries on flat  :  stand-height 785 ns   point-blocked 295 ns   line-of-sight (<=7 m) 417 ns   (419829)
+queries on planet:  stand-height 88 ns   point-blocked 115 ns   line-of-sight (<=7 m) 1125 ns   (98550)

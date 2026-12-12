@@ -12,39 +12,49 @@ namespace StarStaker.P0c
         Mesh box, cyl, disc;
         Mesh walls, rim, floor;
         Material lit, unlit, fx, occluded;
-        /// <summary>这个画面看的是哪个房间（自己所在的房间；P0cApp 每帧写）。</summary>
+        /// <summary>这个画面看的是哪个房间（自己所在的房间；P0cApp 每帧写）。镜头、瞄准按这个房间换算。</summary>
         public int Room;
-        StarStaker.Sim.Terrain terrain; // BuildTerrain 时记下：房间的形状从它取（Terrain.ShapeOf），这里不另存一份
+        /// <summary>
+        /// 下面 Draw 按哪个房间把“地面坐标 + 高度”换到画面里：画单位、子弹、地上的东西之前由 P0cApp 写成它们的房间（DrawIn）；每帧开头（DrawWorld）回到 Room。
+        /// 关卡里写的东西（方块体、机关、起终点）不走这里：关卡坐标就是画面坐标（DrawLevel）。
+        /// </summary>
+        int drawRoom;
+        public void DrawIn(int room) { drawRoom = room; }
+        StarStaker.Sim.Terrain terrain; // BuildTerrain 时记下：房间的形状、在画面里的位置从它取（Terrain.Rooms），这里不另存一份
         /// <summary>
         /// 正在看的那个房间的形状。画东西时传进来的坐标一律是“地面坐标 + 高度”（x 沿地面，y 高度，z 沿地面），这里换算到真实空间；平面场地两者相同。
         /// 地形还没到的时候是平的（与原来一样）。
         /// </summary>
-        public ArenaShape Shape { get { return terrain != null ? terrain.ShapeOf(Room) : ArenaShape.Flat; } }
+        public ArenaShape Shape { get { return ShapeOf(Room); } }
+        ArenaShape ShapeOf(int room) { return terrain != null ? terrain.ShapeOf(room) : ArenaShape.Flat; }
 
-        public Vector3 ToWorld(Vector3 chart)
+        /// <summary>所有房间画在同一个空间里（RoomTable.World）：平的房间就是关卡坐标，球面房间的球心在关卡里它的房间中心。</summary>
+        public Vector3 ToWorld(Vector3 chart) { return ToWorld(Room, chart); }
+        public Vector3 ToWorld(int room, Vector3 chart)
         {
-            if (!Shape.Shell) return chart;
-            float wx, wy, wz;
-            Shape.ToWorld(new Vec2(chart.x, chart.z), chart.y, out wx, out wy, out wz);
-            return new Vector3(wx, wy, wz);
+            if (terrain == null) return chart;
+            return U3(terrain.Rooms.World(room, new Vec2(chart.x, chart.z), chart.y));
         }
 
         static Vector3 U3(V3 v) { return new Vector3(v.X, v.Y, v.Z); }
+        static Vector3 V3v(Vec3 v) { return new Vector3(v.X, v.Y, v.Z); }
 
         /// <summary>某处的朝向：本地 X、Z 在地面内，本地 Y 是“上”（壳体里朝向中心）。chart 是“地面坐标 + 高度”。</summary>
-        public Quaternion FrameRot(Vector3 chart)
+        public Quaternion FrameRot(Vector3 chart) { return FrameRot(Room, chart); }
+        public Quaternion FrameRot(int room, Vector3 chart)
         {
-            if (!Shape.Shell) return Quaternion.identity;
+            var shape = ShapeOf(room);
+            if (!shape.Shell) return Quaternion.identity;
             V3 eu, up, ev;
-            Shape.Frame(new Vec2(chart.x, chart.z), out eu, out up, out ev);
+            shape.Frame(new Vec2(chart.x, chart.z), out eu, out up, out ev);
             return Quaternion.LookRotation(U3(ev), U3(up));
         }
 
         public Vector3 ToChart(Vector3 world)
         {
-            if (!Shape.Shell) return world;
+            if (terrain == null) return world;
             Vec2 p; float y;
-            Shape.ToChart(world.x, world.y, world.z, out p, out y);
+            terrain.Rooms.ToChart(Room, new V3(world.x, world.y, world.z), out p, out y);
             return new Vector3(p.X, y, p.Z);
         }
         MaterialPropertyBlock mpb;
@@ -103,8 +113,15 @@ namespace StarStaker.P0c
             terrain = t;
             var main = t.ShapeOf(StarStaker.Sim.Terrain.MainRoom); // 按模板生成的场地在主房间（ARC-R155 第 1 步：网格只画主房间的）
             for (int i = 0; i < land.Length; i++) land[i] = null;
-            if (main.Sphere) { BuildSphere(t, main); return; }
-            floor2 = null;
+            BuildSphereFloors(t);
+            if (main.Sphere)
+            {
+                // PvP 的球场：地面与掩体（弯的方块）都由 BuildSphereFloors 按房间建
+                floor = null;
+                walls = ToMesh(walls, new List<Vector3>(), new List<Vector3>(), new List<int>());
+                rim = ToMesh(rim, new List<Vector3>(), new List<Vector3>(), new List<int>());
+                return;
+            }
             if (main.Shell) { BuildShell(t, main); return; }
             floor = null;
             if (t.H != null) { BuildLandform(t, rules); return; }
@@ -192,62 +209,108 @@ namespace StarStaker.P0c
             rim = ToMesh(rim, new List<Vector3>(), new List<Vector3>(), new List<int>());
         }
 
-        Mesh floor2; // 球壳的地面分成深浅两色的格子，移动时才看得出自己在动
+        /// <summary>球面房间的地面（每个球面房间一份，画在 RoomTable.World 给的位置上）：深浅两色的格子，移动时才看得出自己在动；Blocks 是那里的弯方块。</summary>
+        struct SphereFloor { public int Room; public Mesh Dark, Light, Blocks; }
+        readonly List<SphereFloor> sphereFloors = new List<SphereFloor>();
+        int curvedSeen;   // 建弯方块的网时 Terrain.CurvedVersion 是几：门开关之后变了，就只重建那几张弯方块的网（ARC-R167）
 
-        /// <summary>球壳：内壁是一个朝里的球面，按摊开后的方格分成深浅相间的两张网；掩体按各自的朝向摆在内壁上。</summary>
-        void BuildSphere(StarStaker.Sim.Terrain t, ArenaShape shape)
+        void RebuildBentBlocks()
         {
-            const int n = 72;
-            var av = new List<Vector3>(); var an = new List<Vector3>(); var ai = new List<int>();
-            var bv = new List<Vector3>(); var bn2 = new List<Vector3>(); var bi = new List<int>();
-            float step = shape.Chart / n;
-            for (int j = 0; j < n; j++)
-                for (int i = 0; i < n; i++)
-                {
-                    bool dark = ((i + j) & 1) == 0;
-                    var v = dark ? av : bv; var nn = dark ? an : bn2; var idx = dark ? ai : bi;
-                    int b = v.Count;
-                    for (int k = 0; k < 4; k++)
-                    {
-                        float cu = (i + (k == 1 || k == 2 ? 1 : 0)) * step, cv = (j + (k >= 2 ? 1 : 0)) * step;
-                        Vector3 w = U3(shape.World(new Vec2(cu, cv), 0f));
-                        v.Add(w); nn.Add(shape.Outer ? w.normalized : -w.normalized);
-                    }
-                    AddTriFacing(v, idx, b, b + 1, b + 2, !shape.Outer);
-                    AddTriFacing(v, idx, b, b + 2, b + 3, !shape.Outer);
-                }
-            floor = ToMesh(floor, av, an, ai);
-            floor2 = ToMesh(floor2, bv, bn2, bi);
-            var wv = new List<Vector3>(); var wn = new List<Vector3>(); var wi = new List<int>();
-            // 掩体由方块拼成：柱子、墙、顶棚、平台（见 Terrain.LoadSphere）
-            for (int c = 0; c < t.Boxes.Length; c++)
+            curvedSeen = terrain.CurvedVersion;
+            for (int i = 0; i < sphereFloors.Count; i++)
             {
-                var bo = t.Boxes[c];
-                Vector3 bs = U3(bo.Base), eu = U3(bo.Eu), up = U3(bo.Up), ev = U3(bo.Ev);
-                AddBoxFramed(wv, wn, wi, bs + up * ((bo.Bottom + bo.Top) * 0.5f), eu, up, ev, new Vector3(bo.HalfU * 2f, bo.Top - bo.Bottom, bo.HalfV * 2f));
+                var f = sphereFloors[i]; var shape = terrain.ShapeOf(f.Room);
+                Vector3 centre = U3(terrain.Rooms.World(f.Room, new Vec2(0f, 0f), 0f) - shape.World(new Vec2(0f, 0f), 0f));
+                var wv = new List<Vector3>(); var wn = new List<Vector3>(); var wi = new List<int>();
+                var boxes = terrain.BoxesIn(f.Room); int still = terrain.StaticBoxCount(f.Room);
+                for (int c = 0; c < still; c++) AddBentBox(wv, wn, wi, boxes[c], shape, centre);   // 会动的方块体每一帧另画（DrawMovers）
+                f.Blocks = ToMesh(f.Blocks, wv, wn, wi); sphereFloors[i] = f;
             }
-            walls = ToMesh(walls, wv, wn, wi);
-            rim = ToMesh(rim, new List<Vector3>(), new List<Vector3>(), new List<int>());
         }
 
-        static void AddTriFacing(List<Vector3> v, List<int> idx, int a, int b, int c, bool inward)
+        /// <summary>每个球面房间（PvP 的球场、内部关卡里地板是 planet / shell 的房间）建一份地面：按摊开后的方格分成深浅相间的两张网。</summary>
+        void BuildSphereFloors(StarStaker.Sim.Terrain t)
+        {
+            sphereFloors.Clear(); curvedSeen = t.CurvedVersion;
+            for (int r = 0; r < t.RoomCount; r++)
+            {
+                var shape = t.ShapeOf(r);
+                if (!shape.Sphere) continue;
+                const int n = 72;
+                var av = new List<Vector3>(); var an = new List<Vector3>(); var ai = new List<int>();
+                var bv = new List<Vector3>(); var bn2 = new List<Vector3>(); var bi = new List<int>();
+                float step = shape.Chart / n;
+                Vector3 centre = U3(t.Rooms.World(r, new Vec2(0f, 0f), 0f) - shape.World(new Vec2(0f, 0f), 0f));
+                for (int j = 0; j < n; j++)
+                    for (int i = 0; i < n; i++)
+                    {
+                        bool dark = ((i + j) & 1) == 0;
+                        var v = dark ? av : bv; var nn = dark ? an : bn2; var idx = dark ? ai : bi;
+                        int b = v.Count;
+                        for (int k = 0; k < 4; k++)
+                        {
+                            float cu = (i + (k == 1 || k == 2 ? 1 : 0)) * step, cv = (j + (k >= 2 ? 1 : 0)) * step;
+                            Vector3 w = U3(t.Rooms.World(r, new Vec2(cu, cv), 0f));
+                            v.Add(w); nn.Add(shape.Outer ? (w - centre).normalized : -(w - centre).normalized);
+                        }
+                        AddTriFacing(v, idx, centre, b, b + 1, b + 2, !shape.Outer);
+                        AddTriFacing(v, idx, centre, b, b + 2, b + 3, !shape.Outer);
+                    }
+                var wv = new List<Vector3>(); var wn = new List<Vector3>(); var wi = new List<int>();
+                var boxes = t.BoxesIn(r); int still = t.StaticBoxCount(r);
+                for (int c = 0; c < still; c++) AddBentBox(wv, wn, wi, boxes[c], shape, centre);   // 会动的方块体每一帧另画（DrawMovers）
+                sphereFloors.Add(new SphereFloor { Room = r, Dark = ToMesh(null, av, an, ai), Light = ToMesh(null, bv, bn2, bi), Blocks = ToMesh(null, wv, wn, wi) });
+            }
+        }
+
+        /// <summary>
+        /// 一块弯的方块（Terrain.BoxObj）画出来：和模拟里判定的是同一个形状——水平范围按弧长量（ARC-R169），高度按离球面的距离量。
+        /// 每个面分成小格，每个顶点按 (u, v, 高度) 落到真实空间（Terrain.BoxPoint）。小格的边长随球的大小放大（大球上弯得少）。
+        /// centre：这个房间的球心在画面里的位置。
+        /// </summary>
+        static void AddBentBox(List<Vector3> v, List<Vector3> nrm, List<int> idx, StarStaker.Sim.Terrain.BoxObj b, ArenaShape shape, Vector3 centre)
+        {
+            float cell = Mathf.Max(1f, 0.15f * shape.Radius);
+            // 与模拟里判定的同一个形状（Terrain.BoxPoint）：横向按弧长，四面墙沿那里的“上”竖直（ARC-R169）
+            System.Func<float, float, float, Vector3> at = (u, w, h) => centre + U3(StarStaker.Sim.Terrain.BoxPoint(in b, u, w, h));
+            Vector3 mid = at(0f, 0f, (b.Bottom + b.Top) * 0.5f);
+            float[] lo = { -b.HalfU, b.Bottom, -b.HalfV }, hi = { b.HalfU, b.Top, b.HalfV };
+            // 六个面：固定一条轴取最小或最大，另两条轴分格
+            for (int axis = 0; axis < 3; axis++)
+                for (int side = 0; side < 2; side++)
+                {
+                    int a1 = (axis + 1) % 3, a2 = (axis + 2) % 3;
+                    int n1 = Mathf.Clamp(Mathf.CeilToInt((hi[a1] - lo[a1]) / cell), 1, 16), n2 = Mathf.Clamp(Mathf.CeilToInt((hi[a2] - lo[a2]) / cell), 1, 16);
+                    for (int i = 0; i < n1; i++)
+                        for (int j = 0; j < n2; j++)
+                        {
+                            int bv = v.Count;
+                            for (int k = 0; k < 4; k++)
+                            {
+                                var q = new float[3];
+                                q[axis] = side == 0 ? lo[axis] : hi[axis];
+                                q[a1] = Mathf.Lerp(lo[a1], hi[a1], (i + (k == 1 || k == 2 ? 1 : 0)) / (float)n1);
+                                q[a2] = Mathf.Lerp(lo[a2], hi[a2], (j + (k >= 2 ? 1 : 0)) / (float)n2);
+                                v.Add(at(q[0], q[2], q[1]));
+                            }
+                            Vector3 fn = Vector3.Cross(v[bv + 1] - v[bv], v[bv + 2] - v[bv]).normalized;
+                            Vector3 fc = (v[bv] + v[bv + 1] + v[bv + 2] + v[bv + 3]) * 0.25f;
+                            bool flip = Vector3.Dot(fn, fc - mid) < 0f;   // 朝外
+                            if (flip) fn = -fn;
+                            for (int k = 0; k < 4; k++) nrm.Add(fn);
+                            if (!flip) { idx.Add(bv); idx.Add(bv + 1); idx.Add(bv + 2); idx.Add(bv); idx.Add(bv + 2); idx.Add(bv + 3); }
+                            else { idx.Add(bv); idx.Add(bv + 2); idx.Add(bv + 1); idx.Add(bv); idx.Add(bv + 3); idx.Add(bv + 2); }
+                        }
+                }
+        }
+
+        static void AddTriFacing(List<Vector3> v, List<int> idx, Vector3 centre, int a, int b, int c, bool inward)
         {
             // 壳中斗：三角形朝向球心（从里面看得见）；迷你星球：朝外
             Vector3 nrm = Vector3.Cross(v[b] - v[a], v[c] - v[a]);
-            float facing = Vector3.Dot(nrm, v[a] + v[b] + v[c]);
+            float facing = Vector3.Dot(nrm, v[a] + v[b] + v[c] - 3f * centre);
             if (inward ? facing > 0f : facing < 0f) { int t = b; b = c; c = t; }
             idx.Add(a); idx.Add(b); idx.Add(c);
-        }
-
-        static void AddBoxFramed(List<Vector3> v, List<Vector3> nrm, List<int> idx, Vector3 centre, Vector3 eu, Vector3 up, Vector3 ev, Vector3 size)
-        {
-            int b = v.Count;
-            AddBox(v, nrm, idx, Vector3.zero, size);
-            for (int i = b; i < v.Count; i++)
-            {
-                v[i] = centre + eu * v[i].x + up * v[i].y + ev * v[i].z;
-                nrm[i] = eu * nrm[i].x + up * nrm[i].y + ev * nrm[i].z;
-            }
         }
 
         /// <summary>壳体：先按平铺的格子摆好方块，再把每个顶点弯到圆筒内壁上。</summary>
@@ -367,13 +430,48 @@ namespace StarStaker.P0c
         /// <summary>trs 是“地面坐标 + 高度”里的摆放；壳体上换到真实空间：位置弯到内壁上，朝向跟着当地的“上”。</summary>
         void Draw(Mesh m, Material mat, Matrix4x4 trs, Color c)
         {
-            if (Shape.Shell)
+            if (ShapeOf(drawRoom).Shell)
             {
                 Vector3 p = trs.GetColumn(3);
                 Matrix4x4 rs = trs; rs.SetColumn(3, new Vector4(0, 0, 0, 1));
-                trs = Matrix4x4.TRS(ToWorld(p), FrameRot(p), Vector3.one) * rs;
+                trs = Matrix4x4.TRS(ToWorld(drawRoom, p), FrameRot(drawRoom, p), Vector3.one) * rs;
             }
             DrawRaw(m, mat, trs, c);
+        }
+
+        /// <summary>关卡里写的东西（方块体、机关、起终点、编辑器）：关卡坐标就是画面坐标（RoomTable.World 让所有房间画在关卡空间里），不按房间换算。</summary>
+        void DrawLevel(Mesh m, Material mat, Matrix4x4 trs, Color c) { DrawRaw(m, mat, mechFrame * trs, c); }
+
+        /// <summary>
+        /// 画机关时的“立着”：机关在星球、壳房间里时，它的标记绕它那一点转到球面那一处的上（ARC-R167）；平的房间是单位矩阵（画法与原来相同）。
+        /// 每件机关的标记照旧按关卡坐标写（以关卡的上为上），由这一处统一转过去，不必每种机关各写一套。
+        /// </summary>
+        Matrix4x4 mechFrame = Matrix4x4.identity;
+
+        void SetMechFrame(Vec3 at)
+        {
+            mechFrame = Matrix4x4.identity;
+            if (terrain == null) return;
+            int room; V3 e1, up, e2;
+            terrain.MechAxes(at, out room, out e1, out up, out e2);   // 与模拟里机关的坐标系同一套轴（关卡 X → 长边方向，Y → 上，Z → 宽边方向）
+            if (terrain.LevelSpace(room)) return;
+            Vector3 a = new Vector3(at.X, at.Y, at.Z);
+            mechFrame = Matrix4x4.Translate(a) * Matrix4x4.Rotate(Quaternion.LookRotation(U3(e2), U3(up))) * Matrix4x4.Translate(-a);
+        }
+
+        /// <summary>
+        /// 关卡里写在一点上、要“立着”的标记（检查点、终点、传送装置的两头）：画在 at（关卡坐标就是画面坐标），按那里的“上”立着——
+        /// 平的房间是关卡的上；星球、壳房间是球面那一处的上（ARC-R165）。local 是标记自己的摆放（以 at 为原点、y 朝上）。
+        /// </summary>
+        void DrawUpright(Mesh m, Material mat, Vec3 at, Matrix4x4 local, Color c)
+        {
+            Quaternion up = Quaternion.identity;
+            if (terrain != null)
+            {
+                var spot = terrain.Rooms.ToRoom(at);
+                if (!terrain.LevelSpace(spot.Room)) up = FrameRot(spot.Room, new Vector3(spot.Pos.X, spot.Y, spot.Pos.Z));
+            }
+            DrawRaw(m, mat, Matrix4x4.TRS(new Vector3(at.X, at.Y, at.Z), up, Vector3.one) * local, c);
         }
 
         void DrawRaw(Mesh m, Material mat, Matrix4x4 trs, Color c)
@@ -387,11 +485,24 @@ namespace StarStaker.P0c
 
         public void DrawWorld()
         {
-            DrawRaw(floor, lit, Matrix4x4.identity, FloorCol);
-            DrawRaw(floor2, lit, Matrix4x4.identity, FloorCol * 1.25f);
-            for (int i = 0; i < land.Length; i++) DrawRaw(land[i], lit, Matrix4x4.identity, landCol[i]);
-            DrawRaw(walls, lit, Matrix4x4.identity, WallCol);
-            DrawRaw(rim, lit, Matrix4x4.identity, RimCol);
+            drawRoom = Room;
+            // 关卡坐标里的地面、格子墙、高度场（平的房间、圆筒、0 号房间外面）：人在球面房间里时不画（只画所在的房间）
+            bool level = AllRooms || terrain == null || terrain.LevelSpace(Room);
+            if (level) DrawRaw(floor, lit, Matrix4x4.identity, FloorCol);
+            if (terrain != null && terrain.CurvedVersion != curvedSeen) RebuildBentBlocks();
+            for (int i = 0; i < sphereFloors.Count; i++)
+            {
+                if (OtherRoom(sphereFloors[i].Room)) continue;   // 别的房间不画
+                DrawRaw(sphereFloors[i].Dark, lit, Matrix4x4.identity, FloorCol);
+                DrawRaw(sphereFloors[i].Light, lit, Matrix4x4.identity, FloorCol * 1.25f);
+                DrawRaw(sphereFloors[i].Blocks, lit, Matrix4x4.identity, WallCol);
+            }
+            if (level)
+            {
+                for (int i = 0; i < land.Length; i++) DrawRaw(land[i], lit, Matrix4x4.identity, landCol[i]);
+                DrawRaw(walls, lit, Matrix4x4.identity, WallCol);
+                DrawRaw(rim, lit, Matrix4x4.identity, RimCol);
+            }
             for (int i = 0; i < zones.Count; i++)
             {
                 var z = zones[i];
@@ -545,7 +656,7 @@ namespace StarStaker.P0c
                 bool aligned = s.AxisX.X == 1f && s.AxisY.Y == 1f;
                 if (OtherRoom(s.Centre)) continue;
                 if (AboveFloor(s.Centre.Y - (Mathf.Abs(s.AxisX.Y) * s.Half.X + Mathf.Abs(s.AxisY.Y) * s.Half.Y + Mathf.Abs(s.AxisZ.Y) * s.Half.Z))) continue;
-                Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), isHidden ? new Color(0.35f, 0.85f, 0.9f) : aligned ? WallCol : new Color(0.72f, 0.60f, 0.45f));
+                DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), isHidden ? new Color(0.35f, 0.85f, 0.9f) : aligned ? WallCol : new Color(0.72f, 0.60f, 0.45f));
             }
         }
 
@@ -557,9 +668,9 @@ namespace StarStaker.P0c
             {
                 var p = c.Checkpoints[k];
                 if (AboveFloor(p.Y) || OtherRoom(p)) continue;
-                Draw(box, lit, Matrix4x4.TRS(new Vector3(p.X, p.Y + 1.5f, p.Z + 1.2f), Quaternion.identity, new Vector3(0.15f, 3f, 0.15f)), k <= reached ? new Color(0.25f, 0.8f, 0.35f) : new Color(0.9f, 0.9f, 0.9f));
+                DrawUpright(box, lit, p, Matrix4x4.TRS(new Vector3(0f, 1.5f, 1.2f), Quaternion.identity, new Vector3(0.15f, 3f, 0.15f)), k <= reached ? new Color(0.25f, 0.8f, 0.35f) : new Color(0.9f, 0.9f, 0.9f));
             }
-            if (!AboveFloor(c.Goal.Y) && !OtherRoom(c.Goal)) Draw(box, lit, Matrix4x4.TRS(new Vector3(c.Goal.X, c.Goal.Y + 2f, c.Goal.Z + 1.2f), Quaternion.identity, new Vector3(0.4f, 4f, 0.4f)), new Color(0.95f, 0.78f, 0.2f));
+            if (!AboveFloor(c.Goal.Y) && !OtherRoom(c.Goal)) DrawUpright(box, lit, c.Goal, Matrix4x4.TRS(new Vector3(0f, 2f, 1.2f), Quaternion.identity, new Vector3(0.4f, 4f, 0.4f)), new Color(0.95f, 0.78f, 0.2f));
         }
 
         // 每件触发器一种颜色；它控制的门、平台带同一种颜色的标记，中间有一条同色的连线。
@@ -587,7 +698,7 @@ namespace StarStaker.P0c
                 {
                     Vector3 a = new Vector3(sg.A.X, sg.A.Y, sg.A.Z), b = new Vector3(sg.B.X, sg.B.Y, sg.B.Z), d3 = b - a; float len = d3.magnitude;
                     if (len < 0.01f) continue;
-                    Draw(box, lit, Matrix4x4.TRS((a + b) * 0.5f, Quaternion.FromToRotation(Vector3.right, d3 / len), new Vector3(len, 0.09f, 0.09f)), new Color(0.6f, 1f, 0.95f) * (0.9f + 0.1f * Mathf.Sin(Time.unscaledTime * 20f)));
+                    DrawLevel(box, lit, Matrix4x4.TRS((a + b) * 0.5f, Quaternion.FromToRotation(Vector3.right, d3 / len), new Vector3(len, 0.09f, 0.09f)), new Color(0.6f, 1f, 0.95f) * (0.9f + 0.1f * Mathf.Sin(Time.unscaledTime * 20f)));
                 }
             }
             float pulse = 0.75f + 0.25f * Mathf.Sin(Time.unscaledTime * 6f);
@@ -597,45 +708,46 @@ namespace StarStaker.P0c
             for (int k = 0; k < t.Mech.Length && k < state.Length; k++)
             {
                 var p = t.Mech[k]; bool on = state[k] != 0;
-                if (AboveFloor(p.Pos.Y) || OtherRoom(p.Pos)) continue;   // 上面一层的机关：俯视里不画（ARC-R124）；别的房间里的不画（ARC-R146）
+                if (AboveFloor(p.Pos.Y) || (p.Kind != MechKind.Teleport && OtherRoom(p.Pos))) continue;   // 上面一层的机关：俯视里不画（ARC-R124）；别的房间里的不画（ARC-R146；传送装置两头可以在不同房间，各头自己看）
+                SetMechFrame(p.Pos);
                 if (p.Kind == MechKind.Switch)
                 {
                     Color c = MechColors[colourOf[k]];
-                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, on ? 45f : 0f), Vector3.one * (on ? 0.6f : 0.45f)), on ? c * pulse : c * 0.6f);
-                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y - 0.45f, p.Pos.Z), Quaternion.identity, new Vector3(0.12f, 0.7f, 0.12f)), new Color(0.3f, 0.3f, 0.32f));   // 底下的立柱
+                    DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, on ? 45f : 0f), Vector3.one * (on ? 0.6f : 0.45f)), on ? c * pulse : c * 0.6f);
+                    DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y - 0.45f, p.Pos.Z), Quaternion.identity, new Vector3(0.12f, 0.7f, 0.12f)), new Color(0.3f, 0.3f, 0.32f));   // 底下的立柱
                 }
                 else if (p.Kind == MechKind.Bounce)
                 {
                     // 弹跳垫：一块粉色的厚垫子，一鼓一鼓的；断着的时候是扁的
                     float puff = on ? 0.12f + 0.06f * Mathf.Sin(Time.unscaledTime * 8f) : 0.04f;
-                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y + puff * 0.5f, p.Pos.Z), Quaternion.identity, new Vector3(p.Radius * 2f, puff, p.Radius * 2f)), on ? new Color(1f, 0.55f, 0.75f) : new Color(0.5f, 0.35f, 0.4f));
+                    DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y + puff * 0.5f, p.Pos.Z), Quaternion.identity, new Vector3(p.Radius * 2f, puff, p.Radius * 2f)), on ? new Color(1f, 0.55f, 0.75f) : new Color(0.5f, 0.35f, 0.4f));
                 }
                 else if (p.Kind == MechKind.Swing)
                 {
                     // 摆荡点：一个绿色的小环（斜着的方块），下面垂着一截短绳示意能钩；断着的时候暗
                     Color sc = on ? new Color(0.4f, 1f, 0.6f) * pulse : new Color(0.25f, 0.4f, 0.3f);
-                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, 45f), Vector3.one * 0.45f), sc);
-                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y - 0.6f, p.Pos.Z), Quaternion.identity, new Vector3(0.05f, 0.9f, 0.05f)), sc * 0.7f);
+                    DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, 45f), Vector3.one * 0.45f), sc);
+                    DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y - 0.6f, p.Pos.Z), Quaternion.identity, new Vector3(0.05f, 0.9f, 0.05f)), sc * 0.7f);
                 }
                 else if (p.Kind == MechKind.Magnet)
                 {
+                    mechFrame = Matrix4x4.identity;   // 两头都是关卡里的真实位置：直接连起来画
                     // 磁性表面：一条发绿的板（《双影奇境》里是发绿光的表面；占位）
-                    Vector3 ma = new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), mb = new Vector3(p.Track.B.X, p.Track.B.Y, p.Track.B.Z), md = mb - ma; float ml = md.magnitude;
-                    if (ml > 0.01f) Draw(box, lit, Matrix4x4.TRS((ma + mb) * 0.5f, Quaternion.FromToRotation(Vector3.right, md / ml), new Vector3(ml, 0.12f, 1.2f)), on ? new Color(0.3f, 0.95f, 0.45f) * pulse : new Color(0.2f, 0.4f, 0.25f));
+                    DrawAlong(t, k, p.Pos, t.ViewB(k), 0f, 1f, new Vector3(1f, 0.12f, 1.2f), on ? new Color(0.3f, 0.95f, 0.45f) * pulse : new Color(0.2f, 0.4f, 0.25f));
                 }
                 else if (p.Kind == MechKind.MagnetSwitch)
                 {
-                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, 45f), Vector3.one * 0.5f), on ? new Color(0.3f, 0.95f, 0.45f) * pulse : new Color(0.2f, 0.5f, 0.3f));
+                    DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, 45f), Vector3.one * 0.5f), on ? new Color(0.3f, 0.95f, 0.45f) * pulse : new Color(0.2f, 0.5f, 0.3f));
                 }
                 else if (p.Kind == MechKind.Rail)
                 {
+                    mechFrame = Matrix4x4.identity;   // 两头都是关卡里的真实位置：直接连起来画
                     // 滑轨：一根金色的细杆，上面几个顺着滑的方向跑的小块（断着的时候暗、不跑）
-                    Vector3 ra = new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), rb = new Vector3(p.Track.B.X, p.Track.B.Y, p.Track.B.Z), rd = rb - ra; float rl = rd.magnitude;
+                    var vb = t.ViewB(k); float rl = (vb - p.Pos).Len;
                     if (rl > 0.01f)
                     {
-                        var rq = Quaternion.FromToRotation(Vector3.right, rd / rl);
-                        Draw(box, lit, Matrix4x4.TRS((ra + rb) * 0.5f, rq, new Vector3(rl, 0.1f, 0.3f)), on ? new Color(1f, 0.8f, 0.3f) : new Color(0.45f, 0.4f, 0.25f));
-                        if (on) for (int i = 0; i < 4; i++) Draw(box, lit, Matrix4x4.TRS(ra + rd * Mathf.Repeat(Time.unscaledTime * p.Power / rl + i * 0.25f, 1f), rq, new Vector3(0.3f, 0.16f, 0.36f)), new Color(1f, 0.95f, 0.6f));
+                        DrawAlong(t, k, p.Pos, vb, 0f, 1f, new Vector3(1f, 0.1f, 0.3f), on ? new Color(1f, 0.8f, 0.3f) : new Color(0.45f, 0.4f, 0.25f));
+                        if (on) for (int i = 0; i < 4; i++) { float f = Mathf.Repeat(Time.unscaledTime * p.Power / rl + i * 0.25f, 1f); DrawAlong(t, k, p.Pos, vb, f, f + 0.3f / rl, new Vector3(1f, 0.16f, 0.36f), new Color(1f, 0.95f, 0.6f)); }
                     }
                 }
                 else if (p.Kind == MechKind.Gravity)
@@ -645,7 +757,7 @@ namespace StarStaker.P0c
                         for (int i = 0; i < 8; i++)
                         {
                             float u = Mathf.Repeat(Time.unscaledTime * 0.15f + i * 0.29f, 1f) * 2f - 1f, v = ((i * 0.618f) % 1f) * 2f - 1f;
-                            Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X + v * p.Half.X * 0.9f, p.Pos.Y + u * p.Half.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, 45f), Vector3.one * 0.12f), new Color(0.75f, 0.6f, 1f) * (1f - Mathf.Abs(u) * 0.6f));
+                            DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X + v * p.Half.X * 0.9f, p.Pos.Y + u * p.Half.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, 45f), Vector3.one * 0.12f), new Color(0.75f, 0.6f, 1f) * (1f - Mathf.Abs(u) * 0.6f));
                         }
                 }
                 else if (p.Kind == MechKind.Wind)
@@ -660,7 +772,7 @@ namespace StarStaker.P0c
                         {
                             float u = Mathf.Repeat(Time.unscaledTime * p.Power * 0.25f + i * 0.37f, 1f) * 2f - 1f, v = ((i * 0.618f) % 1f) * 2f - 1f;
                             var c0 = new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z) + dir * (u * along) + side * (v * across * 0.8f);
-                            Draw(box, lit, Matrix4x4.TRS(c0, Quaternion.FromToRotation(Vector3.right, dir), new Vector3(0.7f, 0.05f, 0.05f)), new Color(0.8f, 0.95f, 1f) * (1f - Mathf.Abs(u) * 0.7f));
+                            DrawLevel(box, lit, Matrix4x4.TRS(c0, Quaternion.FromToRotation(Vector3.right, dir), new Vector3(0.7f, 0.05f, 0.05f)), new Color(0.8f, 0.95f, 1f) * (1f - Mathf.Abs(u) * 0.7f));
                         }
                     }
                 }
@@ -669,11 +781,12 @@ namespace StarStaker.P0c
                     // 射击装置：一个朝着射击方向的深色方块；弹丸是橙色的小方块，位置与模拟用同一个函数算
                     var o = Beams.Oriented(new MechPart { Kind = MechKind.Emitter, Pos = p.Pos, Turn = p.Turn }, false);
                     var rot = Quaternion.LookRotation(new Vector3(o.AxisZ.X, o.AxisZ.Y, o.AxisZ.Z), new Vector3(o.AxisY.X, o.AxisY.Y, o.AxisY.Z));
-                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), rot, new Vector3(0.8f, 0.6f, 0.6f)), on ? new Color(0.55f, 0.2f, 0.15f) : new Color(0.3f, 0.25f, 0.25f));
+                    DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), rot, new Vector3(0.8f, 0.6f, 0.6f)), on ? new Color(0.55f, 0.2f, 0.15f) : new Color(0.3f, 0.25f, 0.25f));
                     if (on)
                     {
-                        Bolts.At(t, k, t.MoverTick, tickHz, inner, boltDraw, null, field, rules);   // 被屏障、掩体挡下的弹丸不画（ARC-R112）
-                        foreach (var b in boltDraw) Draw(box, lit, Matrix4x4.TRS(new Vector3(b.X, b.Y, b.Z), Quaternion.Euler(0f, 0f, 45f), Vector3.one * (inner.BoltRadius * 2f)), new Color(1f, 0.6f, 0.15f) * pulse);
+                        Bolts.At(t, k, t.MoverTick, rules, boltDraw, null, field);   // 被屏障、掩体挡下的弹丸不画（ARC-R112）
+                        mechFrame = Matrix4x4.identity;   // 弹丸的位置在装置的坐标系里：换成画面里的一点（球面上沿弧飞，ARC-R169）
+                        foreach (var bv in boltDraw) { var b = t.ViewToLevel(k, bv); DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(b.X, b.Y, b.Z), Quaternion.Euler(0f, 0f, 45f), Vector3.one * (rules.ProjectileHitPad * 2f)), new Color(1f, 0.6f, 0.15f) * pulse); }
                     }
                 }
                 else if (p.Kind == MechKind.Teleport)
@@ -682,8 +795,9 @@ namespace StarStaker.P0c
                     Color c = new Color(0.6f, 0.4f, 0.95f) * (on ? pulse : 0.4f);
                     foreach (var end in new[] { p.Pos, p.Track.B })
                     {
-                        Draw(box, lit, Matrix4x4.TRS(new Vector3(end.X, end.Y + 0.05f, end.Z), Quaternion.identity, new Vector3(p.Radius * 2f, 0.1f, p.Radius * 2f)), c);
-                        if (on) Draw(box, lit, Matrix4x4.TRS(new Vector3(end.X, end.Y + 1f, end.Z), Quaternion.Euler(0f, Time.unscaledTime * 120f, 0f), new Vector3(0.12f, 1.8f, 0.12f)), c * 0.8f);
+                        if (OtherRoom(end)) continue;   // 两头可以在不同的房间
+                        DrawUpright(box, lit, end, Matrix4x4.TRS(new Vector3(0f, 0.05f, 0f), Quaternion.identity, new Vector3(p.Radius * 2f, 0.1f, p.Radius * 2f)), c);
+                        if (on) DrawUpright(box, lit, end, Matrix4x4.TRS(new Vector3(0f, 1f, 0f), Quaternion.Euler(0f, Time.unscaledTime * 120f, 0f), new Vector3(0.12f, 1.8f, 0.12f)), c * 0.8f);
                     }
                     if (!p.Return) { }   // 只能从 Pos 那一头进：另一头画得一样（占位，没有区分入口出口）
                 }
@@ -691,36 +805,40 @@ namespace StarStaker.P0c
                 {
                     Color c = MechColors[colourOf[k]];
                     // 倒计时的压力板：板上方一根横条，剩多少时间就有多长（ARC-R83，不给文字）
-                    if (p.HoldSec > 0f && on) Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y + 0.6f, p.Pos.Z), Quaternion.identity, new Vector3(p.Radius * 2f * state[k] / InnerRules.CountdownSteps, 0.12f, 0.12f)), c * pulse);
-                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y + (on ? 0.02f : 0.07f), p.Pos.Z), Quaternion.identity, new Vector3(p.Radius * 2f, on ? 0.04f : 0.14f, p.Radius * 2f)), on ? c * pulse : c * 0.55f);
+                    if (p.HoldSec > 0f && on) DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y + 0.6f, p.Pos.Z), Quaternion.identity, new Vector3(p.Radius * 2f * state[k] / InnerRules.CountdownSteps, 0.12f, 0.12f)), c * pulse);
+                    DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y + (on ? 0.02f : 0.07f), p.Pos.Z), Quaternion.identity, new Vector3(p.Radius * 2f, on ? 0.04f : 0.14f, p.Radius * 2f)), on ? c * pulse : c * 0.55f);
                 }
                 else if (p.Kind == MechKind.Key)
                 {
                     // 钥匙：一个慢慢转的同色小方块，在原处、在带着它的人头顶、或者掉在地上；用掉了就不画
                     if (state[k] != KeyState.Used && keyAt != null && k < keyAt.Length)
-                        Draw(box, lit, Matrix4x4.TRS(new Vector3(keyAt[k].X, keyAt[k].Y + 0.08f * Mathf.Sin(Time.unscaledTime * 3f), keyAt[k].Z), Quaternion.Euler(0f, Time.unscaledTime * 120f, 45f), new Vector3(0.38f, 0.38f, 0.12f)), MechColors[colourOf[k]] * pulse);
+                    {
+                        SetMechFrame(keyAt[k]);   // 钥匙卡可能跟着人走开：按它此刻那一点立着
+                        DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(keyAt[k].X, keyAt[k].Y + 0.08f * Mathf.Sin(Time.unscaledTime * 3f), keyAt[k].Z), Quaternion.Euler(0f, Time.unscaledTime * 120f, 45f), new Vector3(0.38f, 0.38f, 0.12f)), MechColors[colourOf[k]] * pulse);
+                    }
                 }
                 else if (p.Kind == MechKind.Sensor)
                 {
                     // 感应器：它的范围画成一个立着的细框，有人在里面时亮
                     Color c = MechColors[colourOf[k]] * (on ? pulse : 0.6f);
                     float d = p.Radius * 2f;
-                    foreach (float sy in new[] { -1f, 1f }) Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y + sy * p.Radius, p.Pos.Z), Quaternion.identity, new Vector3(d, 0.05f, 0.05f)), c);
-                    foreach (float sx in new[] { -1f, 1f }) Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X + sx * p.Radius, p.Pos.Y, p.Pos.Z), Quaternion.identity, new Vector3(0.05f, d, 0.05f)), c);
+                    foreach (float sy in new[] { -1f, 1f }) DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y + sy * p.Radius, p.Pos.Z), Quaternion.identity, new Vector3(d, 0.05f, 0.05f)), c);
+                    foreach (float sx in new[] { -1f, 1f }) DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X + sx * p.Radius, p.Pos.Y, p.Pos.Z), Quaternion.identity, new Vector3(0.05f, d, 0.05f)), c);
                 }
                 else if (p.Kind == MechKind.Relay || p.Kind == MechKind.Timer)
                 {
                     // 线路的节点、定时器：一个小方块，通了亮；定时器通着的时候慢慢转。到它读的每一件有一条连线
                     Color c = MechColors[colourOf[k]];
-                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, p.Kind == MechKind.Timer && on ? Time.unscaledTime * 180f : 0f), Vector3.one * 0.3f), on ? c * pulse : c * 0.6f);
+                    DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, p.Kind == MechKind.Timer && on ? Time.unscaledTime * 180f : 0f), Vector3.one * 0.3f), on ? c * pulse : c * 0.6f);
                     // 对局里不画联动的线，也不画标签（ARC-R136：“对局里不需要显示连线和数字标签，只需要在蓝图阶段显示就可以”）
                 }
                 else if (p.Kind == MechKind.Crate)
                 {
                     // 箱子本身由 DrawMovers 画（它是一组会动的方块体）；这里只画挨打留下的裂痕：每挨一下多一道深色的斜条（ARC-R77，不给文字）
-                    int hits = state[k] & CrateState.HitMask; var at = t.FreePos[p.Mover];
+                    int hits = state[k] & CrateState.HitMask; var at = t.ViewToLevel(k, t.FreePos[p.Mover]);   // 球面上的箱子：它自己坐标系里的位置换成画面里的一点
+                    SetMechFrame(at);
                     for (int h = 0; h < hits && (state[k] & CrateState.Lost) == 0; h++)
-                        Draw(box, lit, Matrix4x4.TRS(new Vector3(at.X + (h - 0.5f) * p.Half.X * 0.6f, at.Y + p.Half.Y, at.Z - p.Half.Z - 0.02f), Quaternion.Euler(0f, 0f, h == 0 ? 55f : -50f), new Vector3(p.Half.X * 1.7f, 0.07f, 0.03f)), new Color(0.08f, 0.1f, 0.15f));
+                        DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(at.X + (h - 0.5f) * p.Half.X * 0.6f, at.Y + p.Half.Y, at.Z - p.Half.Z - 0.02f), Quaternion.Euler(0f, 0f, h == 0 ? 55f : -50f), new Vector3(p.Half.X * 1.7f, 0.07f, 0.03f)), new Color(0.08f, 0.1f, 0.15f));
                 }
                 else if (p.Kind == MechKind.Emitter || p.Kind == MechKind.Mirror)
                 {
@@ -728,17 +846,17 @@ namespace StarStaker.P0c
                     var o = Beams.Oriented(p, on);
                     var rot = Quaternion.LookRotation(new Vector3(o.AxisZ.X, o.AxisZ.Y, o.AxisZ.Z), new Vector3(o.AxisY.X, o.AxisY.Y, o.AxisY.Z));
                     var at = new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z);
-                    if (p.Kind == MechKind.Emitter) Draw(box, lit, Matrix4x4.TRS(at, rot, new Vector3(0.7f, 0.45f, 0.45f)), on ? new Color(0.5f, 0.9f, 0.85f) : new Color(0.25f, 0.35f, 0.35f));
+                    if (p.Kind == MechKind.Emitter) DrawLevel(box, lit, Matrix4x4.TRS(at, rot, new Vector3(0.7f, 0.45f, 0.45f)), on ? new Color(0.5f, 0.9f, 0.85f) : new Color(0.25f, 0.35f, 0.35f));
                     else
                     {
-                        Draw(box, lit, Matrix4x4.TRS(at, rot, new Vector3(p.Half.X * 2f, p.Half.Y * 2f, p.Half.Z * 2f)), new Color(0.85f, 0.92f, 1f));
+                        DrawLevel(box, lit, Matrix4x4.TRS(at, rot, new Vector3(p.Half.X * 2f, p.Half.Y * 2f, p.Half.Z * 2f)), new Color(0.85f, 0.92f, 1f));
                         if (p.Inputs.Length > 0)
                         {
                             Color c = MechColors[colourOf[p.Inputs[0]]];
-                            Draw(box, lit, Matrix4x4.TRS(at, rot, new Vector3(p.Half.X * 2f + 0.1f, p.Half.Y * 1.2f, 0.08f)), on ? c * pulse : c * 0.6f);
+                            DrawLevel(box, lit, Matrix4x4.TRS(at, rot, new Vector3(p.Half.X * 2f + 0.1f, p.Half.Y * 1.2f, 0.08f)), on ? c * pulse : c * 0.6f);
                             var sp = t.Mech[p.Inputs[0]];
                             Vector3 a = new Vector3(sp.Pos.X, sp.Pos.Y, p.Pos.Z - 1.53f), b = new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z - 1.53f), d3 = b - a; float len = d3.magnitude;
-                            if (len > 0.01f) Draw(box, lit, Matrix4x4.TRS((a + b) * 0.5f, Quaternion.FromToRotation(Vector3.right, d3 / len), new Vector3(len, on ? 0.1f : 0.06f, 0.03f)), on ? c * pulse : c * 0.45f);
+                            if (len > 0.01f) DrawLevel(box, lit, Matrix4x4.TRS((a + b) * 0.5f, Quaternion.FromToRotation(Vector3.right, d3 / len), new Vector3(len, on ? 0.1f : 0.06f, 0.03f)), on ? c * pulse : c * 0.45f);
                         }
                     }
                 }
@@ -746,21 +864,22 @@ namespace StarStaker.P0c
                 {
                     // 接收器：一个斜着的小方块，被照到时亮
                     Color c = MechColors[colourOf[k]];
-                    Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(45f, 0f, 45f), Vector3.one * (p.Radius * 1.3f)), on ? c * pulse : c * 0.5f);
+                    DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(45f, 0f, 45f), Vector3.one * (p.Radius * 1.3f)), on ? c * pulse : c * 0.5f);
                 }
                 else if (p.Kind == MechKind.Hazard)
                 {
                     // 周期障碍：红色的长方体，开着的时候一明一暗；位置与会动的方块体用同一个 tick
-                    var at = p.Track.At(t.MoverTick).Pos;
+                    var at = t.ViewToLevel(k, t.HazardCentre(k, t.MoverTick));   // 障碍此刻的中心在画面里的哪一点（与模拟同一个，Terrain.HazardCentre；球面上沿弧走）
+                    SetMechFrame(at);
                     Color hc = on ? new Color(0.95f, 0.2f, 0.15f) * pulse : new Color(0.4f, 0.2f, 0.2f);
                     bool spikes = p.Track.A.X == p.Track.B.X && p.Track.A.Y == p.Track.B.Y && p.Track.A.Z == p.Track.B.Z;
-                    if (!spikes) Draw(box, lit, Matrix4x4.TRS(new Vector3(at.X, at.Y, at.Z), Quaternion.identity, new Vector3(p.Half.X * 2f, p.Half.Y * 2f, p.Half.Z * 2f)), hc);
+                    if (!spikes) Batch(Matrix4x4.TRS(new Vector3(at.X, at.Y, at.Z), Quaternion.identity, new Vector3(p.Half.X * 2f, p.Half.Y * 2f, p.Half.Z * 2f)), hc);
                     else
                     {
                         // 尖刺（不动的障碍）：一排立着的尖角（斜着的小方块露出一个角），断着的时候缩进去
                         int n = Mathf.Max(2, Mathf.RoundToInt(p.Half.X * 2f / 0.4f)); float w = p.Half.X * 2f / n, rise = on ? 0f : -p.Half.Y * 1.5f;
                         for (int i = 0; i < n; i++)
-                            Draw(box, lit, Matrix4x4.TRS(new Vector3(at.X - p.Half.X + (i + 0.5f) * w, at.Y - p.Half.Y + rise, at.Z), Quaternion.Euler(0f, 0f, 45f), new Vector3(w * 0.7f, w * 0.7f, p.Half.Z * 1.6f)), on ? new Color(0.85f, 0.85f, 0.9f) : hc);
+                            Batch(Matrix4x4.TRS(new Vector3(at.X - p.Half.X + (i + 0.5f) * w, at.Y - p.Half.Y + rise, at.Z), Quaternion.Euler(0f, 0f, 45f), new Vector3(w * 0.7f, w * 0.7f, p.Half.Z * 1.6f)), on ? new Color(0.85f, 0.85f, 0.9f) : hc);
                     }
                 }
                 else if (p.Kind == MechKind.Door || p.Kind == MechKind.Platform)
@@ -768,7 +887,20 @@ namespace StarStaker.P0c
                     // 被控制的东西（门、受控的平台）：自己身上的同色标记，加上到每件触发器的连线。
                     // 别的种类不走这里：原来这里是“其余一律当平台”，跷跷板（没有触发器）进来就读了不存在的第一件触发器（2026-12-12 在 Unity 里试“机关一览”时报错）
                     Vector3 at; float front;
-                    if (p.Kind == MechKind.Door)
+                    StarStaker.Sim.Terrain.BoxObj cd; int cdRoom;
+                    if (p.Kind == MechKind.Door && t.DoorCurved(k, out cdRoom, out cd))
+                    {
+                        // 星球、壳房间里的门（ARC-R167）：关着时那块弯方块本身由球面地面一起画；这里只画同色标记——开着时底下一片，关着时正面一块
+                        mechFrame = Matrix4x4.identity;
+                        var cc = t.CurvedCentre(cdRoom, in cd);
+                        var frame = Matrix4x4.TRS(new Vector3(cc.X, cc.Y, cc.Z), Quaternion.LookRotation(new Vector3(cd.Ev.X, cd.Ev.Y, cd.Ev.Z), new Vector3(cd.Up.X, cd.Up.Y, cd.Up.Z)), Vector3.one);
+                        float hh = (cd.Top - cd.Bottom) * 0.5f;
+                        Color c = p.Inputs.Length > 0 ? MechColors[colourOf[p.Inputs[0]]] : new Color(0.55f, 0.4f, 0.3f);
+                        if (on) DrawRaw(box, lit, frame * Matrix4x4.TRS(new Vector3(0f, -hh + 0.03f, 0f), Quaternion.identity, new Vector3(cd.HalfU * 2f, 0.06f, cd.HalfV * 2f)), c * pulse);
+                        else DrawRaw(box, lit, frame * Matrix4x4.TRS(new Vector3(0f, 0f, -cd.HalfV - 0.03f), Quaternion.identity, new Vector3(cd.HalfU * 0.8f, hh * 1.6f, 0.04f)), c * 0.75f);
+                        at = new Vector3(cc.X, cc.Y, cc.Z); front = cc.Z;
+                    }
+                    else if (p.Kind == MechKind.Door)
                     {
                         var d = t.DoorSolid(k);
                         at = new Vector3(d.Centre.X, d.Centre.Y, d.Centre.Z); front = d.Centre.Z - d.Half.Z - 0.03f;
@@ -776,22 +908,25 @@ namespace StarStaker.P0c
                         Color c = p.Inputs.Length > 0 ? MechColors[colourOf[p.Inputs[0]]] : new Color(0.55f, 0.4f, 0.3f);
                         if (p.Inputs.Length == 0 && !on)
                         {
-                            Draw(box, lit, Matrix4x4.TRS(new Vector3(d.Centre.X, d.Centre.Y + d.Half.Y * 0.3f, front), Quaternion.Euler(0f, 0f, 50f), new Vector3(d.Half.X * 1.6f, 0.06f, 0.04f)), new Color(0.12f, 0.1f, 0.1f));
-                            Draw(box, lit, Matrix4x4.TRS(new Vector3(d.Centre.X, d.Centre.Y - d.Half.Y * 0.3f, front), Quaternion.Euler(0f, 0f, -40f), new Vector3(d.Half.X * 1.6f, 0.06f, 0.04f)), new Color(0.12f, 0.1f, 0.1f));
+                            DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(d.Centre.X, d.Centre.Y + d.Half.Y * 0.3f, front), Quaternion.Euler(0f, 0f, 50f), new Vector3(d.Half.X * 1.6f, 0.06f, 0.04f)), new Color(0.12f, 0.1f, 0.1f));
+                            DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(d.Centre.X, d.Centre.Y - d.Half.Y * 0.3f, front), Quaternion.Euler(0f, 0f, -40f), new Vector3(d.Half.X * 1.6f, 0.06f, 0.04f)), new Color(0.12f, 0.1f, 0.1f));
                         }
-                        if (on) Draw(box, lit, Matrix4x4.TRS(new Vector3(d.Centre.X, d.Min.Y + 0.03f, d.Centre.Z), Quaternion.identity, new Vector3(d.Half.X * 2f, 0.06f, d.Half.Z * 2f)), c * pulse);
-                        else Draw(box, lit, Matrix4x4.TRS(new Vector3(d.Centre.X, d.Centre.Y, front), Quaternion.identity, new Vector3(d.Half.X * 0.8f, d.Half.Y * 1.6f, 0.04f)), c * 0.75f);
+                        if (on) DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(d.Centre.X, d.Min.Y + 0.03f, d.Centre.Z), Quaternion.identity, new Vector3(d.Half.X * 2f, 0.06f, d.Half.Z * 2f)), c * pulse);
+                        else DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(d.Centre.X, d.Centre.Y, front), Quaternion.identity, new Vector3(d.Half.X * 0.8f, d.Half.Y * 1.6f, 0.04f)), c * 0.75f);
                     }
                     else
                     {
-                        var g = t.Movers[p.Mover].Group; var pose = g.Pose.Pos;
+                        var pose = t.MoverCentre(p.Mover);   // 球面上的平台：它那块弯方块的中心（ARC-R166）
+                        SetMechFrame(pose);   // 球面上的平台：标记绕它的中心立到那里的“上”（平的房间不变）
                         at = new Vector3(pose.X, pose.Y - 0.2f, pose.Z); front = pose.Z - 1.53f;
                         Color c = MechColors[colourOf[p.Inputs[0]]];
-                        Draw(box, lit, Matrix4x4.TRS(new Vector3(pose.X, pose.Y - 0.2f, front), Quaternion.identity, new Vector3(2.4f, 0.12f, 0.04f)), on ? c * pulse : c * 0.55f);
+                        DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(pose.X, pose.Y - 0.2f, front), Quaternion.identity, new Vector3(2.4f, 0.12f, 0.04f)), on ? c * pulse : c * 0.55f);
                     }
                     // 对局里不画联动的线，也不画标签（ARC-R136：“对局里不需要显示连线和数字标签，只需要在蓝图阶段显示就可以”）
                 }
             }
+            mechFrame = Matrix4x4.identity;
+            FlushBatches();   // 尖刺、横杆这些同一种颜色的方块一次画完
         }
 
         // ------------------------------------------------------------------ 关卡编辑器（ARC-R78：横版侧视）
@@ -857,6 +992,38 @@ namespace StarStaker.P0c
             return Quaternion.LookRotation(new Vector3(t.AxisZ.X, t.AxisZ.Y, t.AxisZ.Z), new Vector3(t.AxisY.X, t.AxisY.Y, t.AxisY.Z));
         }
 
+        /// <summary>编辑器里每件弯着画的东西的网（按件缓存）：位置、大小、房间都没变就不重建（与对局里的省法同一个道理）。</summary>
+        struct BentKey { public Vec3 Pos; public float HX, HY, HZ; public int Room; public Vec3 RoomPos, RoomHalf; public RoomFloor Floor; }
+        readonly Dictionary<int, KeyValuePair<BentKey, Mesh>> editBent = new Dictionary<int, KeyValuePair<BentKey, Mesh>>();
+
+        /// <summary>
+        /// 编辑器里放在星球、壳房间里的方块类（方块、门、平台、水、箱子、尖刺、横杆）画成弯的（用户 2026-12-13 09:24：“放在球面上的时候应该变成弯的”）：
+        /// 和对局里同一个换法（CurvedPart.Bend → AddBentBox）。不在球面房间里的返回 false（照平的画）。
+        /// </summary>
+        bool EditBent(LevelEditor ed, EditItem it, RoomTable table, Color c)
+        {
+            var centreAt = LevelEditor.BodyCentre(it, table);
+            int room = table.RoomOfPoint(centreAt);
+            if (table.LevelSpace(room)) return false;
+            var shape = table.Shape(room);
+            LevelRoom lr = default(LevelRoom); var rooms = ed.RoomList(); if (room - 1 >= 0 && room - 1 < rooms.Length) lr = rooms[room - 1];
+            var key = new BentKey { Pos = centreAt, HX = it.HalfX, HY = it.HalfY, HZ = ed.DepthOf(it), Room = room, RoomPos = lr.Pos, RoomHalf = lr.Half, Floor = lr.Floor };
+            KeyValuePair<BentKey, Mesh> got;
+            Mesh m;
+            if (editBent.TryGetValue(it.Id, out got) && got.Key.Equals(key)) m = got.Value;
+            else
+            {
+                var b = CurvedPart.Bend(table, room, new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = centreAt, Half = new Vec3(it.HalfX, it.HalfY, ed.DepthOf(it)) });
+                Vector3 centre = U3(table.World(room, new Vec2(0f, 0f), 0f) - shape.World(new Vec2(0f, 0f), 0f));
+                scratchV.Clear(); scratchN.Clear(); scratchI.Clear();
+                AddBentBox(scratchV, scratchN, scratchI, b, shape, centre);
+                m = ToMesh(got.Value, scratchV, scratchN, scratchI);
+                editBent[it.Id] = new KeyValuePair<BentKey, Mesh>(key, m);
+            }
+            DrawRaw(m, lit, Matrix4x4.identity, c);
+            return true;
+        }
+
         public void DrawEditor(LevelEditor ed, int selected, int wiring, Vector3 wireTo, float layerY)
         {
             var linkNo = ed.LinkNumbers();
@@ -871,11 +1038,26 @@ namespace StarStaker.P0c
                 EditLine(new Vector3(0f, layerY, 0f), new Vector3(n, layerY, 0f), 0.06f, lc); EditLine(new Vector3(n, layerY, 0f), new Vector3(n, layerY, n), 0.06f, lc);
                 EditLine(new Vector3(n, layerY, n), new Vector3(0f, layerY, n), 0.06f, lc); EditLine(new Vector3(0f, layerY, n), new Vector3(0f, layerY, 0f), 0.06f, lc);
             }
+            // 星球、壳房间（ARC-R165）：里面的东西按那一处球面的“上”立着画；球按对局里的房间表画（同一个 RoomTable.ForLevel）
+            var curved = ed.CurvedTable();
+            int roomNo = 0;
             foreach (var it in ed.Items)
             {
                 float z = it.Pos.Z, depth = ed.DepthOf(it) * 2f;
                 Color c = it.Water ? new Color(0.15f, 0.45f, 0.8f) : it.Hidden ? new Color(0.35f, 0.85f, 0.9f) * 0.6f : it.Cloaked ? new Color(0.45f, 0.2f, 0.45f) : EditColors[(int)it.Kind];
                 var at = new Vector3(it.Pos.X, it.CentreY, z);
+                Quaternion upRot = Quaternion.identity;
+                if (curved != null && it.Kind != EditKind.Room)
+                {
+                    var spot = curved.ToRoom(it.Pos);
+                    if (!curved.LevelSpace(spot.Room))
+                    {
+                        V3 eu, up, ev;
+                        curved.Shape(spot.Room).Frame(spot.Pos, out eu, out up, out ev);
+                        upRot = Quaternion.FromToRotation(Vector3.up, U3(up));
+                        if (it.Bottom) at = new Vector3(it.Pos.X, it.Pos.Y, it.Pos.Z) + U3(up) * it.HalfY;   // 脚踩在球面上：身体沿那里的“上”立起来
+                    }
+                }
                 bool solid = it.Kind == EditKind.Block || it.Kind == EditKind.Door || it.Kind == EditKind.Platform || it.Kind == EditKind.Crate || it.Kind == EditKind.Hazard || it.Kind == EditKind.Spikes;
                 var size = new Vector3(it.HalfX * 2f, it.HalfY * 2f, solid ? depth : 0.3f);
                 if (it.Kind == EditKind.Sensor) size.z = 0.05f;
@@ -890,10 +1072,11 @@ namespace StarStaker.P0c
                             EditLine(at + new Vector3(sa * rx, -ry, sb * rz), at + new Vector3(sa * rx, ry, sb * rz), 0.07f, c);
                             EditLine(at + new Vector3(sa * rx, sb * ry, -rz), at + new Vector3(sa * rx, sb * ry, rz), 0.07f, c);
                         }
-                    if (it.Floor != RoomFloor.Flat)
+                    roomNo++;
+                    if (it.Floor != RoomFloor.Flat && curved != null)
                     {
-                        // 星球、壳：画出那个球（三个互相垂直的圈）。星球是实线的小一号的球（人站在外面），壳是贴着房间的大球（人站在里面）；占位的画法
-                        float rad = Mathf.Min(rx, Mathf.Min(ry, rz)) * (it.Floor == RoomFloor.Planet ? 0.5f : 1f);
+                        // 星球、壳：画出那个球（三个互相垂直的圈），大小就是对局里的那个球（房间表里的形状）；占位的画法
+                        float rad = curved.Shape(roomNo).Radius;
                         Color fc = it.Floor == RoomFloor.Planet ? new Color(0.45f, 0.8f, 0.5f) : new Color(0.5f, 0.75f, 0.95f);
                         for (int seg = 0; seg < 24; seg++)
                         {
@@ -925,20 +1108,39 @@ namespace StarStaker.P0c
                     DrawRaw(box, lit, Matrix4x4.TRS(at + Vector3.right * it.Power, Quaternion.identity, new Vector3(it.HalfX * 2f, it.HalfY * 2f, depth)), c);
                     EditLine(at + Vector3.left * it.Power, at + Vector3.right * it.Power, 0.06f, c * 0.7f);
                 }
-                else DrawRaw(box, lit, Matrix4x4.TRS(at, EditRot(it.Yaw, it.Roll), size), it.Kind == EditKind.Sensor ? c * 0.5f : c);
+                else if (solid && curved != null && EditBent(ed, it, curved, c)) { }   // 放在星球、壳上：和对局里一样弯（AddBentBox）
+                else DrawRaw(box, lit, Matrix4x4.TRS(at, upRot * EditRot(it.Yaw, it.Roll), size), it.Kind == EditKind.Sensor ? c * 0.5f : c);
                 if (it.Kind == EditKind.Shooter) EditLine(at, at + Quaternion.Euler(0f, 0f, it.Roll) * Vector3.right * 1.2f, 0.12f, new Color(1f, 0.6f, 0.2f));
                 if (it.Kind == EditKind.Emitter) EditLine(at, at + EditRot(it.Yaw, it.Roll) * Vector3.right * 1.5f, 0.08f, new Color(0.6f, 1f, 0.95f));
                 if (it.Kind == EditKind.Mirror) DrawRaw(box, lit, Matrix4x4.TRS(at, EditRot(it.YawOn, it.RollOn), new Vector3(size.x, 0.03f, 0.1f)), new Color(0.95f, 0.45f, 0.85f) * 0.8f);   // 通了之后的角度：一条细线
                 if (LevelEditor.TwoEnded(it.Kind))
                 {
                     var b = new Vector3(it.PosB.X, it.PosB.Y + (it.Bottom ? it.HalfY : 0f), it.PosB.Z);
-                    EditLine(at, b, 0.05f, c * 0.7f);
-                    DrawRaw(box, lit, Matrix4x4.TRS(b, Quaternion.identity, new Vector3(size.x, size.y, 0.2f)), c * 0.45f);     // 另一头：暗一点的影子，可以拖
+                    Quaternion upB = Quaternion.identity;
+                    if (curved != null)
+                    {
+                        var sb = curved.ToRoom(it.PosB);
+                        if (!curved.LevelSpace(sb.Room))
+                        {
+                            V3 eu, up, ev; curved.Shape(sb.Room).Frame(sb.Pos, out eu, out up, out ev);
+                            upB = Quaternion.FromToRotation(Vector3.up, U3(up));
+                            if (it.Bottom) b = new Vector3(it.PosB.X, it.PosB.Y, it.PosB.Z) + U3(up) * it.HalfY;
+                        }
+                    }
+                    // 两头之间的路线：球面房间里沿着弧（与对局里它走的路线同一个换算，RoomTable.Along）；别处是直线
+                    int segs = curved == null ? 1 : Mathf.Clamp(Mathf.CeilToInt((b - at).magnitude / 1.5f), 1, 32);
+                    Vec3 pa = new Vec3(at.x, at.y, at.z), pb = new Vec3(b.x, b.y, b.z); Vector3 last = at;
+                    for (int sg = 1; sg <= segs; sg++)
+                    {
+                        Vector3 q = sg == segs ? b : V3v(curved.Along(pa, pb, sg / (float)segs));
+                        EditLine(last, q, 0.05f, c * 0.7f); last = q;
+                    }
+                    DrawRaw(box, lit, Matrix4x4.TRS(b, upB, new Vector3(size.x, size.y, 0.2f)), c * 0.45f);     // 另一头：暗一点的影子，可以拖
                 }
                 if (it.Id == selected)
                 {
                     // 选中的那件：描出整个长方体的十二条边（3D 视角里从哪边看都看得出选中的是哪一件）
-                    float hx = it.HalfX + 0.08f, hy = it.HalfY + 0.08f, hz = size.z * 0.5f + 0.08f; var q = EditRot(it.Yaw, it.Roll);
+                    float hx = it.HalfX + 0.08f, hy = it.HalfY + 0.08f, hz = size.z * 0.5f + 0.08f; var q = upRot * EditRot(it.Yaw, it.Roll);
                     for (int sa = -1; sa <= 1; sa += 2)
                         for (int sb = -1; sb <= 1; sb += 2)
                         {
@@ -968,8 +1170,54 @@ namespace StarStaker.P0c
             }
         }
 
+        /// <summary>
+        /// 沿第 k 件机关坐标系里从 a 到 b 的一段（取其中 from 到 to 的部分），画一串方块连起来：关卡坐标里是一整根；球面房间里分成小段沿着弧（ARC-R169）。
+        /// size：x 是长度方向的倍数（1 就是正好连上），y、z 是粗细。
+        /// </summary>
+        void DrawAlong(StarStaker.Sim.Terrain t, int k, Vec3 a, Vec3 b, float from, float to, Vector3 size, Color c)
+        {
+            mechFrame = Matrix4x4.identity;
+            int n = t.ViewCurved(k) ? Mathf.Clamp(Mathf.CeilToInt((b - a).Len / 1.5f), 2, 24) : 1;
+            for (int i = 0; i < n; i++)
+            {
+                float f0 = Mathf.Lerp(from, to, i / (float)n), f1 = Mathf.Lerp(from, to, (i + 1) / (float)n);
+                Vec3 q0 = t.ViewToLevel(k, a + (b - a) * f0), q1 = t.ViewToLevel(k, a + (b - a) * f1);
+                Vector3 p0 = new Vector3(q0.X, q0.Y, q0.Z), p1 = new Vector3(q1.X, q1.Y, q1.Z), d = p1 - p0; float l = d.magnitude;
+                if (l < 0.001f) continue;
+                DrawLevel(box, lit, Matrix4x4.TRS((p0 + p1) * 0.5f, Quaternion.FromToRotation(Vector3.right, d / l), new Vector3(l * size.x, size.y, size.z)), c);
+            }
+        }
+
+
         public void DrawMovers(SolidMover[] movers)
         {
+            // 球面上的会动的方块体（ARC-R166）：按此刻的位置建弯的网（与不动的弯方块同一个 AddBentBox）。
+            // 每组一张网，只在这一组走动了（走到的几分之几变了）、或者地形重建过时重建；停着的、不动的水原样再画（2026-12-13 用户要的省法）
+            if (terrain != null && terrain.HasCurvedMovers)
+            {
+                int n = terrain.CurvedMoverCount;
+                while (moverMesh.Count < n) { moverMesh.Add(null); moverMeshU.Add(float.NaN); }
+                if (moverMeshVersion != terrain.CurvedVersion) { moverMeshVersion = terrain.CurvedVersion; for (int c = 0; c < n; c++) moverMeshU[c] = float.NaN; }
+                for (int c = 0; c < n; c++)
+                {
+                    int r; bool water; float u; int[] slots;
+                    terrain.CurvedMoverInfo(c, out r, out water, out u, out slots);
+                    var shape = terrain.ShapeOf(r);
+                    if (!shape.Sphere || OtherRoom(r)) continue;
+                    if (moverMesh[c] == null || moverMeshU[c] != u)
+                    {
+                        var boxes = terrain.BoxesIn(r);
+                        Vector3 centre = U3(terrain.Rooms.World(r, new Vec2(0f, 0f), 0f) - shape.World(new Vec2(0f, 0f), 0f));
+                        scratchV.Clear(); scratchN.Clear(); scratchI.Clear();   // 每帧重用同一份表，不新建（免得手机上回收垃圾时卡一下）
+                        foreach (int slot in slots) AddBentBox(scratchV, scratchN, scratchI, boxes[slot], shape, centre);
+                        moverMesh[c] = ToMesh(moverMesh[c], scratchV, scratchN, scratchI);
+                        moverMeshU[c] = u;
+                    }
+                    DrawRaw(moverMesh[c], lit, Matrix4x4.identity, water ? WaterColour() : MoverColour);
+                }
+            }
+            // 平的地方：同一种颜色的方块一次画完（instancing）；画面不支持时一块一块画
+            instNormal.Clear(); instWater.Clear();
             for (int m = 0; m < movers.Length; m++)
             {
                 var g = movers[m].Group;
@@ -978,8 +1226,60 @@ namespace StarStaker.P0c
                 {
                     var s = g.Local.Items[i];
                     var rot = Quaternion.LookRotation(new Vector3(s.AxisZ.X, s.AxisZ.Y, s.AxisZ.Z), new Vector3(s.AxisY.X, s.AxisY.Y, s.AxisY.Z));
-                    Draw(box, lit, pose * Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), movers[m].Water ? new Color(0.15f, 0.45f, 0.8f) * (0.9f + 0.1f * Mathf.Sin(Time.unscaledTime * 2f + i)) : new Color(0.40f, 0.62f, 0.85f));
+                    (movers[m].Water ? instWater : instNormal).Add(mechFrame * pose * Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)));
                 }
+            }
+            DrawMany(box, instNormal, MoverColour);
+            DrawMany(box, instWater, WaterColour());
+        }
+
+        readonly List<Mesh> moverMesh = new List<Mesh>();
+        readonly List<float> moverMeshU = new List<float>();
+        int moverMeshVersion = -1;
+        readonly List<Vector3> scratchV = new List<Vector3>(), scratchN = new List<Vector3>();
+        readonly List<int> scratchI = new List<int>();
+        readonly List<Matrix4x4> instNormal = new List<Matrix4x4>(), instWater = new List<Matrix4x4>();
+        Matrix4x4[] instBuf = new Matrix4x4[0];
+        static readonly Color MoverColour = new Color(0.40f, 0.62f, 0.85f);
+        static Color WaterColour() { return new Color(0.15f, 0.45f, 0.8f) * (0.9f + 0.1f * Mathf.Sin(Time.unscaledTime * 2f)); }
+
+        // 攒起来一次画的小方块（同一张 box 网）：按颜色分堆，FlushBatches 时每堆一次（instancing）。横版、平地、球面上都一样
+        readonly List<Color> batchColour = new List<Color>();
+        readonly List<List<Matrix4x4>> batchList = new List<List<Matrix4x4>>();
+        int batchUsed;
+
+        /// <summary>和 DrawLevel 一样（套上机关的“立着”），只是先攒起来。</summary>
+        void Batch(Matrix4x4 trs, Color c)
+        {
+            int at = -1;
+            for (int b = 0; b < batchUsed; b++) if (batchColour[b] == c) { at = b; break; }
+            if (at < 0)
+            {
+                at = batchUsed++;
+                if (at == batchList.Count) { batchList.Add(new List<Matrix4x4>()); batchColour.Add(c); }
+                batchColour[at] = c; batchList[at].Clear();
+            }
+            batchList[at].Add(mechFrame * trs);
+        }
+
+        void FlushBatches()
+        {
+            for (int b = 0; b < batchUsed; b++) DrawMany(box, batchList[b], batchColour[b]);
+            batchUsed = 0;
+        }
+
+        /// <summary>同一张网、同一种颜色的一堆：支持 instancing 时每 1023 个一次画完，不支持时一个一个画。</summary>
+        void DrawMany(Mesh m, List<Matrix4x4> list, Color c)
+        {
+            if (list.Count == 0 || m == null || lit == null) return;
+            if (!SystemInfo.supportsInstancing || !lit.enableInstancing) { foreach (var trs in list) DrawRaw(m, lit, trs, c); return; }
+            mpb.SetColor(BaseColor, c); mpb.SetColor(ColorId, c);
+            for (int at = 0; at < list.Count; at += 1023)
+            {
+                int k = Mathf.Min(1023, list.Count - at);
+                if (instBuf.Length < k) instBuf = new Matrix4x4[1023];
+                list.CopyTo(at, instBuf, 0, k);
+                Graphics.DrawMeshInstanced(m, 0, lit, instBuf, k, mpb, ShadowCastingMode.Off, false);
             }
         }
 

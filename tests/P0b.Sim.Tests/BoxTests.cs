@@ -370,24 +370,24 @@ namespace StarStaker.Sim.Tests
             int p = s.JoinPlayer(0, MatchRuleSet.UnitSword);
             int k = Array.FindIndex(s.Terrain.Mech, m => m.Kind == MechKind.Shooter);
             Assert.True(s.Terrain.Aims(k));
-            int period = (int)Math.Round(s.Terrain.Mech[k].PeriodSec * r.TickHz);
+            int period = PlayerMotor.Ticks(r.Weapons[s.Terrain.Mech[k].Weapon].CooldownSec, r.TickHz);
             // 等到“下一发刚开火之后 3 个 tick”（这样不管模拟是在 tick 加一之前还是之后算机关，最新的一发都是 Tick / period）
             Action afterNextShot = () => { for (int t = 0; t < period; t++) Step(s, p, 0f, 0f, false); while (s.Tick % period != 3) Step(s, p, 0f, 0f, false); };
             // 人站在装置的正前方（z 加大的方向）
             Put(s, p, 16f, 2f, 24f);
             afterNextShot();
-            Assert.Equal(Math.PI / 2, s.Terrain.AimOf(k)[s.Tick / period % Terrain.AimSlots], 2);     // 朝 +z
+            Assert.Equal(Math.PI / 2, s.Terrain.ShotsOf(k)[s.Tick / period % Terrain.ShotSlots], 2);     // 朝 +z
             // 开火之后人往旁边走开：这一发不拐弯，照旧沿 +z 飞，高度不变
             Put(s, p, 24f, 2f, 16f);
             for (int t = 0; t < 4; t++) Step(s, p, 0f, 0f, false);
             var now = new List<Vec3>();
-            Bolts.At(s.Terrain, k, s.Tick, r.TickHz, r.Inner, now, null);
+            Bolts.At(s.Terrain, k, s.Tick, r, now, null);
             Assert.NotEmpty(now);
             Assert.Equal(16f, now[0].X, 2); Assert.True(now[0].Z > 16.5f); Assert.Equal(s.Terrain.Mech[k].Pos.Y, now[0].Y, 3);
             // 下一发瞄的是他现在的位置（+x）
             float full = s.E[p].Shield;
             afterNextShot();
-            Assert.Equal(0.0, s.Terrain.AimOf(k)[s.Tick / period % Terrain.AimSlots], 2);
+            Assert.Equal(0.0, s.Terrain.ShotsOf(k)[s.Tick / period % Terrain.ShotSlots], 2);
             // 站着不动的人被打中（扣护盾）
             for (int t = 0; t < period && s.E[p].Shield >= full; t++) Step(s, p, 0f, 0f, false);
             Assert.True(s.E[p].Shield < full, "the aimed bolt never hit the player standing still");

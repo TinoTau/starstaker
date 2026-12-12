@@ -9,6 +9,7 @@ namespace StarStaker.Sim.Net
     {
         public int Inputs, Snapshots;
         public int Corrections, LargeCorrections;       // 预测与服务器不一致的次数（>5 厘米 / >50 厘米）
+        public int Warps;                               // 被传送装置送走的次数：服务器送的，预测不做，不算在上面
         public double CorrectionSum, CorrectionMax;
         public readonly List<float> RttMs = new List<float>(4096);      // 输入发出到服务器确认的时间
         public readonly List<float> SnapGapMs = new List<float>(4096);  // 相邻两个快照到达的间隔
@@ -554,6 +555,7 @@ namespace StarStaker.Sim.Net
             if (wasAlive && hSeq[h] == ack && hLive[h])
             {
                 float err;
+                if (hState[h].Warps != sv.Warps) { M.Warps++; Replay(sv, ack); return; }   // 服务器把我传送走了（预测不做传送）：从服务器状态起重放，不算预测错了
                 if (MotorState.Same(in hState[h], in sv, rooms.Shape(hState[h].Room), CorrectionEps, out err))
                 {
                     replayFrom = hState[h]; replayAck = ack; haveReplay = true;   // 有箱子的关卡读完机关还要重放一遍（见 ReadSnapshot）：从自己当时的状态起，结果与没重放逐位相同

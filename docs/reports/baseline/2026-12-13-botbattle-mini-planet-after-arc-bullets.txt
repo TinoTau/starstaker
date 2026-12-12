@@ -1,0 +1,7 @@
+bot battle | arena mini-planet | 6 matches x 120 s
+weapon    slots  kills deaths   K/D  dmg/min   hits dodged% | finishers 1/2/3 layers | staggers  avg s  refused | was staggered
+rifle        19     66     44  1.50      668   1042     6.2 |      0      0      0  |        0   0.00        0 |       87
+sword        19     62     75  0.83      525    371     6.5 |      8    107     21  |        0   0.00        0 |      159
+laser        20     52     60  0.87      530   3026     8.1 |      0      0      0  |      109   0.51        7 |      114
+grenade      19     71     45  1.58      716    538     4.4 |      0      0      0  |      422   0.29       45 |       73
+hammer       19     48     75  0.64      538    257     2.7 |      2     60      3  |       32   0.74        3 |      130

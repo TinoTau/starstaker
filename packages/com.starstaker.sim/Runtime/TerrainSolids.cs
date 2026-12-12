@@ -24,22 +24,20 @@ namespace StarStaker.Sim
         /// <summary>这张场地的机关清单（没有为 null）。</summary>
         public MechPart[] Mech;
         /// <summary>
-        /// 箱庭里射击装置的瞄准（ARC-R138、R140）：每一发开火那一刻定下的水平方向（弧度），按“第几发 % AimSlots”存最近几发的。
-        /// 服务器在开火的那个 tick 写，随快照发给客户端；弹丸的位置由它和时间算出来（Bolts.At），两边用的是同一段。横版关卡不用它。
+        /// 射击装置最近几发（ARC-R138、R140、R175）：按“第几发 % ShotSlots”存。NaN 是那一发没开火（攻击范围里没人）；
+        /// 开了火的：箱庭里是那一刻瞄好的水平方向（弧度），横版里是 0（沿装置自己的朝向）。
+        /// 服务器在开火的那个 tick 写，随快照发给客户端；弹丸的位置由它和时间算出来（Bolts.At），两边用的是同一段。
         /// </summary>
-        public const int AimSlots = 4;
-        float[][] shooterAim;
-        public float[] AimOf(int k)
+        public const int ShotSlots = 4;
+        float[][] shooterShots;
+        public float[] ShotsOf(int k)
         {
-            if (shooterAim == null) shooterAim = new float[Mech.Length][];
-            if (shooterAim[k] == null)
+            if (shooterShots == null) shooterShots = new float[Mech.Length][];
+            if (shooterShots[k] == null)
             {
-                // 还没开过火：朝它自己摆的方向（投到水平面上）
-                var p = Mech[k]; Vec3 d = global::StarStaker.Sim.Solid.Turned(p.Pos, new Vec3(0.3f, 0.3f, 0.3f), p.Turn.X, p.Turn.Y, p.Turn.Z).AxisX;
-                float a = (float)Math.Atan2(d.Z, d.X);
-                shooterAim[k] = new float[AimSlots]; for (int n = 0; n < AimSlots; n++) shooterAim[k][n] = a;
+                shooterShots[k] = new float[ShotSlots]; for (int n = 0; n < ShotSlots; n++) shooterShots[k][n] = float.NaN;   // 还没开过火
             }
-            return shooterAim[k];
+            return shooterShots[k];
         }
         /// <summary>这台射击装置是不是自动瞄准的：不锁平面的关卡（箱庭）里的都是。</summary>
         public bool Aims(int k) { return Course != null && !Course.Side && Mech[k].Kind == MechKind.Shooter; }
@@ -53,8 +51,20 @@ namespace StarStaker.Sim
             Mech = level.Mech; DoorsOpen = 0; ZonesOn = 0; HasZones = false; HasRails = false; HasSwings = false; HasMagnets = false;
             if (Mech != null) foreach (var part in Mech) { if (part.IsZone) HasZones = true; if (part.Kind == MechKind.Rail) HasRails = true; if (part.Kind == MechKind.Swing) HasSwings = true; if (part.Kind == MechKind.Magnet) HasMagnets = true; }
             levelStatics = level.Statics.Items;
+            levelCurved = level.Curved; levelCurvedDoors = false;
+            if (Mech != null) foreach (var part in Mech) if (part.Kind == MechKind.Door && part.Curved >= 0) levelCurvedDoors = true;
             Drive = new MoverDrive[level.Movers.Length];
+            LoadCurvedMovers(level);
+            views = new MechView[Mech != null ? Mech.Length : 0]; viewB = new Vec3[views.Length];
+            for (int k = 0; k < views.Length; k++)
+            {
+                views[k] = ViewAt(Mech[k].Kind == MechKind.Hazard ? Mech[k].Track.A : Mech[k].Pos);   // 障碍、尖刺以轨迹的起点（中心）为原点
+                viewB[k] = Mech[k].Track.B;
+                if (!views[k].Flat) { var sb = Rooms.ToRoom(Mech[k].Track.B); if (sb.Room == views[k].Room) viewB[k] = ToView(k, sb.Pos, sb.Y); }
+            }
             FreePos = new Vec3[level.Movers.Length]; FreeCount = 0;
+            crateOf = new int[level.Movers.Length]; crateSlot = new int[level.Movers.Length];
+            for (int m = 0; m < crateOf.Length; m++) { crateOf[m] = -1; crateSlot[m] = -1; }
             if (Mech == null) return;
             var problems = new System.Collections.Generic.List<string>();
             LevelBlueprint.CheckMech(Mech, levelStatics.Length, level.Movers, problems);
@@ -62,7 +72,11 @@ namespace StarStaker.Sim
             for (int k = 0; k < Mech.Length; k++)
             {
                 var p = Mech[k];
-                if (p.Kind == MechKind.Crate) { Drive[p.Mover] = new MoverDrive { Free = true }; FreePos[p.Mover] = p.Pos; Movers[p.Mover].Group.Pose = new SolidPose(p.Pos, 0f); Movers[p.Mover].Prev = Movers[p.Mover].Group.Pose; FreeCount++; }
+                if (p.Kind == MechKind.Crate)
+                {
+                    Drive[p.Mover] = new MoverDrive { Free = true }; FreePos[p.Mover] = p.Pos; Movers[p.Mover].Group.Pose = new SolidPose(p.Pos, 0f); Movers[p.Mover].Prev = Movers[p.Mover].Group.Pose; FreeCount++;
+                    crateOf[p.Mover] = k;   // FreePos 在箱子自己的坐标系里（关卡坐标里的房间就是关卡坐标；球面上按弧面，ARC-R169）
+                }
                 if (p.Kind == MechKind.Seesaw)
                 {
                     // 跷跷板（ARC-R86）：两头各是一块只在自己的轨道（高处 A 到低处 B）上走的板，一开始都停在中间
@@ -82,8 +96,9 @@ namespace StarStaker.Sim
 
         /// <summary>哪些门开着。变了才重建挡路的方块体，并让 Version 递增。</summary>
         /// <summary>一个身体放在这里会不会嵌进方块体（静止的与会动的）。</summary>
-        public bool BlocksBodyAt(float x, float z, float r, float y, float height)
+        public bool BlocksBodyAt(int room, float x, float z, float r, float y, float height)
         {
+            if (!LevelSpace(room)) { float sg, sh; return SphereBody(room, x, z, r, y, out sg, out sh); }   // 球面房间：弯方块（含会动的）
             if (Solids != null && Solids.BlocksBody(x, z, r, y + StepEps, height - StepEps)) return true;
             for (int m = 0; m < Movers.Length; m++) if (Movers[m].Group.BlocksBody(x, z, r, y + StepEps, height - StepEps)) return true;
             return false;
@@ -93,24 +108,141 @@ namespace StarStaker.Sim
         public int ZonesOn;
         public bool HasZones, HasRails, HasSwings, HasMagnets;
 
+        // ---- 机关自己的坐标系（ARC-R167 之后：范围类机关放进球面房间） ----
+        /// <summary>
+        /// 一件机关看周围用的坐标系。关卡坐标里的房间：就是关卡坐标（换来换去逐位不变）。球面房间：原点是机关在关卡里写的位置 P，
+        /// 在那一处的切平面里摊开——关卡的 X 是那里的长边方向（关卡 X 投到切平面上），Y 是那里的“上”，Z 是宽边方向；离机关不远的地方近似成平地。
+        /// 范围类机关（弹跳垫、气流、重力区、滑轨、摆荡点、磁性表面）的算法照原样写，只把人的位置换进这个坐标系、算完再换回去。
+        /// </summary>
+        public struct MechView
+        {
+            public bool Flat; public int Room;
+            public Vec3 P; public GroundPatch G; public float Alt0;   // 机关在关卡里写的位置、它那一片地面坐标（ARC-R170）、它离球面多高
+        }
+        MechView[] views = new MechView[0];
+        Vec3[] viewB = new Vec3[0];   // 每件机关的另一头（滑轨、磁性表面的 Track.B）在它自己的坐标系里
+
+        /// <summary>关卡里的一点 at（落在 room 号房间）那一处的坐标轴：长边方向（关卡 X 投到切平面上）、上、宽边方向。机关的画法也按它（客户端 SetMechFrame）。</summary>
+        public void MechAxes(Vec3 at, out int room, out V3 e1, out V3 up, out V3 e2)
+        {
+            var spot = Rooms.ToRoom(at); room = spot.Room;
+            if (LevelSpace(room)) { e1 = new V3(1f, 0f, 0f); up = new V3(0f, 1f, 0f); e2 = new V3(0f, 0f, 1f); return; }
+            V3 eu, ev; ShapeOf(room).Frame(spot.Pos, out eu, out up, out ev);
+            e1 = CurvedPart.LevelX(up, eu); e2 = V3.Cross(e1, up);
+        }
+
+        MechView ViewAt(Vec3 at)
+        {
+            var v = new MechView { P = at };
+            V3 e1, up, e2; MechAxes(at, out v.Room, out e1, out up, out e2);
+            v.Flat = LevelSpace(v.Room);
+            if (v.Flat) return v;
+            var spot = Rooms.ToRoom(at);
+            v.G = ShapeOf(v.Room).PatchAt(spot.Pos, e1); v.Alt0 = spot.Y;
+            return v;
+        }
+
+        /// <summary>第 k 件机关管不管 room 号房间里的人：关卡坐标里的房间之间互通（与原来一样）；球面房间里的只管自己那个房间。</summary>
+        bool ZoneHere(int k, int room) { return LevelSpace(room) ? views[k].Flat : views[k].Room == room; }
+
+        /// <summary>周期障碍（尖刺、横杆）在 tick 这一刻的中心，在它自己的坐标系里（关卡坐标里的房间就是 Track.At）。</summary>
+        public Vec3 HazardCentre(int k, int tick)
+        {
+            var p = Mech[k];
+            if (views[k].Flat) return p.Track.At(tick).Pos;
+            return p.Track.A + (viewB[k] - p.Track.A) * p.Track.U(tick);
+        }
+
+        /// <summary>
+        /// 球面房间里：从第 k 件机关坐标系里的 from 朝 dir（单位向量）直着走（在球面上就是沿弧），走多远碰到弯方块或钻进地面；最远 range。
+        /// 每 ViewRayStep 米看一下（占位的精度）。射击装置的弹丸用。
+        /// </summary>
+        public float ViewRayRange(int k, Vec3 from, Vec3 dir, float range)
+        {
+            var v = views[k];
+            for (float d = ViewRayStep; d < range; d += ViewRayStep)
+            {
+                Vec2 pos; float y; FromView(k, from + dir * d, out pos, out y);
+                if (BlocksAt(v.Room, pos, y)) return d;
+            }
+            return range;
+        }
+        public const float ViewRayStep = 0.2f;
+
+        /// <summary>关卡里的一点换进第 k 件机关的坐标系；不在它那个房间里返回 false。</summary>
+        public bool LevelToView(int k, Vec3 level, out Vec3 q)
+        {
+            q = level;
+            if (views[k].Flat) return true;
+            var sp = Rooms.ToRoom(level);
+            if (sp.Room != views[k].Room) return false;
+            q = ToView(k, sp.Pos, sp.Y);
+            return true;
+        }
+
+        /// <summary>第 k 件机关的另一头（滑轨、磁性表面、横杆的 Track.B）在它自己的坐标系里。</summary>
+        public Vec3 ViewB(int k) { return viewB[k]; }
+        /// <summary>第 k 件机关是不是在球面房间里（它的坐标系不是关卡坐标）。</summary>
+        public bool ViewCurved(int k) { return !views[k].Flat; }
+
+        /// <summary>第 k 件机关的坐标系里的一点在关卡（画面）里的哪一点。</summary>
+        public Vec3 ViewToLevel(int k, Vec3 q)
+        {
+            if (views[k].Flat) return q;
+            Vec2 pos; float y; FromView(k, q, out pos, out y);
+            return Rooms.ToLevel(new Spot(views[k].Room, pos, y));
+        }
+
+        /// <summary>room 号房间里的一处（地面坐标、高度）换进第 k 件机关的坐标系。</summary>
+        public Vec3 ToView(int k, Vec2 pos, float y)
+        {
+            var v = views[k];
+            if (v.Flat) return new Vec3(pos.X, y, pos.Z);
+            float a, h, b; v.G.ToFlat(ShapeOf(v.Room).World(pos, y), out a, out h, out b);   // 换进它那一片地面坐标（ARC-R170）
+            return new Vec3(v.P.X + a, v.P.Y + h - v.Alt0, v.P.Z + b);
+        }
+
+        /// <summary>第 k 件机关的坐标系里的一点换回房间的地面坐标与高度。</summary>
+        public void FromView(int k, Vec3 q, out Vec2 pos, out float y)
+        {
+            var v = views[k];
+            if (v.Flat) { pos = new Vec2(q.X, q.Z); y = q.Y; return; }
+            y = v.Alt0 + (q.Y - v.P.Y);
+            V3 w = v.G.ToWorld(q.X - v.P.X, y, q.Z - v.P.Z);   // 它那一片地面坐标里的一点在真实空间里（ARC-R170）
+            float ignore; ShapeOf(v.Room).ToChart(w.X, w.Y, w.Z, out pos, out ignore);
+        }
+
+        /// <summary>第 k 件机关的坐标系里的一段横向位移 d，换成站在 pos（高度 y）的人脚下的地面方向（ShapeOf(room).Step 用的那种）。</summary>
+        Vec2 StepFromView(int k, Vec2 pos, float y, Vec2 d)
+        {
+            var v = views[k];
+            if (v.Flat) return d;
+            // 在机关的坐标系里走 d，看落到哪，再换成这个人脚下的方向（沿弧走，ARC-R169）
+            var q = ToView(k, pos, y);
+            Vec2 to; float ty;
+            FromView(k, new Vec3(q.X + d.X, q.Y, q.Z + d.Z), out to, out ty);
+            return ShapeOf(v.Room).Delta(pos, to);
+        }
+
         /// <summary>
         /// 抓钩摆荡点（ARC-R92，用户 2026-12-12：“人人都能用”——靠近摆荡点按跳跃键就钩上，不需要装备）。
         /// 人在摆荡点下方、离它不超过 Radius（绳长）加 SwingCatch 时按住跳跃键：被一根长 Radius 的绳子拴在点上——离点不会超过绳长，
         /// 所以掉不下去、可以挂着左右荡过去；松开跳跃键就脱钩。to、y 是这一步走完打算到的位置，被绳子拉住时改成绳子够得着的地方。
         /// 没有另记“钩在哪个点上”：每一步都按“按着键、够得着”重新判断（占位：没有甩出去的惯性）。
         /// </summary>
-        public bool HangOnSwing(ref Vec2 to, ref float y, ref float velY, InnerRules rules)
+        public bool HangOnSwing(int room, ref Vec2 to, ref float y, ref float velY, InnerRules rules)
         {
             for (int k = 0; k < Mech.Length; k++)
             {
                 var p = Mech[k];
-                if (p.Kind != MechKind.Swing || (ZonesOn & (1 << k)) == 0) continue;
-                float dx = to.X - p.Pos.X, dy = y - p.Pos.Y, dz = to.Z - p.Pos.Z;
+                if (p.Kind != MechKind.Swing || (ZonesOn & (1 << k)) == 0 || !ZoneHere(k, room)) continue;
+                var q = ToView(k, to, y);
+                float dx = q.X - p.Pos.X, dy = q.Y - p.Pos.Y, dz = q.Z - p.Pos.Z;
                 float dist = (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
                 if (dy > 0f || dist > p.Radius + rules.SwingCatch) continue;      // 要在点的下方、够得着
                 if (dist <= p.Radius) return true;                                 // 绳子松着：钩上了，但没拉着
                 float s = p.Radius / dist;
-                to = new Vec2(p.Pos.X + dx * s, p.Pos.Z + dz * s); y = p.Pos.Y + dy * s;
+                FromView(k, new Vec3(p.Pos.X + dx * s, p.Pos.Y + dy * s, p.Pos.Z + dz * s), out to, out y);
                 if (velY < 0f) velY = 0f;
                 return true;
             }
@@ -118,13 +250,14 @@ namespace StarStaker.Sim
         }
 
         /// <summary>这个位置的身体是不是在颠倒重力的范围里（ARC-R90 的第二种）：是的话“脚下”是天花板——头顶到板底的时候可以起跳（朝下蹬）。</summary>
-        public bool InvertedAt(Vec2 pos, float y, float height)
+        public bool InvertedAt(int room, Vec2 pos, float y, float height)
         {
             for (int k = 0; k < Mech.Length; k++)
             {
                 var p = Mech[k];
-                if (p.Kind != MechKind.Gravity || p.Power >= 0f || (ZonesOn & (1 << k)) == 0) continue;
-                if (Math.Abs(pos.X - p.Pos.X) > p.Half.X || Math.Abs(pos.Z - p.Pos.Z) > p.Half.Z || y + height < p.Pos.Y - p.Half.Y || y > p.Pos.Y + p.Half.Y) continue;
+                if (p.Kind != MechKind.Gravity || p.Power >= 0f || (ZonesOn & (1 << k)) == 0 || !ZoneHere(k, room)) continue;
+                var q = ToView(k, pos, y);
+                if (Math.Abs(q.X - p.Pos.X) > p.Half.X || Math.Abs(q.Z - p.Pos.Z) > p.Half.Z || q.Y + height < p.Pos.Y - p.Half.Y || q.Y > p.Pos.Y + p.Half.Y) continue;
                 return true;
             }
             return false;
@@ -136,15 +269,15 @@ namespace StarStaker.Sim
         /// 按着跳跃键不吸——正吸着的时候按跳跃就是弹开：朝离开表面的方向给一个纵向速度（竖的表面是朝上跳开）。返回这一步是不是吸着。
         /// 只对带近战武器的人调用（调用的地方判断）。
         /// </summary>
-        public bool StickToMagnet(ref Vec2 pos, ref float y, ref float velY, float height, float radius, float along, bool jump, float speed, float jumpSpeed, float dt, InnerRules rules)
+        public bool StickToMagnet(int room, ref Vec2 pos, ref float y, ref float velY, float height, float radius, float along, bool jump, float speed, float jumpSpeed, float dt, InnerRules rules)
         {
             for (int k = 0; k < Mech.Length; k++)
             {
                 var p = Mech[k];
-                if (p.Kind != MechKind.Magnet || (ZonesOn & (1 << k)) == 0) continue;
-                Vec3 a = p.Pos, d = p.Track.B - p.Pos; float len2 = Vec3.Dot(d, d);
+                if (p.Kind != MechKind.Magnet || (ZonesOn & (1 << k)) == 0 || !ZoneHere(k, room)) continue;
+                Vec3 a = p.Pos, d = viewB[k] - p.Pos; float len2 = Vec3.Dot(d, d);   // 另一头也换进机关的坐标系（关卡坐标里的房间就是 Track.B）
                 if (len2 < 1e-6f) continue;
-                var c = new Vec3(pos.X, y + height * 0.5f, pos.Z);
+                var c = ToView(k, pos, y + height * 0.5f);
                 float t = Vec3.Dot(c - a, d) / len2; t = t < 0f ? 0f : t > 1f ? 1f : t;
                 Vec3 on = a + d * t, off = c - on; float dist = off.Len;
                 if (dist > rules.MagnetReach + height * 0.5f) continue;
@@ -156,7 +289,7 @@ namespace StarStaker.Sim
                 float len = (float)Math.Sqrt(len2);
                 if (!flat && along != 0f) { t = Math.Min(1f, Math.Max(0f, t + along * speed * dt * (d.Y >= 0f ? 1f : -1f) / len)); on = a + d * t; }   // 沿着竖的表面爬
                 Vec3 to = on + n * ((flat ? height * 0.5f : radius) + 0.02f);
-                pos = new Vec2(to.X, to.Z); y = to.Y - height * 0.5f; velY = 0f;
+                FromView(k, new Vec3(to.X, to.Y - height * 0.5f, to.Z), out pos, out y); velY = 0f;
                 return true;
             }
             return false;
@@ -166,15 +299,15 @@ namespace StarStaker.Sim
         /// 滑轨（ARC-R93，用户 2026-12-12 12:12：“滑轨踩上去自动滑到头”）：脚落在轨上（离轨不超过 RailReach、没有在往上升）的人被带着从 Pos 滑到 Track.B，
         /// 速度 Power 米/秒，一路上左右不听使唤；滑到头就松开，中途按跳跃键跳下来。返回这一步是不是在轨上。
         /// </summary>
-        public bool RideRail(Vec2 from, ref Vec2 pos, ref float y, ref float velY, bool jump, float jumpSpeed, float dt, InnerRules rules)
+        public bool RideRail(int room, Vec2 from, ref Vec2 pos, ref float y, ref float velY, bool jump, float jumpSpeed, float dt, InnerRules rules)
         {
             for (int k = 0; k < Mech.Length; k++)
             {
                 var p = Mech[k];
-                if (p.Kind != MechKind.Rail || (ZonesOn & (1 << k)) == 0) continue;
-                Vec3 a = p.Pos, d = p.Track.B - p.Pos; float len2 = Vec3.Dot(d, d);
+                if (p.Kind != MechKind.Rail || (ZonesOn & (1 << k)) == 0 || !ZoneHere(k, room)) continue;
+                Vec3 a = p.Pos, d = viewB[k] - p.Pos; float len2 = Vec3.Dot(d, d);   // 另一头也换进机关的坐标系（关卡坐标里的房间就是 Track.B）
                 if (len2 < 1e-6f) continue;
-                var at = new Vec3(from.X, y, from.Z);          // 按这一步走动之前的位置算：在轨上的时候左右不听使唤
+                var at = ToView(k, from, y);          // 按这一步走动之前的位置算：在轨上的时候左右不听使唤
                 float t = Vec3.Dot(at - a, d) / len2;
                 if (t < -0.02f || t >= 1f) continue;
                 Vec3 on = a + d * Math.Max(0f, t);
@@ -182,7 +315,7 @@ namespace StarStaker.Sim
                 if (jump) { velY = jumpSpeed; return false; }                     // 跳下来
                 float t2 = Math.Max(0f, t) + p.Power * dt / (float)Math.Sqrt(len2);
                 Vec3 to = a + d * Math.Min(1f, t2);
-                pos = new Vec2(to.X, to.Z); y = to.Y; velY = 0f;
+                FromView(k, to, out pos, out y); velY = 0f;
                 return true;
             }
             return false;
@@ -192,34 +325,36 @@ namespace StarStaker.Sim
         /// 弹跳垫与气流对一个身体这一步的作用（ARC-R86）：改它的纵向速度，返回这一步被横着吹出去多远。
         /// grounded：它这一步开始时是不是站在地上（弹跳垫只弹站在上面的）。
         /// </summary>
-        public Vec2 ApplyZones(Vec2 pos, float y, float height, bool grounded, float dt, InnerRules rules, ref float velY, float gravity)
+        public Vec2 ApplyZones(int room, Vec2 pos, float y, float height, bool grounded, float dt, InnerRules rules, ref float velY, float gravity)
         {
             var push = new Vec2(0f, 0f);
             for (int k = 0; k < Mech.Length; k++)
             {
-                if ((ZonesOn & (1 << k)) == 0) continue;
+                if ((ZonesOn & (1 << k)) == 0 || !ZoneHere(k, room)) continue;
                 var p = Mech[k];
+                if (!p.IsZone) continue;
+                var q = ToView(k, pos, y);   // 人在这件机关的坐标系里的位置（关卡坐标里的房间就是原来的位置）
                 if (p.Kind == MechKind.Bounce)
                 {
-                    float dx = pos.X - p.Pos.X, dz = pos.Z - p.Pos.Z;
-                    if (grounded && dx * dx + dz * dz <= p.Radius * p.Radius && Math.Abs(y - p.Pos.Y) <= rules.PlateReach) velY = (float)Math.Sqrt(2f * gravity * p.Power) - 0.5f * gravity * dt;   // 与起跳同一种算法：这一步先走了半步的重力
+                    float dx = q.X - p.Pos.X, dz = q.Z - p.Pos.Z;
+                    if (grounded && dx * dx + dz * dz <= p.Radius * p.Radius && Math.Abs(q.Y - p.Pos.Y) <= rules.PlateReach) velY = (float)Math.Sqrt(2f * gravity * p.Power) - 0.5f * gravity * dt;   // 与起跳同一种算法：这一步先走了半步的重力
                 }
                 else if (p.Kind == MechKind.Gravity)
                 {
                     // 低重力的范围（ARC-R90 的第一种）：里面的重力是平时的 Power 倍（小于 1：跳得高、落得慢）。移动规则已经按平时的重力算过这一步，这里把多扣的补回来
-                    if (Math.Abs(pos.X - p.Pos.X) > p.Half.X || Math.Abs(pos.Z - p.Pos.Z) > p.Half.Z || y + height < p.Pos.Y - p.Half.Y || y > p.Pos.Y + p.Half.Y) continue;
+                    if (Math.Abs(q.X - p.Pos.X) > p.Half.X || Math.Abs(q.Z - p.Pos.Z) > p.Half.Z || q.Y + height < p.Pos.Y - p.Half.Y || q.Y > p.Pos.Y + p.Half.Y) continue;
                     // 颠倒重力（ARC-R90 的第二种，Power 小于 0）：里面的重力朝上，是平时的 -Power 倍。站在地上的人也被托起来（移动规则对站着的人没有算重力，这里直接加上朝上的那一份）
                     if (p.Power < 0f) velY += gravity * (grounded ? -p.Power : 1f - p.Power) * dt;
                     else if (!grounded) velY += gravity * (1f - p.Power) * dt;
                 }
                 else if (p.Kind == MechKind.Wind)
                 {
-                    if (Math.Abs(pos.X - p.Pos.X) > p.Half.X || Math.Abs(pos.Z - p.Pos.Z) > p.Half.Z || y + height < p.Pos.Y - p.Half.Y || y > p.Pos.Y + p.Half.Y) continue;
+                    if (Math.Abs(q.X - p.Pos.X) > p.Half.X || Math.Abs(q.Z - p.Pos.Z) > p.Half.Z || q.Y + height < p.Pos.Y - p.Half.Y || q.Y > p.Pos.Y + p.Half.Y) continue;
                     Vec3 dir = global::StarStaker.Sim.Solid.Turned(p.Pos, new Vec3(0.3f, 0.3f, 0.3f), p.Turn.X, p.Turn.Y, p.Turn.Z).AxisX;
                     float want = dir.Y * p.Power;
                     if (dir.Y > 0.01f && velY < want) velY = Math.Min(want, velY + (rules.WindAccel + gravity) * dt);        // 往上吹：托起来，最快到气流的速度
                     else if (dir.Y < -0.01f && velY > want) velY = Math.Max(want, velY - rules.WindAccel * dt);            // 往下吹：压下去
-                    push = push + new Vec2(dir.X, dir.Z) * (p.Power * dt);
+                    push = push + StepFromView(k, pos, y, new Vec2(dir.X, dir.Z) * (p.Power * dt));   // 横着吹的那一份换成人脚下的方向
                 }
             }
             return push;
@@ -229,22 +364,175 @@ namespace StarStaker.Sim
         {
             if (mask == DoorsOpen) return;
             DoorsOpen = mask;
+            if (levelCurvedDoors) LoadCurvedLevel();   // 星球、壳房间里的门：开着的那块弯方块拿掉（ARC-R167）
             var open = new bool[levelStatics.Length];
-            for (int k = 0; k < Mech.Length; k++) if (Mech[k].Kind == MechKind.Door && (mask & (1 << k)) != 0) open[Mech[k].Solid] = true;
+            for (int k = 0; k < Mech.Length; k++) if (Mech[k].Kind == MechKind.Door && Mech[k].Curved < 0 && (mask & (1 << k)) != 0) open[Mech[k].Solid] = true;
             var shut = new System.Collections.Generic.List<Solid>();
             for (int i = 0; i < levelStatics.Length; i++) if (!open[i]) shut.Add(levelStatics[i]);
             Solids = new SolidSet(shut.ToArray());
             Version++;
         }
 
-        /// <summary>第 k 件机关（一扇门）的方块体：不管它此刻开着还是关着。</summary>
+        /// <summary>第 k 件机关（一扇门）的方块体：不管它此刻开着还是关着。星球、壳房间里的门见 DoorCurved。</summary>
         public Solid DoorSolid(int k) { return levelStatics[Mech[k].Solid]; }
+
+        /// <summary>第 k 件机关（一扇门）是不是星球、壳房间里的门（它的方块体是一块弯方块）；是的话给出那块弯方块和它所在的房间（不管门此刻开着还是关着）。</summary>
+        public bool DoorCurved(int k, out int room, out BoxObj box)
+        {
+            box = default(BoxObj); room = -1;
+            if (Mech[k].Curved < 0) return false;
+            box = levelCurved[Mech[k].Curved].Box; room = levelCurved[Mech[k].Curved].Room;
+            return true;
+        }
+
+        CurvedPart[] levelCurved = new CurvedPart[0];   // 关卡里全部的弯方块（含关着的门）
+        bool levelCurvedDoors;                           // 其中有没有门
+
+        // ---- 星球、壳房间里的会动的方块体（ARC-R166）：和不动的弯方块放在同一份里（排在后面），每个 tick 改它们的位置 ----
+        CurvedMover[] curvedMovers = new CurvedMover[0];
+        int[] curvedOf = new int[0];          // 第 m 组会动的方块体是第几个球面上的（不是的为 -1）
+        int[][] moverSlot = new int[0][];     // 每个球面上的会动的方块体，每块在它那个房间的方块里排第几
+        float[] moverU = new float[0], moverUPrev = new float[0];   // 这一个 tick、上一个 tick 走到了几分之几
+        int[] staticCount = new int[0];       // 每个房间的方块里前多少块是不动的（画面只重建这些）
+        const int SweepSamples = 9;           // 分桶时沿轨迹取几处（两头算在内），桶盖住它走过的地方
+
+        /// <summary>room 号房间的第 index 块方块是不是水（球面上会动的方块体里 Water 的那几组；画面用）。</summary>
+        public bool IsWaterBox(int room, int index)
+        {
+            for (int c = 0; c < curvedMovers.Length; c++)
+                if (curvedMovers[c].Room == room && Movers[curvedMovers[c].Mover].Water)
+                    foreach (int slot in moverSlot[c]) if (slot == index) return true;
+            return false;
+        }
+
+        /// <summary>有没有球面上的会动的方块体。</summary>
+        public bool HasCurvedMovers { get { return curvedMovers.Length > 0; } }
+        /// <summary>球面上的会动的方块体有几组（画面按组建网，没动的组不重建）。</summary>
+        public int CurvedMoverCount { get { return curvedMovers.Length; } }
+        /// <summary>第 c 组：在哪个房间、是不是水、此刻走到了几分之几（位置只由它决定）、它的几块在那个房间的方块里排第几。</summary>
+        public void CurvedMoverInfo(int c, out int room, out bool water, out float u, out int[] slots)
+        {
+            room = curvedMovers[c].Room; water = Movers[curvedMovers[c].Mover].Water; u = moverU[c]; slots = moverSlot[c];
+        }
+        /// <summary>room 号房间的方块里前多少块不会动（后面的是会动的方块体，每个 tick 变）。</summary>
+        public int StaticBoxCount(int room) { return room < staticCount.Length ? staticCount[room] : BoxesIn(room).Length; }
+
+        void LoadCurvedMovers(SolidLevel level)
+        {
+            curvedMovers = level.CurvedMovers ?? new CurvedMover[0];
+            curvedOf = new int[level.Movers.Length]; for (int m = 0; m < curvedOf.Length; m++) curvedOf[m] = -1;
+            moverSlot = new int[curvedMovers.Length][]; moverU = new float[curvedMovers.Length]; moverUPrev = new float[curvedMovers.Length];
+            for (int c = 0; c < curvedMovers.Length; c++) { curvedOf[curvedMovers[c].Mover] = c; moverSlot[c] = new int[curvedMovers[c].AtA.Length]; }
+        }
+
+        /// <summary>按此刻哪些门开着，把关卡的弯方块分给各个球面房间（开着的门不算），会动的方块体按它此刻的位置排在后面。定型时、门开关时调。</summary>
+        void LoadCurvedLevel()
+        {
+            var open = new bool[levelCurved.Length];
+            if (Mech != null) for (int k = 0; k < Mech.Length; k++) if (Mech[k].Kind == MechKind.Door && Mech[k].Curved >= 0 && (DoorsOpen & (1 << k)) != 0) open[Mech[k].Curved] = true;
+            staticCount = new int[RoomCount];
+            for (int room = 0; room < RoomCount; room++)
+            {
+                var mine = new System.Collections.Generic.List<BoxObj>(); var sweep = new System.Collections.Generic.List<BoxObj[]>();
+                bool any = false;
+                for (int c = 0; c < levelCurved.Length; c++) { if (levelCurved[c].Room != room) continue; any = true; if (!open[c]) { mine.Add(levelCurved[c].Box); sweep.Add(null); } }
+                staticCount[room] = mine.Count;
+                for (int c = 0; c < curvedMovers.Length; c++)
+                {
+                    if (curvedMovers[c].Room != room) continue;
+                    any = true;
+                    for (int part = 0; part < curvedMovers[c].AtA.Length; part++)
+                    {
+                        moverSlot[c][part] = mine.Count;
+                        mine.Add(curvedMovers[c].Pose(part, moverU[c]));
+                        var path = new BoxObj[SweepSamples];
+                        for (int q = 0; q < SweepSamples; q++) path[q] = curvedMovers[c].Pose(part, q / (float)(SweepSamples - 1));
+                        sweep.Add(path);
+                    }
+                }
+                // 球面房间里的箱子（ARC-R169）：一块能被推到任何地方的弯方块
+                for (int m = 0; m < crateOf.Length; m++)
+                {
+                    if (!CurvedCrate(m) || views[crateOf[m]].Room != room) continue;
+                    any = true; crateSlot[m] = mine.Count;
+                    mine.Add(CrateBox(m, FreePos[m])); sweep.Add(new BoxObj[0]);
+                }
+                if (any) SetCurved(room, mine.ToArray(), sweep.ToArray());
+            }
+        }
+
+        /// <summary>球面上的会动的方块体摆到这一个 tick 的位置（SetMoverTick 调）。</summary>
+        void PlaceCurvedMovers(int tick)
+        {
+            for (int c = 0; c < curvedMovers.Length; c++)
+            {
+                var cm = curvedMovers[c]; var track = Movers[cm.Mover].Track;
+                moverUPrev[c] = track.U(MoverPhase(cm.Mover, tick - 1)); moverU[c] = track.U(MoverPhase(cm.Mover, tick));
+                var boxes = BoxesIn(cm.Room);
+                for (int part = 0; part < cm.AtA.Length; part++) boxes[moverSlot[c][part]] = cm.Pose(part, moverU[c]);
+            }
+        }
+
+        /// <summary>
+        /// 站在球面上的会动的方块体顶上的身体被它带着走（与 CarryOnMovers 同一条：上一个 tick 结束时脚底正落在它顶面上、正中在它上面）：
+        /// 绕球心转它这一个 tick 转的角度，高度跟着它的顶面升降。返回被抬高了多少。
+        /// </summary>
+        float CarryOnCurved(int room, ref Vec2 pos, ref float y, float r)
+        {
+            var shape = ShapeOf(room);
+            for (int c = 0; c < curvedMovers.Length; c++)
+            {
+                var cm = curvedMovers[c];
+                if (cm.Room != room) continue;
+                for (int part = 0; part < cm.AtA.Length; part++)
+                {
+                    var was = cm.Pose(part, moverUPrev[c]);
+                    if (Math.Abs(y - was.Top) > 2f * StepEps) continue;
+                    float la, lh, lb; was.P.ToFlat(shape.World(pos, y), out la, out lh, out lb);   // 人在平台那一片地面坐标里的位置
+                    if (Math.Abs(la) > was.HalfU || Math.Abs(lb) > was.HalfV) continue;
+                    var now = cm.Pose(part, moverU[c]);
+                    float rise = now.Top - was.Top;
+                    V3 to = now.P.ToWorld(la, lh + rise, lb);   // 在平台上的位置不变：跟着平台那一片挪过去（与平地上“跟着平移”同一句话，ARC-R170）
+                    Vec2 np; float ny;
+                    shape.ToChart(to.X, to.Y, to.Z, out np, out ny);
+                    pos = np; y = y + rise;
+                    return rise;
+                }
+            }
+            return 0f;
+        }
+
+        /// <summary>站在会动的方块体上的身体被它带着走：关卡坐标里的房间按 CarryOnMovers，球面房间按 CarryOnCurved。玩家、机器人、怪物、守卫都调这一个。返回被抬高了多少。</summary>
+        public float Carry(int room, ref Vec2 pos, ref float y, float r)
+        {
+            if (LevelSpace(room)) return Movers.Length > 0 ? CarryOnMovers(ref pos, ref y, r) : 0f;
+            return curvedMovers.Length > 0 ? CarryOnCurved(room, ref pos, ref y, r) : 0f;
+        }
+
+        /// <summary>第 m 组会动的方块体此刻在关卡（画面）里的哪一点：关卡坐标里是它的位置；球面上的是它第一块的中心。</summary>
+        public Vec3 MoverCentre(int m)
+        {
+            int c = m < curvedOf.Length ? curvedOf[m] : -1;
+            if (c < 0) return Movers[m].Group.Pose.Pos;
+            var b = BoxesIn(curvedMovers[c].Room)[moverSlot[c][0]];
+            return CurvedCentre(curvedMovers[c].Room, in b);
+        }
 
         /// <summary>
         /// 脚底在 (pos, y) 的东西是不是正踩在第 m 组会动的方块体的顶面上（按它此刻的位置、它第一块的外包范围；左右多算 radius）。跷跷板数两头各站了几个用的是它。
         /// </summary>
-        public bool StandsOnMover(int m, Vec2 pos, float y, float radius)
+        public bool StandsOnMover(int m, int room, Vec2 pos, float y, float radius)
         {
+            int c = m < curvedOf.Length ? curvedOf[m] : -1;
+            if (c >= 0)
+            {
+                // 球面上的（ARC-R166）：在它那块弯方块的坐标里量
+                if (room != curvedMovers[c].Room) return false;
+                var b = BoxesIn(room)[moverSlot[c][0]];
+                float la, lb; BoxLocal(in b, ShapeOf(room).World(pos, y), out la, out lb);
+                return Math.Abs(y - b.Top) <= 0.06f && Math.Abs(la) <= b.HalfU + radius && Math.Abs(lb) <= b.HalfV + radius;
+            }
+            if (!LevelSpace(room)) return false;
             var box = Movers[m].Group.Local.Items[0]; var at = Movers[m].Group.Pose.Pos;
             float top = at.Y + box.Centre.Y + box.Half.Y;
             return Math.Abs(y - top) <= 0.06f && Math.Abs(pos.X - (at.X + box.Centre.X)) <= box.Half.X + radius && Math.Abs(pos.Z - (at.Z + box.Centre.Z)) <= box.Half.Z + radius;
@@ -288,22 +576,53 @@ namespace StarStaker.Sim
                 if (Drive.Length > i && Drive[i].Free) { Movers[i].Group.Pose = new SolidPose(FreePos[i], 0f); Movers[i].Prev = Movers[i].Group.Pose; continue; }   // 箱子：不带着站在上面的人走（占位）
                 Movers[i].Prev = Movers[i].Track.At(MoverPhase(i, tick - 1)); Movers[i].Group.Pose = Movers[i].Track.At(MoverPhase(i, tick));
             }
+            if (curvedMovers.Length > 0) PlaceCurvedMovers(tick);
         }
 
         // ---- 箱子（ARC-R73）：位置由对局记着。推它的规则写在这里，Motor.Step 调（服务器与客户端预测共用） ----
         /// <summary>每组不走轨迹的方块体（箱子）此刻在哪：它的底面中心。不是箱子的那几项没有意义。</summary>
         public Vec3[] FreePos = new Vec3[0];
         public int FreeCount;
+        int[] crateOf = new int[0];      // 第 m 组是第几件机关（箱子）；不是箱子的是 -1
+        int[] crateSlot = new int[0];    // 球面房间里的箱子：它在那个房间的方块里排第几；别的是 -1
+
+        /// <summary>第 m 组箱子是不是在球面房间里（它的 FreePos 在它自己的弧面坐标里，挡路的是一块弯方块）。</summary>
+        bool CurvedCrate(int m) { return m < crateOf.Length && crateOf[m] >= 0 && !views[crateOf[m]].Flat; }
+
+        /// <summary>球面房间里的箱子在 at（它自己坐标系里底面中心）时是哪一块弯方块。</summary>
+        BoxObj CrateBox(int m, Vec3 at)
+        {
+            int k = crateOf[m]; var half = Mech[k].Half; var v = views[k];
+            float y = v.Alt0 + (at.Y - v.P.Y);
+            // 箱子那一片 = 它原处那一片沿地面挪到 at（ARC-R170）
+            return new BoxObj { P = v.G.Moved(at.X - v.P.X, at.Z - v.P.Z), HalfU = half.X, HalfV = half.Z, Bottom = y, Top = y + 2f * half.Y };
+        }
 
         /// <summary>把第 m 组（一个箱子）放到 at。</summary>
         public void SetFree(int m, Vec3 at)
         {
             FreePos[m] = at; Movers[m].Group.Pose = new SolidPose(at, 0f); Movers[m].Prev = Movers[m].Group.Pose;
+            if (CurvedCrate(m) && crateSlot[m] >= 0) BoxesIn(views[crateOf[m]].Room)[crateSlot[m]] = CrateBox(m, at);
         }
 
         /// <summary>箱子在 at 处放不放得下：不嵌进任何静止的方块体，也不嵌进别的会动的方块体（按箱子的外包范围、留一点余量）。</summary>
         public bool FreeFits(int m, Vec3 at, float skin = CrateSkin)
         {
+            if (CurvedCrate(m))
+            {
+                // 球面房间（ARC-R169）：箱子不钻进球面，箱子里取的几处点都不在别的弯方块里（自己那块不算）
+                int k = crateOf[m], room = views[k].Room; var half = Mech[k].Half;
+                var shape = ShapeOf(room);
+                foreach (float fx in new[] { -1f, 0f, 1f })
+                    foreach (float fz in new[] { -1f, 0f, 1f })
+                        foreach (float fy in new[] { 0f, 1f, 2f })
+                        {
+                            float ox = fx * (half.X - skin), oz = fz * (half.Z - skin), oy = fy == 0f ? skin : fy == 2f ? 2f * half.Y - skin : half.Y;
+                            Vec2 pos; float y; FromView(k, new Vec3(at.X + ox, at.Y + oy, at.Z + oz), out pos, out y);
+                            if (y < 0f || SphereBlocksPoint(room, shape.World(pos, y), crateSlot[m])) return false;
+                        }
+                return true;
+            }
             var box = Movers[m].Group.Local.Items[0];
             var world = global::StarStaker.Sim.Solid.Aligned(new Vec3(at.X + box.Centre.X, at.Y + box.Centre.Y, at.Z + box.Centre.Z), box.Half);
             if (at.X - box.Half.X < 0f || at.Z - box.Half.Z < 0f || at.X + box.Half.X > ArenaSize || at.Z + box.Half.Z > ArenaSize) return false;
@@ -326,18 +645,37 @@ namespace StarStaker.Sim
         /// 一个身体（在 pos、脚底高 y、半径 r、身高 height）这一步想走 step：挡在它前面的箱子被推着走，最多 maxPush。
         /// 只沿这一步里较大的那个水平方向推；箱子前面放不下（墙、别的箱子、平台）就推不动。站在箱子顶上的人不推它。
         /// </summary>
-        public void PushFree(Vec2 pos, float r, float y, float height, Vec2 step, float maxPush)
+        public void PushFree(int room, Vec2 pos, float r, float y, float height, Vec2 step, float maxPush)
         {
             for (int m = 0; m < Movers.Length; m++)
             {
                 if (!Drive[m].Free) continue;
+                if (CurvedCrate(m))
+                {
+                    // 球面房间里的箱子（ARC-R169）：人和这一步都换进箱子的坐标系，下面照平地的规则推
+                    int k = crateOf[m];
+                    if (room != views[k].Room) continue;
+                    Vec3 q0 = ToView(k, pos, y), q1 = ToView(k, ShapeOf(room).Step(pos, y, step), y);
+                    var half = Mech[k].Half; var a = FreePos[m];
+                    var body = global::StarStaker.Sim.Solid.Aligned(new Vec3(a.X, a.Y + half.Y, a.Z), half);
+                    if (!body.BlocksBody(q1.X, q1.Z, r, q0.Y, height) || body.BlocksBody(q0.X, q0.Z, r - CrateSkin, q0.Y, height)) continue;
+                    PushOne(m, new Vec2(q1.X - q0.X, q1.Z - q0.Z), maxPush);
+                    continue;
+                }
+                if (!LevelSpace(room)) continue;
                 var g = Movers[m].Group;
                 if (!g.BlocksBody(pos.X + step.X, pos.Z + step.Z, r, y, height) || g.BlocksBody(pos.X, pos.Z, r - CrateSkin, y, height)) continue;
-                bool alongX = Math.Abs(step.X) >= Math.Abs(step.Z);
-                float want = alongX ? step.X : step.Z, d = Math.Sign(want) * Math.Min(Math.Abs(want), maxPush);
-                var to = new Vec3(FreePos[m].X + (alongX ? d : 0f), FreePos[m].Y, FreePos[m].Z + (alongX ? 0f : d));
-                if (FreeFits(m, to)) SetFree(m, to);
+                PushOne(m, step, maxPush);
             }
+        }
+
+        /// <summary>把第 m 个箱子沿 step 里较大的那个方向推一下（最多 maxPush），前面放得下才动。step 在箱子自己的坐标系里。</summary>
+        void PushOne(int m, Vec2 step, float maxPush)
+        {
+            bool alongX = Math.Abs(step.X) >= Math.Abs(step.Z);
+            float want = alongX ? step.X : step.Z, d = Math.Sign(want) * Math.Min(Math.Abs(want), maxPush);
+            var to = new Vec3(FreePos[m].X + (alongX ? d : 0f), FreePos[m].Y, FreePos[m].Z + (alongX ? 0f : d));
+            if (FreeFits(m, to)) SetFree(m, to);
         }
 
         /// <summary>
@@ -455,6 +793,10 @@ namespace StarStaker.Sim
     public sealed class SolidLevel
     {
         public SolidSet Statics; public SolidMover[] Movers;
+        /// <summary>星球、壳房间里的会动的方块体（ARC-R166）：它们在 Movers 里占着位置（序号、受机关控制都照旧），但那一组没有关卡坐标里的方块，形状在这里。</summary>
+        public CurvedMover[] CurvedMovers = new CurvedMover[0];
+        /// <summary>放在星球、壳房间里的方块体，已经换成跟着球面弯的方块（ARC-R156、R158）：不在 Statics 里（那是关卡坐标里的方块体）。</summary>
+        public CurvedPart[] Curved = new CurvedPart[0];
         /// <summary>内部关卡的那一半（统一架构 A4）；测试场没有，为 null。</summary>
         public InnerCourse Course;
         /// <summary>机关（统一架构 A4 第二步）；没有为 null。</summary>
@@ -501,13 +843,16 @@ namespace StarStaker.Sim
         public float Power;                       // 弹跳垫弹多高（米）；气流的速度（米/秒）
         public int People;                        // 压力板：要几名玩家同时踩着（0：谁踩都行，箱子也行）
         public int Solid = -1, Mover = -1;
+        /// <summary>门在星球、壳房间里（ARC-R167）：它的方块体是一块弯方块，这是它在 SolidLevel.Curved 里的序号（这时 Solid 是 -1）；不是这种门的是 -1。</summary>
+        public int Curved = -1;
         public bool Return;                       // 平台：通了走到另一头停住，断了自己走回起点
-        public Vec3 Half; public SolidTrack Track; public float Damage;   // 周期障碍：半边长、轨迹（位置只由 tick 决定）、碰一下扣多少护盾
+        public Vec3 Half; public SolidTrack Track;   // 周期障碍：半边长、轨迹（位置只由 tick 决定）；碰一下扣多少、隔多久再扣取自它的武器（Weapon）
         public float PeriodSec;                   // 周期障碍的轨迹一个来回多少秒（关卡蓝图里写秒；定型时换成 Track.PeriodTicks）
         public SensorWho Who;                     // 感应器认谁
         public float OnSec, OffSec, HoldSec;      // 定时器
         public Vec3 Turn, TurnOn;                 // 发射器、镜子的朝向（偏航、俯仰、滚转，度；含义同 Solid.Turned）；镜子通了之后用 TurnOn
         public int Mover2 = -1;   // 跷跷板的另一头（Mover 是这一头）
+        public int Weapon = -1;   // 射击装置、尖刺、横杆的武器（MatchRuleSet.Weapons 的编号，ARC-R177、R180）：伤害、冷却（射击装置还有攻击范围、弹速）都取自它
         public int[] Inputs = new int[0]; public bool All, Invert;
         /// <summary>给得出“通 / 断”、可以被后面的机关读的：压力板、开关、钥匙、感应器、线路、定时器。</summary>
         public bool IsSource { get { return Kind == MechKind.Plate || Kind == MechKind.Switch || Kind == MechKind.Key || Kind == MechKind.Sensor || Kind == MechKind.Relay || Kind == MechKind.Timer || Kind == MechKind.Receiver || Kind == MechKind.MagnetSwitch; } }

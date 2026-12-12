@@ -1,0 +1,13 @@
+会动的东西（平台、水）上限调高的负担  2026-12-13  P0b.Bench --movers --rounds 7 --counts 40,80,160,320
+n 块会动的水（12 x 3 x 12 米，每块自己上下涨落 2 米，8 秒一个来回），4 个人在上面乱走、跳，每轮 1500 个 tick；平地一份、星球（半径 41 米）一份；.NET 8，云端 2 核机器
+客户端一栏：星球上每一帧按 ArenaView.AddBentBox 同样的分格、同一个 Terrain.BoxPoint 重算会动方块的顶点——只是 CPU 算顶点那一半，没有含网交给显卡、画、以及客户端每帧新建表的垃圾回收
+
+  n    server ms/tick flat   planet     client per frame on the planet: vertices rebuilt, CPU ms (.NET here)
+    0      0.0211      0.0179         0  0.000
+   40      0.0322      0.0172      2496  0.113
+   80      0.0512      0.0263      5056  0.222
+  160      0.0923      0.0476     10048  0.468
+  320      0.1690      0.0856     20224  0.951
+
+  (n = 0 is the same level without any moving water: flat 0.0211, planet 0.0179 ms/tick)
+  at 30 ticks a second one core has 33.3 ms per tick for all its matches

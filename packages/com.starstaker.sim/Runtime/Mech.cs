@@ -25,21 +25,57 @@ namespace StarStaker.Sim
         int[] mechRoom = new int[0];
         /// <summary>传送装置的两头（ARC-R157：房间之间只通过传送装置走）：各是所在房间里的一处，两头可以在不同的房间、不同形状的房间。不是传送装置的没有意义。</summary>
         Spot[] teleA = new Spot[0], teleB = new Spot[0];
+        /// <summary>每件机关在它那个房间里的哪一处（它在关卡里写的位置换成房间的坐标）。球面房间里的机关按这一处量距离（ARC-R167）。</summary>
+        Spot[] mechSpot = new Spot[0];
+
+        /// <summary>
+        /// 一处（room 号房间里的地面坐标 pos、高度 y）相对第 k 件机关的那一点：dx、dz 在地面内，dy 是高度差。
+        /// 关卡坐标里的房间就是两者直接相减（与原来逐位相同）；球面房间按机关那一处的切平面量（ARC-R167）。
+        /// </summary>
+        void Rel(int k, Vec2 pos, float y, out float dx, out float dy, out float dz)
+        {
+            // 与范围类机关同一个坐标系（Terrain.ToView）：关卡坐标里就是相减；球面房间里横向按弧长（ARC-R169）
+            var p = Terrain.Mech[k];
+            var q = Terrain.ToView(k, pos, y);
+            dx = q.X - p.Pos.X; dz = q.Z - p.Pos.Z; dy = q.Y - p.Pos.Y;
+        }
+
+        /// <summary>同 Rel，但量到关卡里任意一点 point（它在 room 号房间里）：掉在地上的钥匙卡用。</summary>
+        void RelAt(Vec3 point, int room, Vec2 pos, float y, out float dx, out float dy, out float dz)
+        {
+            if (Terrain.LevelSpace(room)) { dx = pos.X - point.X; dz = pos.Z - point.Z; dy = y - point.Y; return; }
+            var spot = Terrain.Rooms.ToRoom(point);
+            Vec2 rel; float ry;
+            Terrain.ShapeOf(room).ArcLocal(spot.Pos, spot.Y, pos, y, out rel, out ry);
+            dx = rel.X; dz = rel.Z; dy = ry;
+        }
+
+        /// <summary>第 k 件机关的那一点相对出手者（room 号房间里的 from、高度 fromY）在哪：与 Rel 方向相反，按出手者脚下的坐标系量（开关挨打用）。</summary>
+        void RelFrom(int k, int room, Vec2 from, float fromY, Vec3 levelPoint, out float dx, out float dy, out float dz)
+        {
+            if (Terrain.LevelSpace(room)) { dx = levelPoint.X - from.X; dz = levelPoint.Z - from.Z; dy = levelPoint.Y - fromY; return; }
+            Vec2 rel; float ry;
+            var spot = Terrain.Rooms.ToRoom(levelPoint);   // 那一点（开关在原处；箱子可能被推走了）
+            Terrain.ShapeOf(room).ArcLocal(from, fromY, spot.Pos, spot.Y, out rel, out ry);
+            dx = rel.X; dz = rel.Z; dy = ry;
+        }
 
         void InitMech()
         {
             var parts = Terrain.Mech; int n = parts.Length;
             MechState = new byte[n]; mechHitTick = new int[n]; mechLostTick = new int[n]; mechRate = new int[n]; mechHoldUntil = new int[n]; beamLit = new bool[n]; mechPressed = new bool[n];
             foreach (var part in parts) if (part.Kind == MechKind.Emitter) hasBeams = true;
-            KeyCarrier = new int[n]; KeyAt = new Vec3[n]; hazardBlockedPass = new int[n]; hazardBlockedFrom = new Vec3[n]; hazardHitTick = new int[n][];
-            mechRoom = new int[n]; teleA = new Spot[n]; teleB = new Spot[n];
+            KeyCarrier = new int[n]; KeyAt = new Vec3[n]; hazardBlockedPass = new int[n]; hazardBlockedFrom = new Vec3[n]; hazardHitTick = new int[n][]; trapTouch = new Dictionary<int, TrapTouch>[n];
+            mechRoom = new int[n]; teleA = new Spot[n]; teleB = new Spot[n]; mechSpot = new Spot[n];
             for (int k = 0; k < n; k++)
             {
                 mechHitTick[k] = int.MinValue / 2; KeyCarrier[k] = -1; KeyAt[k] = parts[k].Pos;
-                mechRoom[k] = Terrain.Rooms.RoomOfPoint(parts[k].Pos);
+                mechRoom[k] = Terrain.Rooms.RoomOfPoint(parts[k].Pos); mechSpot[k] = Terrain.Rooms.ToRoom(parts[k].Pos);
+                Terrain.BoxObj doorBox; int doorRoom;
+                if (Terrain.DoorCurved(k, out doorRoom, out doorBox)) mechRoom[k] = doorRoom;   // 星球、壳房间里的门：算在它那块弯方块的房间里（门的方块体才是它）
                 if (parts[k].Kind == MechKind.Teleport) { teleA[k] = Terrain.Rooms.ToRoom(parts[k].Pos); teleB[k] = Terrain.Rooms.ToRoom(parts[k].Track.B); }
                 if (parts[k].Kind == MechKind.Platform) mechRate[k] = parts[k].Return ? -1 : 0;
-                if (parts[k].Kind == MechKind.Hazard || parts[k].Kind == MechKind.Shooter || parts[k].Kind == MechKind.Teleport) { hazardHitTick[k] = new int[SlotEntity.Length]; for (int q = 0; q < SlotEntity.Length; q++) hazardHitTick[k][q] = int.MinValue / 2; }
+                if (parts[k].Kind == MechKind.Shooter || parts[k].Kind == MechKind.Teleport) { hazardHitTick[k] = new int[SlotEntity.Length]; for (int q = 0; q < SlotEntity.Length; q++) hazardHitTick[k][q] = int.MinValue / 2; }
             }
         }
 
@@ -65,11 +101,28 @@ namespace StarStaker.Sim
             {
                 int c = KeyCarrier[k];
                 if (!E[c].Deployed) { KeyCarrier[k] = -1; KeyAt[k] = p.Pos; SetMechByte(k, KeyState.Home); return; }   // 带着的人走了：回到原处，别人还能拿
-                if (E[c].Alive) KeyAt[k] = new Vec3(E[c].M.Pos.X, E[c].M.Y + Rules.BodyHeight + 0.3f, E[c].M.Pos.Z);   // 跟在头顶上；他倒下到重新出现之间留在原地不动
+                if (E[c].Alive) KeyAt[k] = Terrain.Rooms.ToLevel(new Spot(E[c].M.Room, E[c].M.Pos, E[c].M.Y + Rules.BodyHeight + 0.3f));   // 跟在头顶上（关卡里的那一点：球面房间里也画得对）；他倒下到重新出现之间留在原地不动
                 for (int d = 0; d < Terrain.Mech.Length; d++)
                 {
                     var door = Terrain.Mech[d];
                     if (door.Kind != MechKind.Door || Array.IndexOf(door.Inputs, k) < 0) continue;
+                    Terrain.BoxObj curvedDoor; int doorRoom;
+                    if (Terrain.DoorCurved(d, out doorRoom, out curvedDoor))
+                    {
+                        // 星球、壳房间里的门（ARC-R167）：在门那块弯方块的那片坐标里量“走到跟前”
+                        for (int q = 0; q < SlotEntity.Length; q++)
+                        {
+                            int i = SlotEntity[q];
+                            if (!E[i].Alive || !E[i].Deployed || E[i].M.Room != mechRoom[d]) continue;
+                            if (E[i].M.Y > curvedDoor.Top || E[i].M.Y + Rules.BodyHeight < curvedDoor.Bottom) continue;
+                            float hy = Math.Max(curvedDoor.Bottom, Math.Min(curvedDoor.Top, E[i].M.Y));
+                            if (Terrain.CurvedDistSq(mechRoom[d], in curvedDoor, E[i].M.Pos, hy) > Rules.Inner.KeyUseReach * Rules.Inner.KeyUseReach) continue;
+                            KeyCarrier[k] = -1; KeyAt[k] = Terrain.CurvedCentre(mechRoom[d], in curvedDoor);
+                            SetMechByte(k, KeyState.Used);
+                            return;
+                        }
+                        continue;
+                    }
                     var box = Terrain.DoorSolid(d);
                     for (int q = 0; q < SlotEntity.Length; q++)
                     {
@@ -89,7 +142,8 @@ namespace StarStaker.Sim
             {
                 int i = SlotEntity[q];
                 if (!E[i].Alive || !E[i].Deployed || E[i].M.Room != mechRoom[k]) continue;
-                float dx = E[i].M.Pos.X - KeyAt[k].X, dz = E[i].M.Pos.Z - KeyAt[k].Z, dy = E[i].M.Y + Rules.BodyHeight * 0.5f - KeyAt[k].Y;
+                float dx, dy, dz;
+                RelAt(KeyAt[k], mechRoom[k], E[i].M.Pos, E[i].M.Y + Rules.BodyHeight * 0.5f, out dx, out dy, out dz);   // 钥匙卡此刻在哪（原处，或者掉在地上的那一点）
                 if (dx * dx + dz * dz > p.Radius * p.Radius || Math.Abs(dy) > Rules.BodyHeight) continue;
                 KeyCarrier[k] = i; SetMechByte(k, KeyState.Carried);
                 return;
@@ -104,25 +158,54 @@ namespace StarStaker.Sim
             for (int q = 0; q < SlotEntity.Length; q++)
             {
                 int i = SlotEntity[q];
-                if (E[i].Alive && E[i].Deployed && Terrain.LevelSpace(E[i].M.Room) && Terrain.StandsOnMover(m, E[i].M.Pos, E[i].M.Y, 0f)) n++;
+                if (E[i].Alive && E[i].Deployed && Terrain.StandsOnMover(m, E[i].M.Room, E[i].M.Pos, E[i].M.Y, 0f)) n++;
             }
             var parts = Terrain.Mech;
             for (int k = 0; k < parts.Length; k++)
-                if (parts[k].Kind == MechKind.Crate && parts[k].Mover != m && Terrain.StandsOnMover(m, new Vec2(Terrain.FreePos[parts[k].Mover].X, Terrain.FreePos[parts[k].Mover].Z), Terrain.FreePos[parts[k].Mover].Y, 0f)) n++;
+                if (parts[k].Kind == MechKind.Crate && parts[k].Mover != m)
+                {
+                    Vec2 cp; float cy; Terrain.FromView(k, Terrain.FreePos[parts[k].Mover], out cp, out cy);   // 箱子此刻在房间里的哪一处
+                    if (Terrain.StandsOnMover(m, mechRoom[k], cp, cy, 0f)) n++;
+                }
             return n;
         }
 
         /// <summary>有没有带近战武器的玩家在这件机关跟前（磁铁只吸带近战武器的人，ARC-R98）。</summary>
-        bool MeleeNear(MechPart p, int room)
+        bool MeleeNear(int k)
         {
+            var p = Terrain.Mech[k]; int room = mechRoom[k];
             for (int q = 0; q < SlotEntity.Length; q++)
             {
                 int i = SlotEntity[q];
                 if (!E[i].Alive || !E[i].Deployed || E[i].M.Room != room || Rules.Weapons[Rules.Units[E[i].Unit].Weapon].Class != DamageClass.Melee) continue;
-                float dx = E[i].M.Pos.X - p.Pos.X, dy = E[i].M.Y + Rules.BodyHeight * 0.5f - p.Pos.Y, dz = E[i].M.Pos.Z - p.Pos.Z;
+                float dx, dy, dz;
+                Rel(k, E[i].M.Pos, E[i].M.Y + Rules.BodyHeight * 0.5f, out dx, out dy, out dz);
                 if (dx * dx + dy * dy + dz * dz <= p.Radius * p.Radius) return true;
             }
             return false;
+        }
+
+        /// <summary>障碍的方块（在它自己的坐标系里）碰不碰得到一个身体（位置 at 已换进那个坐标系，半径 r、身高 h）。</summary>
+        static bool BlocksIn(Solid box, Vec3 at, float r, float h) { return box.BlocksBody(at.X, at.Z, r, at.Y, h); }
+
+        /// <summary>陷阱碰着谁的记录：上一次碰着的 tick、上一次扣的 tick。</summary>
+        struct TrapTouch { public int Touched, Hit; }
+        Dictionary<int, TrapTouch>[] trapTouch = new Dictionary<int, TrapTouch>[0];
+
+        /// <summary>
+        /// 尖刺、横杆碰到谁（ARC-R181，用户 2026-12-13 09:24：“尖刺应该是碰到开始算周期，而不是没人碰的时候就有周期”）：
+        /// 碰上的那一下就扣；一直碰着，每隔武器的冷却再扣一下；离开了再碰上，又从碰上的那一下算起。key 分开记：人、车是实体编号，场上的实体是 -1 - 它的编号，挡横杆的实体是 int.MinValue。
+        /// 每个 tick 对每个可能碰着的都要问一次（没碰着就不记），这样才知道是不是“刚碰上”。
+        /// </summary>
+        bool TrapHits(int k, int key, bool touching, int cooldown)
+        {
+            if (!touching) return false;
+            var d = trapTouch[k]; if (d == null) d = trapTouch[k] = new Dictionary<int, TrapTouch>();
+            TrapTouch t; bool known = d.TryGetValue(key, out t);
+            bool hit = !known || t.Touched != Tick - 1 || Tick - t.Hit >= cooldown;
+            t.Touched = Tick; if (hit) t.Hit = Tick;
+            d[key] = t;
+            return hit;
         }
 
         void StepHazard(int k)
@@ -131,49 +214,55 @@ namespace StarStaker.Sim
             bool active = p.Inputs.Length == 0 || MechInput(p);
             SetMech(k, active);
             if (!active) return;
-            var box = Solid.Aligned(p.Track.At(Tick).Pos, p.Half);
-            bool beat = Tick % Math.Max(1, Ticks(Rules.Inner.HazardRearmSec)) == 0;   // 对副武器实体：每隔一个“再次生效”的间隔算一下
+            var w = Rules.Weapons[p.Weapon]; int cd = Math.Max(1, Ticks(w.CooldownSec));   // 扣多少、隔多久再扣：取自它的武器（ARC-R180）
+            var box = Solid.Aligned(Terrain.HazardCentre(k, Tick), p.Half);   // 在障碍自己的坐标系里（关卡坐标里的房间就是关卡坐标；球面房间是它那一处的切平面，ARC-R167 之后）
             bool moving = (p.Track.B - p.Track.A).Len > 1e-4f && p.Track.PeriodTicks > 0, blocked = false;
             int pass = moving ? (int)(2L * Tick / p.Track.PeriodTicks) + 1 : 0;   // 从一头到另一头算一趟
             if (ObjectCount > 0)
             {
                 // 陷阱会消灭能量站（ARC-R113，用户 2026-12-12 15:27：“有生命值，会被陷阱或者守卫消灭”）：碰着它的站挨打
-                if (beat)
-                    for (int o = ObjectCount - 1; o >= 0; o--)
-                        if (Objects[o].Room == mechRoom[k] && Objects[o].Kind == SecondaryKind.Station && Rules.IsHostile(Rules.WildFaction, Objects[o].Faction)
-                            && box.BlocksBody(Objects[o].Pos.X, Objects[o].Pos.Z, Rules.Growth.ObjectBodyRadius, Objects[o].Y, Objects[o].Lift * 2f)) HitObject(o, p.Damage);
+                for (int o = ObjectCount - 1; o >= 0; o--)
+                    if (Objects[o].Room == mechRoom[k] && Objects[o].Kind == SecondaryKind.Station && Rules.IsHostile(Rules.WildFaction, Objects[o].Faction)
+                        && TrapHits(k, -1 - Objects[o].Id, BlocksIn(box, Terrain.ToView(k, Objects[o].Pos, Objects[o].Y), Rules.Growth.ObjectBodyRadius, Objects[o].Lift * 2f), cd)) HitObject(o, w.Damage);
             }
             // 停着的车也挨陷阱（ARC-R95“被陷阱或者敌人攻击后掉血最后被破坏”）
-            if (Rules.Inner.Cars > 0 && beat)
+            if (Rules.Inner.Cars > 0)
             {
                 for (int c = 0; c < Count; c++)
-                    if (E[c].IsCar && E[c].Alive && E[c].M.Room == mechRoom[k] && box.BlocksBody(E[c].M.Pos.X, E[c].M.Pos.Z, Rules.Units[E[c].Unit].Radius + Rules.Inner.HazardReach, E[c].M.Y, Rules.Inner.CarTopHeight))
-                        Damage(-1, -1, 0, c, Rules.Weapons[MatchRuleSet.WeaponEnvironment], p.Damage, 0, 0, -1);
+                    if (E[c].IsCar && E[c].Alive && E[c].M.Room == mechRoom[k]
+                        && TrapHits(k, c, BlocksIn(box, Terrain.ToView(k, E[c].M.Pos, E[c].M.Y), Rules.Units[E[c].Unit].Radius + Rules.Inner.HazardReach, Rules.Inner.CarTopHeight), cd))
+                        Damage(-1, -1, 0, c, w, w.Damage, 0, 0, -1);
             }
             if (ObjectCount > 0)
             {
                 // 会动的横杆碰到屏障、物理掩体就算被挡（ARC-R114，用户 2026-12-12 15:27：“横杆碰到屏障就算被挡”）：碰着的这段时间它不伤人，伤害记在挡它的实体上
                 if (moving)
                 {
-                    Vec2 x0 = new Vec2(box.Min.X, box.Centre.Z), x1 = new Vec2(box.Max.X, box.Centre.Z), z0 = new Vec2(box.Centre.X, box.Min.Z), z1 = new Vec2(box.Centre.X, box.Max.Z);
-                    bool touching = Field.StopsAttack(Rules, mechRoom[k], Rules.WildFaction, x0, box.Min.Y, x1, box.Max.Y) || Field.StopsAttack(Rules, mechRoom[k], Rules.WildFaction, z0, box.Min.Y, z1, box.Max.Y);
+                    // 横杆的两条中线换回房间的坐标（关卡坐标里的房间不变）
+                    Vec2 x0, x1, z0, z1; float x0y, x1y, z0y, z1y;
+                    Terrain.FromView(k, new Vec3(box.Min.X, box.Min.Y, box.Centre.Z), out x0, out x0y); Terrain.FromView(k, new Vec3(box.Max.X, box.Max.Y, box.Centre.Z), out x1, out x1y);
+                    Terrain.FromView(k, new Vec3(box.Centre.X, box.Min.Y, box.Min.Z), out z0, out z0y); Terrain.FromView(k, new Vec3(box.Centre.X, box.Max.Y, box.Max.Z), out z1, out z1y);
+                    bool touching = Field.StopsAttack(Rules, mechRoom[k], Rules.WildFaction, x0, x0y, x1, x1y) || Field.StopsAttack(Rules, mechRoom[k], Rules.WildFaction, z0, z0y, z1, z1y);
                     if (touching && hazardBlockedPass[k] != pass) { hazardBlockedPass[k] = pass; hazardBlockedFrom[k] = box.Centre; }
-                    if (touching && beat && !ObjectStops(mechRoom[k], Rules.WildFaction, -1, x0, box.Min.Y, x1, box.Max.Y, p.Damage)) ObjectStops(mechRoom[k], Rules.WildFaction, -1, z0, box.Min.Y, z1, box.Max.Y, p.Damage);
+                    if (TrapHits(k, int.MinValue, touching, cd) && !ObjectStops(mechRoom[k], Rules.WildFaction, -1, x0, x0y, x1, x1y, w.Damage)) ObjectStops(mechRoom[k], Rules.WildFaction, -1, z0, z0y, z1, z1y, w.Damage);
                 }
             }
             blocked = moving && hazardBlockedPass[k] == pass;   // 这一趟上碰到过屏障或掩体
             for (int q = 0; q < SlotEntity.Length; q++)
             {
                 int i = SlotEntity[q];
-                if (!E[i].Alive || !E[i].Deployed || E[i].M.Room != mechRoom[k] || Tick - hazardHitTick[k][q] < Ticks(Rules.Inner.HazardRearmSec)) continue;
-                if (!box.BlocksBody(E[i].M.Pos.X, E[i].M.Pos.Z, Rules.Units[E[i].Unit].Radius + Rules.Inner.HazardReach, E[i].M.Y, Rules.BodyHeight)) continue;
-                hazardHitTick[k][q] = Tick;
+                if (!E[i].Alive || !E[i].Deployed || E[i].M.Room != mechRoom[k]) continue;
+                if (!TrapHits(k, i, BlocksIn(box, Terrain.ToView(k, E[i].M.Pos, E[i].M.Y), Rules.Units[E[i].Unit].Radius + Rules.Inner.HazardReach, Rules.BodyHeight), cd)) continue;
                 // 横杆这一趟碰到过屏障（ARC-R114）：屏障只保护在它后面的人（ARC-R117，用户 2026-12-12 15:43：“屏障只能保护屏障之后的人，而不是任何一边的人”）——
                 // 从横杆刚碰到屏障时的位置到这个人之间，还隔着挡它的实体，这个人这一趟就不挨打；和横杆在同一边的人照样挨打
-                if (blocked && Field.StopsAttack(Rules, mechRoom[k], Rules.WildFaction, new Vec2(hazardBlockedFrom[k].X, hazardBlockedFrom[k].Z), hazardBlockedFrom[k].Y, E[i].M.Pos, E[i].M.Y + Rules.SightHeight)) continue;
+                Vec2 fromAt; float fromY;
+                Terrain.FromView(k, hazardBlockedFrom[k], out fromAt, out fromY);
+                if (blocked && Field.StopsAttack(Rules, mechRoom[k], Rules.WildFaction, fromAt, fromY, E[i].M.Pos, E[i].M.Y + Rules.SightHeight)) continue;
                 // 陷阱算攻击（ARC-R112）：从障碍的中心到人的这一击，被屏障或物理掩体挡下了就不扣护盾（伤害记在实体上）
-                if (ObjectCount > 0 && ObjectStops(mechRoom[k], Rules.WildFaction, -1, new Vec2(box.Centre.X, box.Centre.Z), box.Centre.Y, E[i].M.Pos, E[i].M.Y + Rules.SightHeight, p.Damage)) continue;
-                Damage(-1, -1, 0, i, Rules.Weapons[MatchRuleSet.WeaponEnvironment], p.Damage, 0, 0, -1);
+                Vec2 cAt; float cY;
+                Terrain.FromView(k, box.Centre, out cAt, out cY);
+                if (ObjectCount > 0 && ObjectStops(mechRoom[k], Rules.WildFaction, -1, cAt, cY, E[i].M.Pos, E[i].M.Y + Rules.SightHeight, w.Damage)) continue;
+                Damage(-1, -1, 0, i, w, w.Damage, 0, 0, -1);
             }
         }
 
@@ -184,7 +273,7 @@ namespace StarStaker.Sim
         void StepCountdownPlate(int k)
         {
             var p = Terrain.Mech[k];
-            bool pressed = SomeoneOn(p, mechRoom[k]);
+            bool pressed = SomeoneOn(k);
             if (pressed && !mechPressed[k]) mechHoldUntil[k] = Tick + Ticks(p.HoldSec);
             mechPressed[k] = pressed;
             int left = mechHoldUntil[k] - Tick, total = Math.Max(1, Ticks(p.HoldSec));
@@ -193,42 +282,46 @@ namespace StarStaker.Sim
 
         readonly List<Vec3> boltNow = new List<Vec3>(), boltPrev = new List<Vec3>();
 
-        /// <summary>定期射击的装置（ARC-R82、R85“都扣护盾”）：弹丸这一个 tick 走过的那一小段碰到谁，谁扣 Damage 点护盾；同一台装置一秒内对同一个人只算一次（与周期障碍同一个数）。弹丸不因为打中人停下（占位）。</summary>
+        /// <summary>定期射击的装置（ARC-R82、R85“都扣护盾”）：弹丸这一个 tick 走过的那一小段碰到谁，谁扣武器的伤害；同一台装置一秒内对同一个人只算一次（与周期障碍同一个数）。弹丸不因为打中人停下（占位）。</summary>
         void StepShooter(int k)
         {
-            var p = Terrain.Mech[k];
+            var p = Terrain.Mech[k]; var w = Rules.Weapons[p.Weapon];   // 开的那件武器：攻击范围、伤害、几秒一发、弹速（ARC-R177）
             bool active = p.Inputs.Length == 0 || MechInput(p);
             SetMech(k, active);
             if (!active) return;
-            if (Terrain.Aims(k))
             {
-                // 箱庭：开火的这个 tick 瞄离它最近的玩家，只定水平方向（ARC-R138、R140）；没有人就照上一发的方向
-                int period = Math.Max(1, Ticks(p.PeriodSec));
+                // 开火的这个 tick：武器的攻击范围（沿地面量）里有没有玩家（ARC-R174、R175、R177）；没有就这一发不开火。
+                // 箱庭里瞄离它最近的那个，只定水平方向（ARC-R138、R140）；横版沿装置自己的朝向
+                int period = Math.Max(1, Ticks(w.CooldownSec));
                 if (Tick % period == 0)
                 {
-                    float[] aim = Terrain.AimOf(k); int shot = Tick / period, slot = shot % Terrain.AimSlots;
-                    aim[slot] = aim[(slot + Terrain.AimSlots - 1) % Terrain.AimSlots];
-                    float best = float.MaxValue;
+                    float[] shots = Terrain.ShotsOf(k); int slot = Tick / period % Terrain.ShotSlots;
+                    bool aims = Terrain.Aims(k);
+                    shots[slot] = float.NaN;
+                    float best = w.Range * w.Range;
                     for (int q = 0; q < SlotEntity.Length; q++)
                     {
                         int i = SlotEntity[q];
                         if (!E[i].Alive || !E[i].Deployed || E[i].M.Room != mechRoom[k]) continue;
-                        float dx = E[i].M.Pos.X - p.Pos.X, dz = E[i].M.Pos.Z - p.Pos.Z, d2 = dx * dx + dz * dz;
-                        if (d2 < best && d2 > 1e-4f) { best = d2; aim[slot] = (float)Math.Atan2(dz, dx); }
+                        float dx, dy0, dz; Rel(k, E[i].M.Pos, E[i].M.Y, out dx, out dy0, out dz);   // 在装置的坐标系里（球面上按弧，ARC-R169）
+                        float d2 = dx * dx + dz * dz;
+                        if (d2 <= best && d2 > 1e-4f) { best = d2; shots[slot] = aims ? (float)Math.Atan2(dz, dx) : 0f; }
                     }
                 }
             }
-            Bolts.At(Terrain, k, Tick, Rules.TickHz, Rules.Inner, boltNow, boltPrev);
+            Bolts.At(Terrain, k, Tick, Rules, boltNow, boltPrev);
             for (int b = 0; b < boltNow.Count; b++)
             {
                 // 陷阱算攻击（ARC-R112）：弹丸这一个 tick 走的这一段撞上了挡它的实体——伤害记在实体上（打空了它消失），这一发没了；
                 // 之前已经被挡下的（从装置到它此刻的位置之间有实体挡着）不再出现
                 if (ObjectCount > 0)
                 {
-                    Vec2 from = new Vec2(p.Pos.X, p.Pos.Z), was = new Vec2(boltPrev[b].X, boltPrev[b].Z), at2 = new Vec2(boltNow[b].X, boltNow[b].Z);
-                    if (Field.StopsAttack(Rules, mechRoom[k], Rules.WildFaction, from, p.Pos.Y, at2, boltNow[b].Y))
+                    // 弹丸的位置在装置的坐标系里：换回房间的坐标再和实体比（关卡坐标里的房间不变）
+                    Vec2 from, was, at2; float fromY, wasY, atY;
+                    Terrain.FromView(k, p.Pos, out from, out fromY); Terrain.FromView(k, boltPrev[b], out was, out wasY); Terrain.FromView(k, boltNow[b], out at2, out atY);
+                    if (Field.StopsAttack(Rules, mechRoom[k], Rules.WildFaction, from, fromY, at2, atY))
                     {
-                        if (!Field.StopsAttack(Rules, mechRoom[k], Rules.WildFaction, from, p.Pos.Y, was, boltPrev[b].Y)) ObjectStops(mechRoom[k], Rules.WildFaction, -1, from, p.Pos.Y, at2, boltNow[b].Y, p.Damage);   // 刚撞上的这一个 tick：记一次伤害（屏障、能量站挨这一下）
+                        if (!Field.StopsAttack(Rules, mechRoom[k], Rules.WildFaction, from, fromY, was, wasY)) ObjectStops(mechRoom[k], Rules.WildFaction, -1, from, fromY, at2, atY, w.Damage);   // 刚撞上的这一个 tick：记一次伤害（屏障、能量站挨这一下）
                         continue;
                     }
                 }
@@ -237,26 +330,28 @@ namespace StarStaker.Sim
                 if (Rules.Inner.Cars > 0)
                     for (int c = 0; c < Count; c++)
                     {
-                        if (!E[c].IsCar || !E[c].Alive || E[c].M.Room != mechRoom[k] || Tick - E[c].TrapHitTick < Ticks(Rules.Inner.HazardRearmSec)) continue;
-                        float cr = Rules.Units[E[c].Unit].Radius + Rules.Inner.BoltRadius, cdx = boltNow[b].X - E[c].M.Pos.X, cdz = boltNow[b].Z - E[c].M.Pos.Z;
-                        if (cdx * cdx + cdz * cdz > cr * cr || boltNow[b].Y < E[c].M.Y - Rules.Inner.BoltRadius || boltNow[b].Y > E[c].M.Y + Rules.Inner.CarTopHeight + Rules.Inner.BoltRadius) continue;
+                        if (!E[c].IsCar || !E[c].Alive || E[c].M.Room != mechRoom[k] || Tick - E[c].TrapHitTick < Ticks(w.CooldownSec)) continue;
+                        var cq = Terrain.ToView(k, E[c].M.Pos, E[c].M.Y);   // 车在装置坐标系里的位置
+                        float cr = Rules.Units[E[c].Unit].Radius + Rules.ProjectileHitPad, cdx = boltNow[b].X - cq.X, cdz = boltNow[b].Z - cq.Z;
+                        if (cdx * cdx + cdz * cdz > cr * cr || boltNow[b].Y < cq.Y - Rules.ProjectileHitPad || boltNow[b].Y > cq.Y + Rules.Inner.CarTopHeight + Rules.ProjectileHitPad) continue;
                         E[c].TrapHitTick = Tick;
-                        Damage(-1, -1, 0, c, Rules.Weapons[MatchRuleSet.WeaponEnvironment], p.Damage, 0, 0, -1);
+                        Damage(-1, -1, 0, c, w, w.Damage, 0, 0, -1);
                     }
                 for (int q = 0; q < SlotEntity.Length; q++)
                 {
                     int i = SlotEntity[q];
-                    if (!E[i].Alive || !E[i].Deployed || E[i].M.Room != mechRoom[k] || Tick - hazardHitTick[k][q] < Ticks(Rules.Inner.HazardRearmSec)) continue;
-                    float reach = Rules.Units[E[i].Unit].Radius + Rules.Inner.BoltRadius;
+                    if (!E[i].Alive || !E[i].Deployed || E[i].M.Room != mechRoom[k] || Tick - hazardHitTick[k][q] < Ticks(w.CooldownSec)) continue;   // 同一台装置一发之内对同一个人只算一次
+                    float reach = Rules.Units[E[i].Unit].Radius + Rules.ProjectileHitPad;
                     bool hit = false;
+                    var eq = Terrain.ToView(k, E[i].M.Pos, E[i].M.Y);   // 人在装置坐标系里的位置
                     foreach (var at in new[] { boltNow[b], mid, boltPrev[b] })
                     {
-                        float dx = at.X - E[i].M.Pos.X, dz = at.Z - E[i].M.Pos.Z;
-                        if (dx * dx + dz * dz <= reach * reach && at.Y >= E[i].M.Y - Rules.Inner.BoltRadius && at.Y <= E[i].M.Y + Rules.BodyHeight + Rules.Inner.BoltRadius) { hit = true; break; }
+                        float dx = at.X - eq.X, dz = at.Z - eq.Z;
+                        if (dx * dx + dz * dz <= reach * reach && at.Y >= eq.Y - Rules.ProjectileHitPad && at.Y <= eq.Y + Rules.BodyHeight + Rules.ProjectileHitPad) { hit = true; break; }
                     }
                     if (!hit) continue;
                     hazardHitTick[k][q] = Tick;
-                    Damage(-1, -1, 0, i, Rules.Weapons[MatchRuleSet.WeaponEnvironment], p.Damage, 0, 0, -1);
+                    Damage(-1, -1, 0, i, w, w.Damage, 0, 0, -1);
                 }
             }
         }
@@ -279,6 +374,7 @@ namespace StarStaker.Sim
                 hazardHitTick[k][q] = Tick;
                 // 换到另一头所在的房间（ARC-R157）：房间与位置一起换，这是单位换房间的唯一一处
                 E[i].M.Room = (byte)to.Room; E[i].M.Pos = to.Pos; E[i].M.Y = to.Y; E[i].M.PeakY = to.Y; E[i].M.Vel = new Vec2(0, 0); E[i].M.VelY = 0f;
+                E[i].M.Warps = (byte)((E[i].M.Warps + 1) & MotorState.WarpMask);   // 客户端预测不做传送：靠这个认出是服务器送走的（不算预测错了）
                 Emit(MatchEventType.MechChanged, k, MechState[k], to.Pos);
             }
         }
@@ -288,19 +384,21 @@ namespace StarStaker.Sim
         {
             if (E[i].M.Room != pad.Room) return false;
             Vec2 rel; float relY;
-            Terrain.ShapeOf(pad.Room).Local(pad.Pos, pad.Y, E[i].M.Pos, E[i].M.Y, out rel, out relY);
+            Terrain.ShapeOf(pad.Room).ArcLocal(pad.Pos, pad.Y, E[i].M.Pos, E[i].M.Y, out rel, out relY);   // 传送垫是机关：按地面坐标量（ARC-R170）
             return rel.LenSq <= radius * radius && Math.Abs(relY) <= Rules.Inner.PlateReach;
         }
 
         /// <summary>有没有一个活着、在场的单位踩在这块压力板上：水平离板心不超过它的半径，脚底贴着板面。</summary>
-        bool SomeoneOn(MechPart p, int room)
+        bool SomeoneOn(int k)
         {
+            var p = Terrain.Mech[k]; int room = mechRoom[k];
             int players = 0;
             for (int i = 0; i < Count; i++)
             {
                 if (!E[i].Alive || !E[i].Deployed || E[i].M.Room != room || E[i].Kind == EntityKind.Structure) continue;
-                float dx = E[i].M.Pos.X - p.Pos.X, dz = E[i].M.Pos.Z - p.Pos.Z;
-                if (dx * dx + dz * dz > p.Radius * p.Radius || Math.Abs(E[i].M.Y - p.Pos.Y) > Rules.Inner.PlateReach) continue;
+                float dx, dy, dz;
+                Rel(k, E[i].M.Pos, E[i].M.Y, out dx, out dy, out dz);
+                if (dx * dx + dz * dz > p.Radius * p.Radius || Math.Abs(dy) > Rules.Inner.PlateReach) continue;
                 if (p.People <= 0) return true;
                 if (E[i].Kind == EntityKind.Player) players++;
             }
@@ -308,10 +406,12 @@ namespace StarStaker.Sim
             if (p.People > 0) return players >= p.People;
             // 箱子压在上面也算（ARC-R73）
             var parts = Terrain.Mech;
-            for (int k = 0; k < parts.Length; k++)
+            for (int m = 0; m < parts.Length; m++)
             {
-                if (parts[k].Kind != MechKind.Crate || CrateLost(k) || mechRoom[k] != room) continue;
-                Vec3 c = Terrain.FreePos[parts[k].Mover]; float dx = c.X - p.Pos.X, dz = c.Z - p.Pos.Z;
+                if (parts[m].Kind != MechKind.Crate || CrateLost(m) || mechRoom[m] != room) continue;
+                Vec3 c;   // 箱子的底面中心换进这块板的坐标系（关卡坐标里的房间不变）
+                if (!Terrain.LevelToView(k, Terrain.ViewToLevel(m, Terrain.FreePos[parts[m].Mover]), out c)) continue;
+                float dx = c.X - p.Pos.X, dz = c.Z - p.Pos.Z;
                 if (dx * dx + dz * dz <= p.Radius * p.Radius && Math.Abs(c.Y - p.Pos.Y) <= Rules.Inner.PlateReach) return true;
             }
             return false;
@@ -319,6 +419,14 @@ namespace StarStaker.Sim
 
         bool SomeoneInDoor(int k)
         {
+            Terrain.BoxObj curvedDoor; int doorRoom;
+            if (Terrain.DoorCurved(k, out doorRoom, out curvedDoor))
+            {
+                for (int i = 0; i < Count; i++)
+                    if (E[i].Alive && E[i].Deployed && E[i].M.Room == mechRoom[k] && E[i].Kind != EntityKind.Structure
+                        && Terrain.CurvedBody(mechRoom[k], in curvedDoor, E[i].M.Pos, E[i].M.Y, Rules.Units[E[i].Unit].Radius, Rules.BodyHeight)) return true;
+                return false;
+            }
             var door = Terrain.DoorSolid(k);
             for (int i = 0; i < Count; i++)
             {
@@ -375,19 +483,21 @@ namespace StarStaker.Sim
                 for (int it = 0; it < 8; it++) { float mid = (lo + hi) * 0.5f; if (Terrain.FreeFits(m, new Vec3(at.X, at.Y - mid, at.Z), Terrain.CrateRestSkin)) lo = mid; else hi = mid; }
                 if (lo > 0f) Terrain.SetFree(m, new Vec3(at.X, at.Y - lo, at.Z));
             }
-            if (Terrain.FreePos[m].Y < Terrain.Course.FailBelowY) { mechLostTick[k] = Tick; SetMechByte(k, CrateState.Lost); }
+            if (!Terrain.ViewCurved(k) && Terrain.FreePos[m].Y < Terrain.Course.FailBelowY) { mechLostTick[k] = Tick; SetMechByte(k, CrateState.Lost); }   // 球面上掉不下去
         }
 
         /// <summary>感应器的范围里有没有它认的人（身体的中心离球心不超过半径）。</summary>
-        bool SomeoneNear(MechPart p, int room)
+        bool SomeoneNear(int k)
         {
+            var p = Terrain.Mech[k]; int room = mechRoom[k];
             for (int i = 0; i < Count; i++)
             {
                 if (!E[i].Alive || !E[i].Deployed || E[i].M.Room != room || E[i].Kind == EntityKind.Structure) continue;
                 bool player = E[i].Kind == EntityKind.Player;
                 if (p.Who == SensorWho.Players && !player) continue;
                 if (p.Who == SensorWho.Hostiles && (player || !Rules.IsHostile(0, E[i].Faction))) continue;   // 内部关卡里玩家是第 0 方
-                float dx = E[i].M.Pos.X - p.Pos.X, dz = E[i].M.Pos.Z - p.Pos.Z, dy = E[i].M.Y + Rules.BodyHeight * 0.5f - p.Pos.Y;
+                float dx, dy, dz;
+                Rel(k, E[i].M.Pos, E[i].M.Y + Rules.BodyHeight * 0.5f, out dx, out dy, out dz);
                 if (dx * dx + dy * dy + dz * dz <= p.Radius * p.Radius) return true;
             }
             return false;
@@ -416,7 +526,7 @@ namespace StarStaker.Sim
                     case MechKind.Crate: StepCrate(k); break;
                     case MechKind.Plate:
                         if (p.HoldSec > 0f) StepCountdownPlate(k);
-                        else SetMech(k, SomeoneOn(p, mechRoom[k]) || (p.Latch && MechState[k] != 0));
+                        else SetMech(k, SomeoneOn(k) || (p.Latch && MechState[k] != 0));
                         break;
                     case MechKind.Shooter: StepShooter(k); break;
                     case MechKind.Bounce:
@@ -434,9 +544,9 @@ namespace StarStaker.Sim
                     case MechKind.Teleport: StepTeleport(k); break;
                     case MechKind.Switch: break;                       // 状态由 StrikeSwitch 改
                     case MechKind.Key: StepKey(k); break;
-                    case MechKind.Sensor: SetMech(k, SomeoneNear(p, mechRoom[k])); break;
+                    case MechKind.Sensor: SetMech(k, SomeoneNear(k)); break;
                     case MechKind.MagnetSwitch:   // 磁性开关（ARC-R100“磁性开关吸上去就通”）：带近战武器的人在它跟前就通；人走开之后再保持一会儿（ARC-R127）
-                        if (MeleeNear(p, mechRoom[k])) mechHoldUntil[k] = Tick + Ticks(Rules.Inner.MagnetSwitchHoldSec);
+                        if (MeleeNear(k)) mechHoldUntil[k] = Tick + Ticks(Rules.Inner.MagnetSwitchHoldSec);
                         SetMech(k, Tick < mechHoldUntil[k]);
                         break;
                     case MechKind.Relay: SetMech(k, MechInput(p)); break;
@@ -513,7 +623,7 @@ namespace StarStaker.Sim
             if (p.Kind == MechKind.Switch) return true;
             if (p.Kind != MechKind.Crate || CrateLost(k)) return false;
             Vec3 at = Terrain.FreePos[p.Mover];
-            centre = new Vec3(at.X, at.Y + p.Half.Y, at.Z);
+            centre = Terrain.ViewToLevel(k, new Vec3(at.X, at.Y + p.Half.Y, at.Z));   // 关卡里的一点（球面上的箱子换回来）
             radius = Math.Max(p.Half.X, Math.Max(p.Half.Y, p.Half.Z)) + 0.15f;   // 子弹停在箱子表面：球比箱子大一圈才算得上
             return true;
         }
@@ -529,7 +639,8 @@ namespace StarStaker.Sim
             {
                 Vec3 c; float rad;
                 if (mechRoom[k] != room || !Strikable(k, out c, out rad)) continue;
-                float dx = c.X - from.X, dz = c.Z - from.Z, dy = c.Y - (fromY + Rules.SightHeight);
+                float dx, dy, dz;
+                RelFrom(k, room, from, fromY + Rules.SightHeight, c, out dx, out dy, out dz);   // 球面房间里按出手者脚下的坐标系量（ARC-R167；那里只有开关挨得了打）
                 float flat = (float)Math.Sqrt(dx * dx + dz * dz);
                 if (flat > reach + rad || Math.Abs(dy) > Rules.BodyHeight) continue;
                 if (flat > rad && (dx * dir.X + dz * dir.Z) / flat < Rules.MeleeArcCos) continue;   // 不在正面的扇形里（贴着它时不论朝向）
@@ -547,6 +658,8 @@ namespace StarStaker.Sim
                 // 能炸开的墙（ARC-R101，用户 2026-12-12 12:46：“切换副武器是为了破坏某些墙壁……”）：爆炸的范围碰到这堵墙，它就开了
                 if (parts[k].Kind == MechKind.Door && parts[k].Latch && parts[k].Inputs.Length == 0 && MechState[k] == 0)
                 {
+                    Terrain.BoxObj curvedWall; int wallRoom;
+                    if (Terrain.DoorCurved(k, out wallRoom, out curvedWall)) { if (Terrain.CurvedDistSq(room, in curvedWall, at, y) <= radius * radius) SetMech(k, true); continue; }   // 星球、壳房间里的墙（ARC-R167）
                     var wall = Terrain.DoorSolid(k);
                     float nx = Math.Max(wall.Min.X, Math.Min(at.X, wall.Max.X)) - at.X, nyy = Math.Max(wall.Min.Y, Math.Min(y, wall.Max.Y)) - y, nz = Math.Max(wall.Min.Z, Math.Min(at.Z, wall.Max.Z)) - at.Z;
                     if (nx * nx + nyy * nyy + nz * nz <= radius * radius) SetMech(k, true);
@@ -554,7 +667,8 @@ namespace StarStaker.Sim
                 }
                 Vec3 c; float rad;
                 if (!Strikable(k, out c, out rad)) continue;
-                float dx = c.X - at.X, dy = c.Y - y, dz = c.Z - at.Z, reach = radius + rad;
+                float dx, dy, dz, reach = radius + rad;
+                RelFrom(k, room, at, y, c, out dx, out dy, out dz);
                 if (dx * dx + dy * dy + dz * dz <= reach * reach) Strike(k);
             }
         }
@@ -567,10 +681,18 @@ namespace StarStaker.Sim
             {
                 Vec3 c; float rad;
                 if (mechRoom[k] != room || !Strikable(k, out c, out rad)) continue;
-                float sx = b.X - a.X, sy = by - ay, sz = b.Z - a.Z, len2 = sx * sx + sy * sy + sz * sz;
-                float t = len2 > 1e-9f ? ((c.X - a.X) * sx + (c.Y - ay) * sy + (c.Z - a.Z) * sz) / len2 : 0f;
+                // 球面房间：这一小段与开关都换到真实空间里量（ARC-R167）；关卡坐标里就是原来的坐标
+                float ax = a.X, ayy = ay, az = a.Z, bx = b.X, byy = by, bz = b.Z, cx = c.X, cy = c.Y, cz = c.Z;
+                if (!Terrain.LevelSpace(room))
+                {
+                    var shape = Terrain.ShapeOf(room);
+                    V3 wa = shape.World(a, ay), wb = shape.World(b, by), wc; { var cs = Terrain.Rooms.ToRoom(c); wc = shape.World(cs.Pos, cs.Y); }
+                    ax = wa.X; ayy = wa.Y; az = wa.Z; bx = wb.X; byy = wb.Y; bz = wb.Z; cx = wc.X; cy = wc.Y; cz = wc.Z;
+                }
+                float sx = bx - ax, sy = byy - ayy, sz = bz - az, len2 = sx * sx + sy * sy + sz * sz;
+                float t = len2 > 1e-9f ? ((cx - ax) * sx + (cy - ayy) * sy + (cz - az) * sz) / len2 : 0f;
                 t = t < 0f ? 0f : t > 1f ? 1f : t;
-                float dx = a.X + sx * t - c.X, dy = ay + sy * t - c.Y, dz = a.Z + sz * t - c.Z;
+                float dx = ax + sx * t - cx, dy = ayy + sy * t - cy, dz = az + sz * t - cz;
                 if (dx * dx + dy * dy + dz * dz <= rad * rad) Strike(k);
             }
         }

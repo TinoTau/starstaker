@@ -13,7 +13,7 @@ namespace StarStaker.Sim.Net
 
     public static class Proto
     {
-        public const byte Version = 62;
+        public const byte Version = 64;
         // 客户端 -> 服务器
         public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CSpawn = 13 /* 选出生点（SQD-11）：u8 己方出生点的序号 */, CDropGear = 12 /* 把背包里的一件装备扔在脚下：u16 装备清单里的序号 */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
@@ -54,7 +54,7 @@ namespace StarStaker.Sim.Net
             w.U16(m.DodgeCd); w.U8(m.InvulnLeft); w.U8(m.DashLeft); w.U8(m.AttackCd); w.U16(m.SafeLeft);
             w.F32(m.DashDir.X); w.F32(m.DashDir.Z); w.U8(m.Heat);
             w.U8(m.StallLeft); w.U16(m.LungeCd); w.F32(m.DashSpeed); w.U8(m.Ammo);
-            w.F32(m.Y); w.F32(m.VelY); w.F32(m.PeakY); w.U8(m.Flight); w.U8(m.HangLeft); w.U8((m.DashFloat ? 1 : 0) | (m.Hover ? 2 : 0) | (m.FlipInvert ? 4 : 0)); w.F32(m.DashVelY);
+            w.F32(m.Y); w.F32(m.VelY); w.F32(m.PeakY); w.U8(m.Flight); w.U8(m.HangLeft); w.U8((m.DashFloat ? 1 : 0) | (m.Hover ? 2 : 0) | (m.FlipInvert ? 4 : 0) | ((m.Warps & MotorState.WarpMask) << 3)); w.F32(m.DashVelY);
             w.U8(m.StaggerLeft); w.U8(m.PendStagger); w.U32(m.PendStaggerSeq); w.U8(m.ChargeTicks);
             w.U8((m.Momentum & 3) | (m.LastAct << 2)); w.U8(Math.Min(255, m.ChainLeft));
             w.U8(m.WindLeft); w.U8((m.WindHeavy ? 1 : 0) | (m.WindLungeTarget ? 2 : 0) | (m.Bursting ? 4 : 0)); w.U8(m.WindLunge); w.F32(m.WindLungePitch); w.U8(m.BurstLeft); w.U8(m.GlideLeft);
@@ -69,7 +69,7 @@ namespace StarStaker.Sim.Net
             m.DashDir = new Vec2(r.F32(), r.F32()); m.Heat = (byte)r.U8();
             m.StallLeft = r.U8(); m.LungeCd = r.U16(); m.DashSpeed = r.F32(); m.Ammo = (byte)r.U8();
             m.Y = r.F32(); m.VelY = r.F32(); m.PeakY = r.F32(); m.Flight = (byte)r.U8(); m.HangLeft = r.U8();
-            int fl = r.U8(); m.DashFloat = (fl & 1) != 0; m.Hover = (fl & 2) != 0; m.FlipInvert = (fl & 4) != 0;
+            int fl = r.U8(); m.DashFloat = (fl & 1) != 0; m.Hover = (fl & 2) != 0; m.FlipInvert = (fl & 4) != 0; m.Warps = (byte)((fl >> 3) & MotorState.WarpMask);
             m.DashVelY = r.F32();
             m.StaggerLeft = r.U8(); m.PendStagger = r.U8(); m.PendStaggerSeq = r.U32(); m.ChargeTicks = r.U8();
             int mo = r.U8(); m.Momentum = (byte)(mo & 3); m.LastAct = (byte)(mo >> 2);
@@ -307,7 +307,7 @@ namespace StarStaker.Sim.Net
                 w.U8(sim.MechState[k]);
                 if (parts[k].Kind == MechKind.Platform) w.U32((uint)sim.Terrain.MoverPhase(parts[k].Mover, sim.Tick));
                 if (parts[k].Kind == MechKind.Seesaw) { w.U32((uint)sim.Terrain.MoverPhase(parts[k].Mover, sim.Tick)); w.U32((uint)sim.Terrain.MoverPhase(parts[k].Mover2, sim.Tick)); }
-                if (sim.Terrain.Aims(k)) { float[] aim = sim.Terrain.AimOf(k); for (int a = 0; a < Terrain.AimSlots; a++) w.F32(aim[a]); }
+                if (parts[k].Kind == MechKind.Shooter) { float[] shots = sim.Terrain.ShotsOf(k); for (int a = 0; a < Terrain.ShotSlots; a++) w.F32(shots[a]); }
                 if (parts[k].Kind == MechKind.Key) { w.F32(sim.KeyAt[k].X); w.F32(sim.KeyAt[k].Y); w.F32(sim.KeyAt[k].Z); }
                 if (parts[k].Kind == MechKind.Crate) { var c = sim.Terrain.FreePos[parts[k].Mover]; w.F32(c.X); w.F32(c.Y); w.F32(c.Z); }
             }
@@ -340,7 +340,7 @@ namespace StarStaker.Sim.Net
                     if (t.Drive[t.Mech[k].Mover].Rate != rate || t.MoverPhase(t.Mech[k].Mover, tick) != ph1) t.SetMoverDrive(t.Mech[k].Mover, ph1, tick, rate, rate);
                     if (t.Drive[t.Mech[k].Mover2].Rate != -rate || t.MoverPhase(t.Mech[k].Mover2, tick) != ph2) t.SetMoverDrive(t.Mech[k].Mover2, ph2, tick, -rate, -rate);
                 }
-                if (t.Aims(k)) { float[] aim = t.AimOf(k); for (int a = 0; a < Terrain.AimSlots; a++) aim[a] = r.F32(); }
+                if (t.Mech[k].Kind == MechKind.Shooter) { float[] shots = t.ShotsOf(k); for (int a = 0; a < Terrain.ShotSlots; a++) shots[a] = r.F32(); }
                 if (t.Mech[k].Kind == MechKind.Key) keyAt[k] = new Vec3(r.F32(), r.F32(), r.F32());
                 if (t.Mech[k].Kind == MechKind.Crate) t.SetFree(t.Mech[k].Mover, new Vec3(r.F32(), r.F32(), r.F32()));   // 箱子回到服务器说的位置；之后把还没确认的输入重放一遍（ClientCore）
             }

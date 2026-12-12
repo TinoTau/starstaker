@@ -31,13 +31,13 @@ namespace StarStaker.Sim
             for (int i = 0; i < Count && g < guards.Length; i++)
             {
                 if (E[i].Kind != EntityKind.Monster) continue;
-                var post = Terrain.Rooms.ToRoom(guards[g].Pos);   // 守卫在蓝图写的那个房间里（球面的房间里暂时不能放守卫，见 LevelBlueprint.Validate）
+                var post = Terrain.Rooms.ToRoom(guards[g].Pos);   // 守卫在蓝图写的那个房间里、那个房间的坐标里（球面房间：离球面的高度，ARC-R166）
                 Spawn(i, EntityKind.Monster, Rules.WildFaction, GuardKinds.Unit(guards[g].Kind), post.Room, post.Pos, true);
-                E[i].M.Y = guards[g].Pos.Y; E[i].M.PeakY = guards[g].Pos.Y;
+                E[i].M.Y = post.Y; E[i].M.PeakY = post.Y;
                 E[i].Posted = true;   // 守在蓝图写的位置：追踪有距离，丢了目标走回去（ARC-R106）
-                E[i].Cloaked = guards[g].Cloaked; E[i].PostY = guards[g].Pos.Y;
+                E[i].Cloaked = guards[g].Cloaked; E[i].PostY = post.Y;
                 // 巡逻的守卫（ARC-R122）：没有目标时在岗位和巡逻点之间来回走——用的是机器人已有的巡逻指令
-                if (guards[g].Patrols) { E[i].Order = RobotOrderKind.Patrol; E[i].OrderPos2 = new Vec2(guards[g].PatrolTo.X, guards[g].PatrolTo.Z); }
+                if (guards[g].Patrols) { E[i].Order = RobotOrderKind.Patrol; E[i].OrderPos2 = Terrain.Rooms.ToRoom(guards[g].PatrolTo).Pos; }   // 巡逻的另一头在同一个房间里（Validate）
                 g++;
             }
             // 车（ARC-R99）：规则集也给它们留了位置；停着的车是玩家一方的一个不动的单位（守卫会打它，玩家打不到自己的车）
@@ -49,7 +49,7 @@ namespace StarStaker.Sim
                 if (E[i].Kind != EntityKind.Monster || E[i].Posted) continue;
                 var park = Terrain.Rooms.ToRoom(cars[nc]);
                 Spawn(i, EntityKind.Monster, CarFaction, (short)MatchRuleSet.UnitCar, park.Room, park.Pos, true);
-                E[i].M.Y = cars[nc].Y; E[i].M.PeakY = cars[nc].Y; E[i].IsCar = true;
+                E[i].M.Y = park.Y; E[i].M.PeakY = park.Y; E[i].IsCar = true;
                 nc++;
             }
             if (nc != cars.Length) throw new InvalidOperationException("level '" + Rules.SolidLevel + "' has " + cars.Length + " cars but the rule set left room for " + nc + " (Rules.Monsters)");
@@ -138,7 +138,7 @@ namespace StarStaker.Sim
                 if (!E[i].Deployed || !E[i].Alive) continue;
                 if (Driving[q] >= 0)
                 {
-                    if (E[i].M.Y < Terrain.Course.FailBelowY) { LeaveCar(i, true); continue; }   // 连车带人掉出去了：车没了，人按掉下去算
+                    if (Terrain.LevelSpace(E[i].M.Room) && E[i].M.Y < Terrain.Course.FailBelowY) { LeaveCar(i, true); continue; }   // 连车带人掉出去了：车没了，人按掉下去算（球面房间里掉不下去）
                     if (LastInput[q].MoveZ < -40 && (LastInput[q].Buttons & InputCmd.Jump) != 0) { LeaveCar(i, false); continue; }
                     // 碾压：碰到的敌人隔一会儿扣一次
                     if (Tick % Math.Max(1, Ticks(inner.CarCrushSec)) == 0)
@@ -148,7 +148,7 @@ namespace StarStaker.Sim
                         {
                             if (j == i || !Body(j) || E[j].M.Room != E[i].M.Room || !Rules.IsHostile(E[i].Faction, E[j].Faction)) continue;
                             float reach = mine + Rules.Units[E[j].Unit].Radius + inner.CarCrushReach;   // 身体互相挤开之后正好隔着两个半径：再多算一点才碰得到
-                            if (Vec2.DistSq(E[i].M.Pos, E[j].M.Pos) > reach * reach || Math.Abs(E[j].M.Y - E[i].M.Y) > Rules.BodyHeight) continue;
+                            if (Toward(i, E[j].M.Pos).LenSq > reach * reach || Math.Abs(E[j].M.Y - E[i].M.Y) > Rules.BodyHeight) continue;
                             Damage(i, E[i].Faction, 0, j, Rules.Weapons[MatchRuleSet.WeaponEnvironment], inner.CarCrushDamage, 0, 0, -1);
                         }
                     }
@@ -160,7 +160,7 @@ namespace StarStaker.Sim
                 {
                     if (!E[c].IsCar || !E[c].Alive || E[c].M.Room != E[i].M.Room) continue;
                     float top = E[c].M.Y + inner.CarTopHeight, r = Rules.Units[E[c].Unit].Radius;
-                    if (Vec2.DistSq(E[i].M.Pos, E[c].M.Pos) > r * r || E[i].M.Y > top + 0.05f || E[i].M.Y < top - inner.CarEnterBand) continue;
+                    if (Toward(i, E[c].M.Pos).LenSq > r * r || E[i].M.Y > top + 0.05f || E[i].M.Y < top - inner.CarEnterBand) continue;
                     if (E[i].M.VelY >= 0f && E[i].M.PeakY < top) continue;   // 没有从车顶以上落下来过：是从旁边走进来的
                     EnterCar(i, c);
                     break;

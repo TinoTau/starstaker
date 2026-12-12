@@ -1,0 +1,13 @@
+2026-12-13 重测（ARC-R170 至 R173 之后：弯方块、视线都按地面坐标；贴墙滑在地面坐标里做）。上一次的数在 2026-12-12-curved-blocks-server-load.txt。
+
+curved blocks  |  300 blocks (2 x 1 x 2 m, can be jumped onto), 4 players walking and jumping, 3000 ticks per round, 5 rounds  |  .NET 8.0.34
+planet radius 41 m (surface 21124 m2)  vs  flat floor 145.3 m square (same area)
+  flat:   walked 615 m per player in 100 s, on top of a block 20.4% of the time, held up (moved < 5 cm in a tick) 4.2%, 0 deaths
+  planet: walked 594 m per player in 100 s, on top of a block 18.6% of the time, held up (moved < 5 cm in a tick) 4.6%, 0 deaths
+
+whole match, mean ms per tick (median of rounds):  flat 0.0155   planet 0.0105   planet / flat = 0.68
+  rounds flat:   0.0155 0.0155 0.0155 0.0175 0.0570
+  rounds planet: 0.0104 0.0104 0.0105 0.0217 0.0280
+  at 30 ticks a second one core runs about 2154 flat or 3187 planet matches like this
+queries on flat  :  stand-height 815 ns   point-blocked 307 ns   line-of-sight (<=7 m) 462 ns   (419829)
+queries on planet:  stand-height 233 ns   point-blocked 153 ns   line-of-sight (<=7 m) 2186 ns   (98875)

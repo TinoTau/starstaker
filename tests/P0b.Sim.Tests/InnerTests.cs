@@ -465,7 +465,7 @@ namespace StarStaker.Sim.Tests
             MatchRuleSet r; Log log; int p;
             var s = Start(out r, out log, out p);
             var bar = s.Terrain.Mech[BarK]; float full = r.Units[s.E[p].Unit].MaxShield, floor = bar.Track.A.Y - bar.Half.Y;
-            Assert.Equal(300f, full); Assert.Equal(60f, bar.Damage);
+            Assert.Equal(300f, full); Assert.Equal(60f, r.Weapons[bar.Weapon].Damage);   // 伤害取自它的武器（ARC-R180）
             // 站在杆扫过的那一段的正中：它一个来回（3 秒）碰到人两次，每次扣 60；它不挡路，人没有被推走
             float mid = (bar.Track.A.X + bar.Track.B.X) * 0.5f;
             Put(s, p, mid, floor);
@@ -984,7 +984,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void SpikesTakeShieldWhenStoodOnAndCanBeSwitchedOff()
         {
-            Func<float, MechPart> at = x => new MechPart { Kind = MechKind.Hazard, Half = new Vec3(1f, 0.2f, 1.5f), Damage = 60f, PeriodSec = 1f, Pos = new Vec3(x, 2.2f, 32f), Track = new SolidTrack { A = new Vec3(x, 2.2f, 32f), B = new Vec3(x, 2.2f, 32f) } };
+            Func<float, MechPart> at = x => new MechPart { Kind = MechKind.Hazard, Half = new Vec3(1f, 0.2f, 1.5f), Weapon = MatchRuleSet.WeaponTrapSpikes, PeriodSec = 1f, Pos = new Vec3(x, 2.2f, 32f), Track = new SolidTrack { A = new Vec3(x, 2.2f, 32f), B = new Vec3(x, 2.2f, 32f) } };
             var spikes = at(12f);
             var plate = new MechPart { Kind = MechKind.Plate, Pos = new Vec3(30f, 2f, 32f), Radius = 0.8f, Latch = true };
             var wired = at(20f); wired.Inputs = new[] { 1 }; wired.Invert = true;   // 板通了尖刺就收回去
@@ -1005,23 +1005,73 @@ namespace StarStaker.Sim.Tests
             Assert.True(s.E[p].Shield >= before, "the switched-off spikes still hurt");
         }
 
+        // ARC-R181（用户 2026-12-13 09:24）：“尖刺应该是碰到开始算周期，而不是没人碰的时候就有周期”——碰上的那个 tick 就扣；一直碰着每隔武器的冷却扣一下；离开了再碰上，马上又扣
+        [Fact]
+        public void SpikesHurtTheMomentYouTouchThemAndThenEveryCooldownWhileYouStay()
+        {
+            var spikes = new MechPart { Kind = MechKind.Hazard, Half = new Vec3(1f, 0.2f, 1.5f), Weapon = MatchRuleSet.WeaponTrapSpikes, PeriodSec = 1f, Pos = new Vec3(12f, 2.2f, 32f), Track = new SolidTrack { A = new Vec3(12f, 2.2f, 32f), B = new Vec3(12f, 2.2f, 32f) } };
+            MatchRuleSet r; int p;
+            var s = Play(Flat(new[] { spikes }), out r, out p);
+            var w = r.Weapons[MatchRuleSet.WeaponTrapSpikes]; int cd = PlayerMotor.Ticks(w.CooldownSec, r.TickHz);
+            // 先在别处站一会儿，刻意错开“整秒”：碰上的那个 tick 就扣
+            Idle(s, p, 0.37);
+            float full = s.E[p].Shield;
+            Put(s, p, 12f, 2.4f); Step(s, p, 0f, 0f, false); Step(s, p, 0f, 0f, false);   // 放上去之后的头一两个 tick（人先落定，再判机关）
+            Assert.InRange(s.E[p].Shield, full - w.Damage - 0.5f, full - w.Damage + 0.5f);
+            // 一直站着：冷却到了之前不再扣，到了就扣下一下
+            float one = s.E[p].Shield;
+            for (int t = 1; t < cd - 1; t++) Step(s, p, 0f, 0f, false);
+            Assert.True(s.E[p].Shield > one - 1f, "hit again before the cooldown");
+            Step(s, p, 0f, 0f, false); Step(s, p, 0f, 0f, false);
+            Assert.True(s.E[p].Shield < one - w.Damage + 5f, "not hit again after the cooldown while standing on them");
+            // 走开一下（不到冷却），再踩上去：踩上的那个 tick 就扣
+            Put(s, p, 20f, 2f); Idle(s, p, 0.2);
+            float off = s.E[p].Shield;
+            Put(s, p, 12f, 2.4f); Step(s, p, 0f, 0f, false); Step(s, p, 0f, 0f, false);
+            Assert.True(s.E[p].Shield < off - w.Damage + 1f, "stepping back on did not hurt at once");
+        }
+
+        // 尖刺、横杆是固定的预制件（ARC-R180）：目录里有几种，大小、来回秒数、武器都定在件上；读回来认得是哪一件
+        [Fact]
+        public void SpikesAndBarsAreFixedPiecesWithTheirOwnWeapon()
+        {
+            var spikes = Array.FindAll(LevelEditor.Catalogue, d => d.Kind == EditKind.Spikes);
+            var bars = Array.FindAll(LevelEditor.Catalogue, d => d.Kind == EditKind.Hazard);
+            Assert.True(spikes.Length >= 3 && bars.Length >= 3);
+            foreach (var d in spikes) Assert.Equal(MatchRuleSet.WeaponTrapSpikes, d.Weapon);
+            foreach (var d in bars) { Assert.Equal(MatchRuleSet.WeaponTrapBar, d.Weapon); Assert.True(d.Sec > 0f); }
+            var ed = new LevelEditor { Name = "traps" };
+            ed.Place(Piece("floor 8x2"), 10f, 3f); ed.Place(Piece("floor 8x2"), 18f, 3f); ed.Place(Piece("START"), 7f, 5f); ed.Place(Piece("GOAL"), 21f, 5f);
+            var sp = ed.Place(Piece("spikes (wide)"), 12f, 4.2f);
+            var fast = ed.Place(Piece("hazard bar (fast)"), 16f, 6f);
+            Assert.Equal(1.5f, fast.Sec);
+            Assert.Empty(ed.Problems());
+            var bp = ed.ToBlueprint();
+            Assert.All(Array.FindAll(bp.Mech, m => m.Kind == MechKind.Hazard), m => Assert.True(m.Weapon == MatchRuleSet.WeaponTrapSpikes || m.Weapon == MatchRuleSet.WeaponTrapBar));
+            Assert.Contains("weapon=trap-spikes", bp.ToText()); Assert.Contains("weapon=trap-bar", bp.ToText()); Assert.DoesNotContain("damage=", bp.ToText());
+            var again = LevelEditor.FromBlueprint(LevelBlueprint.Parse(bp.ToText()));
+            Assert.Equal(bp.ToText(), again.ToBlueprint().ToText());
+            Assert.Contains(again.Items, it => it.Piece == Piece("spikes (wide)")); Assert.Contains(again.Items, it => it.Piece == Piece("hazard bar (fast)"));
+        }
+
         // 定期射击的装置：每隔一段时间朝自己的朝向射一发；弹丸飞到墙为止；打中人扣护盾；模拟与画面算弹丸用的是同一个函数
         [Fact]
         public void AShooterFiresOnAScheduleItsBoltsStopAtWallsAndTakeShield()
         {
             // 装置在 10 米处、齐胸高，朝右；20 米处有一堵墙（Flat 的门，没有机关管它，就是墙）
-            var shooter = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 3f, 32f), PeriodSec = 1f, Damage = 40f };
+            var shooter = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 3f, 32f), Weapon = MatchRuleSet.WeaponTrapShooter };
             MatchRuleSet r; int p;
             var s = Play(Flat(new[] { shooter }, 20f), out r, out p);
+            r.Weapons[MatchRuleSet.WeaponTrapShooter].CooldownSec = 1f;   // 这个测试按 1 秒一发写的（原来装置自己写 1 秒；ARC-R177 之后几秒一发取自武器，默认 3 秒）
             var now = new List<Vec3>(); var prev = new List<Vec3>();
             Put(s, p, 6f, 2f);
             Idle(s, p, 2.5);
-            Bolts.At(s.Terrain, 0, s.Tick, r.TickHz, r.Inner, now, prev);
+            Bolts.At(s.Terrain, 0, s.Tick, r, now, prev);
             Assert.NotEmpty(now);
             // 画面是按地形记着的 tick 画弹丸的：这张关卡没有会动的方块体，这个 tick 也得跟着走（2026-12-12 在 Unity 里看到弹丸没画出来，就是它停在 0）
             s.Terrain.SetMoverTick(s.Tick); Assert.Equal(s.Tick, s.Terrain.MoverTick); Assert.Empty(s.Terrain.Movers);
             foreach (var b in now) { Assert.InRange(b.X, 10f, 20.01f); Assert.Equal(3f, b.Y, 3); }       // 没有一发穿过墙
-            Assert.InRange(now[0].X - prev[0].X, 0f, r.Inner.BoltSpeed / r.TickHz + 1e-3f);
+            Assert.InRange(now[0].X - prev[0].X, 0f, r.Weapons[MatchRuleSet.WeaponTrapShooter].ProjectileSpeed / r.TickHz + 1e-3f);
             // 人在装置后面：不挨打
             float full = s.E[p].Shield;
             Idle(s, p, 2); Assert.Equal(full, s.E[p].Shield);
@@ -1280,7 +1330,7 @@ namespace StarStaker.Sim.Tests
             var ed = new LevelEditor { Name = "rw" };
             ed.Place(Piece("floor 8x2"), 10f, 3f); ed.Place(Piece("START"), 7f, 5f); ed.Place(Piece("GOAL"), 13f, 5f);
             var rail = ed.Place(Piece("rail (slide)"), 9f, 6f); ed.MoveEnd(rail.Id, 15f, 9f);
-            var water = ed.Place(Piece("water (rises)"), 20f, 2f); ed.MoveEnd(water.Id, 20f, 5f);
+            var water = ed.Place(Piece("water 6x6"), 20f, 2f); ed.MoveEnd(water.Id, 20f, 5f);
             var plate = ed.Place(Piece("plate (hold)"), 11f, 4.1f);
             Assert.True(water.Water); Assert.True(water.Return);
             Assert.Null(ed.Connect(plate.Id, water.Id)); Assert.Null(ed.Connect(plate.Id, rail.Id));
@@ -1290,6 +1340,82 @@ namespace StarStaker.Sim.Tests
             var again = LevelEditor.FromBlueprint(LevelBlueprint.Parse(bp.ToText()));
             Assert.Equal(bp.ToText(), again.ToBlueprint().ToText());
             Assert.Contains(again.Items, it => it.Water);
+        }
+
+        // ARC-R176（用户 2026-12-13 08:40）：“水是预制件，准备几个不同形状的水，多放几个水就能扩大水面面积，不要给出缩放尺寸的接口”
+        [Fact]
+        public void WaterComesInFixedShapesAndSeveralPiecesSideBySideMakeOneSurface()
+        {
+            // 目录里有几种形状的水（左右 × 前后各不相同）
+            var shapes = new HashSet<string>();
+            foreach (var d in LevelEditor.Catalogue) if (d.Water) shapes.Add(d.HalfX + "x" + LevelEditor.BoxDepth(d));
+            Assert.True(shapes.Count >= 3, "only " + shapes.Count + " water shapes");
+            var ed = new LevelEditor { Name = "pond", Side = false };
+            ed.Place(Piece("floor 8x2"), 10f, 1f, 10f);
+            ed.Place(Piece("START"), 8f, 3f, 10f);
+            // 长条的水：转四分之一圈之后读回来还认得是同一件
+            var strip = ed.Place(Piece("water 12x4"), 10f, 0.5f, 30f);
+            Assert.Equal(6f, strip.HalfX); Assert.Equal(2f, strip.HalfZ);
+            ed.Turn90(strip.Id);
+            Assert.Equal(2f, strip.HalfX); Assert.Equal(6f, strip.HalfZ);
+            // 两块 6x6 并排接在地板后面：顶面和地板一样高（2 米），一块接一块，不动（两头在同一处）
+            var a = ed.Place(Piece("water 6x6"), 17f, 0.5f, 10f); ed.MoveEnd(a.Id, a.Pos.X, a.Pos.Y, a.Pos.Z);
+            var b = ed.Place(Piece("water 6x6"), 23.2f, 0.5f, 10f); ed.MoveEnd(b.Id, b.Pos.X, b.Pos.Y, b.Pos.Z);
+            Assert.Equal(14f, a.Pos.X - a.HalfX, 3); Assert.Equal(a.Pos.X + a.HalfX, b.Pos.X - b.HalfX, 3);      // 贴边吸齐
+            ed.Place(Piece("GOAL"), 24f, 3.5f, 10f);
+            Assert.True(ed.Problems().Count == 0, string.Join(" | ", ed.Problems()));
+            var bp = ed.ToBlueprint();
+            var again = LevelEditor.FromBlueprint(LevelBlueprint.Parse(bp.ToText()));
+            Assert.Equal(bp.ToText(), again.ToBlueprint().ToText());
+            Assert.Equal(2, again.Items.FindAll(it => it.Water && it.Piece == Piece("water 6x6")).Count);
+            Assert.Single(again.Items.FindAll(it => it.Water && it.Piece == Piece("water 12x4")));
+            // 从地板走过两块水：脚一直踩在 2 米高的水面上，接缝处不掉下去
+            MatchRuleSet r; int p;
+            var s = PlayLevel(bp, out r, out p);
+            float low = float.MaxValue;
+            for (int t = 0; t < 4 * r.TickHz && s.E[p].M.Pos.X < 24f; t++) { Step(s, p, 1f, 0f, false); if (s.E[p].M.Pos.X > 14.5f) low = Math.Min(low, s.E[p].M.Y); }
+            Assert.True(s.E[p].M.Pos.X >= 24f, "did not get across the water: x=" + s.E[p].M.Pos.X);
+            Assert.Equal(2f, low, 1);
+        }
+
+        // ARC-R178（用户 2026-12-13 09:05）：“连在一起的水，给它们设置成同升同降就可以了”
+        [Fact]
+        public void WaterPiecesThatTouchRiseAndFallTogether()
+        {
+            var ed = new LevelEditor { Name = "pools", Side = false };
+            ed.Place(Piece("floor 8x2"), 10f, 1f, 10f);
+            ed.Place(Piece("START"), 8f, 3f, 10f); ed.Place(Piece("GOAL"), 12f, 3f, 10f);
+            var a = ed.Place(Piece("water 6x6"), 17f, 0.5f, 10f);
+            var b = ed.Place(Piece("water 6x6"), 23.2f, 0.5f, 10f);   // 吸到 a 边上：连在一起
+            var c = ed.Place(Piece("water 2x2"), 40f, 0.5f, 10f);     // 离得远：自己一块
+            Assert.Equal(2, ed.WaterGroup(a).Count); Assert.Single(ed.WaterGroup(c));
+            // 拖 b 的另一头：a 跟着（同样往上 2 米）；c 不动
+            var cEnd = c.PosB;
+            ed.MoveEnd(b.Id, b.Pos.X, b.Pos.Y + 2f, b.Pos.Z);
+            Assert.Equal(a.Pos.Y + 2f, a.PosB.Y, 3); Assert.Equal(a.Pos.X, a.PosB.X, 3); Assert.Equal(cEnd, c.PosB);
+            // 线连在 b 上，整片都听它的
+            var plate = ed.Place(Piece("plate (stays)"), 13f, 2.07f, 10f);
+            Assert.Null(ed.Connect(plate.Id, b.Id));
+            Assert.True(ed.Problems().Count == 0, string.Join(" | ", ed.Problems()));
+            var bp = ed.ToBlueprint();
+            Assert.Equal(2, bp.Movers.Length);                                                  // 一片水是一组（两块），c 是另一组
+            int pool = Array.FindIndex(bp.Movers, m => m.Parts.Length == 2);
+            Assert.True(pool >= 0);
+            Assert.Single(Array.FindAll(bp.Mech, m => m.Kind == MechKind.Platform));            // 只写一件机关
+            Assert.Equal(pool, Array.Find(bp.Mech, m => m.Kind == MechKind.Platform).Mover);
+            // 读回来还是三块水，两块连着；写出来一字不差
+            var again = LevelEditor.FromBlueprint(LevelBlueprint.Parse(bp.ToText()));
+            Assert.Equal(3, again.Items.FindAll(it => it.Water).Count);
+            Assert.Equal(bp.ToText(), again.ToBlueprint().ToText());
+            // 对局里：压力板通了，站在 a 上的人（线没连在 a 上）也被托上去
+            MatchRuleSet r; int p;
+            var s = PlayLevel(bp, out r, out p);
+            Assert.Equal(2, s.Terrain.Movers[pool].Group.Local.Items.Length);
+            Put(s, p, 17f, 2f); s.E[p].M.Pos = new Vec2(17f, 10f); Idle(s, p, 0.3);   // 箱庭：前后也要放到水上
+            float before = s.E[p].M.Y;
+            s.MechState[Array.FindIndex(s.Terrain.Mech, m => m.Kind == MechKind.Plate)] = 1;
+            Idle(s, p, 6);
+            Assert.True(s.E[p].M.Y > before + 1.8f, "the piece that was not wired did not rise with the one that was: " + before + " -> " + s.E[p].M.Y);
         }
 
         // 多人同时触发：要两个人的板，一个人踩不通，一个人加一只箱子也不通，两个人都踩上才通
@@ -1354,7 +1480,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(4, bp.Mech.Length);
             Assert.Equal(MechKind.Plate, bp.Mech[0].Kind); Assert.Equal(5f, bp.Mech[0].HoldSec);
             var hz = Array.Find(bp.Mech, m => m.Kind == MechKind.Hazard); Assert.Equal(hz.Track.A.X, hz.Track.B.X); Assert.Equal(4.2f, hz.Track.A.Y, 3);
-            var sh = Array.Find(bp.Mech, m => m.Kind == MechKind.Shooter); Assert.Equal(90f, sh.Turn.Z); Assert.Equal(3f, sh.PeriodSec);   // 一般是间隔 3 秒一发（ARC-R152）
+            var sh = Array.Find(bp.Mech, m => m.Kind == MechKind.Shooter); Assert.Equal(90f, sh.Turn.Z); Assert.Equal(MatchRuleSet.WeaponTrapShooter, sh.Weapon); Assert.Equal(3f, MatchRuleSet.DefaultWeapons()[sh.Weapon].CooldownSec);   // 一般是间隔 3 秒一发（ARC-R152）：取自它的武器（ARC-R177）
             var tp = Array.Find(bp.Mech, m => m.Kind == MechKind.Teleport); Assert.True(tp.Return); Assert.Equal(26f, tp.Track.B.X);
             var again = LevelEditor.FromBlueprint(LevelBlueprint.Parse(bp.ToText()));
             Assert.Equal(bp.ToText(), again.ToBlueprint().ToText());
@@ -1764,10 +1890,11 @@ namespace StarStaker.Sim.Tests
         [InlineData(false)]
         public void ABarrierStopsTrapBoltsFromTheFrontOnly(bool facing)
         {
-            var shooter = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 3f, 32f), PeriodSec = 1f, Damage = 40f };
+            var shooter = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 3f, 32f), Weapon = MatchRuleSet.WeaponTrapShooter };
             var bp = Flat(new[] { shooter }); bp.Name = facing ? "bolt-front" : "bolt-back";
             MatchRuleSet r; int p;
             var s = PlayLevel(bp, out r, out p);
+            r.Weapons[MatchRuleSet.WeaponTrapShooter].CooldownSec = 1f;   // 这个测试按 1 秒一发写的（原来装置自己写 1 秒；ARC-R177 之后几秒一发取自武器，默认 3 秒）
             s.Wear(p, Loadout.Parse("weapon:rifle:1-0-0;sec:barrier"));
             Put(s, p, 24f, 2f);
             Use(s, p, facing ? Pi : 0f);
@@ -1779,7 +1906,7 @@ namespace StarStaker.Sim.Tests
             for (int t = 0; t < 30 * 4 && s.ObjectCount == 1; t++)
             {
                 Step(s, p, 0f, facing ? Pi : 0f, false);
-                Bolts.At(s.Terrain, 0, s.Tick, r.TickHz, r.Inner, now, null, s.Field, r);
+                Bolts.At(s.Terrain, 0, s.Tick, r, now, null, s.Field);
                 foreach (var b in now) if (b.X > 24f - r.Growth.Barrier.Ahead + 0.5f) beyond = true;
             }
             if (facing)
@@ -1799,7 +1926,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void ABarrierInFrontDoesNotStopSpikesUnderfoot()
         {
-            var spikes = new MechPart { Kind = MechKind.Hazard, Pos = new Vec3(20f, 2.2f, 32f), Half = new Vec3(1f, 0.2f, 1.5f), Damage = 60f, PeriodSec = 1f, Track = new SolidTrack { A = new Vec3(20f, 2.2f, 32f), B = new Vec3(20f, 2.2f, 32f) } };
+            var spikes = new MechPart { Kind = MechKind.Hazard, Pos = new Vec3(20f, 2.2f, 32f), Half = new Vec3(1f, 0.2f, 1.5f), Weapon = MatchRuleSet.WeaponTrapSpikes, PeriodSec = 1f, Track = new SolidTrack { A = new Vec3(20f, 2.2f, 32f), B = new Vec3(20f, 2.2f, 32f) } };
             var bp = Flat(new[] { spikes }); bp.Name = "spikes-barrier";
             MatchRuleSet r; int p;
             var s = PlayLevel(bp, out r, out p);
@@ -1812,14 +1939,38 @@ namespace StarStaker.Sim.Tests
             Assert.True(s.E[p].Shield < full, "spikes underfoot were stopped by a barrier that stands in front");
         }
 
+        // ARC-R174、R175（用户 2026-12-13 05:02、05:04）：“发射装置给一个攻击范围就好”“范围里没人就停止开火”——弹丸最多也飞到范围为止
+        [Fact]
+        public void AShooterOnlyFiresWhenSomeoneIsInRangeAndItsBoltsGoNoFurther()
+        {
+            var shooter = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 3f, 32f), Weapon = MatchRuleSet.WeaponTrapShooter };
+            MatchRuleSet r; int p;
+            var s = Play(Flat(new[] { shooter }), out r, out p);
+            r.Weapons[MatchRuleSet.WeaponTrapShooter].CooldownSec = 1f;   // 这个测试按 1 秒一发写的（原来装置自己写 1 秒；ARC-R177 之后几秒一发取自武器，默认 3 秒）
+            float range = r.Weapons[MatchRuleSet.WeaponTrapShooter].Range;
+            var now = new List<Vec3>();
+            // 人在范围外：一发也不开
+            Put(s, p, 10f + range + 3f, 2f); float full = s.E[p].Shield;
+            for (int t = 0; t < 3 * r.TickHz; t++) { Step(s, p, 0f, 0f, false); Bolts.At(s.Terrain, 0, s.Tick, r, now, null); Assert.Empty(now); }
+            foreach (float a in s.Terrain.ShotsOf(0)) Assert.True(float.IsNaN(a));
+            Assert.Equal(full, s.E[p].Shield);
+            // 走进范围：开火、挨打；弹丸飞到范围为止，不再往前
+            Put(s, p, 10f + range - 2f, 2f);
+            float far = 0f;
+            for (int t = 0; t < 4 * r.TickHz; t++) { Step(s, p, 0f, 0f, false); Bolts.At(s.Terrain, 0, s.Tick, r, now, null); foreach (var b in now) far = Math.Max(far, b.X); }
+            Assert.True(s.E[p].Shield < full, "the shooter never fired at the player in range");
+            Assert.InRange(far, 10f + range - 1f, 10f + range + 1e-3f);
+        }
+
         // 物理掩体也挡陷阱：巨大化的三角雷立在弹道上，后面的人不挨打（它打不坏）
         [Fact]
         public void TheGiantMineCoverStopsTrapBolts()
         {
-            var shooter = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 3f, 32f), PeriodSec = 1f, Damage = 40f };
+            var shooter = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 3f, 32f), Weapon = MatchRuleSet.WeaponTrapShooter };
             var bp = Flat(new[] { shooter }); bp.Name = "bolt-cover";
             MatchRuleSet r; int p;
             var s = PlayLevel(bp, out r, out p);
+            r.Weapons[MatchRuleSet.WeaponTrapShooter].Range = 25f;   // 这里测的是挡不挡：人站在装置 20 米外，攻击范围放到够得着（武器的攻击范围，ARC-R174、R177；默认 15 米）
             s.Wear(p, Loadout.Parse(MineA2));
             Put(s, p, 30f, 2f);
             Use(s, p, Pi); Idle(s, p, 0.2);                                          // 朝装置那边扔：落在 21 米处
@@ -1946,10 +2097,11 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void TrapBoltsWearDownAndDestroyAStation()
         {
-            var shooter = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 2f + 1.0f, 32f), PeriodSec = 1f, Damage = 40f };
+            var shooter = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 2f + 1.0f, 32f), Weapon = MatchRuleSet.WeaponTrapShooter };
             var bp = Flat(new[] { shooter }); bp.Name = "station-bolts";
             MatchRuleSet r; int p;
             var s = PlayLevel(bp, out r, out p);
+            r.Weapons[MatchRuleSet.WeaponTrapShooter].Range = 25f;   // 这里测的是挡不挡：人站在装置 20 米外，攻击范围放到够得着（武器的攻击范围，ARC-R174、R177；默认 15 米）
             s.Wear(p, Loadout.Parse("weapon:rifle:1-0-0;sec:station"));
             Put(s, p, 20f - r.Growth.Station.Ahead, 2f);
             Use(s, p, 0f);
@@ -1964,7 +2116,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(1, s.ObjectCount);
             Assert.True(s.Objects[0].Hp < hp, "the station took no damage from the bolts");
             Assert.Equal(full, s.E[p].Shield);                                       // 站替人挡着
-            Bolts.At(s.Terrain, 0, s.Tick, r.TickHz, r.Inner, now, null, s.Field, r);
+            Bolts.At(s.Terrain, 0, s.Tick, r, now, null, s.Field);
             foreach (var b in now) if (b.X > 21f) beyond = true;
             Assert.False(beyond, "a bolt is drawn behind the station it hit");
             for (int t = 0; t < 30 * 60 && s.ObjectCount > 0; t++) Step(s, p, 0f, 0f, false);
@@ -1977,7 +2129,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void SpikesAndGuardsDestroyAStationWithinTheirReach()
         {
-            var spikes = new MechPart { Kind = MechKind.Hazard, Pos = new Vec3(20f, 2.2f, 32f), Half = new Vec3(1f, 0.2f, 1.5f), Damage = 60f, PeriodSec = 1f, Track = new SolidTrack { A = new Vec3(20f, 2.2f, 32f), B = new Vec3(20f, 2.2f, 32f) } };
+            var spikes = new MechPart { Kind = MechKind.Hazard, Pos = new Vec3(20f, 2.2f, 32f), Half = new Vec3(1f, 0.2f, 1.5f), Weapon = MatchRuleSet.WeaponTrapSpikes, PeriodSec = 1f, Track = new SolidTrack { A = new Vec3(20f, 2.2f, 32f), B = new Vec3(20f, 2.2f, 32f) } };
             var bp = Flat(new[] { spikes }); bp.Name = "station-spikes";
             bp.Guards = new[] { new LevelGuard { Pos = new Vec3(45f, 2f, 32f) } };
             MatchRuleSet r; int p;
@@ -2016,7 +2168,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void AMovingBarIsBlockedForTheRestOfItsPassOnceItTouchesABarrier()
         {
-            var bar = new MechPart { Kind = MechKind.Hazard, Pos = new Vec3(14f, 2.6f, 32f), Half = new Vec3(0.5f, 0.2f, 1.5f), Damage = 60f, PeriodSec = 8f, Track = new SolidTrack { A = new Vec3(14f, 2.6f, 32f), B = new Vec3(30f, 2.6f, 32f) } };
+            var bar = new MechPart { Kind = MechKind.Hazard, Pos = new Vec3(14f, 2.6f, 32f), Half = new Vec3(0.5f, 0.2f, 1.5f), Weapon = MatchRuleSet.WeaponTrapBar, PeriodSec = 8f, Track = new SolidTrack { A = new Vec3(14f, 2.6f, 32f), B = new Vec3(30f, 2.6f, 32f) } };
             var bp = Flat(new[] { bar }); bp.Name = "bar-barrier";
             MatchRuleSet r; int p;
             var s = PlayLevel(bp, out r, out p);
@@ -2128,11 +2280,13 @@ namespace StarStaker.Sim.Tests
             Assert.True(ObjectShape.HeightReaches(2f, 4.5f, 5f, 3f));                // 从上面斜着下来、穿过它的高度
             Assert.True(ObjectShape.HeightReaches(2f, 0f, 100f, 100f));              // 没有顶面的（外面的场地）：一律挡
             // 掩体顶面在 3 米（地板 2 米 + 1 米）。装置在 3.5 米高：弹丸从掩体上面过去，后面站着的人（头到 3.8 米）照样挨打
-            var shooter = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 3.5f, 32f), PeriodSec = 1f, Damage = 40f };
+            var shooter = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 3.5f, 32f), Weapon = MatchRuleSet.WeaponTrapShooter };
             var bp = Flat(new[] { shooter }); bp.Name = "bolt-over-cover";
             MatchRuleSet r; int p;
             var s = PlayLevel(bp, out r, out p);
-            Assert.True(2f + r.Growth.SetNumbers.CoverTopHeight < 3.5f - r.Inner.BoltRadius);
+            r.Weapons[MatchRuleSet.WeaponTrapShooter].CooldownSec = 1f;   // 这个测试按 1 秒一发写的（原来装置自己写 1 秒；ARC-R177 之后几秒一发取自武器，默认 3 秒）
+            r.Weapons[MatchRuleSet.WeaponTrapShooter].Range = 25f;   // 这里测的是挡不挡：人站在装置 20 米外，攻击范围放到够得着（武器的攻击范围，ARC-R174、R177；默认 15 米）
+            Assert.True(2f + r.Growth.SetNumbers.CoverTopHeight < 3.5f - r.ProjectileHitPad);
             s.Wear(p, Loadout.Parse(MineA2));
             Put(s, p, 30f, 2f);
             Use(s, p, Pi); Idle(s, p, 0.2);
@@ -2141,9 +2295,10 @@ namespace StarStaker.Sim.Tests
             Idle(s, p, 4);
             Assert.True(s.E[p].Shield < full, "bolts flying above the cover's top were stopped by it");
             // 屏障顶面在 4.5 米。装置换到 5 米高的关卡：弹丸从屏障上面过去，屏障不掉护盾，画面上屏障后面还有弹丸
-            var high = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 5f, 32f), PeriodSec = 1f, Damage = 40f };
+            var high = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 5f, 32f), Weapon = MatchRuleSet.WeaponTrapShooter };
             var bp2 = Flat(new[] { high }); bp2.Name = "bolt-over-barrier";
             var s2 = PlayLevel(bp2, out r, out p);
+            r.Weapons[MatchRuleSet.WeaponTrapShooter].CooldownSec = 1f;   // 同上：按 1 秒一发写的
             Assert.True(2f + r.Growth.Barrier.Height < 5f);
             s2.Wear(p, Loadout.Parse("weapon:rifle:1-0-0;sec:barrier"));
             Put(s2, p, 24f, 2f);
@@ -2152,7 +2307,7 @@ namespace StarStaker.Sim.Tests
             for (int t = 0; t < 30 * 4 && s2.ObjectCount == 1; t++)
             {
                 Step(s2, p, 0f, Pi, false);
-                Bolts.At(s2.Terrain, 0, s2.Tick, r.TickHz, r.Inner, now, null, s2.Field, r);
+                Bolts.At(s2.Terrain, 0, s2.Tick, r, now, null, s2.Field);
                 foreach (var b in now) if (b.X > 23f) beyond = true;
             }
             Assert.True(beyond, "bolts above the barrier's top were stopped by it");
@@ -2164,7 +2319,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void ABarrierProtectsOnlyThePlayersBehindItFromAMovingBar()
         {
-            var bar = new MechPart { Kind = MechKind.Hazard, Pos = new Vec3(14f, 2.6f, 32f), Half = new Vec3(0.5f, 0.2f, 1.5f), Damage = 60f, PeriodSec = 8f, Track = new SolidTrack { A = new Vec3(14f, 2.6f, 32f), B = new Vec3(30f, 2.6f, 32f) } };
+            var bar = new MechPart { Kind = MechKind.Hazard, Pos = new Vec3(14f, 2.6f, 32f), Half = new Vec3(0.5f, 0.2f, 1.5f), Weapon = MatchRuleSet.WeaponTrapBar, PeriodSec = 8f, Track = new SolidTrack { A = new Vec3(14f, 2.6f, 32f), B = new Vec3(30f, 2.6f, 32f) } };
             var bp = Flat(new[] { bar }); bp.Name = "bar-sides";
             MatchRuleSet r; int a;
             var s = PlayLevel(bp, out r, out a);
@@ -2637,7 +2792,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void TheCarShootsAndCrushesAndAParkedCarIsWornDownByGuardsAndTraps()
         {
-            var shooter = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 2.6f, 32f), PeriodSec = 1f, Damage = 40f };
+            var shooter = new MechPart { Kind = MechKind.Shooter, Pos = new Vec3(10f, 2.6f, 32f), Weapon = MatchRuleSet.WeaponTrapShooter };
             var bp = Flat(new[] { shooter }); bp.Name = "car-fight";
             bp.Cars = new[] { new Vec3(14f, 2f, 32f) };
             bp.Guards = new[] { new LevelGuard { Pos = new Vec3(40f, 2f, 32f) } };
@@ -2693,10 +2848,16 @@ namespace StarStaker.Sim.Tests
             // 射击装置朝左打；弹丸被 119 米的方块挡住，飞不到 108 米的检查点
             var sh = Array.Find(bp.Mech, m => m.Kind == MechKind.Shooter);
             Assert.Equal(180f, Math.Abs(sh.Turn.Z), 1);
+            // 人站在攻击范围以内（ARC-R174、R175：范围里没人它不开火）、方块的这一边：弹丸被方块挡住，打不到人
+            var cp = Array.Find(bp.Checkpoints, c => Math.Abs(c.X - 108f) < 0.5f);
+            Assert.True(sh.Pos.X - 109f < r.Weapons[MatchRuleSet.WeaponTrapShooter].Range);
+            Put(s, p, 109f, cp.Y); float full = s.E[p].Shield;   // 检查点与尖刺（112 米）之间
             var bolts = new List<Vec3>(); Idle(s, p, 6);
-            Bolts.At(s.Terrain, Array.FindIndex(s.Terrain.Mech, m => m.Kind == MechKind.Shooter), s.Tick, r.TickHz, r.Inner, bolts, null);
+            Bolts.At(s.Terrain, Array.FindIndex(s.Terrain.Mech, m => m.Kind == MechKind.Shooter), s.Tick, r, bolts, null);
             Assert.NotEmpty(bolts);
             foreach (var b in bolts) Assert.InRange(b.X, 119.4f, 123.1f);
+            Assert.Equal(full, s.E[p].Shield);
+            Put(s, p, 7f, 4f); Idle(s, p, 1);
             Idle(s, p, 3);                                                           // 开局站着不会掉下去、不会挨打
             Assert.Equal(0, s.InnerFails[s.SlotOf[p]]);
         }

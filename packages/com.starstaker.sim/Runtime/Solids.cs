@@ -493,10 +493,17 @@ namespace StarStaker.Sim
         public SolidPose At(int tick)
         {
             if (PeriodTicks <= 0) return new SolidPose(A, YawDeg + YawDegPerTick * tick);
+            return new SolidPose(A + (B - A) * U(tick), YawDeg + YawDegPerTick * tick);
+        }
+
+        /// <summary>tick 这一刻走到了 A 到 B 的几分之几（0 到 1，来回）。不走的（周期为 0）是 0。球面上的会动的方块体按它沿弧走（ARC-R166）。</summary>
+        public float U(int tick)
+        {
+            if (PeriodTicks <= 0) return 0f;
             int phase = ((tick % PeriodTicks) + PeriodTicks) % PeriodTicks;
             float u = phase * 2f / PeriodTicks;
             if (u > 1f) u = 2f - u;
-            return new SolidPose(A + (B - A) * u, YawDeg + YawDegPerTick * tick);
+            return u;
         }
     }
 

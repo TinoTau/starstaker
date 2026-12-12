@@ -57,7 +57,24 @@ namespace StarStaker.P0c
             float dir = ed.Side ? ray.direction.z : ray.direction.y;
             if (Mathf.Abs(dir) < 1e-4f) return false;
             float t = ed.Side ? (ed.PlaneZ - ray.origin.z) / dir : (edLayerY - ray.origin.y) / dir;
-            if (t <= 0f) return false;
+            if (t <= 0f) t = float.MaxValue;
+            // 星球、壳房间（ARC-R165）：鼠标的射线先碰到球就指着球面——星球指外面朝着镜头的那一面，壳指里面朝着镜头的那一面（内壁）
+            var curved = ed.CurvedTable();
+            if (curved != null)
+            {
+                var rooms = ed.RoomList();
+                for (int k = 0; k < rooms.Length; k++)
+                {
+                    var shape = curved.Shape(k + 1);
+                    if (!shape.Sphere) continue;
+                    Vector3 c = new Vector3(rooms[k].Pos.X, rooms[k].Pos.Y, rooms[k].Pos.Z), o = ray.origin - c;
+                    float bq = Vector3.Dot(o, ray.direction), cq = o.sqrMagnitude - shape.Radius * shape.Radius, disc = bq * bq - cq;
+                    if (disc < 0f) continue;
+                    float root = Mathf.Sqrt(disc), hit = shape.Outer ? -bq - root : -bq + root;
+                    if (hit > 0f && hit < t) t = hit;
+                }
+            }
+            if (t == float.MaxValue) return false;
             p = ray.origin + ray.direction * t;
             return true;
         }
@@ -72,6 +89,13 @@ namespace StarStaker.P0c
         }
 
         Vector3 edAt;   // 鼠标此刻指着工作面上的哪一点（界面事件里更新）
+
+        /// <summary>这一点在不在星球、壳房间里（那里的东西贴着球面摆，ARC-R165）。</summary>
+        bool EdOnSphere(Vector3 at)
+        {
+            var t = ed.CurvedTable();
+            return t != null && !t.LevelSpace(t.RoomOfPoint(new Vec3(at.x, at.y, at.z)));
+        }
 
         /// <summary>每帧：移镜头、画示意图。鼠标和按键的操作都在 EditorEvents 里（走界面事件：与目录、按钮是同一条输入的路，被面板吃掉的点击到不了场地）。</summary>
         void EditorUpdate()
@@ -135,7 +159,7 @@ namespace StarStaker.P0c
                     if (e.button == 0 && edHolding >= 0)
                     {
                         // 横版：鼠标指的地方是它的中心。箱庭：它的底放在工作高度上
-                        var it = ed.Place(edHolding, at.x, ed.Side ? at.y : edLayerY + LevelEditor.Catalogue[edHolding].HalfY, at.z);
+                        var it = ed.Place(edHolding, at.x, ed.Side || EdOnSphere(at) ? at.y : edLayerY + LevelEditor.Catalogue[edHolding].HalfY, at.z);   // 指着球面：就放在那一点（编辑器再贴着球面摆）
                         edSelected = it.Id; edHolding = -1; EditorChanged();
                     }
                     else if (e.button == 1 || (e.button == 0 && edWireMode)) { var it = EdPick(at, ray, out end); edWiring = it != null ? it.Id : -1; edHolding = -1; }   // 连线：右键拖，或者连线模式下左键拖（ARC-R80）
@@ -161,8 +185,9 @@ namespace StarStaker.P0c
                     {
                         // 箱庭里拖动只在水平面里走，高度不变（升降用 Q、E）
                         var held = ed.Find(edDragging);
-                        if (edDragEnd) ed.MoveEnd(edDragging, at.x - edGrab.x, ed.Side ? at.y - edGrab.y : held.PosB.Y, at.z - edGrab.z);
-                        else ed.Move(edDragging, at.x - edGrab.x, ed.Side ? at.y - edGrab.y : held.CentreY, at.z - edGrab.z);
+                        bool sphere = EdOnSphere(at);   // 在球面上拖：跟着鼠标指着的那一点走（编辑器贴着球面摆），不保持高度
+                        if (edDragEnd) ed.MoveEnd(edDragging, at.x - edGrab.x, ed.Side || sphere ? at.y - edGrab.y : held.PosB.Y, at.z - edGrab.z);
+                        else ed.Move(edDragging, at.x - edGrab.x, ed.Side || sphere ? at.y - edGrab.y : held.CentreY, at.z - edGrab.z);
                         EditorChanged(); e.Use();
                     }
                     break;
@@ -198,7 +223,7 @@ namespace StarStaker.P0c
             float step = dir * EdLayerStep;
             edLayerY = Mathf.Max(0f, edLayerY + step);
             var sel = ed.Find(edSelected);
-            if (sel != null) { ed.Move(sel.Id, sel.Pos.X, sel.CentreY + step, sel.Pos.Z); if (LevelEditor.TwoEnded(sel.Kind) && both) ed.MoveEnd(sel.Id, sel.PosB.X, sel.PosB.Y + step, sel.PosB.Z); EditorChanged(); }
+            if (sel != null) { ed.Raise(sel.Id, step, both); EditorChanged(); }   // 星球、壳房间里沿那里的“上”升降（LevelEditor.Raise）
         }
         /// <summary>箱庭：镜头水平转一档。</summary>
         void EdTurnView(int dir) { edYaw += dir * EdYawStep; }
@@ -405,7 +430,7 @@ namespace StarStaker.P0c
                     // 房间：大小可以自己放大、缩小（ARC-R145）
                     GUILayout.Label(LevelEditor.RoomName(ed.RoomOf(it) < 0 ? EdRoomIndex(it) : -1) + "   " + (it.HalfX * 2f).ToString("0") + " x " + (it.HalfY * 2f).ToString("0") + (ed.Side ? "" : " x " + (it.HalfZ * 2f).ToString("0")) + " m", small);
                     if (!ed.Side && GUILayout.Button("floor: " + RoomFloors.Names[(int)it.Floor] + "  (click to change)")) { ed.NextFloor(it.Id); ch = true; }
-                    if (it.Floor != RoomFloor.Flat) GUILayout.Label("planet / shell: walkable; put only start, checkpoints,\ngoal and teleporter ends in it for now", small);
+                    if (it.Floor != RoomFloor.Flat) GUILayout.Label("planet / shell: walkable; things snap onto the sphere\nand move along it. Not yet: tilted or hidden blocks,\nturning platforms", small);
                     string[] axes = ed.Side ? new[] { "width", "height" } : new[] { "width", "height", "depth" };
                     for (int a = 0; a < axes.Length; a++)
                     {
@@ -461,10 +486,10 @@ namespace StarStaker.P0c
                     GUILayout.EndHorizontal();
                 }
                 if (it.Kind == EditKind.Teleporter) { bool v = GUILayout.Toggle(it.Return, "works both ways"); ch |= v != it.Return; it.Return = v; }
-                if (it.Kind == EditKind.Platform || it.Kind == EditKind.Hazard || it.Kind == EditKind.Timer || it.Kind == EditKind.Shooter || (it.Kind == EditKind.Plate && it.Sec > 0f && !it.Latch))
+                if (it.Kind == EditKind.Platform || it.Kind == EditKind.Timer || (it.Kind == EditKind.Plate && it.Sec > 0f && !it.Latch))   // 射击装置、横杆是固定的预制件（ARC-R177、R180），不在这里改秒数
                 {
                     GUILayout.BeginHorizontal();
-                    GUILayout.Label((it.Kind == EditKind.Timer || it.Kind == EditKind.Plate ? "stays on " : it.Kind == EditKind.Shooter ? "fires every " : "there and back ") + it.Sec.ToString("0.0") + " s");
+                    GUILayout.Label((it.Kind == EditKind.Timer || it.Kind == EditKind.Plate ? "stays on " : "there and back ") + it.Sec.ToString("0.0") + " s");
                     if (GUILayout.Button("-", GUILayout.Width(26)) && it.Sec > 1f) { it.Sec -= 0.5f; ch = true; }
                     if (GUILayout.Button("+", GUILayout.Width(26)) && it.Sec < 60f) { it.Sec += 0.5f; ch = true; }
                     GUILayout.EndHorizontal();
@@ -476,7 +501,7 @@ namespace StarStaker.P0c
                     if (GUILayout.Button("x  " + (src != null ? (src.Piece >= 0 ? LevelEditor.Catalogue[src.Piece].Name : src.Kind.ToString()) : "?"))) { ed.Disconnect(it.Inputs[k], it.Id); ch = true; }
                 }
                 if (GUILayout.Button("delete (X)")) { ed.Remove(it.Id); edSelected = -1; ch = true; }
-                if (ch) EditorChanged();
+                if (ch) { if (it.Water) ed.SyncWater(it.Id); EditorChanged(); }   // 连在一起的水：改了秒数、回位方式，整片都照它（ARC-R178）
             }
             else GUILayout.Label("left: pick a piece, click to place; drag to move.\nright-drag from a trigger to what it controls to link.\nR turns, X deletes, WASD moves the view." + (ed.Side ? "" : "\ndrag empty ground to move the view; the buttons below turn and zoom it."), small);
             GUILayout.FlexibleSpace();
@@ -500,6 +525,8 @@ namespace StarStaker.P0c
             if (GUILayout.Button("box test (3D)")) EditorLoad(Levels.BoxTest());
             if (GUILayout.Button("rooms test (3D, two rooms)")) EditorLoad(Levels.RoomsTest());
             if (GUILayout.Button("curved rooms test (3D, planet + shell)")) EditorLoad(Levels.CurvedRoomsTest());
+            if (GUILayout.Button("curved blocks test (blocks on the planet and shell)")) EditorLoad(Levels.CurvedBlocksTest());
+            if (GUILayout.Button("curved mechanisms test (doors, platform, crate, shooter, beam, water on a planet)")) EditorLoad(Levels.CurvedMechsTest());
             if (GUILayout.Button("showcase (every mechanism)")) EditorLoad(Levels.Showcase());
             GUILayout.Label("saved on this device", small);
             if (Directory.Exists(LevelDir))

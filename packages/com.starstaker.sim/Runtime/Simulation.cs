@@ -375,13 +375,18 @@ namespace StarStaker.Sim
         /// </summary>
         public float PostDistSq(int i, Vec2 p)
         {
-            Vec2 a = E[i].OrderPos, b = E[i].Order == RobotOrderKind.Patrol ? E[i].OrderPos2 : a, d = b - a;
+            // 按守卫所在房间的形状量（ARC-R166）：以岗位为原点，在那里的地面内量（平地上就是平面上的距离；球面上是岗位那一处切平面里的距离）
+            var shape = Terrain.ShapeOf(E[i].M.Room);
+            Vec2 a = E[i].OrderPos, b = E[i].Order == RobotOrderKind.Patrol ? E[i].OrderPos2 : a, d = shape.Delta(a, b), q = shape.Delta(a, p);
             float len2 = d.LenSq;
-            if (len2 < 1e-6f) return Vec2.DistSq(p, a);
-            float t = ((p.X - a.X) * d.X + (p.Z - a.Z) * d.Z) / len2;
+            if (len2 < 1e-6f) return q.LenSq;
+            float t = (q.X * d.X + q.Z * d.Z) / len2;
             t = t < 0f ? 0f : t > 1f ? 1f : t;
-            return Vec2.DistSq(p, a + d * t);
+            return (q - d * t).LenSq;
         }
+
+        /// <summary>单位 i 朝 p 走的方向与大致距离（在它脚下的地面内；按它所在房间的形状，平地上就是 p 减去它的位置）。机器人、怪物、守卫的 AI 量方向、距离都用它。</summary>
+        Vec2 Toward(int i, Vec2 p) { return Terrain.ShapeOf(E[i].M.Room).Delta(E[i].M.Pos, p); }
 
         /// <summary>放到 room 号房间的 pos，站在地上。换房间的唯一写法之一（另一处是传送装置，第 2 步）。</summary>
         MotorState OnGround(MotorState m, int room, Vec2 pos)
@@ -793,17 +798,19 @@ namespace StarStaker.Sim
             var shape = Terrain.ShapeOf(room);
             if (shape.Shell)
             {
-                // 壳体上人数少、坐标首尾相接：直接遍历玩家，按真实距离比较
+                // 壳体、球面上坐标不能直接加减（格子分桶不成立）：直接遍历在场的单位，按真实距离比较。
+                // 守卫、车这些不是玩家的单位也在里面（ARC-R166；原来只遍历玩家，因为 PvP 的球场上只有玩家）
                 float bestS = range * range; int bs = -1;
                 bool[] visS = visFaction >= 0 ? Vis[visFaction] : null;
-                for (int q = 0; q < SlotEntity.Length; q++)
+                for (int j = 0; j < Count; j++)
                 {
-                    int j = SlotEntity[q];
                     if (E[j].M.Room != room || !E[j].Alive || !E[j].Deployed || !Rules.IsHostile(faction, E[j].Faction)) continue;
                     if (visS != null && !visS[j]) continue;
+                    if (skipFlyers && Rules.Units[E[j].Unit].FlyHeight > 0f) continue;
                     Vec2 rel; float relY;
                     shape.Local(p, Rules.SightHeight, E[j].M.Pos, E[j].M.Y + Rules.SightHeight, out rel, out relY);
                     float d = rel.LenSq + relY * relY;
+                    if (d < bestS && smokeCount > 0 && SmokeHides(faction, room, p, E[j].M.Pos)) continue; // 隔着烟看不见（与平地同一条）
                     if (d < bestS) { bestS = d; bs = j; }
                 }
                 return bs;
@@ -854,9 +861,9 @@ namespace StarStaker.Sim
             var shape = Terrain.ShapeOf(room);
             if (shape.Shell)
             {
-                for (int q = 0; q < SlotEntity.Length; q++)
+                // 壳体、球面：直接遍历在场的单位（守卫这些不是玩家的单位也会看，ARC-R166）
+                for (int v = 0; v < Count; v++)
                 {
-                    int v = SlotEntity[q];
                     if (E[v].M.Room != room || E[v].Faction != f || !E[v].Alive || !E[v].Deployed) continue;
                     float r = Rules.Units[E[v].Unit].SightRange;
                     Vec2 rel; float relY;
@@ -911,7 +918,7 @@ namespace StarStaker.Sim
                     if (--E[i].M.WindLeft > 0) continue;
                     int wt = E[i].WindTargetPlus1 - 1; E[i].WindTargetPlus1 = 0;
                     var ww = Rules.Weapons[Rules.Units[E[i].Unit].Weapon];
-                    if (Body(wt) && Rules.IsHostile(E[i].Faction, E[wt].Faction) && (E[wt].M.Pos - E[i].M.Pos).Len <= ww.Range * Rules.Growth.RangeMul(NpcRog(i, Rog.Range)) + Rules.NpcWindupReachSlack
+                    if (Body(wt) && Rules.IsHostile(E[i].Faction, E[wt].Faction) && Toward(i, E[wt].M.Pos).Len <= ww.Range * Rules.Growth.RangeMul(NpcRog(i, Rog.Range)) + Rules.NpcWindupReachSlack
                         && (Parts[wt] != null || Math.Abs(E[wt].M.Y - E[i].M.Y) <= Rules.MeleeVertical) && !Terrain.BandsApart(BandOf(i), BandOf(wt)))
                         Damage(i, E[i].Faction, BandOf(i), wt, ww, ww.Damage * PartMul(i, PartEffect.DamageMul), 0, 0, E[i].WindPart);
                     continue;
@@ -942,7 +949,7 @@ namespace StarStaker.Sim
                     }
                     if (E[i].Squad != 0) SquadChase(i);
                     // 奉命去某处（移动指令）的机器人不追出离那一点 RobotLeashDist 以外：否则会被引得越走越远，丢下要守的地方
-                    if (robot && E[i].Order == RobotOrderKind.Move && E[i].Target >= 0 && Vec2.DistSq(E[E[i].Target].M.Pos, E[i].OrderPos) > Rules.RobotLeashDist * Rules.RobotLeashDist) E[i].Target = -1;
+                    if (robot && E[i].Order == RobotOrderKind.Move && E[i].Target >= 0 && Terrain.ShapeOf(E[i].M.Room).Delta(E[i].OrderPos, E[E[i].Target].M.Pos).LenSq > Rules.RobotLeashDist * Rules.RobotLeashDist) E[i].Target = -1;
                     // 守卫自己在追踪距离之外（被引力雷吸出去了）：不找目标，先走回去（ARC-R115）
                     if (E[i].Posted && (E[i].Homing || PostDistSq(i, E[i].M.Pos) > Rules.RobotLeashDist * Rules.RobotLeashDist
                         || (E[i].Target >= 0 && PostDistSq(i, E[E[i].Target].M.Pos) > Rules.RobotLeashDist * Rules.RobotLeashDist))) E[i].Target = -1;
@@ -958,7 +965,7 @@ namespace StarStaker.Sim
                     if (oi >= 0)
                     {
                         var ow = Rules.Weapons[def.Weapon];
-                        Vec2 oto = Objects[oi].Pos - E[i].M.Pos;
+                        Vec2 oto = Toward(i, Objects[oi].Pos);
                         E[i].M.Facing = (float)Math.Atan2(oto.Z, oto.X);
                         if (oto.Len <= ow.Range + Rules.Growth.ObjectBodyRadius)
                         {
@@ -972,7 +979,7 @@ namespace StarStaker.Sim
                 if (t >= 0)
                 {
                     var w = Rules.Weapons[def.Weapon];
-                    Vec2 to = E[t].M.Pos - E[i].M.Pos;
+                    Vec2 to = Toward(i, E[t].M.Pos);
                     float d = to.Len;
                     bool los = Terrain.Los(E[i].M.Room, E[i].M.Pos, E[i].M.Y + Rules.SightHeight, E[t].M.Pos, E[t].M.Y + Rules.SightHeight);
                     E[i].M.Facing = (float)Math.Atan2(to.Z, to.X);
@@ -997,24 +1004,24 @@ namespace StarStaker.Sim
                     switch (E[i].Order)
                     {
                         case RobotOrderKind.Move:
-                            if (Vec2.DistSq(E[i].M.Pos, E[i].OrderPos) > Rules.RobotArriveDist * Rules.RobotArriveDist) desired = SteerTo(i, E[i].OrderPos);
+                            if (Toward(i, E[i].OrderPos).LenSq > Rules.RobotArriveDist * Rules.RobotArriveDist) desired = SteerTo(i, E[i].OrderPos);
                             break;
                         case RobotOrderKind.Follow:
                             // 跟随的对象没了：原地待命、保持警戒（PVE-123 修正，用户 2026-12-10：“玩家不操作，机器人就在原地待命，保持警戒”）。攻击指令的对象没了也一样（没有这一项就是不动）
-                            if (ValidTarget(E[i].OrderTarget) && Vec2.DistSq(E[i].M.Pos, E[E[i].OrderTarget].M.Pos) > Rules.RobotFollowDist * Rules.RobotFollowDist)
+                            if (ValidTarget(E[i].OrderTarget) && Toward(i, E[E[i].OrderTarget].M.Pos).LenSq > Rules.RobotFollowDist * Rules.RobotFollowDist)
                                 desired = SteerTo(i, E[E[i].OrderTarget].M.Pos);
                             break;
                         case RobotOrderKind.Patrol:
                         {
                             Vec2 dest = E[i].PatrolBack ? E[i].OrderPos : E[i].OrderPos2;
-                            if (Vec2.DistSq(E[i].M.Pos, dest) < Rules.PatrolTurnDist * Rules.PatrolTurnDist) E[i].PatrolBack = !E[i].PatrolBack;
+                            if (Toward(i, dest).LenSq < Rules.PatrolTurnDist * Rules.PatrolTurnDist) E[i].PatrolBack = !E[i].PatrolBack;
                             else desired = SteerTo(i, dest);
                             break;
                         }
                         case RobotOrderKind.Repair:
                             // 维修（GDD-06-R012.1；用户 2026-12-10：“修复就是移动到鼠标指定位置修复”）：先走到指定位置，途中不作战；到了就原地维修，
                             // 每秒恢复最大护盾的 RobotRepairPerSec，期间不移动、不攻击，仍可被攻击（GDD-06 主动维修的规则）
-                            if (Vec2.DistSq(E[i].M.Pos, E[i].OrderPos) > Rules.RobotArriveDist * Rules.RobotArriveDist) desired = SteerTo(i, E[i].OrderPos);
+                            if (Toward(i, E[i].OrderPos).LenSq > Rules.RobotArriveDist * Rules.RobotArriveDist) desired = SteerTo(i, E[i].OrderPos);
                             else { float full = MaxShieldOf(i); if (E[i].Shield < full) E[i].Shield = Math.Min(full, E[i].Shield + full * Rules.RobotRepairPerSec * Dt); }
                             break;
                     }
@@ -1099,21 +1106,23 @@ namespace StarStaker.Sim
         {
             E[i].SteerGoal = to; E[i].SteerTick = Tick; // 这一步是朝哪里去的：机器人的跳跃要用（朝目的地的直线上隔着水就跳，不绕远路）
             Vec2 from = E[i].M.Pos;
-            if (Rules.Units[E[i].Unit].FlyHeight > 0f) return (to - from).Normalized;
+            if (Rules.Units[E[i].Unit].FlyHeight > 0f) return Toward(i, to).Normalized;
             return WalkDir(E[i].M.Room, from, to, known);
         }
 
         /// <summary>room 号房间里，地面上从 from 去 to 的方向（SteerTo 的地面那一半；机器人玩家经 WorldView.WalkDir 也用它）。</summary>
         public Vec2 WalkDir(int room, Vec2 from, Vec2 to, DistanceField known)
         {
-            if (Terrain.WalkClear(room, from, to, Rules.WalkBodyHalfWidth)) return (to - from).Normalized;
-            var fld = known ?? GetField(to);
+            Vec2 straight = Terrain.ShapeOf(room).Delta(from, to).Normalized;
+            if (Terrain.WalkClear(room, from, to, Rules.WalkBodyHalfWidth)) return straight;
+            // 球面房间没有寻路场（ARC-R166：守卫直着走，碰到方块顺着墙面滑开，不绕远路）
+            var fld = Terrain.LevelSpace(room) ? known ?? GetField(to) : null;
             if (fld != null)
             {
                 var d = fld.Direction(from);
                 if (d.LenSq > 0) return d;
             }
-            return (to - from).Normalized;
+            return straight;
         }
 
         /// <summary>
@@ -1641,7 +1650,7 @@ namespace StarStaker.Sim
         bool HeadAim(int i, int t, bool autoPitch, float pitch)
         {
             if (autoPitch || t < 0 || !CanHeadshot(i, t)) return false;
-            float d = (E[t].M.Pos - E[i].M.Pos).Len;
+            float d = Toward(i, E[t].M.Pos).Len;
             return InHead(t, E[i].M.Y + Rules.SightHeight + (float)Math.Tan(pitch) * d);
         }
 
@@ -1897,17 +1906,30 @@ namespace StarStaker.Sim
                 int room = E[i].M.Room;
                 // 与玩家同一条通行规则（Terrain.MoveBlocked）；涉水减速也相同（WLD-87）。会飞的悬在地面以上，所以坡、水都碰不到它
                 float step = Dt * (!flying && Terrain.WaterLevel - E[i].M.Y > Rules.ShallowWaterDepth ? Rules.ShallowWaterSpeedFactor : 1f);
-                if (!flying && Terrain.Movers.Length > 0 && Terrain.LevelSpace(room)) Terrain.CarryOnMovers(ref E[i].M.Pos, ref E[i].M.Y, r);   // 站在会动的方块体上：与玩家同一条规则
+                if (!flying && Terrain.Movers.Length > 0) Terrain.Carry(room, ref E[i].M.Pos, ref E[i].M.Y, r);   // 站在会动的方块体上：与玩家同一条规则（球面上的也是，ARC-R166）
                 Vec2 from = E[i].M.Pos; float y = E[i].M.Y;
-                float nx = from.X + E[i].M.Vel.X * step;
-                if (nx > r && nx < max - r && !Terrain.MoveBlocked(room, from.X, from.Z, nx, from.Z, r, y))
+                // 与玩家同一条走法（ARC-R166）：按房间的形状走一步（平地上就是加上位移）；顶着墙（方块体、球面上的弯方块）就沿墙面走，走不成再两个方向分开试。
+                // 关卡坐标里的场地有边（离边不到半径不走）；球面房间没有边
+                var shape = Terrain.ShapeOf(room);
+                bool edged = Terrain.LevelSpace(room);
+                Vec2 v = E[i].M.Vel * step;
+                bool alongWall = false;
+                Vec2 slid;
+                if (Terrain.HasWalls(room) && v.LenSq > 0f && Terrain.SlideAlongWall(room, from, y, y, v, 1f, r, out slid)   // 与玩家同一段（Terrain.SlideAlongWall）
+                    && (!edged || (slid.X > r && slid.X < max - r && slid.Z > r && slid.Z < max - r)) && !Terrain.MoveBlocked(room, from.X, from.Z, slid.X, slid.Z, r, y)) { E[i].M.Pos = slid; alongWall = true; }
+                if (!alongWall)
                 {
-                    E[i].M.Pos.X = nx;
-                    float f1 = Terrain.FieldHeight(nx, from.Z);
-                    if (f1 > y) y = f1;
+                    Vec2 n1 = shape.Step(from, y, new Vec2(v.X, 0f));
+                    if ((!edged || (n1.X > r && n1.X < max - r)) && !Terrain.MoveBlocked(room, from.X, from.Z, n1.X, n1.Z, r, y))
+                    {
+                        E[i].M.Pos = n1;
+                        float f1 = Terrain.FieldHeight(n1.X, n1.Z);
+                        if (f1 > y) y = f1;
+                    }
+                    Vec2 at1 = E[i].M.Pos;
+                    Vec2 n2 = shape.Step(at1, y, new Vec2(0f, v.Z));
+                    if ((!edged || (n2.Z > r && n2.Z < max - r)) && !Terrain.MoveBlocked(room, at1.X, at1.Z, n2.X, n2.Z, r, y)) E[i].M.Pos = n2;
                 }
-                float nz = from.Z + E[i].M.Vel.Z * step;
-                if (nz > r && nz < max - r && !Terrain.MoveBlocked(room, E[i].M.Pos.X, from.Z, E[i].M.Pos.X, nz, r, y)) E[i].M.Pos.Z = nz;
                 if (solidCount > 0) SolidBlocksMove(i, from);
                 // 高度：会飞的保持在地面或水面以上 FlyHeight（不超过天花板）；地面单位站在地面上，走下可行走的坡时贴着地面，落差更大则按重力坠落
                 Vec2 at = E[i].M.Pos;
@@ -1917,7 +1939,7 @@ namespace StarStaker.Sim
                     continue;
                 }
                 float ground = Terrain.Ground(room, at.X, at.Z, r, E[i].M.Y);
-                if (E[i].Jumping || E[i].M.Y - ground > Rules.MaxWalkSlope * (at - from).Len + Terrain.StepEps)
+                if (E[i].Jumping || E[i].M.Y - ground > Rules.MaxWalkSlope * shape.GroundDist(from, at) + Terrain.StepEps)
                 {
                     // 跳在空中的机器人受的重力按它的滞空等级减小，和玩家同一个系数（PVE-132）；别的单位是普通的坠落
                     float g = Rules.Gravity * (E[i].Jumping ? Math.Max(Rules.RobotMaxFlightScale, Rules.GravityScale(AttrOf(i, Attr.Flight))) : 1f);
@@ -1939,7 +1961,6 @@ namespace StarStaker.Sim
             {
                 int c0 = cellOf[i];
                 if (c0 < 0 || !E[i].Alive) continue;
-                float ri = Rules.Units[E[i].Unit].Radius;
                 int cx = c0 % gridN, cz = c0 / gridN;
                 for (int z = Math.Max(0, cz - 1); z <= Math.Min(gridN - 1, cz + 1); z++)
                 for (int x = Math.Max(0, cx - 1); x <= Math.Min(gridN - 1, cx + 1); x++)
@@ -1949,47 +1970,79 @@ namespace StarStaker.Sim
                     {
                         int j = cellItems[k];
                         if (j <= i || !E[j].Alive || E[j].M.Room != E[i].M.Room) continue; // 不同房间的互不相碰（ARC-R155）
-                        // 谁和谁有碰撞体积（PVE-47、64，所有场地同一条）：
-                        // 玩家与玩家互相穿过；玩家与自己一方的机器人互相穿过（友军不挡路）；
-                        // 玩家碰到敌方的机器人、怪物，碰到能源动物：对方被挤开、被挡住，玩家自己不被推（NET-01：自己的角色不因别人挤过来而被服务器纠正）；
-                        // 挤不动的单位（首领）谁也穿不过：碰到它的一方被挡开，玩家也一样；
-                        // 其余的机器人、怪物之间各让一半。
-                        bool pi = E[i].Kind == EntityKind.Player, pj = E[j].Kind == EntityKind.Player;
-                        if (pi && pj) continue;
-                        UnitDef di = Rules.Units[E[i].Unit], dj = Rules.Units[E[j].Unit];
-                        if (di.Immovable && dj.Immovable) continue;
-                        bool solid = di.Immovable || dj.Immovable;
-                        // 正在归位的守卫（ARC-R115、R119）从玩家身上穿过去：横版里它绕不开、跳不过，不然路上站个人它就回不了岗位
-                        if ((pi || pj) && !solid && (E[i].Homing || E[j].Homing)) continue;
-                        if ((pi || pj) && !solid && !Rules.IsHostile(E[i].Faction, E[j].Faction) && (pi ? dj : di).Brain != UnitBrain.Animal) continue;
-                        float rr = ri + dj.Radius;
+                        if (!Terrain.LevelSpace(E[i].M.Room)) continue;   // 球面房间里的两两相挤在下面另一遍里（地面坐标的格子在接缝两边不相邻）
                         Vec2 d = E[j].M.Pos - E[i].M.Pos;
-                        float d2 = d.LenSq;
-                        if (d2 >= rr * rr) continue;
-                        float dist = (float)Math.Sqrt(d2);
-                        Vec2 push = dist > 1e-4f ? d * ((rr - dist) * 0.5f / dist) : new Vec2(0.01f * ((i & 1) == 0 ? 1 : -1), 0.01f);
-                        if (pi || pj || solid)
-                        {
-                            // 有玩家参与时看高度：一个在天上一个在地上，碰不到
-                            float hi = di.Height > 0f ? di.Height : Rules.BodyHeight, hj = dj.Height > 0f ? dj.Height : Rules.BodyHeight;
-                            if ((pi || pj) && (E[i].M.Y >= E[j].M.Y + hj || E[j].M.Y >= E[i].M.Y + hi)) continue;
-                            bool moveJ = di.Immovable || (!dj.Immovable && pi); // 让路的一方：挤不动的不让；否则是不是玩家的那一方
-                            if (moveJ) TryNudge(j, push * 2f, dj.Radius); else TryNudge(i, new Vec2(-push.X * 2f, -push.Z * 2f), ri);
-                            continue;
-                        }
-                        TryNudge(i, new Vec2(-push.X, -push.Z), ri);
-                        TryNudge(j, push, rr - ri);
+                        PushPair(i, j, d, d);
                     }
                 }
             }
+            // 球面房间：同一个房间里的每两个人都比（人少：内部关卡的一个球面房间、PvP 的一张球场），距离、方向按各自脚下的切平面量
+            bool spheres = false;
+            for (int rm = 0; rm < Terrain.RoomCount; rm++) if (Terrain.ShapeOf(rm).Sphere) spheres = true;
+            if (spheres)
+                for (int i = 0; i < Count; i++)
+                {
+                    if (cellOf[i] < 0 || !E[i].Alive || Terrain.LevelSpace(E[i].M.Room)) continue;
+                    var shape = Terrain.ShapeOf(E[i].M.Room);
+                    for (int j = i + 1; j < Count; j++)
+                    {
+                        if (cellOf[j] < 0 || !E[j].Alive || E[j].M.Room != E[i].M.Room) continue;
+                        Vec2 dij = shape.Delta(E[i].M.Pos, E[j].M.Pos), dji = shape.Delta(E[j].M.Pos, E[i].M.Pos);
+                        PushPair(i, j, dij, new Vec2(-dji.X, -dji.Z));
+                    }
+                }
+        }
+
+        /// <summary>
+        /// 两个单位挤一下（同一个房间里、都活着）：d 是 j 相对 i 在哪（按 i 脚下的坐标量），dAtJ 是“离开 i 的方向”按 j 脚下的坐标量。
+        /// 平地上两者都是两人位置相减；球面房间里各在各的切平面里量（ARC-R166 之后：接缝两边也挤得开）。
+        /// </summary>
+        void PushPair(int i, int j, Vec2 d, Vec2 dAtJ)
+        {
+            // 谁和谁有碰撞体积（PVE-47、64，所有场地同一条）：
+            // 玩家与玩家互相穿过；玩家与自己一方的机器人互相穿过（友军不挡路）；
+            // 玩家碰到敌方的机器人、怪物，碰到能源动物：对方被挤开、被挡住，玩家自己不被推（NET-01：自己的角色不因别人挤过来而被服务器纠正）；
+            // 挤不动的单位（首领）谁也穿不过：碰到它的一方被挡开，玩家也一样；
+            // 其余的机器人、怪物之间各让一半。
+            float ri = Rules.Units[E[i].Unit].Radius;
+            bool pi = E[i].Kind == EntityKind.Player, pj = E[j].Kind == EntityKind.Player;
+            if (pi && pj) return;
+            UnitDef di = Rules.Units[E[i].Unit], dj = Rules.Units[E[j].Unit];
+            if (di.Immovable && dj.Immovable) return;
+            bool solid = di.Immovable || dj.Immovable;
+            // 正在归位的守卫（ARC-R115、R119）从玩家身上穿过去：横版里它绕不开、跳不过，不然路上站个人它就回不了岗位
+            if ((pi || pj) && !solid && (E[i].Homing || E[j].Homing)) return;
+            if ((pi || pj) && !solid && !Rules.IsHostile(E[i].Faction, E[j].Faction) && (pi ? dj : di).Brain != UnitBrain.Animal) return;
+            float rr = ri + dj.Radius;
+            float d2 = d.LenSq;
+            if (d2 >= rr * rr) return;
+            float dist = (float)Math.Sqrt(d2);
+            Vec2 push = dist > 1e-4f ? d * ((rr - dist) * 0.5f / dist) : new Vec2(0.01f * ((i & 1) == 0 ? 1 : -1), 0.01f);
+            Vec2 pushJ = dist > 1e-4f ? dAtJ * ((rr - dist) * 0.5f / dist) : push;   // 推 j 的方向，在 j 脚下量（平地上就是 push）
+            if (pi || pj || solid)
+            {
+                // 有玩家参与时看高度：一个在天上一个在地上，碰不到
+                float hi = di.Height > 0f ? di.Height : Rules.BodyHeight, hj = dj.Height > 0f ? dj.Height : Rules.BodyHeight;
+                if ((pi || pj) && (E[i].M.Y >= E[j].M.Y + hj || E[j].M.Y >= E[i].M.Y + hi)) return;
+                bool moveJ = di.Immovable || (!dj.Immovable && pi); // 让路的一方：挤不动的不让；否则是不是玩家的那一方
+                if (moveJ) TryNudge(j, pushJ * 2f, dj.Radius); else TryNudge(i, new Vec2(-push.X * 2f, -push.Z * 2f), ri);
+                return;
+            }
+            TryNudge(i, new Vec2(-push.X, -push.Z), ri);
+            TryNudge(j, pushJ, rr - ri);
         }
 
         void TryNudge(int i, Vec2 d, float r)
         {
-            float nx = E[i].M.Pos.X + d.X, nz = E[i].M.Pos.Z + d.Z;
-            if (nx <= r || nz <= r || nx >= Rules.ArenaSize - r || nz >= Rules.ArenaSize - r) return;
             Vec2 from = E[i].M.Pos;
             int room = E[i].M.Room;
+            float nx, nz;
+            if (Terrain.LevelSpace(room))
+            {
+                nx = E[i].M.Pos.X + d.X; nz = E[i].M.Pos.Z + d.Z;
+                if (nx <= r || nz <= r || nx >= Rules.ArenaSize - r || nz >= Rules.ArenaSize - r) return;
+            }
+            else { Vec2 to = Terrain.ShapeOf(room).Step(from, E[i].M.Y, d); nx = to.X; nz = to.Z; }   // 球面房间：按房间的形状走这一小步，没有边
             if (E[i].Kind == EntityKind.Player ? PlayerMotor.Blocked(room, from, nx, nz, r, Terrain, Rules.Zones, E[i].Faction, E[i].M.Y) : Terrain.MoveBlocked(room, from.X, from.Z, nx, nz, r, E[i].M.Y)) return;
             E[i].M.Pos.X = nx; E[i].M.Pos.Z = nz;
         }

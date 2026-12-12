@@ -244,6 +244,11 @@ namespace StarStaker.Sim
     {
         public bool Enabled;
         public float CheckpointRadius = 1.5f;   // 离检查点、终点这么近（水平与竖直都算）就算碰到
+        /// <summary>
+        /// 星球房间的天花板按几级滞空的跳跃高度算（ARC-R168，用户 2026-12-13 00:14：“离球心不超过半径加9级滞空的高度作为房间的天花板”）：
+        /// 离球心不超过“半径 + 这一级的跳跃高度”的东西都算这个房间的，人也最高升到这里。
+        /// </summary>
+        public int PlanetCeilingFlight = 9;
         public float RetrySec = 1f;             // 掉下去或被打倒之后，过这么久回到最近的检查点（ARC-R63：次数不限）
         public float PlateReach = 0.3f;         // 脚底离压力板的板面不超过这么高才算踩着
         public float SwitchRearmSec = 0.4f;     // 开关挨了一下之后，这么久之内再挨不算（同一下攻击只切换一次）
@@ -272,9 +277,6 @@ namespace StarStaker.Sim
         public float SwingCatch = 1.5f;         // 离摆荡点比绳长多出这么远以内按跳跃键就钩得上（占位）
         public float RailReach = 0.5f;          // 脚离滑轨不超过这么远就算踩上了（占位）
         public float WindAccel = 40f;           // 气流把人加速到它的速度有多快（米/秒²，占位）
-        public float BoltSpeed = 12f;           // 射击装置的弹丸速度（米/秒，占位）
-        public float BoltRadius = 0.2f;         // 弹丸的半径（占位）
-        public float BoltMaxLen = 60f;          // 弹丸最多飞多远
         public float TeleportRearmSec = 1.5f;   // 传送之后这么久之内同一个人不再被这台装置传送（免得两头来回弹）
         public const int CountdownSteps = 16;   // 倒计时压力板的状态分几档发给客户端（画剩下多少用）
         public int CrateBreakHits = 3;          // 箱子挨几下打破、回到原处（ARC-R77）
@@ -282,7 +284,6 @@ namespace StarStaker.Sim
         public float BeamMaxLen = 80f;          // 能源光束最多照多远
         public int BeamMaxBounces = 16;         // 一束最多反射几次
         public float KeyUseReach = 1.2f;        // 带着钥匙的人离门这么近，门就开
-        public float HazardRearmSec = 1f;       // 同一个人被同一件周期障碍碰到之后，这么久之内不再扣（占位；要比它从人身上扫过去的时间长，否则扫一次扣两下）
         public float HazardReach = 0.1f;        // 身体离周期障碍这么近就算碰到
     }
 
@@ -446,6 +447,12 @@ namespace StarStaker.Sim
         public float LungeHangSec = 0.5f;    // 空中突进命中后的滞留时间（ARN-19）
         /// <summary>飞行等级越高越不受重力影响（ARN-16）：0 级正常，10 级完全失重。</summary>
         public float GravityScale(int flight) { return flight >= MaxFlight ? 0f : 1f - flight / (float)MaxFlight; }
+        /// <summary>这一级滞空从平地起跳能跳多高（满级能一直飞，没有“跳多高”，不能问）。</summary>
+        public float JumpHeightAt(int flight)
+        {
+            if (flight >= MaxFlight) throw new ArgumentOutOfRangeException("flight", "level " + flight + " flies; it has no jump height");
+            return JumpHeight / GravityScale(flight);
+        }
         /// <summary>起跳的竖直速度：玩家的跳跃与机器人的跳跃（PVE-132）用同一个数。</summary>
         public float JumpSpeed { get { return (float)Math.Sqrt(2f * Gravity * JumpHeight); } }
         /// <summary>
@@ -457,7 +464,7 @@ namespace StarStaker.Sim
 
         // ---- 单位与武器的编号：唯一的定义处。数值表（DefaultUnits、DefaultWeapons）按这些名字填，别处一律用名字，不写数字 ----
         public const int WeaponSword = 0, WeaponRifle = 1, WeaponClaw = 2, WeaponBolter = 3, WeaponLaser = 4, WeaponGrenade = 5, WeaponHammer = 6,
-                         WeaponNativeClaw = 7, WeaponNativeDart = 8, WeaponNativeSling = 9, WeaponEliteMaul = 10, WeaponBossFist = 11, WeaponNone = 12, WeaponEnvironment = 13, WeaponFortTurret = 14, WeaponTriMine = 15, WeaponMarkShot = 16, WeaponCount = 17;
+                         WeaponNativeClaw = 7, WeaponNativeDart = 8, WeaponNativeSling = 9, WeaponEliteMaul = 10, WeaponBossFist = 11, WeaponNone = 12, WeaponEnvironment = 13, WeaponFortTurret = 14, WeaponTriMine = 15, WeaponMarkShot = 16, WeaponTrapShooter = 17, WeaponTrapSpikes = 18, WeaponTrapBar = 19, WeaponCount = 20;
         public const int UnitRifle = 0, UnitSword = 1, UnitMonster = 2, UnitRobotMelee = 3, UnitRobotRanged = 4, UnitLaser = 5, UnitGrenade = 6, UnitHammer = 7,
                          UnitNativeGrunt = 8, UnitNativeFlyer = 9, UnitNativeShooter = 10, UnitNativeElite = 11, UnitNativeBoss = 12, UnitAnimalLow = 13, UnitAnimalHigh = 14, UnitFortBuilding = 15, UnitShip = 16, UnitCar = 17, UnitCount = 18;
         /// <summary>玩家入场时可选的单位：步枪、剑、激光枪、榴弹炮、双手锤（CMB-08：目前只在入场时选）。陪练机器人也按这个次序轮换。</summary>
@@ -517,6 +524,14 @@ namespace StarStaker.Sim
         }
 
         // ---------- 占位数值表 ----------
+        /// <summary>武器的名字对应的编号（关卡蓝图里写名字）；没有这个名字返回 -1。</summary>
+        public static int WeaponNamed(string name)
+        {
+            var w = DefaultWeapons();
+            for (int k = 0; k < w.Length; k++) if (w[k] != null && w[k].Name == name) return k;
+            return -1;
+        }
+
         public static WeaponDef[] DefaultWeapons()
         {
             var w = new WeaponDef[WeaponCount];
@@ -554,6 +569,11 @@ namespace StarStaker.Sim
             // 数值是 PVE-76（用户 2026-12-09 试玩后把候选值转正）：每下 5、射程 20 米
             w[WeaponFortTurret]  = new WeaponDef { Name = "fort-turret",  Class = DamageClass.Ranged, Damage = 10f /* 占位：每栋外墙一座。原来每个象限一座、每下 5（PVE-76），八座合计与现在四座合计相同——外墙武器的总火力先保持不变（同 ARC-R46 对总耐久的处理）；2026-12-12 的自动对局里不翻倍时守方明显变弱 */, Range = 20f, CooldownSec = 0.5f };
             // 三角雷（GDD-03-R004）：落地后过一小段引信爆炸。基础形态固定造成目标最大护盾 33% 的伤害（GDD-01-R009.3：是 33%，不是 1/3）；爆炸半径是占位
+            // 内部世界的射击装置开的武器（ARC-R174、R175、R177）：攻击范围以内有玩家才开火，一发沿地面飞到攻击范围为止；几秒一发是冷却。全部占位
+            w[WeaponTrapShooter] = new WeaponDef { Name = "trap-shooter", Class = DamageClass.Fixed, Flags = DamageFlags.BypassSingleHitCap /* 同原来的“环境”伤害 */, Damage = 40f, Range = 15f, CooldownSec = 3f, ProjectileSpeed = 12f };
+            // 尖刺、会动的横杆（ARC-R180、R181）：碰上的那一下就扣，一直碰着每隔冷却再扣一下。全部占位
+            w[WeaponTrapSpikes]  = new WeaponDef { Name = "trap-spikes", Class = DamageClass.Fixed, Flags = DamageFlags.BypassSingleHitCap, Damage = 60f, CooldownSec = 1f };
+            w[WeaponTrapBar]     = new WeaponDef { Name = "trap-bar",    Class = DamageClass.Fixed, Flags = DamageFlags.BypassSingleHitCap, Damage = 60f, CooldownSec = 1f };
             w[WeaponMarkShot]    = new WeaponDef { Name = "mark-shot", Class = DamageClass.Ranged, Range = 30f, ProjectileSpeed = 40f, Tracer = true }; // 永久标靶的派生弹道（肉鸽远程追踪 6 级）：伤害是目标最大护盾的 1%（SixRules.MarkDamage）；射程、弹速占位
             w[WeaponTriMine]     = new WeaponDef { Name = "tri-mine",     Class = DamageClass.Fixed, MaxShieldFraction = 0.33f, HeavyShieldFraction = 0.10f, StructureShieldFraction = 0.03f, BlastRadius = 5f };
             w[WeaponEnvironment] = new WeaponDef { Name = "environment",  Class = DamageClass.Fixed, Flags = DamageFlags.BypassSingleHitCap };

@@ -76,23 +76,23 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(0f, s.E[a].M.Y);
         }
 
+        // ARC-R172（2026-12-13，取代 ARN-01 的“远处的人会被地平线挡住”）：视线、子弹都沿弧面走，没有地平线
         [Fact]
-        public void TheHorizonHidesPeopleOnTheGroundButNotFlyers()
+        public void ThereIsNoHorizonSightAndBulletsFollowTheArc()
         {
             int a, b; var s = Open(out a, out b);
             var t = s.Terrain;
             Place(s, a, b, 8f, 0f);
             Assert.True(t.Los(0, s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 0.8f));       // 近处看得见
             Place(s, a, b, 20f, 0f);
-            Assert.False(t.Los(0, s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 0.8f));      // 20 米外已经在地平线下面
-            Assert.True(t.Los(0, s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 10f));        // 对方升到 10 米就露出来了：飞得高看得远，也被看得远
-            // 地平线下面的人打不到
+            Assert.True(t.Los(0, s.E[a].M.Pos, 0.8f, s.E[b].M.Pos, 0.8f));       // 20 米外也看得见：视线沿着弧面，没有地平线
+            // 20 米外的人打得到：子弹沿着弧面飞
             var log = new EventLog(); s.Events = log;
             s.Rules.Weapons[1].Range = 40f;
             s.Step(); s.Step();
             In(s, a, new Vec2(0, 0), InputCmd.Light); s.Step();
             for (int k = 0; k < 40; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); }
-            Assert.Equal(0, Hits(log, b));
+            Assert.True(Hits(log, b) > 0, "the bullet did not follow the arc to the target");
         }
 
         [Fact]

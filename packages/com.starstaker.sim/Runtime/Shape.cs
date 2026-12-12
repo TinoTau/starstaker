@@ -43,10 +43,19 @@ namespace StarStaker.Sim
         }
 
         /// <summary>球面：outer 为假是球壳的内壁（壳中斗），为真是星球的表面（迷你星球）。</summary>
-        public ArenaShape(float radius, float chart, bool outer)
+        public ArenaShape(float radius, float chart, bool outer) : this(radius, chart, outer, float.MaxValue) { }
+
+        /// <summary>top：这个球面房间的天花板（离球面最高能到多高）；PvP 的球场不设（float.MaxValue，用玩法的 Ceiling）。</summary>
+        public ArenaShape(float radius, float chart, bool outer, float top)
         {
-            Shell = true; Sphere = true; Outer = outer; Radius = radius; Chart = chart;
+            Shell = true; Sphere = true; Outer = outer; Radius = radius; Chart = chart; Top = top;
         }
+
+        /// <summary>
+        /// 天花板：脚底离地面最高能到多高（与玩法的 Ceiling 取小的那个）。内部关卡的星球房间是 9 级滞空的跳跃高度（ARC-R168，LevelBlueprint.PlanetCeiling）；
+        /// 其余形状不设（float.MaxValue）。
+        /// </summary>
+        public readonly float Top = float.MaxValue;
 
         /// <summary>离地面的高度对应的“到球心的距离”。</summary>
         float Rad(float y) { return Outer ? Radius + y : Radius - y; }
@@ -154,13 +163,63 @@ namespace StarStaker.Sim
             eu = new V3(-s, c, 0); up = new V3(-c, -s, 0); ev = new V3(0, 0, 1);
         }
 
+        // ---- 弧面坐标（ARC-R169：“所有物体的延伸和移动都按弧面来，迷你星球的意思就是把平面坐标变成弧面坐标”） ----
+        /// <summary>
+        /// 从球面上 n（单位向量，从球心指出去）出发、沿球面走到 w 那个方向：走过的弧长分到 n 处的两根切线方向 e1、e2 上（a、b）。rc 是量弧长用的半径（球面的半径）。
+        /// 平面上的“相对位置”到了球面上就是这个：离得多远按弧长算，与高度无关。
+        /// </summary>
+        public static void ArcLog(V3 n, V3 e1, V3 e2, float rc, V3 w, out float a, out float b)
+        {
+            a = 0f; b = 0f;
+            float wl = w.Len; if (wl < 1e-6f) return;
+            V3 u = w * (1f / wl); float cs = V3.Dot(n, u); V3 t = u - n * cs; float sn = t.Len;
+            if (sn < 1e-7f) { if (cs < 0f) a = rc * (float)Math.PI; return; }   // 正对面（对跖点）：离原点半圈，方向任取长边方向；不能当成原点
+            float s = rc * (float)Math.Atan2(sn, cs) / sn;
+            a = V3.Dot(t, e1) * s; b = V3.Dot(t, e2) * s;
+        }
+
+        /// <summary>ArcLog 的逆：从 n 沿球面朝 e1·a + e2·b 的方向走那么长的弧，到的那个方向（单位向量）。</summary>
+        public static V3 ArcExp(V3 n, V3 e1, V3 e2, float rc, float a, float b)
+        {
+            float d = (float)Math.Sqrt(a * a + b * b);
+            if (d < 1e-7f) return n;
+            float th = d / rc;
+            return n * (float)Math.Cos(th) + (e1 * a + e2 * b) * ((float)Math.Sin(th) / d);
+        }
+
+        /// <summary>chart 那一处的一片地面坐标（球面房间；ARC-R170）：长边方向 e1。</summary>
+        public GroundPatch PatchAt(Vec2 chart, V3 e1) { return GroundPatch.Make(World(chart, 0f) * (1f / Radius), e1, Radius, Outer); }
+
+        /// <summary>chart 那一处的一片地面坐标，长边方向取关卡的 X 投到切平面上（CurvedPart.LevelX）。</summary>
+        public GroundPatch PatchAt(Vec2 chart)
+        {
+            V3 eu, up, ev; Frame(chart, out eu, out up, out ev);
+            return PatchAt(chart, CurvedPart.LevelX(up, eu));
+        }
+
+        /// <summary>同 Local，但地面内的两个分量按弧长算（ARC-R169）。平的场地与 Local 相同。</summary>
+        public void ArcLocal(Vec2 o, float oy, Vec2 p, float py, out Vec2 rel, out float relY)
+        {
+            if (!Sphere) { Local(o, oy, p, py, out rel, out relY); return; }
+            V3 eu, up, ev; Frame(o, out eu, out up, out ev);
+            float a, h, b; PatchAt(o, eu).ToFlat(World(p, py), out a, out h, out b);   // o 那一片地面坐标（ARC-R170）
+            rel = new Vec2(a, b); relY = h - oy;
+        }
+
         /// <summary>以 o 为原点、o 处的“上”为纵轴，点 p 的相对位置：rel 是地面内的两个分量，relY 是高度差。</summary>
         public void Local(Vec2 o, float oy, Vec2 p, float py, out Vec2 rel, out float relY)
         {
             if (!Shell) { rel = p - o; relY = py - oy; return; }
-            V3 d = World(p, py) - World(o, oy);
             V3 eu, up, ev;
             Frame(o, out eu, out up, out ev);
+            if (Sphere)
+            {
+                // 星球、壳（ARC-R170、R172）：o 那一片地面坐标里的位置——横向按弧长，高度差按离球面量。子弹、视线、索敌、命中都由此按弧面走，没有地平线
+                float a, h, b; GroundPatch.Make(World(o, 0f) * (1f / Radius), eu, Radius, Outer).ToFlat(World(p, py), out a, out h, out b);
+                rel = new Vec2(a, b); relY = h - oy;
+                return;
+            }
+            V3 d = World(p, py) - World(o, oy);
             rel = new Vec2(V3.Dot(d, eu), V3.Dot(d, ev)); relY = V3.Dot(d, up);
         }
 
@@ -170,7 +229,8 @@ namespace StarStaker.Sim
             if (!Shell) { p = o + rel; py = oy + relY; return; }
             V3 eu, up, ev;
             Frame(o, out eu, out up, out ev);
-            V3 w = World(o, oy) + eu * rel.X + ev * rel.Z + up * relY;
+            V3 w = Sphere ? GroundPatch.Make(World(o, 0f) * (1f / Radius), eu, Radius, Outer).ToWorld(rel.X, oy + relY, rel.Z)   // 星球、壳：沿地面坐标走（ARC-R170、R172）
+                          : World(o, oy) + eu * rel.X + ev * rel.Z + up * relY;
             ToChart(w.X, w.Y, w.Z, out p, out py);
         }
 
@@ -180,6 +240,17 @@ namespace StarStaker.Sim
             if (!Shell) return;
             V3 eu, up, ev;
             Frame(o, out eu, out up, out ev);
+            if (Sphere)
+            {
+                // 星球、壳：o 那一片沿地面挪到 p，方向跟着转过去（沿弧飞的东西方向不变，ARC-R172）；竖直的那一份还是竖直的
+                var g = GroundPatch.Make(World(o, 0f) * (1f / Radius), eu, Radius, Outer);
+                float a, h, b; g.ToFlat(World(p, 0f), out a, out h, out b);
+                var moved = g.Moved(a, b);
+                V3 tw = moved.E1 * v.X + moved.E2 * v.Z;
+                Frame(p, out eu, out up, out ev);
+                v = new Vec2(V3.Dot(tw, eu), V3.Dot(tw, ev));
+                return;
+            }
             V3 w = eu * v.X + ev * v.Z + up * vy;
             Frame(p, out eu, out up, out ev);
             v = new Vec2(V3.Dot(w, eu), V3.Dot(w, ev)); vy = V3.Dot(w, up);
@@ -211,6 +282,7 @@ namespace StarStaker.Sim
         public float GroundDist(Vec2 a, Vec2 b)
         {
             if (!Shell) return (float)Math.Sqrt(Vec2.DistSq(a, b));
+            if (Sphere) { Vec2 rel; float ry; Local(a, 0f, b, 0f, out rel, out ry); return (float)Math.Sqrt(rel.LenSq); }   // 沿球面的弧长（ARC-R172）
             return (World(a, 0f) - World(b, 0f)).Len;
         }
 
@@ -218,6 +290,7 @@ namespace StarStaker.Sim
         public float DistSq3(Vec2 a, float ay, Vec2 b, float by)
         {
             if (!Shell) { float dx = a.X - b.X, dy = ay - by, dz = a.Z - b.Z; return dx * dx + dy * dy + dz * dz; }
+            if (Sphere) { Vec2 rel; float ry; Local(a, ay, b, by, out rel, out ry); return rel.LenSq + ry * ry; }   // 地面坐标里的距离（ARC-R172）
             V3 d = World(a, ay) - World(b, by);
             return V3.Dot(d, d);
         }
@@ -258,7 +331,7 @@ namespace StarStaker.Sim
         /// <summary>只有一个房间（0 号）的玩法。</summary>
         public static RoomTable Single(ArenaShape shape) { return new RoomTable(new[] { shape }, new[] { new Vec3(0f, 0f, 0f) }, new LevelRoom[0]); }
 
-        /// <summary>内部关卡：0 号是房间外面，第 k 个房间是 k+1 号。chart：球面房间摊开后正方形的边长（关卡的边长）。</summary>
+        /// <summary>内部关卡：0 号是房间外面，第 k 个房间是 k+1 号。chart：关卡的边长（球面房间摊开后的正方形不超过它）。</summary>
         public static RoomTable ForLevel(LevelRoom[] rooms, float chart)
         {
             var s = new ArenaShape[rooms.Length + 1]; var o = new Vec3[rooms.Length + 1];
@@ -268,11 +341,16 @@ namespace StarStaker.Sim
                 var rm = rooms[k];
                 if (rm.Floor == RoomFloor.Flat) { s[k + 1] = ArenaShape.Flat; continue; }
                 float radius = Math.Min(rm.Half.X, Math.Min(rm.Half.Y, rm.Half.Z));
-                s[k + 1] = new ArenaShape(radius, chart, rm.Floor == RoomFloor.Planet);
+                // 摊开的正方形和球面一样大（面积相同，地面坐标的一格大约就是 1 米，和 PvP 的球场一样；ARC-R166 时改）；不超过关卡的边长（快照按它量化）
+                bool planet = rm.Floor == RoomFloor.Planet;
+                s[k + 1] = new ArenaShape(radius, Math.Min(chart, radius * SquarePerRadius), planet, planet ? LevelBlueprint.PlanetCeiling : float.MaxValue);   // 星球的天花板（ARC-R168）；壳里升过球心就到了对面，没有天花板
                 o[k + 1] = rm.Pos;
             }
             return new RoomTable(s, o, (LevelRoom[])rooms.Clone());
         }
+
+        /// <summary>和半径 1 的球面积相同的正方形的边长：√(4π)。</summary>
+        public const float SquarePerRadius = 3.5449077f;
 
         public int Count { get { return shapes.Length; } }
         public ArenaShape Shape(int room) { return shapes[room]; }
@@ -292,13 +370,226 @@ namespace StarStaker.Sim
             return new Spot(r, c, y);
         }
 
-        /// <summary>反过来：房间里的一处在关卡里是哪一点（画面、编辑器用）。</summary>
+        /// <summary>反过来：房间里的一处在关卡里是哪一点（编辑器、蓝图用）。关卡坐标里的房间（平的、圆筒）原样返回。</summary>
         public Vec3 ToLevel(Spot at)
         {
-            var s = shapes[at.Room];
-            if (!s.Sphere) return new Vec3(at.Pos.X, at.Y, at.Pos.Z);
-            V3 w = s.World(at.Pos, at.Y); var o = origins[at.Room];
-            return new Vec3(w.X + o.X, w.Y + o.Y, w.Z + o.Z);
+            if (LevelSpace(at.Room)) return new Vec3(at.Pos.X, at.Y, at.Pos.Z);
+            V3 w = World(at.Room, at.Pos, at.Y);
+            return new Vec3(w.X, w.Y, w.Z);
+        }
+
+        /// <summary>
+        /// 锚点 anchor 加上偏移 off（写在锚点那一片地面坐标里：横向两个是弧长，off.Y 是离球面高出多少）落在 room 号球面房间的哪一处（地面坐标与离球面的高度）。
+        /// 会动的方块体的几块（CurvedMover.Make）、连在一起的水（编辑器，ARC-R178）都按它摆。
+        /// </summary>
+        public void AnchorChart(int room, Vec3 anchor, Vec3 off, out Vec2 chart, out float y)
+        {
+            var shape = shapes[room];
+            float ya;
+            ToChart(room, new V3(anchor.X, anchor.Y, anchor.Z), out chart, out ya);
+            y = ya + off.Y;
+            if (off.X == 0f && off.Z == 0f) return;
+            V3 w = shape.PatchAt(chart).ToWorld(off.X, 0f, off.Z);
+            float yy; shape.ToChart(w.X, w.Y, w.Z, out chart, out yy);
+        }
+
+        /// <summary>同上，换回关卡里的一点。关卡坐标里的房间就是 anchor + off。</summary>
+        public Vec3 FromAnchor(Vec3 anchor, Vec3 off)
+        {
+            int room = RoomOfPoint(anchor);
+            if (LevelSpace(room)) return anchor + off;
+            Vec2 c; float y; AnchorChart(room, anchor, off, out c, out y);
+            return ToLevel(new Spot(room, c, y));
+        }
+
+        /// <summary>FromAnchor 的反面：关卡里的一点 p 写成锚点那一片地面坐标里的偏移。</summary>
+        public Vec3 ToAnchor(Vec3 anchor, Vec3 p)
+        {
+            int room = RoomOfPoint(anchor);
+            if (LevelSpace(room)) return p - anchor;
+            var shape = shapes[room];
+            Vec2 ca, cp; float ya, yp;
+            ToChart(room, new V3(anchor.X, anchor.Y, anchor.Z), out ca, out ya);
+            ToChart(room, new V3(p.X, p.Y, p.Z), out cp, out yp);
+            float x, h, z; shape.PatchAt(ca).ToFlat(shape.World(cp, 0f), out x, out h, out z);
+            return new Vec3(x, yp - ya, z);
+        }
+
+        /// <summary>
+        /// 关卡里 a、b 两点之间那条路线上的第 u 处（0 是 a，1 是 b）。同一个球面房间里：平地上的直线换到弧面上（ARC-R169、R170）——
+        /// 在 a 那一片地面坐标（GroundPatch）里走直线，横向按弧长、离球面的高度均匀变，与会动的方块体沿弧走（CurvedMover）是同一个换算。
+        /// 关卡坐标里的房间、两点不在同一个房间：关卡里的直线。编辑器画两头之间的路线用它。
+        /// </summary>
+        public Vec3 Along(Vec3 a, Vec3 b, float u)
+        {
+            var sa = ToRoom(a);
+            if (LevelSpace(sa.Room) || RoomOfPoint(b) != sa.Room) return a + (b - a) * u;
+            var shape = shapes[sa.Room]; var g = shape.PatchAt(sa.Pos); var o = O3(sa.Room);
+            float xa, ha, za, xb, hb, zb;
+            g.ToFlat(new V3(a.X, a.Y, a.Z) - o, out xa, out ha, out za);
+            g.ToFlat(new V3(b.X, b.Y, b.Z) - o, out xb, out hb, out zb);
+            V3 w = g.ToWorld(xa + (xb - xa) * u, ha + (hb - ha) * u, za + (zb - za) * u) + o;
+            return new Vec3(w.X, w.Y, w.Z);
+        }
+
+        /// <summary>
+        /// 画面里的位置：room 号房间里的一处（地面坐标 + 高度）在真实三维空间里的哪一点。所有房间画在同一个空间里：
+        /// 平的房间就是关卡坐标；圆筒按它自己弯；球面房间的球心摆在关卡里它的房间中心（PvP 的单房间球场球心在原点）。
+        /// </summary>
+        public V3 World(int room, Vec2 p, float y) { return shapes[room].World(p, y) + O3(room); }
+
+        /// <summary>反过来：真实空间里的一点在 room 号房间里是哪一处。</summary>
+        public void ToChart(int room, V3 w, out Vec2 p, out float y) { var o = O3(room); shapes[room].ToChart(w.X - o.X, w.Y - o.Y, w.Z - o.Z, out p, out y); }
+
+        V3 O3(int room) { var o = origins[room]; return new V3(o.X, o.Y, o.Z); }
+    }
+}
+
+namespace StarStaker.Sim
+{
+    /// <summary>
+    /// 内部关卡里放在星球、壳房间里的一块方块体，换成跟着球面弯的方块（ARC-R156、R158）：room 是它在的房间，Box 在那个房间自己的坐标里。
+    /// </summary>
+    /// <summary>
+    /// 地面坐标的一小片（ARC-R169、R170：“把水平地面变成弧面”）。平地上的东西怎么写，在球面房间里就照样写在这一片里：
+    /// 横向两个方向 (x, z) 是从原点 N 沿球面走过的弧长（分到长边方向 E1、宽边方向 E2 上），h 是离球面多高。
+    /// 只有“地面坐标 → 真实空间”这一步（ToWorld / ToFlat）知道是弧面：墙沿半径竖直、光束和平台沿弧走、东西的移动，都是这一步顺带出来的。
+    /// 东西在地面坐标里挪 (dx, dz)，就是把它这一片沿球面挪过去（Moved），朝向跟着转。
+    /// </summary>
+    public struct GroundPatch
+    {
+        public V3 N, E1, E2;   // 原点（从球心指出去的单位向量）与那里的长边、宽边方向
+        public float R;        // 球面的半径：弧长都按它量
+        public bool Outer;     // 站在球外（星球）；否则站在内壁上（壳），“上”朝球心
+
+        public V3 Up { get { return Outer ? N : N * -1f; } }
+
+        /// <summary>原点 n、长边方向 e1（在切平面里）的一片。宽边方向 = 长边 × 上。</summary>
+        public static GroundPatch Make(V3 n, V3 e1, float r, bool outer)
+        {
+            var g = new GroundPatch { N = n, E1 = e1, R = r, Outer = outer };
+            g.E2 = V3.Cross(e1, g.Up);
+            return g;
+        }
+
+        /// <summary>真实空间（房间自己的坐标，球心是原点）里的一点在这一片的地面坐标：横向弧长 x、z，离球面 h。</summary>
+        public void ToFlat(V3 w, out float x, out float h, out float z)
+        {
+            ArenaShape.ArcLog(N, E1, E2, R, w, out x, out z);
+            float l = w.Len; h = Outer ? l - R : R - l;
+        }
+
+        /// <summary>这一片的地面坐标 (x, h, z) 在真实空间里的哪一点。</summary>
+        public V3 ToWorld(float x, float h, float z)
+        {
+            return ArenaShape.ArcExp(N, E1, E2, R, x, z) * (Outer ? R + h : R - h);
+        }
+
+        /// <summary>把这一片沿地面挪 (dx, dz)：原点沿球面走过去，长边、宽边方向跟着转（平地上就是平移）。</summary>
+        public GroundPatch Moved(float dx, float dz)
+        {
+            float d = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (d < 1e-7f) return this;
+            V3 t = (E1 * dx + E2 * dz) * (1f / d), k = V3.Cross(N, t);
+            float a = d / R;
+            var g = this;
+            g.N = Turn(N, k, a); g.E1 = Turn(E1, k, a); g.E2 = Turn(E2, k, a);
+            return g;
+        }
+
+        /// <summary>v 绕单位向量 k 转 a 弧度（罗德里格斯公式）。</summary>
+        public static V3 Turn(V3 v, V3 k, float a)
+        {
+            float c = (float)Math.Cos(a), s = (float)Math.Sin(a);
+            return v * c + V3.Cross(k, v) * s + k * (V3.Dot(k, v) * (1f - c));
+        }
+    }
+
+    /// <summary>
+    /// 星球、壳房间里的一组会动的方块体（ARC-R166）：每块在轨迹起点 A 的弯方块，加上 A 到 B 在地面坐标里的位移 D 与高度变化 Rise。
+    /// 走到 u（0 到 1，SolidTrack.U）时，每块的那一片沿地面挪 u × D、高度加 u × Rise——与平地上“A + (B − A) × u”是同一句话（ARC-R170）。
+    /// </summary>
+    public struct CurvedMover
+    {
+        public int Mover, Room;
+        public Terrain.BoxObj[] AtA;
+        public Vec2 D; public float Rise;
+
+        /// <summary>A 到 B 转过的角度（弧度）。</summary>
+        public float Angle { get { return AtA.Length == 0 ? 0f : (float)Math.Sqrt(D.LenSq) / AtA[0].P.R; } }
+
+        public Terrain.BoxObj Pose(int part, float u)
+        {
+            var b = AtA[part];
+            b.P = b.P.Moved(D.X * u, D.Z * u);
+            b.Bottom += Rise * u; b.Top += Rise * u;
+            return b;
+        }
+
+        /// <summary>
+        /// 蓝图里的第 m 组会动的方块体（在 room 号球面房间里）换成这样。轨迹的两头各有一个“锚点”（关卡里的一点，落在球面房间里）：
+        /// 每块在那一头的中心 = 锚点 + 它在关卡里离锚点的偏移，偏移写在锚点那一片地面坐标里（关卡的 X → 长边方向，Y → 上，Z → 宽边方向）。
+        /// 平台的锚点就是它自己那一头的中心（偏移是 0）；跷跷板的两块板的锚点是跷跷板的中心（板在两侧、上下走）。A 到 B 的位移按第一块量。
+        /// </summary>
+        public static CurvedMover Make(RoomTable table, int room, int m, LevelMover lm, Vec3 anchorA, Vec3 anchorB)
+        {
+            var cm = new CurvedMover { Mover = m, Room = room, AtA = new Terrain.BoxObj[lm.Parts.Length] };
+            float ya0 = 0f, yb0;
+            for (int i = 0; i < lm.Parts.Length; i++)
+            {
+                var p = lm.Parts[i];
+                Vec2 c; float y;
+                Place(table, room, anchorA, lm.A + p.Pos - anchorA, out c, out y);
+                if (i == 0) ya0 = y;
+                cm.AtA[i] = CurvedPart.BendAt(table.Shape(room), c, y, p);
+            }
+            Vec2 cb0;
+            Place(table, room, anchorB, lm.B + lm.Parts[0].Pos - anchorB, out cb0, out yb0);
+            float dx, dh, dz;
+            cm.AtA[0].P.ToFlat(table.Shape(room).World(cb0, 0f), out dx, out dh, out dz);   // B 在 A 那一片地面坐标里的位置
+            cm.D = new Vec2(dx, dz);
+            cm.Rise = yb0 - ya0;
+            return cm;
+        }
+
+        /// <summary>锚点 anchor 加上偏移 off（写在锚点那一片地面坐标里）落在球面房间的哪一处：地面坐标与离球面的高度。偏移是 0 就是锚点自己。</summary>
+        static void Place(RoomTable table, int room, Vec3 anchor, Vec3 off, out Vec2 chart, out float y) { table.AnchorChart(room, anchor, off, out chart, out y); }
+    }
+
+    public struct CurvedPart
+    {
+        public int Room;
+        public Terrain.BoxObj Box;
+
+        /// <summary>
+        /// 关卡里写的一块方块体（中心、三个半边长、转角）换成 room 号房间里弯的方块：中心正下方那一点是它的底面中心，
+        /// 离球面的高度上下各 Half.Y；长、宽在那一点的切平面里，长边朝着它在关卡里长边的方向（投到切平面上；几乎竖直时用那里的坐标轴）。
+        /// 只认水平的转角（Validate 不让球面房间里的方块体有俯仰、侧倾）。
+        /// </summary>
+        public static Terrain.BoxObj Bend(RoomTable table, int room, BlueprintPart p)
+        {
+            Vec2 chart; float yc;
+            table.ToChart(room, new V3(p.Pos.X, p.Pos.Y, p.Pos.Z), out chart, out yc);
+            return BendAt(table.Shape(room), chart, yc, p);
+        }
+
+        /// <summary>同 Bend，中心已经换成了地面坐标 chart、离球面 yc（只用 p 的半边长与转角）。</summary>
+        public static Terrain.BoxObj BendAt(ArenaShape shape, Vec2 chart, float yc, BlueprintPart p)
+        {
+            V3 eu, up, ev;
+            shape.Frame(chart, out eu, out up, out ev);
+            var axis = Solid.Turned(p.Pos, p.Half, p.Yaw, 0f, 0f).AxisX;
+            V3 a = new V3(axis.X, axis.Y, axis.Z);
+            V3 t = a - up * V3.Dot(a, up);
+            V3 e1 = t.Len > 1e-3f ? t.Normalized : eu;
+            return new Terrain.BoxObj { P = shape.PatchAt(chart, e1), HalfU = p.Half.X, HalfV = p.Half.Z, Bottom = yc - p.Half.Y, Top = yc + p.Half.Y };
+        }
+
+        /// <summary>关卡的 X 方向投到“上”为 up 的切平面里（几乎竖直时用 fallback）：弯的方块的长边、锚点坐标系的 X 都按它。</summary>
+        public static V3 LevelX(V3 up, V3 fallback)
+        {
+            V3 t = new V3(1f, 0f, 0f) - up * up.X;
+            return t.Len > 1e-3f ? t.Normalized : fallback;
         }
     }
 }

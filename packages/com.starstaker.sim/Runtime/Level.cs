@@ -84,15 +84,56 @@ namespace StarStaker.Sim
         public LevelRoom[] Rooms = new LevelRoom[0];
         public const int MaxRooms = 12;
         public const float MaxSize = 768f;   // 关卡（内部世界）最大多大：按产区尺寸的 768 米（ARC-R150，用户 2026-12-12 20:10）；房间不能伸到关卡外面，所以房间的上限也是它
-        /// <summary>这一点在第几个房间里（从 0 起）；不在任何房间里返回 -1。</summary>
+        /// <summary>
+        /// 这一点在第几个房间里（从 0 起）；不在任何房间里返回 -1。平的、壳的房间是它那块长方体；
+        /// 星球房间是离球心不超过“半径 + 天花板”的一个球（ARC-R168：球是盒子的内切球，正对盒子面的地方离开球面一点就出了盒子）。
+        /// 编辑器、蓝图检查、对局里的房间表都只从这里判。
+        /// </summary>
         public static int RoomAt(LevelRoom[] rooms, Vec3 p)
         {
-            for (int r = 0; r < rooms.Length; r++)
-                if (Math.Abs(p.X - rooms[r].Pos.X) <= rooms[r].Half.X && Math.Abs(p.Y - rooms[r].Pos.Y) <= rooms[r].Half.Y && Math.Abs(p.Z - rooms[r].Pos.Z) <= rooms[r].Half.Z) return r;
+            for (int r = 0; r < rooms.Length; r++) if (InRoom(rooms[r], p)) return r;
             return -1;
         }
+
+        static bool InRoom(LevelRoom rm, Vec3 p)
+        {
+            float dx = p.X - rm.Pos.X, dy = p.Y - rm.Pos.Y, dz = p.Z - rm.Pos.Z;
+            if (rm.Floor == RoomFloor.Planet) { float reach = PlanetReach(rm); return dx * dx + dy * dy + dz * dz <= reach * reach; }
+            return Math.Abs(dx) <= rm.Half.X && Math.Abs(dy) <= rm.Half.Y && Math.Abs(dz) <= rm.Half.Z;
+        }
+
+        /// <summary>星球房间的范围离球心多远：半径（盒子最短的半宽）+ 天花板。</summary>
+        public static float PlanetReach(LevelRoom rm) { return Math.Min(rm.Half.X, Math.Min(rm.Half.Y, rm.Half.Z)) + PlanetCeiling; }
+
+        /// <summary>
+        /// 星球房间的天花板：离球面最高能到多高，= InnerRules.PlanetCeilingFlight 级滞空的跳跃高度（ARC-R168；按默认规则的跳跃高度算，内部关卡不改它）。
+        /// 房间的范围与人能升到的高度都用这一个数。
+        /// </summary>
+        public static readonly float PlanetCeiling = new MatchRuleSet().JumpHeightAt(new InnerRules().PlanetCeilingFlight);
+
+        /// <summary>两个房间的范围有没有重叠（星球是球，别的是长方体）。</summary>
+        static bool RoomsOverlap(LevelRoom a, LevelRoom b)
+        {
+            const float eps = 1e-3f;
+            bool pa = a.Floor == RoomFloor.Planet, pb = b.Floor == RoomFloor.Planet;
+            if (pa && pb)
+            {
+                float dx = a.Pos.X - b.Pos.X, dy = a.Pos.Y - b.Pos.Y, dz = a.Pos.Z - b.Pos.Z, s = PlanetReach(a) + PlanetReach(b) - eps;
+                return dx * dx + dy * dy + dz * dz < s * s;
+            }
+            if (pa || pb)
+            {
+                var ball = pa ? a : b; var box = pa ? b : a; float reach = PlanetReach(ball) - eps;
+                float qx = Math.Max(box.Pos.X - box.Half.X, Math.Min(ball.Pos.X, box.Pos.X + box.Half.X)) - ball.Pos.X;
+                float qy = Math.Max(box.Pos.Y - box.Half.Y, Math.Min(ball.Pos.Y, box.Pos.Y + box.Half.Y)) - ball.Pos.Y;
+                float qz = Math.Max(box.Pos.Z - box.Half.Z, Math.Min(ball.Pos.Z, box.Pos.Z + box.Half.Z)) - ball.Pos.Z;
+                return qx * qx + qy * qy + qz * qz < reach * reach;
+            }
+            return Math.Abs(a.Pos.X - b.Pos.X) < a.Half.X + b.Half.X - eps && Math.Abs(a.Pos.Y - b.Pos.Y) < a.Half.Y + b.Half.Y - eps && Math.Abs(a.Pos.Z - b.Pos.Z) < a.Half.Z + b.Half.Z - eps;
+        }
         public int[] HiddenSolids = new int[0];   // 哪几块不动的方块体是隐形的（ARC-R110），按 Solids 里的序号，从小到大
-        public const int MaxSolids = 400, MaxMovers = 40, MaxMech = 30, MaxCheckpoints = 20;
+        public const int MaxSolids = 400, MaxMech = 30, MaxCheckpoints = 20;
+        public static int MaxMovers = 80;   // 占位：一张关卡最多几件会动的东西（平台、水，连同箱子；连在一起的一片水算一件）。原来 40；画面的省法做完之后调到 80（ARC-R180，负担见 2026-12-13-movers-load）
         /// <summary>通关录像最长多少秒（占位）。</summary>
         public const float MaxProofSec = 1800f;
 
@@ -128,8 +169,8 @@ namespace StarStaker.Sim
             {
                 sb.Append("mech ").Append(p.Kind.ToString().ToLowerInvariant());
                 sb.Append(" pos=").Append(V(p.Pos)).Append(" radius=").Append(F(p.Radius)).Append(" latch=").Append(B(p.Latch));
-                sb.Append(" solid=").Append(p.Solid.ToString(CultureInfo.InvariantCulture)).Append(" mover=").Append(p.Mover.ToString(CultureInfo.InvariantCulture)).Append(p.Kind == MechKind.Seesaw ? " mover2=" + p.Mover2.ToString(CultureInfo.InvariantCulture) : "").Append(" return=").Append(B(p.Return));
-                sb.Append(" half=").Append(V(p.Half)).Append(" a=").Append(V(p.Track.A)).Append(" b=").Append(V(p.Track.B)).Append(" period=").Append(F(p.PeriodSec)).Append(" damage=").Append(F(p.Damage));
+                sb.Append(" solid=").Append(p.Solid.ToString(CultureInfo.InvariantCulture)).Append(" mover=").Append(p.Mover.ToString(CultureInfo.InvariantCulture)).Append(p.Kind == MechKind.Seesaw ? " mover2=" + p.Mover2.ToString(CultureInfo.InvariantCulture) : "").Append(p.Kind == MechKind.Shooter || p.Kind == MechKind.Hazard ? " weapon=" + (p.Weapon >= 0 && p.Weapon < MatchRuleSet.WeaponCount ? MatchRuleSet.DefaultWeapons()[p.Weapon].Name : "?") : "").Append(" return=").Append(B(p.Return));
+                sb.Append(" half=").Append(V(p.Half)).Append(" a=").Append(V(p.Track.A)).Append(" b=").Append(V(p.Track.B)).Append(" period=").Append(F(p.PeriodSec));
                 sb.Append(" who=").Append(p.Who.ToString().ToLowerInvariant()).Append(" on=").Append(F(p.OnSec)).Append(" off=").Append(F(p.OffSec)).Append(" hold=").Append(F(p.HoldSec));
                 sb.Append(" turn=").Append(V(p.Turn)).Append(" turnon=").Append(V(p.TurnOn));
                 sb.Append(" power=").Append(F(p.Power)).Append(" people=").Append(p.People.ToString(CultureInfo.InvariantCulture));
@@ -225,12 +266,12 @@ namespace StarStaker.Sim
                                 case "solid": p.Solid = int.Parse(val, CultureInfo.InvariantCulture); break;
                                 case "mover": p.Mover = int.Parse(val, CultureInfo.InvariantCulture); break;
                                 case "mover2": p.Mover2 = int.Parse(val, CultureInfo.InvariantCulture); break;
+                                case "weapon": p.Weapon = MatchRuleSet.WeaponNamed(val); if (p.Weapon < 0) throw new FormatException("line " + line + ": there is no weapon called '" + val + "'"); break;
                                 case "return": p.Return = PB(val, line); break;
                                 case "half": p.Half = PV(val, line); break;
                                 case "a": p.Track.A = PV(val, line); break;
                                 case "b": p.Track.B = PV(val, line); break;
                                 case "period": p.PeriodSec = PF(val, line); break;
-                                case "damage": p.Damage = PF(val, line); break;
                                 case "who": { SensorWho who; if (!Enum.TryParse(val, true, out who) || !Enum.IsDefined(typeof(SensorWho), who)) throw new FormatException("line " + line + ": who '" + val + "' is not players, hostiles or anyone"); p.Who = who; break; }
                                 case "on": p.OnSec = PF(val, line); break;
                                 case "off": p.OffSec = PF(val, line); break;
@@ -281,7 +322,7 @@ namespace StarStaker.Sim
             for (int k = 0; k < mech.Length; k++)
             {
                 var p = mech[k]; string me = "mechanism " + k + " (" + p.Kind + ")";
-                if (p.Kind == MechKind.Door)
+                if (p.Kind == MechKind.Door && p.Curved < 0)   // 星球、壳房间里的门：方块体是弯方块（定型后才有 Curved，ARC-R167），在蓝图里已经按方块体的序号查过
                 {
                     if ((uint)p.Solid >= (uint)solids) problems.Add(me + " names solid " + p.Solid + " of " + solids);
                     else if (doorOf.ContainsKey(p.Solid)) problems.Add(me + " and mechanism " + doorOf[p.Solid] + " are both the door for solid " + p.Solid);
@@ -306,7 +347,7 @@ namespace StarStaker.Sim
                         if (p.Return && movers[p.Mover].Track.PeriodTicks <= 0) problems.Add(me + " is a go-and-return platform but its mover does not travel");
                     }
                 }
-                if (p.Kind == MechKind.Hazard && (p.Half.X <= 0f || p.Half.Y <= 0f || p.Half.Z <= 0f || p.Damage <= 0f)) problems.Add(me + " needs a size and a damage");
+                if (p.Kind == MechKind.Hazard && (p.Half.X <= 0f || p.Half.Y <= 0f || p.Half.Z <= 0f || p.Weapon < 0 || p.Weapon >= MatchRuleSet.WeaponCount)) problems.Add(me + " needs a size and a weapon");
                 if ((p.Kind == MechKind.Plate || p.Kind == MechKind.Switch || p.Kind == MechKind.Key || p.Kind == MechKind.Sensor || p.Kind == MechKind.Receiver) && p.Radius <= 0f) problems.Add(me + " needs a radius");
                 if ((p.Kind == MechKind.Crate || p.Kind == MechKind.Mirror) && (p.Half.X <= 0f || p.Half.Y <= 0f || p.Half.Z <= 0f)) problems.Add(me + " needs a size");
                 if (p.Kind == MechKind.Bounce && (p.Radius <= 0f || p.Power <= 0f)) problems.Add(me + " needs a radius and a height to bounce to");
@@ -318,7 +359,7 @@ namespace StarStaker.Sim
                 if (p.Kind == MechKind.Rail && (p.Power <= 0f || (p.Track.B - p.Pos).Len < 1f)) problems.Add(me + " needs a speed, and to be at least 1 m long");
                 if (p.Kind == MechKind.Wind && (p.Half.X <= 0f || p.Half.Y <= 0f || p.Half.Z <= 0f || p.Power <= 0f)) problems.Add(me + " needs a size and a speed");
                 if (p.Kind == MechKind.Plate && (p.People < 0 || p.People > 4)) problems.Add(me + " asks for " + p.People + " people; 0 to 4");
-                if (p.Kind == MechKind.Shooter && (p.PeriodSec <= 0f || p.Damage <= 0f)) problems.Add(me + " needs a firing interval and a damage");
+                if (p.Kind == MechKind.Shooter && (p.Weapon < 0 || p.Weapon >= MatchRuleSet.WeaponCount)) problems.Add(me + " needs a weapon");
                 if (p.Kind == MechKind.Teleport && (p.Radius <= 0f || (p.Track.B - p.Pos).Len < p.Radius * 2f)) problems.Add(me + " needs a radius, and its two ends at least two radii apart");
                 if (p.Kind == MechKind.Plate && (p.HoldSec < 0f || (p.HoldSec > 0f && p.Latch))) problems.Add(me + " is either a countdown plate or one that stays on, not both");
                 if (p.Kind == MechKind.Timer && p.Inputs.Length == 0 && (p.OnSec <= 0f || p.OffSec <= 0f)) problems.Add(me + " reads nothing, so it cycles, and needs an on time and an off time");
@@ -347,12 +388,27 @@ namespace StarStaker.Sim
             return Dist3(g.Pos + d * t, p);
         }
 
+        /// <summary>
+        /// 已经能放进星球、壳房间的机关（ARC-R166、R167）：传送装置；按“离机关那一点多远”判的触发器（压力板、开关、感应器、钥匙卡、磁力开关）；
+        /// 不看位置的（线路、定时器）；门（它的方块体变成一块弯方块）；受控的平台、跷跷板（会动的方块体沿弧走、按球面的上下升降，ARC-R166）；范围类机关（弹跳垫、气流、重力区、滑轨、摆荡点、磁性表面）、周期障碍（尖刺、横杆）、射击装置、能源光束（发射器、镜子、接收器）、箱子：在它自己的弧面坐标里算（ARC-R169）。水和平台同一套（ARC-R171）。
+        /// </summary>
+        public static bool OnCurvedNow(MechKind kind)
+        {
+            switch (kind)
+            {
+                case MechKind.Teleport: case MechKind.Plate: case MechKind.Switch: case MechKind.Sensor: case MechKind.Key:
+                case MechKind.MagnetSwitch: case MechKind.Relay: case MechKind.Timer: case MechKind.Door: case MechKind.Platform: case MechKind.Seesaw:
+                case MechKind.Bounce: case MechKind.Wind: case MechKind.Gravity: case MechKind.Rail: case MechKind.Swing: case MechKind.Magnet: case MechKind.Hazard: case MechKind.Shooter: case MechKind.Emitter: case MechKind.Mirror: case MechKind.Receiver: case MechKind.Crate: return true;
+                default: return false;
+            }
+        }
+
         /// <summary>what 在 p：落在星球、壳的房间里就记一条问题（见 Validate 里的说明）。</summary>
         void NotOnCurvedYet(List<string> problems, string what, Vec3 p)
         {
             int r = RoomAt(Rooms, p);
             if (r >= 0 && Rooms[r].Floor != RoomFloor.Flat)
-                problems.Add(what + " is in room " + (r + 1) + ", which has a " + RoomFloors.Names[(int)Rooms[r].Floor] + " floor; for now only the start, checkpoints, goal and teleporter ends can be there (blocks and other parts on a curved floor come in the next step)");
+                problems.Add(what + " is in room " + (r + 1) + ", which has a " + RoomFloors.Names[(int)Rooms[r].Floor] + " floor; for now only blocks, guards, cars, the start, checkpoints, goal, teleporter ends, plates, switches, sensors, keys, magnet switches, relays, timers, doors, moving platforms, platform controls, seesaws, bounce pads, wind, gravity zones, rails, swing points, magnets, spikes, moving obstacles, shooters, emitters, mirrors, receivers and crates can be there (other parts on a curved floor come later)");
         }
 
         public List<string> Validate()
@@ -375,16 +431,37 @@ namespace StarStaker.Sim
                 // 房间可以放大（ARC-R145），但不能伸到关卡外面：关卡的大小有上限（Size 的检查），所以房间也就有了上限
                 if (Rooms[a].Pos.X - Rooms[a].Half.X < -1e-3f || Rooms[a].Pos.X + Rooms[a].Half.X > Size + 1e-3f || (!Side && (Rooms[a].Pos.Z - Rooms[a].Half.Z < -1e-3f || Rooms[a].Pos.Z + Rooms[a].Half.Z > Size + 1e-3f))) problems.Add("room " + (a + 1) + " reaches outside the level");
                 for (int b = a + 1; b < Rooms.Length; b++)
-                    if (Math.Abs(Rooms[a].Pos.X - Rooms[b].Pos.X) < Rooms[a].Half.X + Rooms[b].Half.X - 1e-3f && Math.Abs(Rooms[a].Pos.Y - Rooms[b].Pos.Y) < Rooms[a].Half.Y + Rooms[b].Half.Y - 1e-3f && Math.Abs(Rooms[a].Pos.Z - Rooms[b].Pos.Z) < Rooms[a].Half.Z + Rooms[b].Half.Z - 1e-3f)
-                        problems.Add("rooms " + (a + 1) + " and " + (b + 1) + " overlap");
+                    if (RoomsOverlap(Rooms[a], Rooms[b])) problems.Add("rooms " + (a + 1) + " and " + (b + 1) + " overlap" + (Rooms[a].Floor == RoomFloor.Planet || Rooms[b].Floor == RoomFloor.Planet ? " (a planet room reaches " + PlanetCeiling.ToString("0.#", CultureInfo.InvariantCulture) + " m above its surface)" : ""));
             }
-            // 星球、壳的房间（ARC-R154、R156）：重构第 2 步做到“走得进去、绕着球走、从传送装置进出”。里面暂时只能放起点、检查点、终点和传送装置的两头；
-            // 方块体、别的机关、守卫、车贴着球面摆是第 3 步（R158 的弯方块）。在那之前放进去的东西会按关卡坐标算，和球面对不上，所以这里先拦下
-            for (int s = 0; s < Solids.Length; s++) NotOnCurvedYet(problems, "solid " + s, Solids[s].Pos);
-            for (int m = 0; m < Movers.Length; m++) NotOnCurvedYet(problems, "mover " + m, Movers[m].A);
-            for (int k = 0; k < Mech.Length; k++) if (Mech[k].Kind != MechKind.Teleport) NotOnCurvedYet(problems, "mechanism " + k + " (" + Mech[k].Kind + ")", Mech[k].Pos);
-            for (int g = 0; g < Guards.Length; g++) { NotOnCurvedYet(problems, "guard " + g, Guards[g].Pos); if (Guards[g].Patrols) NotOnCurvedYet(problems, "guard " + g + "'s patrol end", Guards[g].PatrolTo); }
-            for (int c = 0; c < Cars.Length; c++) NotOnCurvedYet(problems, "car " + c, Cars[c]);
+            // 星球、壳的房间（ARC-R154、R156）：重构第 3 步做到“方块体跟着球面弯”（R158）。里面暂时只能放不动的方块体、起点、检查点、终点和传送装置的两头；
+            // 会动的方块体、别的机关、守卫、车放进去会按关卡坐标算，和球面对不上，所以这里先拦下。
+            // 弯的方块只认水平的转角，也不能是门、隐形的（门、隐形要机关和眼，那些在球面房间里还没有）
+            for (int s = 0; s < Solids.Length; s++)
+            {
+                int r = RoomAt(Rooms, Solids[s].Pos);
+                if (r < 0 || Rooms[r].Floor == RoomFloor.Flat) continue;
+                string where = "solid " + s + " is in room " + (r + 1) + ", which has a " + RoomFloors.Names[(int)Rooms[r].Floor] + " floor; ";
+                if (Solids[s].Pitch != 0f || Solids[s].Roll != 0f) problems.Add(where + "blocks there follow the curve and cannot be tilted");
+                if (Array.IndexOf(HiddenSolids, s) >= 0) problems.Add(where + "it cannot be hidden there yet");
+                for (int k = 0; k < Mech.Length; k++) if (Mech[k].Solid == s && Mech[k].Kind != MechKind.Door) problems.Add(where + "mechanism " + k + " (" + Mech[k].Kind + ") cannot use it there yet");   // 门可以（ARC-R167）
+            }
+            // 会动的方块体（ARC-R166）：可以放进星球、壳房间，沿着球面的弧走；两头要在同一个房间里。水也是（ARC-R171：海洋就是盖满整个星球的池塘，同一种）。整组转动、倾斜的块还不行
+            for (int m = 0; m < Movers.Length; m++)
+            {
+                if (Movers[m].Parts.Length == 0) continue;
+                int ra = RoomAt(Rooms, Movers[m].A + Movers[m].Parts[0].Pos), rb = RoomAt(Rooms, Movers[m].B + Movers[m].Parts[0].Pos);
+                bool curvedA = ra >= 0 && Rooms[ra].Floor != RoomFloor.Flat, curvedB = rb >= 0 && Rooms[rb].Floor != RoomFloor.Flat;
+                if (!curvedA && !curvedB) continue;
+                string where = "mover " + m + " is in a room with a curved floor; ";
+                if (ra != rb) problems.Add(where + "both of its ends must be in that room");
+                if (Movers[m].YawDeg != 0f || Movers[m].YawDegPerSec != 0f) problems.Add(where + "it cannot turn there yet");
+                foreach (var p in Movers[m].Parts) if (p.Pitch != 0f || p.Roll != 0f) { problems.Add(where + "its blocks follow the curve and cannot be tilted"); break; }
+            }
+            for (int k = 0; k < Mech.Length; k++) if (!OnCurvedNow(Mech[k].Kind)) NotOnCurvedYet(problems, "mechanism " + k + " (" + Mech[k].Kind + ")", Mech[k].Pos);
+            // 守卫、车可以放进去（ARC-R166）；巡逻的两头要在同一个房间里（巡逻的路是在那个房间里走的）
+            for (int g = 0; g < Guards.Length; g++)
+                if (Guards[g].Patrols && RoomAt(Rooms, Guards[g].Pos) != RoomAt(Rooms, Guards[g].PatrolTo))
+                    problems.Add("guard " + g + "'s patrol end is in another room than its post");
             for (int h = 0; h < HiddenSolids.Length; h++)
             {
                 if (HiddenSolids[h] < 0 || HiddenSolids[h] >= Solids.Length) problems.Add("hidden solid " + HiddenSolids[h] + " does not exist");
@@ -428,11 +505,12 @@ namespace StarStaker.Sim
                 Vec3 at = mk.Value; float y;
                 if (at.X < 1f || at.Z < 1f || at.X > Size - 1f || at.Z > Size - 1f) { problems.Add("the " + mk.Key + " is outside the level"); continue; }
                 if (Side && Math.Abs(at.Z - PlaneZ) > 1e-3f) problems.Add("the " + mk.Key + " is not on the side-scroller's plane");
-                // 星球、壳的房间里（ARC-R155 第 2 步）：地面就是那个球面。起点、检查点要站在球面上（与“站在方块体顶面上”同一个容差）；终点可以悬空，但不能钻进球面里
+                // 星球、壳的房间里（ARC-R155 第 2、3 步）：地面是那个球面，和放在上面的弯方块的顶面。起点、检查点要站在其中一个上面（与“站在方块体顶面上”同一个容差）；
+                // 终点可以悬空，但不能钻进球面里
                 var spot = table != null ? table.ToRoom(at) : new Spot(0, new Vec2(at.X, at.Z), at.Y);
                 if (table != null && !table.LevelSpace(spot.Room))
                 {
-                    bool ok = mk.Key == "goal" ? spot.Y >= -0.05f : Math.Abs(spot.Y) <= 0.05f;
+                    bool ok = mk.Key == "goal" ? spot.Y >= -0.05f : Math.Abs(spot.Y) <= 0.05f || OnCurvedTop(level.Curved, table, spot);
                     if (!ok) problems.Add("the " + mk.Key + " does not stand on the " + RoomFloors.Names[(int)Rooms[spot.Room - 1].Floor] + " floor of room " + spot.Room + " (it is " + spot.Y.ToString("0.00", CultureInfo.InvariantCulture) + " m above it)");
                     continue;
                 }
@@ -441,6 +519,18 @@ namespace StarStaker.Sim
                 else if (at.Y < FailBelowY) problems.Add("the " + mk.Key + " is below the fail line");
             }
             return problems;
+        }
+
+        /// <summary>at（球面房间里的一处）是不是正站在那个房间里某块弯方块的顶面上（水平范围按 Terrain 的同一条规则）。</summary>
+        static bool OnCurvedTop(CurvedPart[] curved, RoomTable table, Spot at)
+        {
+            V3 w = table.Shape(at.Room).World(at.Pos, at.Y);
+            foreach (var c in curved)
+            {
+                float lx, lz;
+                if (c.Room == at.Room && Math.Abs(at.Y - c.Box.Top) <= 0.05f && Terrain.Beside(in c.Box, w, 0f, out lx, out lz)) return true;
+            }
+            return false;
         }
 
         // ------------------------------------------------------------------ 定型
@@ -458,13 +548,36 @@ namespace StarStaker.Sim
 
         SolidLevel BuildUnchecked(int tickHz)
         {
-            var statics = new Solid[Solids.Length];
-            for (int i = 0; i < statics.Length; i++) statics[i] = ToSolid(Solids[i]);
+            // 星球、壳房间里的方块体换成跟着球面弯的方块（ARC-R156、R158），不进关卡坐标里的那一组；其余的按原来的次序，
+            // 机关、隐形标记里写的方块体序号跟着换成新的序号（弯的方块不能是门、隐形的：Validate 不让）
+            var table = RoomTable.ForLevel(Rooms, Size);
+            var flat = new System.Collections.Generic.List<Solid>(); var curved = new System.Collections.Generic.List<CurvedPart>();
+            var index = new int[Solids.Length]; var curvedIndex = new int[Solids.Length];
+            for (int i = 0; i < Solids.Length; i++)
+            {
+                int room = table.RoomOfPoint(Solids[i].Pos);
+                if (table.LevelSpace(room)) { index[i] = flat.Count; flat.Add(ToSolid(Solids[i])); continue; }
+                index[i] = -1; curvedIndex[i] = curved.Count;
+                curved.Add(new CurvedPart { Room = room, Box = CurvedPart.Bend(table, room, Solids[i]) });
+            }
+            var statics = flat.ToArray();
             // 会动的方块体：先是蓝图里写的那几组，后面每个箱子一组（箱子的位置由对局记着，不走轨迹）
             var movers = new SolidMover[Movers.Length + CrateCount()];
+            var curvedMovers = new System.Collections.Generic.List<CurvedMover>();
+            var seesawCentre = new System.Collections.Generic.Dictionary<int, Vec3>();   // 跷跷板的板：锚点是跷跷板的中心
+            foreach (var p in Mech) if (p.Kind == MechKind.Seesaw) { seesawCentre[p.Mover] = p.Pos; seesawCentre[p.Mover2] = p.Pos; }
             for (int m = 0; m < Movers.Length; m++)
             {
-                var parts = new Solid[Movers[m].Parts.Length];
+                int mroom = Movers[m].Parts.Length > 0 ? table.RoomOfPoint(Movers[m].A + Movers[m].Parts[0].Pos) : 0;
+                bool bent = !table.LevelSpace(mroom);
+                if (bent)
+                {
+                    // 球面房间里的：形状另记，这一组在关卡坐标里是空的（ARC-R166）
+                    Vec3 anchorA = Movers[m].A + Movers[m].Parts[0].Pos, anchorB = Movers[m].B + Movers[m].Parts[0].Pos, centre;
+                    if (seesawCentre.TryGetValue(m, out centre)) { anchorA = centre; anchorB = centre; }
+                    curvedMovers.Add(CurvedMover.Make(table, mroom, m, Movers[m], anchorA, anchorB));
+                }
+                var parts = new Solid[bent ? 0 : Movers[m].Parts.Length];
                 for (int i = 0; i < parts.Length; i++) parts[i] = ToSolid(Movers[m].Parts[i]);
                 movers[m] = new SolidMover
                 {
@@ -480,7 +593,8 @@ namespace StarStaker.Sim
                 var p = Mech[k];
                 mech[k] = new MechPart
                 {
-                    Kind = p.Kind, Pos = p.Pos, Radius = p.Radius, Latch = p.Latch, Solid = p.Solid, Mover = p.Mover, Mover2 = p.Mover2, Return = p.Return, Half = p.Half, Damage = p.Damage,
+                    Kind = p.Kind, Pos = p.Pos, Radius = p.Radius, Latch = p.Latch, Solid = p.Solid >= 0 && p.Solid < index.Length ? index[p.Solid] : p.Solid, Mover = p.Mover,
+                    Curved = p.Kind == MechKind.Door && p.Solid >= 0 && p.Solid < index.Length && index[p.Solid] < 0 ? curvedIndex[p.Solid] : -1, Mover2 = p.Mover2, Weapon = p.Weapon, Return = p.Return, Half = p.Half,
                     PeriodSec = p.PeriodSec, Who = p.Who, OnSec = p.OnSec, OffSec = p.OffSec, HoldSec = p.HoldSec, Inputs = (int[])p.Inputs.Clone(), All = p.All, Invert = p.Invert,
                     Turn = p.Turn, TurnOn = p.TurnOn, Power = p.Power, People = p.People,
                     Track = new SolidTrack { A = p.Track.A, B = p.Track.B, PeriodTicks = (int)Math.Round(p.PeriodSec * tickHz) },
@@ -492,13 +606,14 @@ namespace StarStaker.Sim
                 if (mech[k].Kind != MechKind.Crate) continue;
                 // 箱子自己的那一块：原点在底面中心
                 var box = new SolidSet(new[] { Solid.Aligned(new Vec3(0f, Math.Max(mech[k].Half.Y, 0.01f), 0f), new Vec3(Math.Max(mech[k].Half.X, 0.01f), Math.Max(mech[k].Half.Y, 0.01f), Math.Max(mech[k].Half.Z, 0.01f))) });
+                if (!table.LevelSpace(table.RoomOfPoint(mech[k].Pos))) box = new SolidSet(new Solid[0]);   // 球面房间里的箱子：形状是一块弯方块（Terrain.CrateBox），关卡坐标里没有
                 movers[nextMover] = new SolidMover { Group = new SolidGroup(box, new SolidPose(mech[k].Pos, 0f)), Track = new SolidTrack { A = mech[k].Pos, B = mech[k].Pos } };
                 mech[k].Mover = nextMover++;
             }
-            var hiddenFlags = new bool[Solids.Length];
-            foreach (int h in HiddenSolids) hiddenFlags[h] = true;
+            var hiddenFlags = new bool[statics.Length];
+            foreach (int h in HiddenSolids) hiddenFlags[index[h]] = true;
             var course = new InnerCourse { Side = Side, PlaneZ = PlaneZ, FailBelowY = FailBelowY, Start = Start, Goal = Goal, Checkpoints = (Vec3[])Checkpoints.Clone(), Guards = (LevelGuard[])Guards.Clone(), Rooms = (LevelRoom[])Rooms.Clone(), HiddenSolid = hiddenFlags, Cars = (Vec3[])Cars.Clone() };
-            return new SolidLevel { Statics = new SolidSet(statics), Movers = movers, Course = course, Mech = mech.Length > 0 ? mech : null };
+            return new SolidLevel { Statics = new SolidSet(statics), Movers = movers, Course = course, Mech = mech.Length > 0 ? mech : null, Curved = curved.ToArray(), CurvedMovers = curvedMovers.ToArray() };
         }
 
         // ------------------------------------------------------------------ 通关录像（ARC-R18、ARC-R71、IWA-08）
@@ -597,7 +712,7 @@ namespace StarStaker.Sim
                     new MechPart { Kind = MechKind.Key, Pos = new Vec3(28.8f, top + 2f + 0.6f, z), Radius = 0.7f },          // 4：钥匙，在上板之前的台阶上
                     new MechPart { Kind = MechKind.Door, Solid = 9, Inputs = new[] { 4 } },                                  // 5：大缺口之后锁着的门
                     // 6：第一个缺口之后来回扫的一根杆：0.6 米宽、1.2 米高，3 秒一个来回，碰一下扣 60 护盾（标准护盾 300）
-                    new MechPart { Kind = MechKind.Hazard, Half = new Vec3(0.3f, 0.6f, hz), Damage = 60f, PeriodSec = 3f,
+                    new MechPart { Kind = MechKind.Hazard, Half = new Vec3(0.3f, 0.6f, hz), Weapon = MatchRuleSet.WeaponTrapBar, PeriodSec = 3f,
                         Track = new SolidTrack { A = new Vec3(16.5f, top + 0.6f, z), B = new Vec3(20.5f, top + 0.6f, z) } },
                 },
             };
@@ -653,7 +768,7 @@ namespace StarStaker.Sim
         /// <summary>
         /// 星球、壳房间的测试关（ARC-R155 第 2 步）：三个“room 24x10”——平地（1 号）、星球（2 号）、壳（3 号），球的半径 5 米（盒子上下的半宽）。
         /// 起点在平地上；两个传送装置分别通到星球的 -X 一侧、壳底部的内壁上方。检查点在星球的 +X 一侧，终点在星球的 +Z 一侧。
-        /// 编辑器摆东西还不会贴着球面吸附（第 5 步），所以星球上的检查点、终点直接写准坐标。
+        /// 星球、壳房间里的东西由编辑器贴着球面摆（ARC-R165）。
         /// </summary>
         public static LevelBlueprint CurvedRoomsTest()
         {
@@ -666,13 +781,77 @@ namespace StarStaker.Sim
             var planet = at("room 24x10", 60f, 6f, 16f); ed.NextFloor(planet.Id);                         // 星球
             var shell = at("room 24x10", 60f, 6f, 60f); ed.NextFloor(shell.Id); ed.NextFloor(shell.Id);   // 壳
             at("START", 11f, top + 0.9f, 11f);
-            var toPlanet = at("teleporter", 21f, top + 0.1f, 16f); ed.MoveEnd(toPlanet.Id, 54.6f, 6f, 16f);   // 落在星球的 -X 一侧、离球面 0.4 米
-            var toShell = at("teleporter", 21f, top + 0.1f, 22f); ed.MoveEnd(toShell.Id, 60f, 1.5f, 60f);      // 落在壳底部的内壁上方 0.5 米
-            at("checkpoint", 65f, 6f, 16f);
-            at("GOAL", 60f, 6f, 21.5f);
-            var bp = ed.ToBlueprint();
-            bp.Checkpoints[0] = new Vec3(65f, 6f, 16f); bp.Goal = new Vec3(60f, 6f, 21.5f);   // 星球的 +X 一侧、+Z 一侧，正好在球面上
+            var toPlanet = at("teleporter", 21f, top + 0.1f, 16f); ed.MoveEnd(toPlanet.Id, 54.6f, 6f, 16f);   // 落在星球的 -X 一侧（贴着球面）
+            var toShell = at("teleporter", 21f, top + 0.1f, 22f); ed.MoveEnd(toShell.Id, 60f, 1.5f, 60f);      // 落在壳的底部（贴着内壁）
+            at("checkpoint", 66f, 6f, 16f);   // 星球的 +X 一侧
+            at("GOAL", 60f, 6f, 22f);          // 星球的 +Z 一侧
+            return ed.ToBlueprint();
+        }
+
+        /// <summary>
+        /// 球面房间里的方块的测试关（ARC-R156、R158 第 3 步）：上面那张关，星球的 -Z 一侧绕着赤道摆三块（中间一块 2 x 2 x 2，两边各一块 2 x 1 x 2，跳得上去），
+        /// 壳的内壁上摆两块。传送装置落点、检查点、终点附近空着。
+        /// </summary>
+        public static LevelBlueprint CurvedBlocksTest()
+        {
+            var bp = CurvedRoomsTest();
+            bp.Name = "curved-blocks";
+            Func<Vec3, Vec3, float, BlueprintPart> block = (pos, half, yaw) => new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = pos, Half = half, Yaw = yaw };
+            var more = new System.Collections.Generic.List<BlueprintPart>(bp.Solids)
+            {
+                block(new Vec3(60f, 6f, 10f), new Vec3(1f, 1f, 1f), 0f),            // 星球 -Z：中心离球面 1 米（2 米高）
+                block(new Vec3(63.889f, 6f, 12.111f), new Vec3(1f, 0.5f, 1f), 45f),     // 星球 +X -Z 之间：离球面 0.5 米（1 米高）
+                block(new Vec3(56.111f, 6f, 12.111f), new Vec3(1f, 0.5f, 1f), -45f),    // 星球 -X -Z 之间
+                block(new Vec3(60f, 6f, 55.5f), new Vec3(1.5f, 0.5f, 1f), 0f),      // 壳的 -Z 内壁上（离内壁 0.5 米）
+                block(new Vec3(64.5f, 6f, 60f), new Vec3(1f, 0.5f, 1.5f), 0f),      // 壳的 +X 内壁上
+            };
+            bp.Solids = more.ToArray();
             return bp;
+        }
+
+        /// <summary>
+        /// 球面房间里的机关的测试关（ARC-R167）：一个半径 20 米的星球（球心 (60, 24, 60)），传送装置落在它的 -X 一侧。
+        /// 星球上四组“触发器 → 门”：常亮的压力板、钥匙卡、开关（近战打）、感应器，各开一扇门（门在星球上是弯方块）；下半边一块沿弧来回走的平台；
+        /// 箱子、射击装置、发射器到接收器的光束、开关控制的一块会涨的水；终点在星球底下。
+        /// </summary>
+        public static LevelBlueprint CurvedMechsTest()
+        {
+            var ed = new LevelEditor { Name = "curved-mechs", Side = false, Size = 96f };
+            Func<string, int> piece = name => { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new InvalidOperationException("no editor piece named " + name); };
+            Func<string, float, float, float, EditItem> at = (name, x, y, z) => ed.Place(piece(name), x, y, z);
+            Func<string, float, float, float, EditItem> onPlanet = (name, ax, ay, az) =>
+            {
+                float n = (float)Math.Sqrt(ax * ax + ay * ay + az * az);
+                return at(name, 60f + ax / n * 20f, 24f + ay / n * 20f, 60f + az / n * 20f);
+            };
+            const float top = 2f;
+            for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) at("floor 8x2", 12f + 8f * i, top - 1f, 12f + 8f * j);
+            at("room 24x10", 16f, 6f, 16f);
+            var planet = at("room 24x10", 60f, 24f, 60f); planet.HalfX = 20f; planet.HalfY = 20f; planet.HalfZ = 20f; ed.NextFloor(planet.Id);
+            at("START", 11f, top + 0.9f, 11f);
+            var tp = at("teleporter", 21f, top + 0.1f, 16f); ed.MoveEnd(tp.Id, 41f, 24f, 60f);
+            Wire(ed, onPlanet("plate (stays)", -1f, 1f, 0.15f), onPlanet("door", -0.3f, 1f, 0.7f));
+            Wire(ed, onPlanet("key", -1f, 1f, -1f), onPlanet("door", 1f, 1f, 0f));
+            Wire(ed, onPlanet("switch", -0.3f, 1f, -0.7f), onPlanet("door", 1f, 1f, -1f));
+            Wire(ed, onPlanet("sensor", 0.7f, 1f, 0.7f), onPlanet("door", 1f, 0.4f, 1f));
+            // 一块自己来回走的平台（ARC-R166）：从星球下半边 +Z 一侧沿弧走到 -Z 一侧（经过最低点）
+            var plat = onPlanet("platform", 0f, -1f, 1f); plat.Sec = 12f;
+            float n = (float)Math.Sqrt(2f); ed.MoveEnd(plat.Id, 60f, 24f - 20f / n, 60f - 20f / n);
+            // 箱子（在传送装置落点旁边，推着沿弧走）
+            onPlanet("crate", -1f, 0.3f, 0.5f);
+            // 射击装置（瞄着人，弹丸沿弧飞）
+            onPlanet("shooter", -0.4f, -0.5f, -1f);
+            // 能源光束：发射器朝它的长边方向（关卡 X 投到那里）照，沿赤道约 6 米弧长外是接收器
+            float phi0 = (float)Math.Atan2(-0.2f, 1f), phi1 = phi0 + 6f / 20f;
+            onPlanet("emitter", -0.2f, 0f, 1f);
+            onPlanet("receiver", (float)Math.Sin(phi1), 0f, (float)Math.Cos(phi1));
+            // 一块会涨的水（开关通了涨 2 米，与平台同一套；ARC-R171）
+            var water = onPlanet("water 6x6", 0.6f, -1f, -0.4f);
+            float wn = (float)Math.Sqrt(0.36f + 1f + 0.16f), wr = 20f + 1.5f + 2f;
+            ed.MoveEnd(water.Id, 60f + 0.6f / wn * wr, 24f - 1f / wn * wr, 60f - 0.4f / wn * wr);
+            Wire(ed, onPlanet("switch", 0.9f, -1f, -0.1f), water);
+            onPlanet("GOAL", -0.5f, -1f, 0f);   // 终点在星球底下（原来在赤道上，一下就走到了）
+            return ed.ToBlueprint();
         }
 
         public static LevelBlueprint Showcase()

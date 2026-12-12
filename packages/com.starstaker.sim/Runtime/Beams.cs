@@ -43,34 +43,47 @@ namespace StarStaker.Sim
     public static class Bolts
     {
         /// <summary>第 k 件射击装置此刻在飞的每一发弹丸的位置，以及它上一个 tick 的位置（prev，判定用）。</summary>
-        public static void At(Terrain t, int k, int tick, int tickHz, InnerRules rules, List<Vec3> now, List<Vec3> prev) { At(t, k, tick, tickHz, rules, now, prev, null, null); }
+        public static void At(Terrain t, int k, int tick, MatchRuleSet rules, List<Vec3> now, List<Vec3> prev) { At(t, k, tick, rules, now, prev, null); }
 
         /// <summary>
         /// 同上，再去掉被场上的实体挡下的弹丸（ARC-R112，用户 2026-12-12 14:49：“陷阱算攻击”）：从装置到弹丸此刻位置的这一段，穿过了挡土著一方攻击的屏障或物理掩体，这一发就没了。
         /// field 为 null 时不看实体。
-        /// 横版：每一发都沿装置自己的朝向。箱庭：每一发沿它开火那一刻瞄好的水平方向（Terrain.AimOf，ARC-R138），在装置自己的高度上直着飞。
+        /// 只有开了火的那几发（Terrain.ShotsOf，ARC-R175：攻击范围里没人就不开火）。横版：每一发都沿装置自己的朝向。箱庭：每一发沿它开火那一刻瞄好的水平方向（ARC-R138），在装置自己的高度上直着飞。
+        /// 几秒一发、弹速、最远飞多远（攻击范围）都取自装置开的那件武器（MechPart.Weapon，ARC-R174、R177）。
+        /// 位置都在装置自己的坐标系里（Terrain.ToView）：关卡坐标里的房间就是关卡坐标；球面房间里直着飞就是沿着弧飞（ARC-R169）。
         /// </summary>
-        public static void At(Terrain t, int k, int tick, int tickHz, InnerRules rules, List<Vec3> now, List<Vec3> prev, MotorField field, MatchRuleSet match)
+        public static void At(Terrain t, int k, int tick, MatchRuleSet rules, List<Vec3> now, List<Vec3> prev, MotorField field)
         {
             now.Clear(); if (prev != null) prev.Clear();
             var p = t.Mech[k];
-            int period = Math.Max(1, (int)Math.Round(p.PeriodSec * tickHz));
-            bool aims = t.Aims(k);
+            var w = rules.Weapons[p.Weapon]; int tickHz = rules.TickHz;
+            int period = Math.Max(1, PlayerMotor.Ticks(w.CooldownSec, tickHz));   // 与模拟开火（Simulation.StepShooter）同一个换算
+            bool aims = t.Aims(k), curved = t.ViewCurved(k);
             Vec3 fixedDir = Solid.Turned(p.Pos, new Vec3(0.3f, 0.3f, 0.3f), p.Turn.X, p.Turn.Y, p.Turn.Z).AxisX;
-            float step = rules.BoltSpeed / tickHz;
+            float step = w.ProjectileSpeed / tickHz;
             int newest = tick / period;
             for (int shot = newest; shot >= 0; shot--)
             {
-                if (aims && newest - shot >= Terrain.AimSlots) break;   // 只记着最近几发的方向
-                Vec3 dir = fixedDir;
-                if (aims) { float a = t.AimOf(k)[shot % Terrain.AimSlots]; dir = new Vec3((float)Math.Cos(a), 0f, (float)Math.Sin(a)); }
-                float range = rules.BoltMaxLen, tt;
-                if (t.Solids != null && t.Solids.Ray(p.Pos, dir, range, out tt) >= 0 && tt < range) range = tt;
-                for (int m = 0; m < t.Movers.Length; m++) if (t.Movers[m].Group.Ray(p.Pos, dir, range, out tt) >= 0 && tt < range) range = tt;
+                if (newest - shot >= Terrain.ShotSlots) break;   // 只记着最近几发
+                float a = t.ShotsOf(k)[shot % Terrain.ShotSlots];
+                if (float.IsNaN(a)) continue;                     // 这一发没开火
+                Vec3 dir = aims ? new Vec3((float)Math.Cos(a), 0f, (float)Math.Sin(a)) : fixedDir;
+                float range = w.Range, tt;
+                if (curved) range = t.ViewRayRange(k, p.Pos, dir, range);   // 球面房间：沿弧飞，碰到弯方块为止（ARC-R169）
+                else
+                {
+                    if (t.Solids != null && t.Solids.Ray(p.Pos, dir, range, out tt) >= 0 && tt < range) range = tt;
+                    for (int m = 0; m < t.Movers.Length; m++) if (t.Movers[m].Group.Ray(p.Pos, dir, range, out tt) >= 0 && tt < range) range = tt;
+                }
                 float gone = (tick - shot * period) * step;
-                if (gone > range) { if (aims) continue; break; }
+                if (gone > range) continue;
                 Vec3 at = p.Pos + dir * gone;
-                if (field != null && field.Count > 0 && field.StopsAttack(match, t.Rooms.RoomOfPoint(t.Mech[k].Pos), match.WildFaction, new Vec2(p.Pos.X, p.Pos.Z), p.Pos.Y, new Vec2(at.X, at.Z), at.Y)) continue;
+                if (field != null && field.Count > 0)
+                {
+                    Vec2 f0, f1; float y0, y1;
+                    t.FromView(k, p.Pos, out f0, out y0); t.FromView(k, at, out f1, out y1);
+                    if (field.StopsAttack(rules, t.Rooms.RoomOfPoint(t.Mech[k].Pos), rules.WildFaction, f0, y0, f1, y1)) continue;
+                }
                 now.Add(at);
                 if (prev != null) prev.Add(p.Pos + dir * Math.Max(0f, gone - step));
             }
@@ -107,6 +120,7 @@ namespace StarStaker.Sim
             for (int e = 0; e < parts.Length; e++)
             {
                 if (parts[e].Kind != MechKind.Emitter || state[e] == 0) continue;
+                if (t.ViewCurved(e)) { TraceCurved(t, parts, state, e, maxLen, maxBounces, segs, lit); continue; }
                 Vec3 from = parts[e].Pos, dir = Oriented(parts[e], false).AxisX;
                 float left = maxLen; int skip = -1;
                 for (int bounce = 0; bounce <= maxBounces && left > 0.01f; bounce++)
@@ -116,6 +130,7 @@ namespace StarStaker.Sim
                     for (int m = 0; m < t.Movers.Length; m++) if (t.Movers[m].Group.Ray(from, dir, best, out tt) >= 0 && tt < best) best = tt;
                     for (int k = 0; k < parts.Length; k++)
                     {
+                        if (t.ViewCurved(k)) continue;   // 球面房间里的镜子、接收器只照得到同一个房间里的发射器（TraceCurved）
                         if (parts[k].Kind == MechKind.Mirror && k != skip && Oriented(parts[k], state[k] != 0).Ray(from, dir, best, out tt) && tt < best) { best = tt; mirror = k; receiver = -1; }
                         else if (parts[k].Kind == MechKind.Receiver && Sphere(from, dir, parts[k].Pos, parts[k].Radius, best, out tt) && tt < best) { best = tt; receiver = k; mirror = -1; }
                     }
@@ -128,6 +143,46 @@ namespace StarStaker.Sim
                     float len = dir.Len; dir = dir * (1f / len);
                     from = hit; left -= best; skip = mirror;
                 }
+            }
+        }
+
+        /// <summary>
+        /// 球面房间里的发射器（ARC-R169：光束沿着弧走）：在发射器自己的弧面坐标里直着走一遍——同一个房间里的镜子、接收器换进这个坐标系（朝向照它们自己写的），
+        /// 挡光的是弯方块（每隔一小段看一下）。画面用的每一段切成小段、换回画面坐标，所以画出来是弯的。
+        /// </summary>
+        /// <summary>一件镜子、接收器换到 at 的样子（只拷贝 Oriented 用到的几项；MechPart 是共用的，不能改它）。</summary>
+        static MechPart Moved(MechPart p, Vec3 at) { return new MechPart { Kind = p.Kind, Pos = at, Half = p.Half, Turn = p.Turn, TurnOn = p.TurnOn, Radius = p.Radius }; }
+
+        static void TraceCurved(Terrain t, MechPart[] parts, byte[] state, int e, float maxLen, int maxBounces, List<BeamSeg> segs, bool[] lit)
+        {
+            var at = new Vec3[parts.Length]; var here = new bool[parts.Length];
+            for (int k = 0; k < parts.Length; k++)
+                if ((parts[k].Kind == MechKind.Mirror || parts[k].Kind == MechKind.Receiver) && t.LevelToView(e, parts[k].Pos, out at[k]) && t.ViewCurved(k)) here[k] = true;
+            Vec3 from = parts[e].Pos, dir = Oriented(parts[e], false).AxisX;
+            float left = maxLen; int skip = -1;
+            for (int bounce = 0; bounce <= maxBounces && left > 0.01f; bounce++)
+            {
+                float best = t.ViewRayRange(e, from, dir, left), tt; int mirror = -1, receiver = -1;
+                for (int k = 0; k < parts.Length; k++)
+                {
+                    if (!here[k]) continue;
+                    var moved = Moved(parts[k], at[k]);
+                    if (parts[k].Kind == MechKind.Mirror && k != skip && Oriented(moved, state[k] != 0).Ray(from, dir, best, out tt) && tt < best) { best = tt; mirror = k; receiver = -1; }
+                    else if (parts[k].Kind == MechKind.Receiver && Sphere(from, dir, at[k], parts[k].Radius, best, out tt) && tt < best) { best = tt; receiver = k; mirror = -1; }
+                }
+                Vec3 hit = from + dir * best;
+                if (segs != null)
+                {
+                    int n = Math.Max(1, (int)Math.Ceiling(best / 1.5f));
+                    for (int i = 0; i < n; i++) segs.Add(new BeamSeg { A = t.ViewToLevel(e, from + dir * (best * i / n)), B = t.ViewToLevel(e, from + dir * (best * (i + 1) / n)) });
+                }
+                if (receiver >= 0) { lit[receiver] = true; break; }
+                if (mirror < 0) break;
+                var mm = Moved(parts[mirror], at[mirror]);
+                Vec3 nrm = Oriented(mm, state[mirror] != 0).AxisY;
+                dir = dir - nrm * (2f * Vec3.Dot(dir, nrm));
+                float len = dir.Len; dir = dir * (1f / len);
+                from = hit; left -= best; skip = mirror;
             }
         }
     }

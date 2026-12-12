@@ -49,11 +49,15 @@ static class Program
             else if (a == "--terrain-seed") { terrainSeed = int.Parse(v); i++; }
             else if (a == "--price-per-core-hour") { price = double.Parse(v, CultureInfo.InvariantCulture); i++; }
             else if (a == "--match-minutes") { matchMinutes = double.Parse(v, CultureInfo.InvariantCulture); i++; }
+            else if (a == "--curved-blocks") return CurvedBlocks.Run(args);
+            else if (a == "--movers") return MoversBench.Run(args);
             else if (a == "--help" || a == "-h")
             {
                 Console.WriteLine("P0b.Bench [--seconds 300] [--scenario name] [--parallel N] [--interleave N] [--label name] [--out results]");
                 Console.WriteLine("          [--price-per-core-hour X --match-minutes M]   (换算每千场对局的费用)");
                 Console.WriteLine("          [--landform plain --terrain-seed 1]   (pve-zone-400robots 的地貌与地图种子)");
+                Console.WriteLine("P0b.Bench --curved-blocks [--blocks 300] [--players 4] [--ticks 3000] [--rounds 5]   (同样多的方块：平地上与星球上，每个 tick 多久；ARC-R158、R163)");
+            Console.WriteLine("P0b.Bench --movers [--counts 40,80,160] [--players 4] [--ticks 1500] [--rounds 3]   (会动的水多了：平地与星球上每个 tick 多久、星球上客户端每帧重建多少顶点)");
                 Console.WriteLine("场景: arena-4v4, arena-4v4v4v4, raid-12v4, zone-4v4, zone-4v4-200robots, zone-4v4-400robots, pve-zone-400robots");
                 return 0;
             }
