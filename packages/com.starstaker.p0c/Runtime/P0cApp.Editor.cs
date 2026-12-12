@@ -44,21 +44,34 @@ namespace StarStaker.P0c
         ulong edHash;   // 此刻这一份的指纹（有问题的时候是 0）：通关录像对的是不是这一份，看它
         void EditorChanged() { edProblems = ed.Problems(); edHash = edProblems.Count == 0 ? ed.ToBlueprint().Hash() : 0UL; }
 
-        /// <summary>屏幕上的一点（像素，左下为原点）指着侧视平面上的哪一点。</summary>
-        bool EdWorld(Vector2 screen, out Vector2 p)
+        // 3D 视角（箱庭，ARC-R125、R132）：镜头绕着一个点转；东西摆在“工作高度”那一层水平面上。横版关卡只有侧视，工作面就是那一个竖直平面。
+        float edLayerY = 2f, edFocusZ = 12f, edYaw, edPitch = 50f;
+        const float EdLayerStep = 0.5f, EdYawStep = 45f;   // 占位：工作高度一次升降多少、镜头一次转多少
+
+        /// <summary>屏幕上的一点（像素，左下为原点）指着工作面上的哪一点：横版是 z = PlaneZ 的竖直平面，箱庭是 y = 工作高度的水平面。</summary>
+        bool EdWorld(Vector2 screen, out Vector3 p, out Ray ray)
         {
-            p = default(Vector2);
+            p = default(Vector3); ray = default(Ray);
             if (cam == null) return false;
-            var ray = cam.ScreenPointToRay(new Vector3(screen.x, screen.y, 0));
-            if (Mathf.Abs(ray.direction.z) < 1e-4f) return false;
-            float t = (ed.PlaneZ - ray.origin.z) / ray.direction.z;
+            ray = cam.ScreenPointToRay(new Vector3(screen.x, screen.y, 0));
+            float dir = ed.Side ? ray.direction.z : ray.direction.y;
+            if (Mathf.Abs(dir) < 1e-4f) return false;
+            float t = ed.Side ? (ed.PlaneZ - ray.origin.z) / dir : (edLayerY - ray.origin.y) / dir;
             if (t <= 0f) return false;
-            var hit = ray.origin + ray.direction * t;
-            p = new Vector2(hit.x, hit.y);
+            p = ray.origin + ray.direction * t;
             return true;
         }
 
-        Vector2 edAt;   // 鼠标此刻指着平面上的哪一点（界面事件里更新）
+        /// <summary>鼠标指着哪件东西。横版：侧视平面上那一点最上面的一件；箱庭：鼠标的射线最先碰到的一件。end：指着的是它的另一头。</summary>
+        EditItem EdPick(Vector3 at, Ray ray, out bool end)
+        {
+            if (!ed.Side) return ed.AtRay(new Vec3(ray.origin.x, ray.origin.y, ray.origin.z), new Vec3(ray.direction.x, ray.direction.y, ray.direction.z), out end);
+            var it = ed.At(at.x, at.y);
+            end = EdHitEnd(it, new Vector2(at.x, at.y));
+            return it;
+        }
+
+        Vector3 edAt;   // 鼠标此刻指着工作面上的哪一点（界面事件里更新）
 
         /// <summary>每帧：移镜头、画示意图。鼠标和按键的操作都在 EditorEvents 里（走界面事件：与目录、按钮是同一条输入的路，被面板吃掉的点击到不了场地）。</summary>
         void EditorUpdate()
@@ -67,16 +80,32 @@ namespace StarStaker.P0c
             if (kb == null || cam == null) return;
             bool typing = GUIUtility.keyboardControl != 0;
             float dt = Time.unscaledDeltaTime, pan = edDist * 0.8f * dt;
+            float right = 0f, fwd = 0f;
             if (!typing)
             {
-                if (kb.aKey.isPressed || kb.leftArrowKey.isPressed) edCam.x -= pan;
-                if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) edCam.x += pan;
-                if (kb.wKey.isPressed || kb.upArrowKey.isPressed) edCam.y += pan;
-                if (kb.sKey.isPressed || kb.downArrowKey.isPressed) edCam.y -= pan;
+                if (kb.aKey.isPressed || kb.leftArrowKey.isPressed) right -= pan;
+                if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) right += pan;
+                if (kb.wKey.isPressed || kb.upArrowKey.isPressed) fwd += pan;
+                if (kb.sKey.isPressed || kb.downArrowKey.isPressed) fwd -= pan;
             }
-            cam.transform.position = new Vector3(edCam.x, edCam.y, ed.PlaneZ - edDist);
-            cam.transform.rotation = Quaternion.identity;
-            view.DrawEditor(ed, edSelected, edWiring, new Vector3(edAt.x, edAt.y, 0f));
+            if (ed.Side)
+            {
+                edCam.x += right; edCam.y += fwd;
+                cam.transform.position = new Vector3(edCam.x, edCam.y, ed.PlaneZ - edDist);
+                cam.transform.rotation = Quaternion.identity;
+            }
+            else
+            {
+                // 箱庭：WASD 在水平面里挪（跟着镜头的朝向）；镜头斜着往下看，绕着工作高度上的那个点
+                var yaw = Quaternion.Euler(0f, edYaw, 0f);
+                Vector3 move = yaw * new Vector3(right, 0f, fwd);
+                edCam.x += move.x; edFocusZ += move.z;
+                var rot = Quaternion.Euler(edPitch, edYaw, 0f);
+                cam.transform.position = new Vector3(edCam.x, edLayerY, edFocusZ) - rot * Vector3.forward * edDist;
+                cam.transform.rotation = rot;
+            }
+            cam.fieldOfView = 50f;
+            view.DrawEditor(ed, edSelected, edWiring, edAt, edLayerY);
         }
 
         static bool EdHitEnd(EditItem it, Vector2 at)
@@ -94,59 +123,131 @@ namespace StarStaker.P0c
             var e = Event.current;
             if (e == null) return;
             var m = e.mousePosition;
-            bool overUi = m.x < EdPaletteW + 8f || m.x > w - EdPanelW - 8f || m.y < EdTopH + 8f;
-            Vector2 at; bool has = EdWorld(new Vector2(m.x * scale, Screen.height - m.y * scale), out at);
+            bool overUi = m.x < EdPaletteW + 8f || m.x > w - EdPanelW - 8f || m.y < EdTopH + 8f || m.y > h - EdBarH - 8f;
+            Vector3 at; Ray ray; bool has = EdWorld(new Vector2(m.x * scale, Screen.height - m.y * scale), out at, out ray);
             if (has) edAt = at;
+            bool end;
             switch (e.type)
             {
                 case EventType.MouseDown:
                     if (overUi || !has) break;
                     GUIUtility.keyboardControl = 0;                 // 点场地：名字那一栏不再收键盘
-                    if (e.button == 0 && edHolding >= 0) { var it = ed.Place(edHolding, at.x, at.y); edSelected = it.Id; edHolding = -1; EditorChanged(); }
-                    else if (e.button == 1 || (e.button == 0 && edWireMode)) { var it = ed.At(at.x, at.y); edWiring = it != null ? it.Id : -1; edHolding = -1; }   // 连线：右键拖，或者连线模式下左键拖（ARC-R80）
+                    if (e.button == 0 && edHolding >= 0)
+                    {
+                        // 横版：鼠标指的地方是它的中心。箱庭：它的底放在工作高度上
+                        var it = ed.Place(edHolding, at.x, ed.Side ? at.y : edLayerY + LevelEditor.Catalogue[edHolding].HalfY, at.z);
+                        edSelected = it.Id; edHolding = -1; EditorChanged();
+                    }
+                    else if (e.button == 1 || (e.button == 0 && edWireMode)) { var it = EdPick(at, ray, out end); edWiring = it != null ? it.Id : -1; edHolding = -1; }   // 连线：右键拖，或者连线模式下左键拖（ARC-R80）
                     else if (e.button == 0)
                     {
-                        var it = ed.At(at.x, at.y);
+                        var it = EdPick(at, ray, out end);
                         edSelected = it != null ? it.Id : -1; edDragging = edSelected;
-                        edDragEnd = EdHitEnd(it, at);                 // 平台、障碍：按在另一头上拖的是另一头
-                        if (it != null) edGrab = edDragEnd ? new Vector2(at.x - it.PosB.X, at.y - it.PosB.Y) : new Vector2(at.x - it.Pos.X, at.y - it.CentreY);   // 抓在哪儿就拖哪儿
+                        edPanning = it == null; edPanFrom = at;       // 按在空地上拖：挪视野（一根手指也能挪，ARC-R141）
+                        edDragEnd = end;                              // 平台、障碍：按在另一头上拖的是另一头
+                        if (it != null) edGrab = edDragEnd ? new Vector3(at.x - it.PosB.X, at.y - it.PosB.Y, at.z - it.PosB.Z) : new Vector3(at.x - it.Pos.X, at.y - it.CentreY, at.z - it.Pos.Z);   // 抓在哪儿就拖哪儿
                     }
                     e.Use();
                     break;
                 case EventType.MouseDrag:
-                    if (edDragging >= 0 && has)
+                    if (edPanning && has)
                     {
-                        if (edDragEnd) ed.MoveEnd(edDragging, at.x - edGrab.x, at.y - edGrab.y); else ed.Move(edDragging, at.x - edGrab.x, at.y - edGrab.y);
+                        // 让按下去时指着的那一点一直留在指头底下
+                        edCam.x += edPanFrom.x - at.x;
+                        if (ed.Side) edCam.y += edPanFrom.y - at.y; else edFocusZ += edPanFrom.z - at.z;
+                        e.Use();
+                    }
+                    else if (edDragging >= 0 && has)
+                    {
+                        // 箱庭里拖动只在水平面里走，高度不变（升降用 Q、E）
+                        var held = ed.Find(edDragging);
+                        if (edDragEnd) ed.MoveEnd(edDragging, at.x - edGrab.x, ed.Side ? at.y - edGrab.y : held.PosB.Y, at.z - edGrab.z);
+                        else ed.Move(edDragging, at.x - edGrab.x, ed.Side ? at.y - edGrab.y : held.CentreY, at.z - edGrab.z);
                         EditorChanged(); e.Use();
                     }
                     break;
                 case EventType.MouseUp:
-                    edDragging = -1;
+                    edDragging = -1; edPanning = false;
                     if (edWiring >= 0)
                     {
-                        var to = has && !overUi ? ed.At(at.x, at.y) : null;
+                        var to = has && !overUi ? EdPick(at, ray, out end) : null;
                         if (to != null && to.Id != edWiring) { string why = ed.Connect(edWiring, to.Id); if (why != null) EdSay(why); else { edSelected = to.Id; EditorChanged(); } }
                         edWiring = -1;
                     }
                     break;
                 case EventType.ScrollWheel:
-                    if (!overUi) { edDist = Mathf.Clamp(edDist + e.delta.y * 0.8f, 8f, 70f); e.Use(); }
+                    if (!overUi) { EdZoom(e.delta.y * 0.8f); e.Use(); }
                     break;
                 case EventType.KeyDown:
                     if (GUIUtility.keyboardControl != 0) break;      // 正在打名字
                     if (e.keyCode == KeyCode.Escape) { edHolding = -1; edWiring = -1; }
                     else if (edSelected >= 0 && e.keyCode == KeyCode.R) { ed.Rotate(edSelected, e.shift); EditorChanged(); e.Use(); }
                     else if (edSelected >= 0 && (e.keyCode == KeyCode.Delete || e.keyCode == KeyCode.X)) { ed.Remove(edSelected); edSelected = -1; EditorChanged(); e.Use(); }
+                    else if (!ed.Side && (e.keyCode == KeyCode.Q || e.keyCode == KeyCode.E)) { EdLayer(e.keyCode == KeyCode.E ? 1 : -1, e.shift); e.Use(); }
+                    else if (!ed.Side && (e.keyCode == KeyCode.Z || e.keyCode == KeyCode.C)) { EdTurnView(e.keyCode == KeyCode.Z ? -1 : 1); e.Use(); }
+                    else if (!ed.Side && edSelected >= 0 && e.keyCode == KeyCode.T) { EdTurnPiece(); e.Use(); }
                     break;
             }
+        }
+
+        // 这几样操作，键盘和画面上的按钮（给触屏用，ARC-R141）走的是同一段
+
+        /// <summary>箱庭：工作高度升降一档；选中了东西的话它跟着升降（both：有两头的东西另一头也跟着）。</summary>
+        void EdLayer(int dir, bool both)
+        {
+            float step = dir * EdLayerStep;
+            edLayerY = Mathf.Max(0f, edLayerY + step);
+            var sel = ed.Find(edSelected);
+            if (sel != null) { ed.Move(sel.Id, sel.Pos.X, sel.CentreY + step, sel.Pos.Z); if (LevelEditor.TwoEnded(sel.Kind) && both) ed.MoveEnd(sel.Id, sel.PosB.X, sel.PosB.Y + step, sel.PosB.Z); EditorChanged(); }
+        }
+        /// <summary>箱庭：镜头水平转一档。</summary>
+        void EdTurnView(int dir) { edYaw += dir * EdYawStep; }
+        /// <summary>箱庭：选中的那件水平转四分之一圈。</summary>
+        void EdTurnPiece() { if (edSelected >= 0) { ed.Turn90(edSelected); EditorChanged(); } }
+        void EdZoom(float by) { edDist = Mathf.Clamp(edDist + by, 8f, 70f); }
+
+        /// <summary>这个房间是第几个（按摆放的先后，从 0 起）。</summary>
+        int EdRoomIndex(EditItem room) { int n = 0; foreach (var o in ed.Items) { if (o == room) return n; if (o.Kind == EditKind.Room) n++; } return -1; }
+
+        const float EdBarH = 40f;
+        /// <summary>场地下边的一排按钮：转视角、远近、工作高度、转件、删除。按钮上写着对应的键（ARC-R141：“把转视角的快捷键显示在编辑界面里，要考虑到移动端的操作”）。</summary>
+        void EditorViewBar(float w, float h)
+        {
+            GUILayout.BeginArea(new Rect(EdPaletteW + 12f, h - EdBarH - 4f, w - EdPaletteW - EdPanelW - 24f, EdBarH), boxStyle);
+            GUILayout.BeginHorizontal();
+            if (!ed.Side)
+            {
+                if (GUILayout.Button("<< view [Z]", GUILayout.Height(28))) EdTurnView(-1);
+                if (GUILayout.Button("view >> [C]", GUILayout.Height(28))) EdTurnView(1);
+            }
+            if (GUILayout.Button("zoom +", GUILayout.Height(28))) EdZoom(-4f);
+            if (GUILayout.Button("zoom -", GUILayout.Height(28))) EdZoom(4f);
+            if (!ed.Side)
+            {
+                if (GUILayout.Button("lower [Q]", GUILayout.Height(28))) EdLayer(-1, false);
+                GUILayout.Label(edLayerY.ToString("0.0") + " m", GUILayout.Width(44));
+                if (GUILayout.Button("raise [E]", GUILayout.Height(28))) EdLayer(1, false);
+                GUI.enabled = edSelected >= 0;
+                if (GUILayout.Button("turn piece [T]", GUILayout.Height(28))) EdTurnPiece();
+                GUI.enabled = true;
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
         }
 
         void EditorTestPlay()
         {
             EditorChanged();
             if (edProblems.Count > 0) { EdSay("fix the problems first"); return; }
+            StartLocal(ed.ToBlueprint(), Phase.Editor);
+        }
+
+        Phase localBack = Phase.Editor;   // 本机房间退出之后回到哪里：从编辑器试玩的回编辑器，从大厅直接开的回大厅
+        /// <summary>在这个进程里开一个房间玩这张关卡（不用服务器）。编辑器的试玩和大厅里的箱庭测试关走的是这同一条路。</summary>
+        void StartLocal(LevelBlueprint level, Phase back)
+        {
             core = new ClientCore(); terrainSeen = -1; feed.Clear();
-            localMatch = new LocalMatch(ed.ToBlueprint());
+            localMatch = new LocalMatch(level); localBack = back;
             phase = Phase.Connecting; status = "starting the test room"; helloSent = false; rtcPhase = 0;
         }
 
@@ -156,7 +257,7 @@ namespace StarStaker.P0c
             if (localMatch.Cleared && (edProof == null || edProof.LevelHash != localMatch.Level.Hash() || !ReferenceEquals(edProofFrom, localMatch))) { edProof = localMatch.Proof(); edProofFrom = localMatch; }
         }
         LocalMatch edProofFrom;
-        Vector2 edGrab;
+        Vector3 edGrab, edPanFrom; bool edPanning;
         bool edWireMode;
 
         bool EdCleared { get { return edProof != null && edProblems.Count == 0 && edProof.LevelHash == edHash; } }
@@ -179,10 +280,82 @@ namespace StarStaker.P0c
             return sb.Length == 0 ? "level" : sb.ToString();
         }
 
-        void EditorLoad(LevelBlueprint bp) { ed = LevelEditor.FromBlueprint(bp); edSelected = -1; edProof = null; edOpenList = false; EditorChanged(); edCam = new Vector2(bp.Start.X + 6f, bp.Start.Y + 4f); }
+        void EditorLoad(LevelBlueprint bp)
+        {
+            ed = LevelEditor.FromBlueprint(bp); edSelected = -1; edProof = null; edOpenList = false; EditorChanged();
+            edCam = new Vector2(bp.Start.X + 6f, bp.Start.Y + 4f);
+            if (!bp.Side) { edCam = new Vector2(bp.Start.X, 0f); edFocusZ = bp.Start.Z; edLayerY = bp.Start.Y; edYaw = 0f; edDist = 45f; }
+        }
+
+        /// <summary>新建一份：横版，或者箱庭（不锁平面）。</summary>
+        void EditorNew(bool side)
+        {
+            ed = new LevelEditor { Side = side }; edSelected = -1; edProof = null; EditorChanged();
+            if (side) edCam = new Vector2(12f, 6f); else { edCam = new Vector2(12f, 0f); edFocusZ = 12f; edLayerY = 2f; edYaw = 0f; edDist = 45f; }
+        }
+
+        /// <summary>联动的标签（ARC-R130）：触发器上一个带底色的编号；读它的每一件上是它读的那些编号（同样的颜色）。</summary>
+        void EditorLinkLabels(float w, float h)
+        {
+            var numbers = ed.LinkNumbers();
+            float scale = Screen.width / w;
+            // 房间的名字：按摆放的先后叫 room 1、room 2……写在它的一个上角
+            int roomNo = 0;
+            foreach (var it in ed.Items)
+            {
+                if (it.Kind != EditKind.Room) continue;
+                roomNo++;
+                Vector3 rp = cam.WorldToScreenPoint(new Vector3(it.Pos.X - it.HalfX, it.CentreY + it.HalfY, it.Pos.Z));
+                if (rp.z > 0f) GUI.Label(new Rect(rp.x / scale + 4f, h - rp.y / scale, 120f, 20f), LevelEditor.RoomName(roomNo - 1));
+            }
+            // 选中的那件连到别的房间的联动：写出对面在哪个房间（ARC-R130）
+            var sel = ed.Find(edSelected);
+            if (sel != null)
+            {
+                var cross = ed.CrossRoomLinks(sel.Id); var linkNames = ed.LinkNames();
+                Vector3 cp = cam.WorldToScreenPoint(new Vector3(sel.Pos.X, sel.CentreY, sel.Pos.Z));
+                for (int k = 0; k < cross.Count && cp.z > 0f; k++)
+                {
+                    // 写在数字标签旁边：编号、方向、对面那一件的名字（ARC-R143、R147：room-房间_第几个连接件）
+                    int no; string tag = numbers.TryGetValue(cross[k].From ? cross[k].Other : sel.Id, out no) ? no + ": " : "";
+                    // 两头写的是同一个名字——那个开关的（ARC-R151）：开关这头 to，受控机关那头 from
+                    string name; if (!linkNames.TryGetValue(cross[k].From ? cross[k].Other : sel.Id, out name)) name = "?";
+                    GUI.Label(new Rect(cp.x / scale + 16f, h - cp.y / scale - 44f - k * 18f, 240f, 20f), tag + (cross[k].From ? "from " : "to ") + name);
+                }
+            }
+            if (numbers.Count == 0) return;
+            var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
+            style.normal.textColor = Color.black;
+            foreach (var it in ed.Items)
+            {
+                Vector3 sp = cam.WorldToScreenPoint(new Vector3(it.Pos.X, it.CentreY, it.Pos.Z));
+                if (sp.z <= 0f) continue;
+                float x = sp.x / scale, y = h - sp.y / scale, slot = 0f;
+                int own;
+                if (numbers.TryGetValue(it.Id, out own)) { EdLinkTag(x, y - 20f, own, true, style); slot = 1f; }
+                for (int k = 0; k < it.Inputs.Count; k++)
+                {
+                    int n;
+                    if (numbers.TryGetValue(it.Inputs[k], out n)) EdLinkTag(x + (k - (it.Inputs.Count - 1) * 0.5f) * 20f, y + (slot > 0f ? 2f : -20f), n, false, style);
+                }
+            }
+        }
+
+        /// <summary>一个标签：触发器自己的是大一点的实心方块，读它的那一头是小一点的、带一圈深色边。</summary>
+        void EdLinkTag(float x, float y, int number, bool source, GUIStyle style)
+        {
+            float s = source ? 20f : 16f;
+            var r = new Rect(x - s * 0.5f, y, s, s);
+            var old = GUI.color;
+            if (!source) { GUI.color = new Color(0.1f, 0.1f, 0.12f); GUI.DrawTexture(new Rect(r.x - 2f, r.y - 2f, s + 4f, s + 4f), Texture2D.whiteTexture); }
+            GUI.color = ArenaView.LinkColor(number); GUI.DrawTexture(r, Texture2D.whiteTexture);
+            GUI.color = old;
+            GUI.Label(r, number.ToString(), style);
+        }
 
         void EditorGui(float w, float h)
         {
+            EditorLinkLabels(w, h);
             float guiScale = Mathf.Max(1f, Screen.height / 720f);
             // 顶上一条：名字、新建、打开、试玩、保存、返回
             GUILayout.BeginArea(new Rect(6, 4, w - 12, EdTopH), boxStyle);
@@ -190,7 +363,8 @@ namespace StarStaker.P0c
             GUILayout.Label("level", GUILayout.Width(34));
             string name = GUILayout.TextField(ed.Name, 40, GUILayout.Width(180));
             if (name != ed.Name) { ed.Name = name; EditorChanged(); }
-            if (GUILayout.Button("new", GUILayout.Width(50))) { ed = new LevelEditor(); edSelected = -1; edProof = null; EditorChanged(); }
+            if (GUILayout.Button("new side", GUILayout.Width(70))) EditorNew(true);
+            if (GUILayout.Button("new 3D", GUILayout.Width(60))) EditorNew(false);
             if (GUILayout.Button("open...", GUILayout.Width(64))) edOpenList = !edOpenList;
             edWireMode = GUILayout.Toggle(edWireMode, edWireMode ? "WIRING: drag trigger -> target" : "wire", GUI.skin.button, GUILayout.Width(edWireMode ? 200 : 50));
             GUI.enabled = edProblems.Count == 0;
@@ -226,6 +400,29 @@ namespace StarStaker.P0c
                 GUILayout.Label("at " + it.Pos.X.ToString("0.00") + ", " + it.Pos.Y.ToString("0.00"), small);
                 bool ch = false;
                 if (it.Kind == EditKind.Block || it.Kind == EditKind.Emitter || it.Kind == EditKind.Mirror || it.Kind == EditKind.Shooter || it.Kind == EditKind.Wind) GUILayout.Label("angle " + it.Roll + (it.Kind == EditKind.Mirror ? "   when on " + it.RollOn : "") + "   (R, Shift+R)", small);
+                if (it.Kind == EditKind.Room)
+                {
+                    // 房间：大小可以自己放大、缩小（ARC-R145）
+                    GUILayout.Label(LevelEditor.RoomName(ed.RoomOf(it) < 0 ? EdRoomIndex(it) : -1) + "   " + (it.HalfX * 2f).ToString("0") + " x " + (it.HalfY * 2f).ToString("0") + (ed.Side ? "" : " x " + (it.HalfZ * 2f).ToString("0")) + " m", small);
+                    if (!ed.Side && GUILayout.Button("floor: " + RoomFloors.Names[(int)it.Floor] + "  (click to change)")) { ed.NextFloor(it.Id); ch = true; }
+                    if (it.Floor != RoomFloor.Flat) GUILayout.Label("planet / shell floors are saved with the level\nbut not playable yet", small);
+                    string[] axes = ed.Side ? new[] { "width", "height" } : new[] { "width", "height", "depth" };
+                    for (int a = 0; a < axes.Length; a++)
+                    {
+                        GUILayout.BeginHorizontal();
+                        GUILayout.Label(axes[a], small, GUILayout.Width(50));
+                        if (GUILayout.Button("-")) { ed.ResizeRoom(it.Id, a, -1); ch = true; }
+                        if (GUILayout.Button("+")) { ed.ResizeRoom(it.Id, a, 1); ch = true; }
+                        GUILayout.EndHorizontal();
+                    }
+                }
+                if (!ed.Side && (it.Kind == EditKind.Emitter || it.Kind == EditKind.Mirror))
+                {
+                    // 箱庭：水平朝向，任意角度（ARC-R138）
+                    GUILayout.Label("facing " + it.Yaw.ToString("0") + (it.Kind == EditKind.Mirror ? "   when on " + it.YawOn.ToString("0") : ""), small);
+                    float y = GUILayout.HorizontalSlider(it.Yaw, -180f, 180f); if (y != it.Yaw) { ed.SetYaw(it.Id, y); ch = true; }
+                    if (it.Kind == EditKind.Mirror) { float y2 = GUILayout.HorizontalSlider(it.YawOn, -180f, 180f); if (y2 != it.YawOn) { ed.SetYaw(it.Id, y2, true); ch = true; } }
+                }
                 if (it.Kind == EditKind.Plate) { bool v = GUILayout.Toggle(it.Latch, "stays on once pressed"); ch |= v != it.Latch; it.Latch = v; }
                 if (it.Kind == EditKind.Platform && it.Inputs.Count > 0) { bool v = GUILayout.Toggle(it.Return, "comes back when released"); ch |= v != it.Return; it.Return = v; }
                 if (it.Inputs.Count > 1) { bool v = GUILayout.Toggle(it.All, "needs ALL its inputs"); ch |= v != it.All; it.All = v; }
@@ -272,7 +469,7 @@ namespace StarStaker.P0c
                     if (GUILayout.Button("+", GUILayout.Width(26)) && it.Sec < 60f) { it.Sec += 0.5f; ch = true; }
                     GUILayout.EndHorizontal();
                 }
-                if (it.Inputs.Count > 0) GUILayout.Label("reads (click to cut the wire):", small);
+                if (it.Inputs.Count > 0) GUILayout.Label("reads (click to cut the link):", small);
                 for (int k = it.Inputs.Count - 1; k >= 0; k--)
                 {
                     var src = ed.Find(it.Inputs[k]);
@@ -281,7 +478,7 @@ namespace StarStaker.P0c
                 if (GUILayout.Button("delete (X)")) { ed.Remove(it.Id); edSelected = -1; ch = true; }
                 if (ch) EditorChanged();
             }
-            else GUILayout.Label("left: pick a piece, click to place; drag to move.\nright-drag from a trigger to what it controls to wire.\nR turns, X deletes, WASD / wheel moves the view.", small);
+            else GUILayout.Label("left: pick a piece, click to place; drag to move.\nright-drag from a trigger to what it controls to link.\nR turns, X deletes, WASD moves the view." + (ed.Side ? "" : "\ndrag empty ground to move the view; the buttons below turn and zoom it."), small);
             GUILayout.FlexibleSpace();
             if (edProblems.Count > 0)
             {
@@ -290,6 +487,7 @@ namespace StarStaker.P0c
             }
             else GUILayout.Label(EdCleared ? "cleared by you: can be saved" : "ready to test play. Clear it yourself, then you can save it.", small);
             GUILayout.EndArea();
+            EditorViewBar(w, h);
             EditorEvents(w, h, guiScale);
         }
 
@@ -299,6 +497,9 @@ namespace StarStaker.P0c
             GUILayout.Label("built-in", small);
             if (GUILayout.Button("side test")) EditorLoad(Levels.SideTest());
             if (GUILayout.Button("puzzle test")) EditorLoad(Levels.PuzzleTest());
+            if (GUILayout.Button("box test (3D)")) EditorLoad(Levels.BoxTest());
+            if (GUILayout.Button("rooms test (3D, two rooms)")) EditorLoad(Levels.RoomsTest());
+            if (GUILayout.Button("showcase (every mechanism)")) EditorLoad(Levels.Showcase());
             GUILayout.Label("saved on this device", small);
             if (Directory.Exists(LevelDir))
                 foreach (string f in Directory.GetFiles(LevelDir, "*.level.txt"))

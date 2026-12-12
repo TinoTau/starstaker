@@ -35,8 +35,8 @@ namespace StarStaker.P0c
         /// <summary>稀有程度（0 到 3）的颜色：地上的光柱与背包里的格子用同一份。</summary>
         public static Color LootColor(int rarity) { return LootColors[Mathf.Clamp(rarity, 0, LootColors.Length - 1)]; }
         // 六种玩法，两排各三个。原来还有一项“server default”（不带玩法、进服务器默认的那个房间）：服务器入口只剩一个之后它就是八角笼，留着只是多一个选项（2026-12-11 清掉）
-        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "inner world: side test", "inner world: puzzle test" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship", "solidyard", "innerside", "innerpuzzle" };
-        static bool InnerModeKey(string k) { return k == "innerside" || k == "innerpuzzle"; }
+        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "inner world: side test", "inner world: puzzle test", "inner world: box test" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship", "solidyard", "innerside", "innerpuzzle", "innerbox" };
+        static bool InnerModeKey(string k) { return k == "innerside" || k == "innerpuzzle" || k == "innerbox"; }
         static readonly string[] LandformKeys = { "plain", "desert", "canyon", "archipelago", "ruins" };
         bool wantRtc = NetSocket.RtcSupported; // 网页版默认同时开不可靠通道；编辑器里没有
         int rtcPhase;   // 0 未开始 1 已启动，等 offer 2 offer 已发出
@@ -345,7 +345,7 @@ namespace StarStaker.P0c
             if (phase == Phase.Menu || phase == Phase.Lost) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; DrawIdle(); return; }
             if (phase == Phase.Editor) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; EditorUpdate(); return; }
             if (localMatch != null) { localMatch.Pump(clockMs); PlaytestWatch(); }   // 本机试玩：房间就开在这个进程里，按真实时间往前走
-            if (localMatch != null && Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) { NetClose(); phase = Phase.Editor; status = ""; return; }   // 试玩里按 Esc 回编辑器
+            if (localMatch != null && Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) { NetClose(); phase = localBack; status = ""; return; }   // 试玩里按 Esc 回编辑器
 
             var st = NetStatus;
             if (st == NetSocket.State.Closed)
@@ -777,6 +777,16 @@ namespace StarStaker.P0c
 
             DrawCommandMarkers();
 
+            // 多层房间：俯视里只画当前这一层（ARC-R124）。“当前这一层”按脚下的地面算（跳起来不变）；第一、第三人称和横版不受影响
+            view.HideFrom = float.PositiveInfinity; view.ViewRoom = -1; view.ViewRooms = null;
+            if (core.Terrain != null && core.Terrain.Course != null && core.Terrain.Course.Rooms.Length > 0 && core.Entity >= 0 && core.Alive)
+            {
+                // 只画自己所在的那个房间（ARC-R146）
+                view.ViewRooms = core.Terrain.Course.Rooms;
+                view.ViewRoom = LevelBlueprint.RoomAt(view.ViewRooms, new Vec3(core.Predicted.Pos.X, core.Predicted.Y + 0.5f, core.Predicted.Pos.Z));
+            }
+            if (viewMode == 0 && !SideView && core.Terrain != null && core.Terrain.Course != null && core.Entity >= 0 && core.Alive)
+                view.HideFrom = core.Terrain.FloorBelow(core.Predicted.Pos.X, core.Predicted.Pos.Z, core.Predicted.Y) + core.Rules.Inner.FloorViewHeadroom;
             if (core.Terrain != null && core.Terrain.Solids != null && !core.Terrain.HasFort)   // 堡垒的围墙由 DrawFort 画（带破损的阶段）
             {
                 var course = core.Terrain.Course;
@@ -808,6 +818,7 @@ namespace StarStaker.P0c
                 RemoteEntity e;
                 if (!core.GetRemote(id, clockMs, out e)) continue;
                 float radius = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Radius * (e.Size > 0f ? e.Size : 1f); // 被缩小的画小一号
+                if (id != core.Entity && (view.AboveFloor(e.Y) || view.OtherRoom(e.Pos.X, e.Y + 0.5f, e.Pos.Z))) continue;   // 上面一层的人和守卫：俯视里不画（ARC-R124）
                 if (id == core.Entity)
                 {
                     if (!core.Alive) continue;
@@ -1603,6 +1614,7 @@ namespace StarStaker.P0c
             }
             if (GUILayout.Button("JOIN  " + ModeNames[mode], GUILayout.Height(40))) Connect(); // 放在玩法选择下面：选项多的时候不会被挤出屏幕
             if (GUILayout.Button("LEVEL EDITOR (inner world, side-scroller; no server needed)", GUILayout.Height(30))) EditorOpen();
+            if (GUILayout.Button("BOX TEST LEVEL (inner world, 3D rooms; no server needed)", GUILayout.Height(30))) StartLocal(Levels.BoxTest(), Phase.Menu);
             GUILayout.Label("You enter wearing what you wore at the end of your last match (first time: a one-handed sword). Change it inside the fortress or your safe zone: I opens the gear screen.", small);
             GUILayout.Label("simulated network (server side)");
             tier = Choice(new[] { "none", "T1 20ms", "T2 80ms 0.5%", "T3 150ms 1%" }, new[] { (int)Proto.TierNone, 0, 1, 2 }, tier);
@@ -1741,7 +1753,7 @@ namespace StarStaker.P0c
             float by = pve ? 100f : 136f;
             // 装备界面开着的时候不画这两个按钮：它们正好压在仓库的页签上，会把点击吃掉
             if (!gearOpen && GUI.Button(new Rect(w - 250, by, 116, 26), "save stats")) SaveStats();
-            if (!gearOpen && GUI.Button(new Rect(w - 128, by, 116, 26), "leave")) { bool test = localMatch != null; if (!test) SaveStats(); NetClose(); phase = test ? Phase.Editor : Phase.Menu; status = ""; return; }
+            if (!gearOpen && GUI.Button(new Rect(w - 128, by, 116, 26), "leave")) { bool test = localMatch != null; if (!test) SaveStats(); NetClose(); phase = test ? localBack : Phase.Menu; status = ""; return; }
             if (lastSaved.Length > 0 && !pve) GUI.Label(new Rect(w - 250, 164, 244, 22), lastSaved, small);
 
             // 击杀信息

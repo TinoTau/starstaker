@@ -512,6 +512,19 @@ namespace StarStaker.P0c
         /// </summary>
         public void DrawSolids(SolidSet solids) { DrawSolids(solids, null, null); }
 
+        /// <summary>俯视里只画当前这一层（ARC-R124“多层房间只显示当前层的内容，不做透视”）：底面在这个高度以上的东西算上面一层，不画。正无穷 = 都画。</summary>
+        public float HideFrom = float.PositiveInfinity;
+        public bool AboveFloor(float bottomY) { return bottomY >= HideFrom; }
+
+        /// <summary>对局里只画自己所在的那个房间（ARC-R146）：这一点落在别的房间里就不画。不在任何房间里的东西照常画；自己不在任何房间里时都画。</summary>
+        public LevelRoom[] ViewRooms; public int ViewRoom = -1;
+        public bool OtherRoom(float x, float y, float z)
+        {
+            if (ViewRoom < 0 || ViewRooms == null) return false;
+            int r = LevelBlueprint.RoomAt(ViewRooms, new Vec3(x, y, z));
+            return r >= 0 && r != ViewRoom;
+        }
+
         /// <summary>同上；hidden[i] 为真的是隐形的方块体（ARC-R110）：unseen[i] 为真时不画（没有被己方的眼照到），照到了画成发青的半亮色。</summary>
         public void DrawSolids(SolidSet solids, bool[] hidden, bool[] unseen)
         {
@@ -522,6 +535,8 @@ namespace StarStaker.P0c
                 var s = solids.Items[i];
                 var rot = Quaternion.LookRotation(new Vector3(s.AxisZ.X, s.AxisZ.Y, s.AxisZ.Z), new Vector3(s.AxisY.X, s.AxisY.Y, s.AxisY.Z));
                 bool aligned = s.AxisX.X == 1f && s.AxisY.Y == 1f;
+                if (OtherRoom(s.Centre.X, s.Centre.Y, s.Centre.Z)) continue;
+                if (AboveFloor(s.Centre.Y - (Mathf.Abs(s.AxisX.Y) * s.Half.X + Mathf.Abs(s.AxisY.Y) * s.Half.Y + Mathf.Abs(s.AxisZ.Y) * s.Half.Z))) continue;
                 Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), isHidden ? new Color(0.35f, 0.85f, 0.9f) : aligned ? WallCol : new Color(0.72f, 0.60f, 0.45f));
             }
         }
@@ -533,9 +548,10 @@ namespace StarStaker.P0c
             for (int k = 0; k < c.Checkpoints.Length; k++)
             {
                 var p = c.Checkpoints[k];
+                if (AboveFloor(p.Y) || OtherRoom(p.X, p.Y, p.Z)) continue;
                 Draw(box, lit, Matrix4x4.TRS(new Vector3(p.X, p.Y + 1.5f, p.Z + 1.2f), Quaternion.identity, new Vector3(0.15f, 3f, 0.15f)), k <= reached ? new Color(0.25f, 0.8f, 0.35f) : new Color(0.9f, 0.9f, 0.9f));
             }
-            Draw(box, lit, Matrix4x4.TRS(new Vector3(c.Goal.X, c.Goal.Y + 2f, c.Goal.Z + 1.2f), Quaternion.identity, new Vector3(0.4f, 4f, 0.4f)), new Color(0.95f, 0.78f, 0.2f));
+            if (!AboveFloor(c.Goal.Y) && !OtherRoom(c.Goal.X, c.Goal.Y, c.Goal.Z)) Draw(box, lit, Matrix4x4.TRS(new Vector3(c.Goal.X, c.Goal.Y + 2f, c.Goal.Z + 1.2f), Quaternion.identity, new Vector3(0.4f, 4f, 0.4f)), new Color(0.95f, 0.78f, 0.2f));
         }
 
         // 每件触发器一种颜色；它控制的门、平台带同一种颜色的标记，中间有一条同色的连线。
@@ -573,6 +589,7 @@ namespace StarStaker.P0c
             for (int k = 0; k < t.Mech.Length && k < state.Length; k++)
             {
                 var p = t.Mech[k]; bool on = state[k] != 0;
+                if (AboveFloor(p.Pos.Y) || OtherRoom(p.Pos.X, p.Pos.Y, p.Pos.Z)) continue;   // 上面一层的机关：俯视里不画（ARC-R124）；别的房间里的不画（ARC-R146）
                 if (p.Kind == MechKind.Switch)
                 {
                     Color c = MechColors[colourOf[k]];
@@ -647,7 +664,7 @@ namespace StarStaker.P0c
                     Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), rot, new Vector3(0.8f, 0.6f, 0.6f)), on ? new Color(0.55f, 0.2f, 0.15f) : new Color(0.3f, 0.25f, 0.25f));
                     if (on)
                     {
-                        Bolts.At(t, p, t.MoverTick, tickHz, inner, boltDraw, null, field, rules);   // 被屏障、掩体挡下的弹丸不画（ARC-R112）
+                        Bolts.At(t, k, t.MoverTick, tickHz, inner, boltDraw, null, field, rules);   // 被屏障、掩体挡下的弹丸不画（ARC-R112）
                         foreach (var b in boltDraw) Draw(box, lit, Matrix4x4.TRS(new Vector3(b.X, b.Y, b.Z), Quaternion.Euler(0f, 0f, 45f), Vector3.one * (inner.BoltRadius * 2f)), new Color(1f, 0.6f, 0.15f) * pulse);
                     }
                 }
@@ -688,13 +705,7 @@ namespace StarStaker.P0c
                     // 线路的节点、定时器：一个小方块，通了亮；定时器通着的时候慢慢转。到它读的每一件有一条连线
                     Color c = MechColors[colourOf[k]];
                     Draw(box, lit, Matrix4x4.TRS(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), Quaternion.Euler(0f, 0f, p.Kind == MechKind.Timer && on ? Time.unscaledTime * 180f : 0f), Vector3.one * 0.3f), on ? c * pulse : c * 0.6f);
-                    foreach (int src in p.Inputs)
-                    {
-                        var sp = t.Mech[src]; bool live = src < state.Length && (sp.Kind == MechKind.Key ? state[src] == KeyState.Used : state[src] != 0);
-                        Vector3 a = new Vector3(sp.Pos.X, sp.Pos.Y, p.Pos.Z - 1.53f), b = new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z - 1.53f), d3 = b - a; float len = d3.magnitude;
-                        if (len < 0.01f || sp.Kind == MechKind.Key) continue;
-                        Draw(box, lit, Matrix4x4.TRS((a + b) * 0.5f, Quaternion.FromToRotation(Vector3.right, d3 / len), new Vector3(len, live ? 0.1f : 0.06f, 0.03f)), live ? MechColors[colourOf[src]] * pulse : MechColors[colourOf[src]] * 0.45f);
-                    }
+                    // 对局里不画联动的线，也不画标签（ARC-R136：“对局里不需要显示连线和数字标签，只需要在蓝图阶段显示就可以”）
                 }
                 else if (p.Kind == MechKind.Crate)
                 {
@@ -744,9 +755,10 @@ namespace StarStaker.P0c
                             Draw(box, lit, Matrix4x4.TRS(new Vector3(at.X - p.Half.X + (i + 0.5f) * w, at.Y - p.Half.Y + rise, at.Z), Quaternion.Euler(0f, 0f, 45f), new Vector3(w * 0.7f, w * 0.7f, p.Half.Z * 1.6f)), on ? new Color(0.85f, 0.85f, 0.9f) : hc);
                     }
                 }
-                else
+                else if (p.Kind == MechKind.Door || p.Kind == MechKind.Platform)
                 {
-                    // 被控制的东西：自己身上的同色标记，加上到每件触发器的连线
+                    // 被控制的东西（门、受控的平台）：自己身上的同色标记，加上到每件触发器的连线。
+                    // 别的种类不走这里：原来这里是“其余一律当平台”，跷跷板（没有触发器）进来就读了不存在的第一件触发器（2026-12-12 在 Unity 里试“机关一览”时报错）
                     Vector3 at; float front;
                     if (p.Kind == MechKind.Door)
                     {
@@ -769,17 +781,7 @@ namespace StarStaker.P0c
                         Color c = MechColors[colourOf[p.Inputs[0]]];
                         Draw(box, lit, Matrix4x4.TRS(new Vector3(pose.X, pose.Y - 0.2f, front), Quaternion.identity, new Vector3(2.4f, 0.12f, 0.04f)), on ? c * pulse : c * 0.55f);
                     }
-                    foreach (int src in p.Inputs)
-                    {
-                        var s = t.Mech[src];
-                        bool isKey = s.Kind == MechKind.Key, live = src < state.Length && (isKey ? state[src] == KeyState.Used : state[src] != 0);
-                        Color c = MechColors[colourOf[src]];
-                        if (isKey) continue;   // 钥匙和它的门靠同一种颜色认，不画连线（钥匙会被带着走）
-                        Vector3 a = new Vector3(s.Pos.X, s.Pos.Y, front), b = new Vector3(at.x, at.y, front);
-                        Vector3 d3 = b - a; float len = d3.magnitude;
-                        if (len < 0.01f) continue;
-                        Draw(box, lit, Matrix4x4.TRS((a + b) * 0.5f, Quaternion.FromToRotation(Vector3.right, d3 / len), new Vector3(len, live ? 0.1f : 0.06f, 0.03f)), live ? c * pulse : c * 0.45f);
-                    }
+                    // 对局里不画联动的线，也不画标签（ARC-R136：“对局里不需要显示连线和数字标签，只需要在蓝图阶段显示就可以”）
                 }
             }
         }
@@ -819,6 +821,7 @@ namespace StarStaker.P0c
             new Color(0.3f, 0.95f, 0.45f),  // MagnetSwitch
             new Color(0.8f, 0.65f, 0.4f),   // Seesaw
             new Color(0.95f, 0.75f, 0.2f),  // Car
+            new Color(0.9f, 0.55f, 0.95f),  // Room
         };
 
         void EditLine(Vector3 a, Vector3 b, float thick, Color c)
@@ -829,20 +832,72 @@ namespace StarStaker.P0c
         }
 
         /// <summary>selected：选中的那件（描一圈白边）；wiring：正在拖的线从哪件出发（-1 没有），拖到 wireTo。</summary>
-        public void DrawEditor(LevelEditor ed, int selected, int wiring, Vector3 wireTo)
+        /// <summary>联动标签的颜色：跟着编号走（ARC-R130）。</summary>
+        public static Color LinkColor(int number) { return MechColors[(number - 1) % MechColors.Length]; }
+
+        /// <summary>一条联动的线：只走水平和竖直，不出现斜线（ARC-R136）——先横着走到对方的左右位置，再前后，最后上下。</summary>
+        void EditWire(Vector3 a, Vector3 b, float thick, Color c)
         {
+            Vector3 m1 = new Vector3(b.x, a.y, a.z), m2 = new Vector3(b.x, a.y, b.z);
+            EditLine(a, m1, thick, c); EditLine(m1, m2, thick, c); EditLine(m2, b, thick, c);
+        }
+
+        /// <summary>编辑器里一件东西的朝向：用的是模拟核心里同一个算法（水平朝向加竖直面里的角度），画出来和对局里一致。</summary>
+        static Quaternion EditRot(float yaw, float roll)
+        {
+            var t = Solid.Turned(default(Vec3), new Vec3(1f, 1f, 1f), yaw, 0f, roll);
+            return Quaternion.LookRotation(new Vector3(t.AxisZ.X, t.AxisZ.Y, t.AxisZ.Z), new Vector3(t.AxisY.X, t.AxisY.Y, t.AxisY.Z));
+        }
+
+        public void DrawEditor(LevelEditor ed, int selected, int wiring, Vector3 wireTo, float layerY)
+        {
+            var linkNo = ed.LinkNumbers();
             float pulse = 0.8f + 0.2f * Mathf.Sin(Time.unscaledTime * 6f);
-            float z = ed.PlaneZ, depth = LevelEditor.Depth * 2f;
-            // 失败线
-            EditLine(new Vector3(0f, ed.FailBelowY, z), new Vector3(ed.Size, ed.FailBelowY, z), 0.05f, new Color(0.8f, 0.2f, 0.2f, 1f));
+            // 联动的线画在东西的外面：横版在朝镜头的那一面前面，箱庭在东西上方一点
+            Vector3 wireOff = ed.Side ? new Vector3(0f, 0f, -LevelEditor.Depth - 0.06f) : new Vector3(0f, 0.12f, 0f);
+            if (ed.Side) EditLine(new Vector3(0f, ed.FailBelowY, ed.PlaneZ), new Vector3(ed.Size, ed.FailBelowY, ed.PlaneZ), 0.05f, new Color(0.8f, 0.2f, 0.2f, 1f));   // 失败线
+            else
+            {
+                // 箱庭：工作高度那一层的边框（关卡的范围），东西摆在这一层上
+                Color lc = new Color(0.9f, 0.9f, 0.5f, 1f); float n = ed.Size;
+                EditLine(new Vector3(0f, layerY, 0f), new Vector3(n, layerY, 0f), 0.06f, lc); EditLine(new Vector3(n, layerY, 0f), new Vector3(n, layerY, n), 0.06f, lc);
+                EditLine(new Vector3(n, layerY, n), new Vector3(0f, layerY, n), 0.06f, lc); EditLine(new Vector3(0f, layerY, n), new Vector3(0f, layerY, 0f), 0.06f, lc);
+            }
             foreach (var it in ed.Items)
             {
+                float z = it.Pos.Z, depth = ed.DepthOf(it) * 2f;
                 Color c = it.Water ? new Color(0.15f, 0.45f, 0.8f) : it.Hidden ? new Color(0.35f, 0.85f, 0.9f) * 0.6f : it.Cloaked ? new Color(0.45f, 0.2f, 0.45f) : EditColors[(int)it.Kind];
                 var at = new Vector3(it.Pos.X, it.CentreY, z);
                 bool solid = it.Kind == EditKind.Block || it.Kind == EditKind.Door || it.Kind == EditKind.Platform || it.Kind == EditKind.Crate || it.Kind == EditKind.Hazard || it.Kind == EditKind.Spikes;
                 var size = new Vector3(it.HalfX * 2f, it.HalfY * 2f, solid ? depth : 0.3f);
                 if (it.Kind == EditKind.Sensor) size.z = 0.05f;
-                if (it.Kind == EditKind.LowGravity)
+                if (it.Kind == EditKind.Room)
+                {
+                    // 房间：只描十二条边（一块范围，不挡路）
+                    float rx = it.HalfX, ry = it.HalfY, rz = depth * 0.5f;
+                    for (int sa = -1; sa <= 1; sa += 2)
+                        for (int sb = -1; sb <= 1; sb += 2)
+                        {
+                            EditLine(at + new Vector3(-rx, sa * ry, sb * rz), at + new Vector3(rx, sa * ry, sb * rz), 0.07f, c);
+                            EditLine(at + new Vector3(sa * rx, -ry, sb * rz), at + new Vector3(sa * rx, ry, sb * rz), 0.07f, c);
+                            EditLine(at + new Vector3(sa * rx, sb * ry, -rz), at + new Vector3(sa * rx, sb * ry, rz), 0.07f, c);
+                        }
+                    if (it.Floor != RoomFloor.Flat)
+                    {
+                        // 星球、壳：画出那个球（三个互相垂直的圈）。星球是实线的小一号的球（人站在外面），壳是贴着房间的大球（人站在里面）；占位的画法
+                        float rad = Mathf.Min(rx, Mathf.Min(ry, rz)) * (it.Floor == RoomFloor.Planet ? 0.5f : 1f);
+                        Color fc = it.Floor == RoomFloor.Planet ? new Color(0.45f, 0.8f, 0.5f) : new Color(0.5f, 0.75f, 0.95f);
+                        for (int seg = 0; seg < 24; seg++)
+                        {
+                            float a0 = seg * Mathf.PI / 12f, a1 = (seg + 1) * Mathf.PI / 12f;
+                            Vector2 p0 = new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * rad, p1 = new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * rad;
+                            EditLine(at + new Vector3(p0.x, p0.y, 0f), at + new Vector3(p1.x, p1.y, 0f), 0.07f, fc);
+                            EditLine(at + new Vector3(p0.x, 0f, p0.y), at + new Vector3(p1.x, 0f, p1.y), 0.07f, fc);
+                            EditLine(at + new Vector3(0f, p0.x, p0.y), at + new Vector3(0f, p1.x, p1.y), 0.07f, fc);
+                        }
+                    }
+                }
+                else if (it.Kind == EditKind.LowGravity)
                 {
                     Vector3 a0 = at + new Vector3(-it.HalfX, -it.HalfY), a1 = at + new Vector3(it.HalfX, -it.HalfY), a2 = at + new Vector3(it.HalfX, it.HalfY), a3 = at + new Vector3(-it.HalfX, it.HalfY);
                     EditLine(a0, a1, 0.05f, c); EditLine(a1, a2, 0.05f, c); EditLine(a2, a3, 0.05f, c); EditLine(a3, a0, 0.05f, c);
@@ -862,33 +917,46 @@ namespace StarStaker.P0c
                     DrawRaw(box, lit, Matrix4x4.TRS(at + Vector3.right * it.Power, Quaternion.identity, new Vector3(it.HalfX * 2f, it.HalfY * 2f, depth)), c);
                     EditLine(at + Vector3.left * it.Power, at + Vector3.right * it.Power, 0.06f, c * 0.7f);
                 }
-                else DrawRaw(box, lit, Matrix4x4.TRS(at, Quaternion.Euler(0f, 0f, it.Roll), size), it.Kind == EditKind.Sensor ? c * 0.5f : c);
+                else DrawRaw(box, lit, Matrix4x4.TRS(at, EditRot(it.Yaw, it.Roll), size), it.Kind == EditKind.Sensor ? c * 0.5f : c);
                 if (it.Kind == EditKind.Shooter) EditLine(at, at + Quaternion.Euler(0f, 0f, it.Roll) * Vector3.right * 1.2f, 0.12f, new Color(1f, 0.6f, 0.2f));
-                if (it.Kind == EditKind.Emitter) EditLine(at, at + Quaternion.Euler(0f, 0f, it.Roll) * Vector3.right * 1.5f, 0.08f, new Color(0.6f, 1f, 0.95f));
-                if (it.Kind == EditKind.Mirror) DrawRaw(box, lit, Matrix4x4.TRS(at, Quaternion.Euler(0f, 0f, it.RollOn), new Vector3(size.x, 0.03f, 0.1f)), new Color(0.95f, 0.45f, 0.85f) * 0.8f);   // 通了之后的角度：一条细线
+                if (it.Kind == EditKind.Emitter) EditLine(at, at + EditRot(it.Yaw, it.Roll) * Vector3.right * 1.5f, 0.08f, new Color(0.6f, 1f, 0.95f));
+                if (it.Kind == EditKind.Mirror) DrawRaw(box, lit, Matrix4x4.TRS(at, EditRot(it.YawOn, it.RollOn), new Vector3(size.x, 0.03f, 0.1f)), new Color(0.95f, 0.45f, 0.85f) * 0.8f);   // 通了之后的角度：一条细线
                 if (LevelEditor.TwoEnded(it.Kind))
                 {
-                    var b = new Vector3(it.PosB.X, it.PosB.Y + (it.Bottom ? it.HalfY : 0f), z);
+                    var b = new Vector3(it.PosB.X, it.PosB.Y + (it.Bottom ? it.HalfY : 0f), it.PosB.Z);
                     EditLine(at, b, 0.05f, c * 0.7f);
                     DrawRaw(box, lit, Matrix4x4.TRS(b, Quaternion.identity, new Vector3(size.x, size.y, 0.2f)), c * 0.45f);     // 另一头：暗一点的影子，可以拖
                 }
                 if (it.Id == selected)
                 {
-                    float hx = it.HalfX + 0.08f, hy = it.HalfY + 0.08f; var q = Quaternion.Euler(0f, 0f, it.Roll); float zf = z - (solid ? depth * 0.5f : 0.15f) - 0.03f;
-                    Vector3 o = new Vector3(at.x, at.y, zf);
-                    EditLine(o + q * new Vector3(-hx, -hy), o + q * new Vector3(hx, -hy), 0.06f, Color.white); EditLine(o + q * new Vector3(-hx, hy), o + q * new Vector3(hx, hy), 0.06f, Color.white);
-                    EditLine(o + q * new Vector3(-hx, -hy), o + q * new Vector3(-hx, hy), 0.06f, Color.white); EditLine(o + q * new Vector3(hx, -hy), o + q * new Vector3(hx, hy), 0.06f, Color.white);
+                    // 选中的那件：描出整个长方体的十二条边（3D 视角里从哪边看都看得出选中的是哪一件）
+                    float hx = it.HalfX + 0.08f, hy = it.HalfY + 0.08f, hz = size.z * 0.5f + 0.08f; var q = EditRot(it.Yaw, it.Roll);
+                    for (int sa = -1; sa <= 1; sa += 2)
+                        for (int sb = -1; sb <= 1; sb += 2)
+                        {
+                            EditLine(at + q * new Vector3(-hx, sa * hy, sb * hz), at + q * new Vector3(hx, sa * hy, sb * hz), 0.06f, Color.white);
+                            EditLine(at + q * new Vector3(sa * hx, -hy, sb * hz), at + q * new Vector3(sa * hx, hy, sb * hz), 0.06f, Color.white);
+                            EditLine(at + q * new Vector3(sa * hx, sb * hy, -hz), at + q * new Vector3(sa * hx, sb * hy, hz), 0.06f, Color.white);
+                        }
                 }
                 foreach (int src in it.Inputs)
                 {
                     var s = ed.Find(src); if (s == null) continue;
-                    EditLine(new Vector3(s.Pos.X, s.CentreY, z - depth * 0.5f - 0.06f), new Vector3(at.x, at.y, z - depth * 0.5f - 0.06f), 0.08f, EditColors[(int)s.Kind]);
+                    if (it.Id != selected && src != selected) continue;   // 线只在选中它两头的某一件时才画（ARC-R130）；平时靠颜色加数字的标签认
+                    if (ed.RoomOf(s) != ed.RoomOf(it))
+                    {
+                        // 跨房间的：不把线拉过去，只在选中的这一头画一小段，旁边的文字说连到哪个房间（ARC-R130）
+                        var me = it.Id == selected ? at : new Vector3(s.Pos.X, s.CentreY, s.Pos.Z);
+                        EditLine(me + wireOff, me + wireOff + Vector3.up * 1.5f, 0.08f, LinkColor(linkNo[src]));
+                        continue;
+                    }
+                    EditWire(new Vector3(s.Pos.X, s.CentreY, s.Pos.Z) + wireOff, at + wireOff, 0.08f, LinkColor(linkNo[src]));
                 }
             }
             if (wiring >= 0)
             {
                 var s = ed.Find(wiring);
-                if (s != null) EditLine(new Vector3(s.Pos.X, s.CentreY, z - depth * 0.5f - 0.08f), new Vector3(wireTo.x, wireTo.y, z - depth * 0.5f - 0.08f), 0.1f, EditColors[(int)s.Kind] * pulse);
+                if (s != null) EditWire(new Vector3(s.Pos.X, s.CentreY, s.Pos.Z) + wireOff, wireTo + wireOff, 0.1f, EditColors[(int)s.Kind] * pulse);
             }
         }
 

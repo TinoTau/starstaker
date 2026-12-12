@@ -7,7 +7,7 @@ using System.Collections.Generic;
 
 namespace StarStaker.Sim
 {
-    public enum EditKind { Block, Door, Platform, Plate, Switch, Key, Hazard, Sensor, Relay, Timer, Crate, Emitter, Mirror, Receiver, Start, Goal, Checkpoint, Spikes, Shooter, Teleporter, Bounce, Wind, LowGravity, Rail, Swing, Guard, GuardPatrol, Magnet, MagnetSwitch, Seesaw, Car }
+    public enum EditKind { Block, Door, Platform, Plate, Switch, Key, Hazard, Sensor, Relay, Timer, Crate, Emitter, Mirror, Receiver, Start, Goal, Checkpoint, Spikes, Shooter, Teleporter, Bounce, Wind, LowGravity, Rail, Swing, Guard, GuardPatrol, Magnet, MagnetSwitch, Seesaw, Car, Room }
 
     /// <summary>目录里的一种预制件（ARC-R79）。Half：它在侧视平面里的半宽、半高（纵深由关卡定）。Bottom：它的位置指的是底边中点（踩在地上的东西）；否则是中心。</summary>
     public sealed class EditPiece
@@ -17,14 +17,20 @@ namespace StarStaker.Sim
         public float Power; public int People; public bool Water, Hidden, Cloaked; public GuardKind Guard;
     }
 
+    /// <summary>一条连到别的房间的联动（见 LevelEditor.CrossRoomLinks）。</summary>
+    public struct CrossLink { public int Other, Room; public bool From; }
+
     public sealed class EditItem
     {
         public int Id, Piece;                 // Piece：目录里的编号；-1 是目录里没有的尺寸（从手写的蓝图里读进来的）
         public EditKind Kind; public float HalfX, HalfY;
+        public float HalfZ;                   // 半纵深：只在不锁平面的关卡（箱庭）里用；横版关卡里所有东西的纵深都是 LevelEditor.Depth
         public Vec3 Pos;                      // 侧视平面里的位置（Z 是平面的 Z）：中心，或者底边中点（见 Bottom）
         public bool Bottom;
         public Vec3 PosB;                     // 平台、周期障碍：另一头
         public float Roll, RollOn;            // 方块体、发射器、镜子的角度；镜子通了之后的角度
+        public RoomFloor Floor;               // 房间：地板的形状（平的、星球、壳）
+        public float Yaw, YawOn;              // 箱庭里发射器、镜子的水平朝向（度，任意角度，ARC-R138“不限角度”）；镜子通了之后的。横版里永远是 0
         public bool Latch, Return, All, Invert;
         public float Sec = 6f, OnSec, OffSec, Damage; public SensorWho Who;
         public float Power; public int People;   // 弹跳垫弹多高、气流多快、滑轨多快；压力板要几个人
@@ -88,24 +94,34 @@ namespace StarStaker.Sim
             new EditPiece { Name = "low gravity", Kind = EditKind.LowGravity, HalfX = 3f, HalfY = 3f, Power = 0.3f },
             new EditPiece { Name = "gravity (upside down)", Kind = EditKind.LowGravity, HalfX = 3f, HalfY = 3f, Power = -1f },
             new EditPiece { Name = "car (placeholder)", Kind = EditKind.Car, HalfX = 0.9f, HalfY = 0.5f, Bottom = true },
+            new EditPiece { Name = "room 24x10", Kind = EditKind.Room, HalfX = 12f, HalfY = 5f },   // 房间：一块范围（占位的大小），不挡路；放在里面的东西算这个房间的
             new EditPiece { Name = "seesaw", Kind = EditKind.Seesaw, HalfX = 1.5f, HalfY = 0.2f, Sec = 3f, Power = 2.5f },   // 两块板；Power 是板心离中点多远；每块板从中间上下各走 SeesawTravel
             new EditPiece { Name = "magnet strip", Kind = EditKind.Magnet, HalfX = 0.4f, HalfY = 0.15f },
             new EditPiece { Name = "magnet switch", Kind = EditKind.MagnetSwitch, HalfX = 1.2f, HalfY = 1.2f },
             new EditPiece { Name = "plate (countdown)", Kind = EditKind.Plate, HalfX = 0.8f, HalfY = 0.07f, Bottom = true, Sec = 5f },
             new EditPiece { Name = "spikes", Kind = EditKind.Spikes, HalfX = 1f, HalfY = 0.2f, Bottom = true, Damage = 60f },
-            new EditPiece { Name = "shooter", Kind = EditKind.Shooter, HalfX = 0.4f, HalfY = 0.3f, Sec = 2f, Damage = 40f },
+            new EditPiece { Name = "shooter", Kind = EditKind.Shooter, HalfX = 0.4f, HalfY = 0.3f, Sec = 3f, Damage = 40f },
             new EditPiece { Name = "teleporter", Kind = EditKind.Teleporter, HalfX = 0.6f, HalfY = 0.1f, Bottom = true },
         };
 
         public string Name = "my-level";   // 蓝图的名字不能有空格
         public float Size = 64f, PlaneZ = 32f, FailBelowY = 0.5f;
+        /// <summary>
+        /// 横版关卡（真）还是不锁平面的关卡（箱庭，假）。ARC-R125、R132：3D 是一般情况，横版是特例——横版里所有东西都在 PlaneZ 这一个平面上、
+        /// 纵深都是 Depth、只能在侧视里编辑；箱庭里每件东西有自己的前后位置和纵深。两种走的是同一套放置、吸附、连线、变成蓝图的代码。
+        /// </summary>
+        public bool Side = true;
+        /// <summary>这一件的半纵深。</summary>
+        public float DepthOf(EditItem it) { return Side ? Depth : it.HalfZ; }
+        /// <summary>目录里的一件在箱庭里的半纵深（占位的定法；件的大小是固定的，ARC-R78）：宽不到 2 米的薄件（墙、门）纵深 3 米，其余的前后与左右一样宽。</summary>
+        public static float BoxDepth(EditPiece d) { return d.HalfX >= 1f ? d.HalfX : Depth; }
         public readonly List<EditItem> Items = new List<EditItem>();
         int nextId = 1;
 
         public EditItem Find(int id) { foreach (var it in Items) if (it.Id == id) return it; return null; }
 
-        static bool IsSource(EditKind k) { return k == EditKind.Plate || k == EditKind.Switch || k == EditKind.Key || k == EditKind.Sensor || k == EditKind.Relay || k == EditKind.Timer || k == EditKind.Receiver; }
-        static bool TakesInputs(EditKind k) { return k == EditKind.Door || k == EditKind.Platform || k == EditKind.Relay || k == EditKind.Timer || k == EditKind.Emitter || k == EditKind.Mirror || k == EditKind.Hazard || k == EditKind.Spikes || k == EditKind.Shooter || k == EditKind.Teleporter || k == EditKind.Bounce || k == EditKind.Wind || k == EditKind.LowGravity || k == EditKind.Rail || k == EditKind.Swing; }
+        static bool IsSource(EditKind k) { return k == EditKind.Plate || k == EditKind.Switch || k == EditKind.Key || k == EditKind.Sensor || k == EditKind.Relay || k == EditKind.Timer || k == EditKind.Receiver || k == EditKind.MagnetSwitch; }
+        static bool TakesInputs(EditKind k) { return k == EditKind.Door || k == EditKind.Platform || k == EditKind.Relay || k == EditKind.Timer || k == EditKind.Emitter || k == EditKind.Mirror || k == EditKind.Hazard || k == EditKind.Spikes || k == EditKind.Shooter || k == EditKind.Teleporter || k == EditKind.Bounce || k == EditKind.Wind || k == EditKind.LowGravity || k == EditKind.Rail || k == EditKind.Swing || k == EditKind.Magnet; }
         static bool IsSolid(EditKind k) { return k == EditKind.Block || k == EditKind.Door; }
         static bool Turns(EditKind k) { return k == EditKind.Block || k == EditKind.Emitter || k == EditKind.Mirror || k == EditKind.Shooter || k == EditKind.Wind; }
         /// <summary>转的时候外形跟着转的（方块体、镜子）；发射器、射击装置、气流转的只是朝向。</summary>
@@ -118,7 +134,10 @@ namespace StarStaker.Sim
         // ------------------------------------------------------------------ 放置、移动、吸附、删除、转
 
         /// <summary>从目录里拿一件放到 at（鼠标指着的地方当作它的中心）。起点、终点各只有一个：再放就是把原来那个挪过来。</summary>
-        public EditItem Place(int piece, float x, float y)
+        public EditItem Place(int piece, float x, float y) { return Place(piece, x, y, PlaneZ); }
+
+        /// <summary>同上，带前后位置（箱庭）。横版关卡里 z 不起作用：一律在 PlaneZ 上。</summary>
+        public EditItem Place(int piece, float x, float y, float z)
         {
             if (piece < 0 || piece >= Catalogue.Length) throw new ArgumentException("piece " + piece + " is not in the catalogue (0 to " + (Catalogue.Length - 1) + ")");
             var d = Catalogue[piece];
@@ -126,56 +145,118 @@ namespace StarStaker.Sim
             if (d.Kind == EditKind.Start || d.Kind == EditKind.Goal) foreach (var o in Items) if (o.Kind == d.Kind) it = o;
             if (it == null)
             {
-                it = new EditItem { Id = nextId++, Piece = piece, Kind = d.Kind, HalfX = d.HalfX, HalfY = d.HalfY, Bottom = d.Bottom, Latch = d.Latch, Sec = d.Sec, Damage = d.Damage, Who = d.Who, Power = d.Power, People = d.People, Water = d.Water, Guard = d.Guard, Hidden = d.Hidden, Cloaked = d.Cloaked };
+                it = new EditItem { Id = nextId++, Piece = piece, Kind = d.Kind, HalfX = d.HalfX, HalfY = d.HalfY, HalfZ = BoxDepth(d), Bottom = d.Bottom, Latch = d.Latch, Sec = d.Sec, Damage = d.Damage, Who = d.Who, Power = d.Power, People = d.People, Water = d.Water, Guard = d.Guard, Hidden = d.Hidden, Cloaked = d.Cloaked };
                 if (d.Water) it.Return = true;                 // 水：通了涨上去、断了落回来
                 if (d.Kind == EditKind.Wind) it.Roll = 90f;   // 默认朝上吹
                 if (d.Kind == EditKind.Mirror) { it.Roll = 45f; it.RollOn = -45f; }
                 if (d.Kind == EditKind.Teleporter) it.Return = true;   // 默认两头都能进
                 Items.Add(it);
-                if (TwoEnded(d.Kind)) { it.Pos = new Vec3(x, y, PlaneZ); it.PosB = new Vec3(x + 4f, y, PlaneZ); }
+                float z0 = Side ? PlaneZ : z;
+                if (TwoEnded(d.Kind)) { it.Pos = new Vec3(x, y, z0); it.PosB = new Vec3(x + 4f, y, z0); }
             }
-            Move(it.Id, x, y);
+            Move(it.Id, x, y, z);
             return it;
         }
 
-        /// <summary>把一件东西挪到（中心在）x、y 附近：它的边离别的方块体的边不到 SnapDist 就吸齐（BLD-03 不放格子、贴着表面对准；IW-028 吸附）。平台、障碍的另一头跟着走。</summary>
-        public void Move(int id, float x, float y)
+        /// <summary>把一件东西挪到（中心在）x、y、z 附近：它的边离别的方块体的边不到 SnapDist 就吸齐（BLD-03 不放格子、贴着表面对准；IW-028 吸附），三个方向各吸各的。平台、障碍的另一头跟着走。横版关卡里 z 一律是 PlaneZ。</summary>
+        public void Move(int id, float x, float y) { Move(id, x, y, PlaneZ); }
+
+        public void Move(int id, float x, float y, float z)
         {
             var it = Find(id); if (it == null) return;
-            float cx = x, cy = y;
+            if (Side) z = PlaneZ;
+            var c = new[] { x, y, z };
             if (!BoxTurns(it.Kind) || it.Roll % 90f == 0f)
             {
-                bool flip = BoxTurns(it.Kind) && Math.Abs(it.Roll % 180f) == 90f;
-                float hx = flip ? it.HalfY : it.HalfX, hy = flip ? it.HalfX : it.HalfY;
-                float bestX = SnapDist, bestY = SnapDist, sx = 0f, sy = 0f;
+                float[] h = Halves(it);
+                var best = new[] { SnapDist, SnapDist, SnapDist }; var snap = new float[3];
                 foreach (var o in Items)
                 {
                     if (o == it || !IsSolid(o.Kind) || o.Roll % 90f != 0f) continue;
-                    bool of = Math.Abs(o.Roll % 180f) == 90f;
-                    float ox = of ? o.HalfY : o.HalfX, oy = of ? o.HalfX : o.HalfY, ocy = o.CentreY;
-                    bool nearY = Math.Abs(cy - ocy) <= hy + oy + SnapDist, nearX = Math.Abs(cx - o.Pos.X) <= hx + ox + SnapDist;
-                    if (nearY) foreach (float e in new[] { (o.Pos.X + ox) - (cx - hx), (o.Pos.X - ox) - (cx + hx), (o.Pos.X - ox) - (cx - hx), (o.Pos.X + ox) - (cx + hx) })
-                        if (Math.Abs(e) < bestX) { bestX = Math.Abs(e); sx = e; }
-                    if (nearX) foreach (float e in new[] { (ocy + oy) - (cy - hy), (ocy - oy) - (cy + hy), (ocy - oy) - (cy - hy), (ocy + oy) - (cy + hy) })
-                        if (Math.Abs(e) < bestY) { bestY = Math.Abs(e); sy = e; }
+                    float[] oh = Halves(o); var oc = new[] { o.Pos.X, o.CentreY, o.Pos.Z };
+                    for (int a = 0; a < 3; a++)
+                    {
+                        int b1 = (a + 1) % 3, b2 = (a + 2) % 3;
+                        if (Math.Abs(c[b1] - oc[b1]) > h[b1] + oh[b1] + SnapDist || Math.Abs(c[b2] - oc[b2]) > h[b2] + oh[b2] + SnapDist) continue;   // 另外两个方向上挨不着的不吸
+                        foreach (float e in new[] { (oc[a] + oh[a]) - (c[a] - h[a]), (oc[a] - oh[a]) - (c[a] + h[a]), (oc[a] - oh[a]) - (c[a] - h[a]), (oc[a] + oh[a]) - (c[a] + h[a]) })
+                            if (Math.Abs(e) < best[a]) { best[a] = Math.Abs(e); snap[a] = e; }
+                    }
                 }
-                cx += sx; cy += sy;
+                for (int a = 0; a < 3; a++) c[a] += snap[a];
             }
-            var to = new Vec3(cx, it.Bottom ? cy - it.HalfY : cy, PlaneZ);
+            var to = new Vec3(c[0], it.Bottom ? c[1] - it.HalfY : c[1], c[2]);
             Vec3 d = to - it.Pos;
             it.Pos = to;
-            if (TwoEnded(it.Kind)) it.PosB = new Vec3(it.PosB.X + d.X, it.PosB.Y + d.Y, PlaneZ);
+            if (TwoEnded(it.Kind)) it.PosB = it.PosB + d;
+        }
+
+        /// <summary>这一件在横、竖、纵三个方向上的半宽（转了 90 度的方块体横竖对调）。</summary>
+        float[] Halves(EditItem it)
+        {
+            bool flip = BoxTurns(it.Kind) && Math.Abs(it.Roll % 180f) == 90f;
+            return new[] { flip ? it.HalfY : it.HalfX, flip ? it.HalfX : it.HalfY, DepthOf(it) };
         }
 
         /// <summary>平台、周期障碍的另一头挪到 x、y。</summary>
-        public void MoveEnd(int id, float x, float y) { var it = Find(id); if (it != null && TwoEnded(it.Kind)) it.PosB = new Vec3(x, y, PlaneZ); }
+        public void MoveEnd(int id, float x, float y) { MoveEnd(id, x, y, PlaneZ); }
+        public void MoveEnd(int id, float x, float y, float z) { var it = Find(id); if (it != null && TwoEnded(it.Kind)) it.PosB = new Vec3(x, y, Side ? PlaneZ : z); }
+
+        /// <summary>箱庭里把一件东西水平转四分之一圈：左右的宽和前后的宽对调（墙、门横着摆还是竖着摆）。横版关卡里没有这回事。</summary>
+        public void Turn90(int id)
+        {
+            var it = Find(id); if (it == null || Side) return;
+            float t = it.HalfX; it.HalfX = it.HalfZ; it.HalfZ = t;
+        }
+
+        /// <summary>
+        /// 一条射线（3D 视角里鼠标指着的方向）最先碰到的那件东西；没有返回 null。每件东西按它的长方体算（太小的按 0.3 米算，好点中）；有两头的东西另一头也算。
+        /// end：碰到的是不是它的另一头。
+        /// </summary>
+        public EditItem AtRay(Vec3 from, Vec3 dir, out bool end)
+        {
+            EditItem hit = null; float bestT = float.MaxValue; end = false;
+            for (int pass = 0; pass < 2 && hit == null; pass++)   // 房间是一大块范围：先找里面的东西，什么都没碰到才算碰的是房间
+            foreach (var it in Items)
+            {
+                if ((it.Kind == EditKind.Room) != (pass == 1)) continue;
+                float[] h = Halves(it);
+                for (int a = 0; a < 3; a++) h[a] = Math.Max(h[a], 0.3f);
+                float t;
+                if (RayBox(from, dir, new Vec3(it.Pos.X, it.CentreY, it.Pos.Z), h, out t) && t < bestT) { bestT = t; hit = it; end = false; }
+                if (TwoEnded(it.Kind) && RayBox(from, dir, new Vec3(it.PosB.X, it.PosB.Y + (it.Bottom ? it.HalfY : 0f), it.PosB.Z), h, out t) && t < bestT) { bestT = t; hit = it; end = true; }
+            }
+            return hit;
+        }
+
+        static bool RayBox(Vec3 from, Vec3 dir, Vec3 centre, float[] half, out float t)
+        {
+            float t0 = 0f, t1 = float.MaxValue; t = 0f;
+            float[] o = { from.X - centre.X, from.Y - centre.Y, from.Z - centre.Z }, d = { dir.X, dir.Y, dir.Z };
+            for (int a = 0; a < 3; a++)
+            {
+                if (Math.Abs(d[a]) < 1e-6f) { if (Math.Abs(o[a]) > half[a]) return false; continue; }
+                float u = (-half[a] - o[a]) / d[a], v = (half[a] - o[a]) / d[a];
+                if (u > v) { float w = u; u = v; v = w; }
+                t0 = Math.Max(t0, u); t1 = Math.Min(t1, v);
+                if (t0 > t1) return false;
+            }
+            t = t0; return true;
+        }
 
         /// <summary>转一下（方块体、发射器、镜子）。on：转的是镜子“通了之后”的那个角度。</summary>
         public void Rotate(int id, bool on = false)
         {
             var it = Find(id); if (it == null || !Turns(it.Kind)) return;
+            if (!Side && it.Kind == EditKind.Wind) return;   // 箱庭里气流只朝上吹（ARC-R138“气流是纵向方向”）
             if (on && it.Kind == EditKind.Mirror) it.RollOn = Wrap(it.RollOn + RotateStep); else it.Roll = Wrap(it.Roll + RotateStep);
         }
+        /// <summary>箱庭里把发射器、镜子的水平朝向定到任意一个角度（ARC-R138：解谜用的激光发射器和镜子“不限角度”）。on：定的是镜子通了之后的。横版里没有这回事。</summary>
+        public void SetYaw(int id, float deg, bool on = false)
+        {
+            var it = Find(id); if (it == null || Side || (it.Kind != EditKind.Emitter && it.Kind != EditKind.Mirror)) return;
+            if (on && it.Kind == EditKind.Mirror) it.YawOn = Wrap(deg); else it.Yaw = Wrap(deg);
+        }
+
         static float Wrap(float deg) { while (deg > 180f) deg -= 360f; while (deg <= -180f) deg += 360f; return deg; }
 
         /// <summary>删掉一件；读它的那些线一起断掉。</summary>
@@ -188,9 +269,11 @@ namespace StarStaker.Sim
         /// <summary>x、y 处最上面（最后放的）那件东西；没有返回 null。</summary>
         public EditItem At(float x, float y)
         {
+            for (int pass = 0; pass < 2; pass++)   // 房间是一大块范围：先找里面的东西，什么都没点到才算点的是房间
             for (int k = Items.Count - 1; k >= 0; k--)
             {
                 var it = Items[k];
+                if ((it.Kind == EditKind.Room) != (pass == 1)) continue;
                 float r = Math.Max(it.HalfX, 0.3f), ry = Math.Max(it.HalfY, 0.3f);
                 bool flip = BoxTurns(it.Kind) && Math.Abs(it.Roll % 180f) == 90f; if (flip) { float t = r; r = ry; ry = t; }
                 if (Math.Abs(x - it.Pos.X) <= r && Math.Abs(y - it.CentreY) <= ry) return it;
@@ -218,6 +301,93 @@ namespace StarStaker.Sim
 
         public void Disconnect(int from, int to) { var b = Find(to); if (b != null) b.Inputs.Remove(from); }
 
+        /// <summary>
+        /// 联动的标签（ARC-R130：“连线画法用颜色+数字标签来辨识，选中对应开关或机关时才显示”）：每一件被别的东西读着的触发器有一个编号，
+        /// 按摆放的先后从 1 起排；颜色跟着编号走。读它的那些件标同一个编号。没有被读着的触发器没有编号。
+        /// </summary>
+        public const float RoomStep = 1f, RoomMinHalf = 2f;   // 占位：房间一次放大、缩小多少（半宽），最小多大
+
+        /// <summary>
+        /// 把房间放大或缩小一档（ARC-R145：“房间尺寸不固定大小，允许用户自行扩大，但地图尺寸不应该超过外部世界的最大尺寸”）。
+        /// axis：0 左右、1 上下、2 前后（横版里没有前后）。两边一起长，中心不动。上限是关卡的大小：伸到关卡外面的由关卡检查拦住。
+        /// </summary>
+        public void ResizeRoom(int id, int axis, int steps)
+        {
+            var it = Find(id); if (it == null || it.Kind != EditKind.Room) return;
+            float max = Size * 0.5f, d = steps * RoomStep;
+            if (axis == 0) it.HalfX = Math.Min(max, Math.Max(RoomMinHalf, it.HalfX + d));
+            else if (axis == 1) it.HalfY = Math.Min(max, Math.Max(RoomMinHalf, it.HalfY + d));
+            else if (axis == 2 && !Side) it.HalfZ = Math.Min(max, Math.Max(RoomMinHalf, it.HalfZ + d));
+            it.Piece = -1; Repiece(it);
+        }
+
+        /// <summary>把房间的地板换成下一种：平的 → 星球 → 壳 → 平的（ARC-R144、R153）。横版关卡里的房间只有平的。</summary>
+        public void NextFloor(int id)
+        {
+            var it = Find(id); if (it == null || it.Kind != EditKind.Room || Side) return;
+            it.Floor = (RoomFloor)(((int)it.Floor + 1) % RoomFloors.Names.Length);
+        }
+
+        /// <summary>房间自己的名字：room-编号（从 1 起）。</summary>
+        public static string RoomName(int room) { return room >= 0 ? "room-" + (room + 1) : "outside"; }
+
+        /// <summary>
+        /// 连接开关在提示里的名字（ARC-R147：“room-1_1 是指第一个房间的第一个连接开关”）：room-房间编号_它是这个房间里第几个连接开关，都从 1 起，按摆放的先后数。
+        /// 连接开关 = 被别的东西读着的触发器。不在任何房间里的叫 outside_N。
+        /// 提示写在数字标签旁边（ARC-R151：“开关的名字加为 to，受控机关的名字加 from”）：开关这一头写 “to 开关的名字”，受它控制的机关那一头写 “from 开关的名字”——两头是同一个名字，对得上。
+        /// </summary>
+        public Dictionary<int, string> LinkNames()
+        {
+            var read = new HashSet<int>();
+            foreach (var it in Items) foreach (int src in it.Inputs) read.Add(src);
+            var count = new Dictionary<int, int>(); var names = new Dictionary<int, string>();
+            foreach (var it in Items)
+            {
+                if (!read.Contains(it.Id)) continue;
+                int room = RoomOf(it), n;
+                count.TryGetValue(room, out n); count[room] = ++n;
+                names[it.Id] = (room >= 0 ? "room-" + (room + 1) : "outside") + "_" + n;
+            }
+            return names;
+        }
+
+        /// <summary>这件东西在第几个房间里（按房间摆放的先后，从 0 起）；不在任何房间里是 -1。房间自己不算在房间里。</summary>
+        public int RoomOf(EditItem it)
+        {
+            if (it.Kind == EditKind.Room) return -1;
+            int n = 0;
+            foreach (var r in Items)
+            {
+                if (r.Kind != EditKind.Room) continue;
+                if (Math.Abs(it.Pos.X - r.Pos.X) <= r.HalfX && Math.Abs(it.CentreY - r.CentreY) <= r.HalfY && Math.Abs(it.Pos.Z - r.Pos.Z) <= DepthOf(r)) return n;
+                n++;
+            }
+            return -1;
+        }
+
+        /// <summary>
+        /// 这件东西有哪些联动连到了别的房间（ARC-R130：“跨房间时可以使用线的来源提示用户线连到哪个房间”）：
+        /// 每一条给出对面那一件、它在第几个房间（-1 是房间外面）、以及方向（from：对面是触发它的；否则对面是被它控制的）。
+        /// </summary>
+        public List<CrossLink> CrossRoomLinks(int id)
+        {
+            var list = new List<CrossLink>(); var me = Find(id);
+            if (me == null) return list;
+            int mine = RoomOf(me);
+            foreach (int src in me.Inputs) { var s = Find(src); if (s != null && RoomOf(s) != mine) list.Add(new CrossLink { Other = s.Id, Room = RoomOf(s), From = true }); }
+            foreach (var o in Items) if (o.Inputs.Contains(id) && RoomOf(o) != mine) list.Add(new CrossLink { Other = o.Id, Room = RoomOf(o), From = false });
+            return list;
+        }
+
+        public Dictionary<int, int> LinkNumbers()
+        {
+            var read = new HashSet<int>();
+            foreach (var it in Items) foreach (int src in it.Inputs) read.Add(src);
+            var numbers = new Dictionary<int, int>();
+            foreach (var it in Items) if (read.Contains(it.Id)) numbers[it.Id] = numbers.Count + 1;
+            return numbers;
+        }
+
         bool Reads(EditItem it, int id, int depth)
         {
             if (depth > Items.Count) return true;
@@ -241,37 +411,38 @@ namespace StarStaker.Sim
 
         public LevelBlueprint ToBlueprint()
         {
-            var bp = new LevelBlueprint { Name = Name, Version = 1, Side = true, PlaneZ = PlaneZ, FailBelowY = FailBelowY, Size = Size };
-            var solids = new List<BlueprintPart>(); var movers = new List<LevelMover>(); var cps = new List<Vec3>(); var guardList = new List<LevelGuard>(); var carList = new List<Vec3>();
+            var bp = new LevelBlueprint { Name = Name, Version = 1, Side = Side, PlaneZ = PlaneZ, FailBelowY = FailBelowY, Size = Size };
+            var solids = new List<BlueprintPart>(); var movers = new List<LevelMover>(); var cps = new List<Vec3>(); var guardList = new List<LevelGuard>(); var carList = new List<Vec3>(); var roomList = new List<LevelRoom>();
             var solidOf = new Dictionary<int, int>(); var moverOf = new Dictionary<int, int>(); var hiddenList = new List<int>();
             foreach (var it in Items)
             {
-                if (IsSolid(it.Kind)) { solidOf[it.Id] = solids.Count; if (it.Hidden) hiddenList.Add(solids.Count); solids.Add(new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = new Vec3(it.Pos.X, it.CentreY, PlaneZ), Half = new Vec3(it.HalfX, it.HalfY, Depth), Roll = it.Roll }); }
+                if (IsSolid(it.Kind)) { solidOf[it.Id] = solids.Count; if (it.Hidden) hiddenList.Add(solids.Count); solids.Add(new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = new Vec3(it.Pos.X, it.CentreY, it.Pos.Z), Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)), Roll = it.Roll }); }
                 else if (it.Kind == EditKind.Platform)
                 {
                     moverOf[it.Id] = movers.Count;
-                    movers.Add(new LevelMover { Parts = new[] { new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = new Vec3(0f, -it.HalfY, 0f), Half = new Vec3(it.HalfX, it.HalfY, Depth) } },
-                        A = new Vec3(it.Pos.X, it.Pos.Y + it.HalfY, PlaneZ), B = new Vec3(it.PosB.X, it.PosB.Y + it.HalfY, PlaneZ), PeriodSec = it.Sec, Water = it.Water });
+                    movers.Add(new LevelMover { Parts = new[] { new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = new Vec3(0f, -it.HalfY, 0f), Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)) } },
+                        A = new Vec3(it.Pos.X, it.Pos.Y + it.HalfY, it.Pos.Z), B = new Vec3(it.PosB.X, it.PosB.Y + it.HalfY, it.PosB.Z), PeriodSec = it.Sec, Water = it.Water });
                 }
                 else if (it.Kind == EditKind.Seesaw)
                 {
                     // 跷跷板：两块板（各是一组会动的方块体），板顶在 it.Pos.Y + HalfY 上下各 SeesawTravel 之间走（it.Pos 是板的中心）
                     moverOf[it.Id] = movers.Count;
                     for (int side = -1; side <= 1; side += 2)
-                        movers.Add(new LevelMover { Parts = new[] { new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = new Vec3(0f, -it.HalfY, 0f), Half = new Vec3(it.HalfX, it.HalfY, Depth) } },
-                            A = new Vec3(it.Pos.X + side * it.Power, it.Pos.Y + it.HalfY + SeesawTravel, PlaneZ), B = new Vec3(it.Pos.X + side * it.Power, it.Pos.Y + it.HalfY - SeesawTravel, PlaneZ), PeriodSec = it.Sec * 2f });
+                        movers.Add(new LevelMover { Parts = new[] { new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = new Vec3(0f, -it.HalfY, 0f), Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)) } },
+                            A = new Vec3(it.Pos.X + side * it.Power, it.Pos.Y + it.HalfY + SeesawTravel, it.Pos.Z), B = new Vec3(it.Pos.X + side * it.Power, it.Pos.Y + it.HalfY - SeesawTravel, it.Pos.Z), PeriodSec = it.Sec * 2f });
                 }
                 else if (it.Kind == EditKind.Start) bp.Start = it.Pos;
                 else if (it.Kind == EditKind.Goal) bp.Goal = it.Pos;
                 else if (it.Kind == EditKind.Checkpoint) cps.Add(it.Pos);
                 else if (it.Kind == EditKind.Guard) guardList.Add(new LevelGuard { Pos = it.Pos, Kind = it.Guard, Cloaked = it.Cloaked });
                 else if (it.Kind == EditKind.Car) carList.Add(it.Pos);
+                else if (it.Kind == EditKind.Room) roomList.Add(new LevelRoom { Pos = new Vec3(it.Pos.X, it.CentreY, it.Pos.Z), Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)), Floor = it.Floor });
                 else if (it.Kind == EditKind.GuardPatrol) guardList.Add(new LevelGuard { Pos = it.Pos, Kind = it.Guard, Cloaked = it.Cloaked, Patrols = true, PatrolTo = it.PosB });
             }
-            cps.Sort((a, b) => a.X.CompareTo(b.X));
-            guardList.Sort((a, b) => a.Pos.X != b.Pos.X ? a.Pos.X.CompareTo(b.Pos.X) : a.Pos.Y.CompareTo(b.Pos.Y));
+            if (Side) cps.Sort((a, b) => a.X.CompareTo(b.X));   // 横版：检查点按从左到右排。箱庭里没有“从左到右”，按摆放的先后
+            guardList.Sort((a, b) => a.Pos.X != b.Pos.X ? a.Pos.X.CompareTo(b.Pos.X) : a.Pos.Y != b.Pos.Y ? a.Pos.Y.CompareTo(b.Pos.Y) : a.Pos.Z.CompareTo(b.Pos.Z));
             carList.Sort((a, b) => a.X != b.X ? a.X.CompareTo(b.X) : a.Y.CompareTo(b.Y));
-            bp.Guards = guardList.ToArray(); bp.HiddenSolids = hiddenList.ToArray(); bp.Cars = carList.ToArray();
+            bp.Guards = guardList.ToArray(); bp.HiddenSolids = hiddenList.ToArray(); bp.Cars = carList.ToArray(); bp.Rooms = roomList.ToArray();
             // 机关的次序：一件只能读排在它前面的（Level.CheckMech）。玩家不用管次序——这里按“先被读的在前”排好
             var order = new List<EditItem>(); var done = new HashSet<int>();
             Action<EditItem, int> visit = null;
@@ -283,7 +454,7 @@ namespace StarStaker.Sim
             };
             // 先按“种类、位置”排一遍再走：同一关不管东西是按什么先后放的、是不是从蓝图读回来的，写出来的蓝图都一样
             var sorted = new List<EditItem>(Items);
-            sorted.Sort((x, y) => x.Kind != y.Kind ? ((int)x.Kind).CompareTo((int)y.Kind) : x.Pos.X != y.Pos.X ? x.Pos.X.CompareTo(y.Pos.X) : x.Pos.Y != y.Pos.Y ? x.Pos.Y.CompareTo(y.Pos.Y) : x.Id.CompareTo(y.Id));
+            sorted.Sort((x, y) => x.Kind != y.Kind ? ((int)x.Kind).CompareTo((int)y.Kind) : x.Pos.X != y.Pos.X ? x.Pos.X.CompareTo(y.Pos.X) : x.Pos.Y != y.Pos.Y ? x.Pos.Y.CompareTo(y.Pos.Y) : x.Pos.Z != y.Pos.Z ? x.Pos.Z.CompareTo(y.Pos.Z) : x.Id.CompareTo(y.Id));
             foreach (var it in sorted) if (IsMech(it)) visit(it, 0);
             var index = new Dictionary<int, int>();
             for (int k = 0; k < order.Count; k++) index[order[k].Id] = k;
@@ -304,20 +475,20 @@ namespace StarStaker.Sim
                     case EditKind.Magnet: p.Kind = MechKind.Magnet; p.Track = new SolidTrack { A = it.Pos, B = it.PosB }; break;
                     case EditKind.MagnetSwitch: p.Kind = MechKind.MagnetSwitch; p.Radius = it.HalfX; break;
                     case EditKind.Swing: p.Kind = MechKind.Swing; p.Radius = it.Power; break;
-                    case EditKind.LowGravity: p.Kind = MechKind.Gravity; p.Half = new Vec3(it.HalfX, it.HalfY, Depth); p.Power = it.Power; break;
-                    case EditKind.Wind: p.Kind = MechKind.Wind; p.Half = new Vec3(it.HalfX, it.HalfY, Depth); p.Power = it.Power; p.Turn = new Vec3(0f, 0f, it.Roll); break;
-                    case EditKind.Spikes: p.Kind = MechKind.Hazard; p.Half = new Vec3(it.HalfX, it.HalfY, Depth); p.Damage = it.Damage; p.PeriodSec = 1f; p.Pos = new Vec3(it.Pos.X, it.CentreY, PlaneZ); p.Track = new SolidTrack { A = p.Pos, B = p.Pos }; break;
+                    case EditKind.LowGravity: p.Kind = MechKind.Gravity; p.Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)); p.Power = it.Power; break;
+                    case EditKind.Wind: p.Kind = MechKind.Wind; p.Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)); p.Power = it.Power; p.Turn = new Vec3(0f, 0f, it.Roll); break;
+                    case EditKind.Spikes: p.Kind = MechKind.Hazard; p.Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)); p.Damage = it.Damage; p.PeriodSec = 1f; p.Pos = new Vec3(it.Pos.X, it.CentreY, it.Pos.Z); p.Track = new SolidTrack { A = p.Pos, B = p.Pos }; break;
                     case EditKind.Shooter: p.Kind = MechKind.Shooter; p.Turn = new Vec3(0f, 0f, it.Roll); p.PeriodSec = it.Sec; p.Damage = it.Damage; break;
                     case EditKind.Teleporter: p.Kind = MechKind.Teleport; p.Radius = it.HalfX; p.Return = it.Return; p.Track = new SolidTrack { A = it.Pos, B = it.PosB }; break;
                     case EditKind.Switch: p.Kind = MechKind.Switch; p.Radius = it.HalfX; break;
                     case EditKind.Key: p.Kind = MechKind.Key; p.Radius = it.HalfX; break;
-                    case EditKind.Hazard: p.Kind = MechKind.Hazard; p.Half = new Vec3(it.HalfX, it.HalfY, Depth); p.Damage = it.Damage; p.PeriodSec = it.Sec; p.Track = new SolidTrack { A = it.Pos, B = it.PosB }; break;
+                    case EditKind.Hazard: p.Kind = MechKind.Hazard; p.Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)); p.Damage = it.Damage; p.PeriodSec = it.Sec; p.Track = new SolidTrack { A = it.Pos, B = it.PosB }; break;
                     case EditKind.Sensor: p.Kind = MechKind.Sensor; p.Radius = it.HalfX; p.Who = it.Who; break;
                     case EditKind.Relay: p.Kind = MechKind.Relay; break;
                     case EditKind.Timer: p.Kind = MechKind.Timer; p.HoldSec = it.Sec; p.OnSec = it.OnSec; p.OffSec = it.OffSec; break;
                     case EditKind.Crate: p.Kind = MechKind.Crate; p.Half = new Vec3(it.HalfX, it.HalfY, it.HalfX); break;
-                    case EditKind.Emitter: p.Kind = MechKind.Emitter; p.Turn = new Vec3(0f, 0f, it.Roll); break;
-                    case EditKind.Mirror: p.Kind = MechKind.Mirror; p.Half = new Vec3(it.HalfX, it.HalfY, it.HalfX); p.Turn = new Vec3(0f, 0f, it.Roll); p.TurnOn = new Vec3(0f, 0f, it.RollOn); break;
+                    case EditKind.Emitter: p.Kind = MechKind.Emitter; p.Turn = new Vec3(it.Yaw, 0f, it.Roll); break;
+                    case EditKind.Mirror: p.Kind = MechKind.Mirror; p.Half = new Vec3(it.HalfX, it.HalfY, it.HalfX); p.Turn = new Vec3(it.Yaw, 0f, it.Roll); p.TurnOn = new Vec3(it.YawOn, 0f, it.RollOn); break;
                     case EditKind.Receiver: p.Kind = MechKind.Receiver; p.Radius = it.HalfX; break;
                 }
                 mech.Add(p);
@@ -329,7 +500,7 @@ namespace StarStaker.Sim
         /// <summary>这件东西要不要写成一件机关：门没有线就是一块普通的墙（永远关着，检查会说它没读任何东西）；平台没有线就一直走，不用写。</summary>
         static bool IsMech(EditItem it)
         {
-            if (it.Kind == EditKind.Block || it.Kind == EditKind.Start || it.Kind == EditKind.Goal || it.Kind == EditKind.Checkpoint || it.Kind == EditKind.Guard || it.Kind == EditKind.GuardPatrol || it.Kind == EditKind.Car) return false;
+            if (it.Kind == EditKind.Block || it.Kind == EditKind.Start || it.Kind == EditKind.Goal || it.Kind == EditKind.Checkpoint || it.Kind == EditKind.Guard || it.Kind == EditKind.GuardPatrol || it.Kind == EditKind.Car || it.Kind == EditKind.Room) return false;
             if (it.Kind == EditKind.Platform) return it.Inputs.Count > 0;
             return true;
         }
@@ -345,14 +516,13 @@ namespace StarStaker.Sim
 
         public static LevelEditor FromBlueprint(LevelBlueprint bp)
         {
-            if (!bp.Side) throw new ArgumentException("the editor only opens side-scroller levels for now; '" + bp.Name + "' is not one");
-            var ed = new LevelEditor { Name = bp.Name, Size = bp.Size, PlaneZ = bp.PlaneZ, FailBelowY = bp.FailBelowY };
+            var ed = new LevelEditor { Name = bp.Name, Size = bp.Size, PlaneZ = bp.PlaneZ, FailBelowY = bp.FailBelowY, Side = bp.Side };
             var doorOf = new Dictionary<int, int>(); var platOf = new Dictionary<int, int>();
             for (int k = 0; k < bp.Mech.Length; k++) { if (bp.Mech[k].Kind == MechKind.Door) doorOf[bp.Mech[k].Solid] = k; if (bp.Mech[k].Kind == MechKind.Platform) platOf[bp.Mech[k].Mover] = k; }
             var idOfMech = new int[bp.Mech.Length];
             Func<EditKind, float, float, bool, EditItem> add = (kind, hx, hy, bottom) =>
             {
-                var it = new EditItem { Id = ed.nextId++, Kind = kind, HalfX = hx, HalfY = hy, Bottom = bottom, Piece = -1 };
+                var it = new EditItem { Id = ed.nextId++, Kind = kind, HalfX = hx, HalfY = hy, HalfZ = hx >= 1f ? hx : Depth, Bottom = bottom, Piece = -1 };
                 for (int c = 0; c < Catalogue.Length; c++) if (Catalogue[c].Kind == kind && Math.Abs(Catalogue[c].HalfX - hx) < 1e-3f && Math.Abs(Catalogue[c].HalfY - hy) < 1e-3f) { it.Piece = c; break; }
                 ed.Items.Add(it); return it;
             };
@@ -360,7 +530,7 @@ namespace StarStaker.Sim
             {
                 var b = bp.Solids[s]; bool door = doorOf.ContainsKey(s);
                 var it = add(door ? EditKind.Door : EditKind.Block, b.Half.X, b.Half.Y, door);
-                it.Roll = b.Roll; it.Pos = new Vec3(b.Pos.X, door ? b.Pos.Y - b.Half.Y : b.Pos.Y, bp.PlaneZ);
+                it.Roll = b.Roll; it.Pos = new Vec3(b.Pos.X, door ? b.Pos.Y - b.Half.Y : b.Pos.Y, b.Pos.Z); it.HalfZ = b.Half.Z;
                 if (door) { idOfMech[doorOf[s]] = it.Id; it.Latch = bp.Mech[doorOf[s]].Latch; }
                 if (Array.IndexOf(bp.HiddenSolids, s) >= 0) { it.Hidden = true; Repiece(it); }
             }
@@ -372,7 +542,7 @@ namespace StarStaker.Sim
                 var mv = bp.Movers[m]; var part = mv.Parts[0];
                 var it = add(EditKind.Platform, part.Half.X, part.Half.Y, false);
                 it.Water = mv.Water;
-                it.Pos = new Vec3(mv.A.X, mv.A.Y - part.Half.Y, bp.PlaneZ); it.PosB = new Vec3(mv.B.X, mv.B.Y - part.Half.Y, bp.PlaneZ); it.Sec = mv.PeriodSec;
+                it.Pos = new Vec3(mv.A.X, mv.A.Y - part.Half.Y, mv.A.Z); it.PosB = new Vec3(mv.B.X, mv.B.Y - part.Half.Y, mv.B.Z); it.Sec = mv.PeriodSec; it.HalfZ = part.Half.Z;
                 if (platOf.ContainsKey(m)) { idOfMech[platOf[m]] = it.Id; it.Return = bp.Mech[platOf[m]].Return; }
             }
             for (int k = 0; k < bp.Mech.Length; k++)
@@ -384,15 +554,15 @@ namespace StarStaker.Sim
                     case MechKind.Bounce: it = add(EditKind.Bounce, p.Radius, 0.1f, true); it.Power = p.Power; break;
                     case MechKind.Rail: it = add(EditKind.Rail, 0.4f, 0.15f, false); it.Power = p.Power; it.PosB = p.Track.B; break;
                     case MechKind.Swing: it = add(EditKind.Swing, 0.3f, 0.3f, false); it.Power = p.Radius; break;
-                    case MechKind.Gravity: it = add(EditKind.LowGravity, p.Half.X, p.Half.Y, false); it.Power = p.Power; break;
-                    case MechKind.Wind: it = add(EditKind.Wind, p.Half.X, p.Half.Y, false); it.Power = p.Power; it.Roll = p.Turn.Z; break;
+                    case MechKind.Gravity: it = add(EditKind.LowGravity, p.Half.X, p.Half.Y, false); it.Power = p.Power; it.HalfZ = p.Half.Z; break;
+                    case MechKind.Wind: it = add(EditKind.Wind, p.Half.X, p.Half.Y, false); it.Power = p.Power; it.Roll = p.Turn.Z; it.HalfZ = p.Half.Z; break;
                     case MechKind.Shooter: it = add(EditKind.Shooter, 0.4f, 0.3f, false); it.Roll = p.Turn.Z; it.Sec = p.PeriodSec; it.Damage = p.Damage; break;
                     case MechKind.Teleport: it = add(EditKind.Teleporter, p.Radius, 0.1f, true); it.Return = p.Return; it.PosB = p.Track.B; break;
                     case MechKind.Switch: it = add(EditKind.Switch, p.Radius, p.Radius, false); break;
                     case MechKind.Key: it = add(EditKind.Key, p.Radius, p.Radius, false); break;
                     case MechKind.Hazard:
-                        if ((p.Track.B - p.Track.A).Len < 1e-4f) { it = add(EditKind.Spikes, p.Half.X, p.Half.Y, true); it.Damage = p.Damage; }   // 不动的周期障碍就是尖刺
-                        else { it = add(EditKind.Hazard, p.Half.X, p.Half.Y, false); it.Damage = p.Damage; it.Sec = p.PeriodSec; it.PosB = p.Track.B; }
+                        if ((p.Track.B - p.Track.A).Len < 1e-4f) { it = add(EditKind.Spikes, p.Half.X, p.Half.Y, true); it.Damage = p.Damage; it.HalfZ = p.Half.Z; }   // 不动的周期障碍就是尖刺
+                        else { it = add(EditKind.Hazard, p.Half.X, p.Half.Y, false); it.Damage = p.Damage; it.Sec = p.PeriodSec; it.PosB = p.Track.B; it.HalfZ = p.Half.Z; }
                         break;
                     case MechKind.Sensor: it = add(EditKind.Sensor, p.Radius, p.Radius, false); it.Who = p.Who; break;
                     case MechKind.Magnet: it = add(EditKind.Magnet, 0.4f, 0.15f, false); it.PosB = p.Track.B; break;
@@ -401,21 +571,21 @@ namespace StarStaker.Sim
                         var ml = bp.Movers[p.Mover]; var mr = bp.Movers[p.Mover2]; var pad = ml.Parts[0];
                         it = add(EditKind.Seesaw, pad.Half.X, pad.Half.Y, false);
                         it.Power = Math.Abs(mr.A.X - ml.A.X) * 0.5f; it.Sec = ml.PeriodSec * 0.5f;
-                        it.Pos = new Vec3((ml.A.X + mr.A.X) * 0.5f, (ml.A.Y + ml.B.Y) * 0.5f - pad.Half.Y, bp.PlaneZ);
+                        it.Pos = new Vec3((ml.A.X + mr.A.X) * 0.5f, (ml.A.Y + ml.B.Y) * 0.5f - pad.Half.Y, ml.A.Z); it.HalfZ = pad.Half.Z;
                         break;
                     }
                     case MechKind.MagnetSwitch: it = add(EditKind.MagnetSwitch, p.Radius, p.Radius, false); break;
                     case MechKind.Relay: it = add(EditKind.Relay, 0.25f, 0.25f, false); break;
                     case MechKind.Timer: it = add(EditKind.Timer, 0.25f, 0.25f, false); it.Sec = p.HoldSec; it.OnSec = p.OnSec; it.OffSec = p.OffSec; break;
                     case MechKind.Crate: it = add(EditKind.Crate, p.Half.X, p.Half.Y, true); break;
-                    case MechKind.Emitter: it = add(EditKind.Emitter, 0.35f, 0.25f, false); it.Roll = p.Turn.Z; break;
-                    case MechKind.Mirror: it = add(EditKind.Mirror, p.Half.X, p.Half.Y, false); it.Roll = p.Turn.Z; it.RollOn = p.TurnOn.Z; break;
+                    case MechKind.Emitter: it = add(EditKind.Emitter, 0.35f, 0.25f, false); it.Roll = p.Turn.Z; it.Yaw = p.Turn.X; break;
+                    case MechKind.Mirror: it = add(EditKind.Mirror, p.Half.X, p.Half.Y, false); it.Roll = p.Turn.Z; it.RollOn = p.TurnOn.Z; it.Yaw = p.Turn.X; it.YawOn = p.TurnOn.X; break;
                     case MechKind.Receiver: it = add(EditKind.Receiver, p.Radius, p.Radius, false); break;
                 }
                 if (it != null)
                 {
                     it.Pos = p.Kind == MechKind.Hazard ? p.Track.A : p.Pos;
-                    if (it.Kind == EditKind.Spikes) it.Pos = new Vec3(p.Track.A.X, p.Track.A.Y - p.Half.Y, bp.PlaneZ);
+                    if (it.Kind == EditKind.Spikes) it.Pos = new Vec3(p.Track.A.X, p.Track.A.Y - p.Half.Y, p.Track.A.Z);
                     idOfMech[k] = it.Id;
                 }
                 var owner = ed.Find(idOfMech[k]);
@@ -424,6 +594,7 @@ namespace StarStaker.Sim
             for (int k = 0; k < bp.Mech.Length; k++) foreach (int src in bp.Mech[k].Inputs) ed.Find(idOfMech[k]).Inputs.Add(idOfMech[src]);
             var st = add(EditKind.Start, 0.45f, 0.9f, true); st.Pos = bp.Start;
             var go = add(EditKind.Goal, 0.45f, 0.9f, true); go.Pos = bp.Goal;
+            foreach (var rm in bp.Rooms) { var ri = add(EditKind.Room, rm.Half.X, rm.Half.Y, false); ri.Pos = rm.Pos; ri.HalfZ = rm.Half.Z; ri.Floor = rm.Floor; }
             foreach (var cr in bp.Cars) { var ci = add(EditKind.Car, 0.9f, 0.5f, true); ci.Pos = cr; }
             foreach (var gd in bp.Guards) { var gi = add(gd.Patrols ? EditKind.GuardPatrol : EditKind.Guard, 0.45f, 0.9f, true); gi.Pos = gd.Pos; gi.PosB = gd.PatrolTo; gi.Guard = gd.Kind; gi.Cloaked = gd.Cloaked; Repiece(gi); }
             foreach (var c in bp.Checkpoints) { var cp = add(EditKind.Checkpoint, 0.2f, 0.9f, true); cp.Pos = c; }

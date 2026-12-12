@@ -243,8 +243,7 @@ namespace StarStaker.Sim
         public float RetrySec = 1f;             // 掉下去或被打倒之后，过这么久回到最近的检查点（ARC-R63：次数不限）
         public float PlateReach = 0.3f;         // 脚底离压力板的板面不超过这么高才算踩着
         public float SwitchRearmSec = 0.4f;     // 开关挨了一下之后，这么久之内再挨不算（同一下攻击只切换一次）
-        public float KeyReturnSec = 20f;        // 掉在地上的钥匙这么久没人捡就回到原来的地方（ARC-R68，用户：“一定时间内（20秒）”）
-        public float KeyLostReturnSec = 5f;     // 掉到够不着的地方的钥匙这么久就回去（ARC-R70）
+        public float CrateLostReturnSec = 5f;   // 掉到失败线以下的箱子这么久回到原处（钥匙的掉落与归位已作废，ARC-R134）
         public float CratePushSpeed = 2.5f;     // 推着箱子走的速度（米/秒；比人走得慢）
         public float CrateLiftStep = 0.6f;      // 箱子一个 tick 最多被底下升上来的东西顶高这么多
         public int Cars;                        // 这张关卡有几辆车（由关卡蓝图定）
@@ -256,6 +255,8 @@ namespace StarStaker.Sim
         public float CarReenterSec = 1f;        // 占位：下车之后这么久之内不会又坐回去
         public float MagnetReach = 0.8f;        // 占位：身体离磁性表面这么近（再加半个身体）就被吸住（ARC-R94）
         public float MagnetLetGoSpeed = 1f;     // 占位：离开磁性表面的速度超过这么多，就不再被它吸回去
+        public float MagnetSwitchHoldSec = 3f;  // 占位：磁性开关在带近战武器的人离开之后还保持通这么久（ARC-R127“磁性开关用保持一会儿”）
+        public float FloorViewHeadroom = 2f;    // 占位：俯视里只画当前这一层（ARC-R124）——底面比脚下的地面高出这么多的东西算上面一层，不画
         public float MagnetLaunchSpeed = 9f;    // 占位：从天花板、地板一类的磁性表面弹开时的纵向速度
         public float GuardPullFar = 14f;        // 占位：引力雷最多能把小怪、精英守卫拉到离岗位这么远（ARC-R118“小怪精英守卫被拉得最远”）
         public float GuardPullNear = 3f;        // 占位：首领守卫最多被拉到离岗位这么远（ARC-R118“首领守卫拉得近”）
@@ -611,7 +612,7 @@ namespace StarStaker.Sim
         // ---------- 规则集的身份：名字 + MatchParams。按名字取规则集只有这一个入口 ----------
         public static readonly string[] Names =
         {
-            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "inner-side-test", "inner-puzzle-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots",
+            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "inner-side-test", "inner-puzzle-test", "inner-box-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots",
         };
 
         /// <summary>按名字取规则集（各量取默认值）。不认识的名字直接报错。</summary>
@@ -627,6 +628,7 @@ namespace StarStaker.Sim
                 case "squad-4v4": return Squad4v4();
                 case "solid-yard": return SolidYard();
                 case "inner-side-test": return InnerSideTest();
+                case "inner-box-test": return InnerLevel("inner-box-test", "box-test");   // 箱庭的第一张测试关（IW-007）
                 case "inner-puzzle-test": return InnerLevel("inner-puzzle-test", "puzzle-test");   // 箱子与能源光束的测试关（ARC-R73、R74）
                 case "dualship-4v4": return DualShip4v4();
                 case "arena-4v4v4v4": return ArenaFourWay();

@@ -424,14 +424,13 @@ namespace StarStaker.Sim.Tests
         void Kill(Simulation s, int p) { s.Damage(-1, -1, 0, p, s.Rules.Weapons[MatchRuleSet.WeaponEnvironment], 1e6f, 0, 0, -1); }
 
         // ARC-R68（用户 2026-12-12 08:30 前后）：碰到就捡起、带着走，带到对应的门前门就开；
-        // “带着钥匙的人死了钥匙就掉在原地，如果一定时间内（20秒）没人再次捡到钥匙，就回到原来的地方”
+        // ARC-R131、R134（用户 2026-12-12 18:06、18:26）：“失败回到检查点时没用掉的钥匙卡留在身上”“掉落和归位作废”
         [Fact]
-        public void AKeyIsCarriedToItsDoorDropsWhereItsCarrierFallsAndGoesHomeAfterTwentySeconds()
+        public void AKeyCardIsCarriedToItsDoorAndStaysOnItsCarrierThroughAFailure()
         {
             MatchRuleSet r; Log log; int p;
             var s = Start(out r, out log, out p);
             var t = s.Terrain; var key = t.Mech[KeyK]; var door = t.DoorSolid(LockK); float floor = door.Min.Y, rad = r.Units[s.E[p].Unit].Radius;
-            Assert.Equal(20f, r.Inner.KeyReturnSec);
             // 没有钥匙：走到门跟前门也不开，过不去
             Put(s, p, door.Min.X - 1f, floor);
             for (int k = 0; k < 2 * r.TickHz; k++) Step(s, p, 1f, 0f, k % 15 == 0);
@@ -441,24 +440,16 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(KeyState.Carried, s.MechState[KeyK]); Assert.Equal(p, s.KeyCarrier[KeyK]);
             Put(s, p, door.Min.X - 6f, floor + 0f); Put(s, p, 38.6f, floor); Idle(s, p, 0.2);
             Assert.Equal(38.6f, s.KeyAt[KeyK].X, 1);
-            // 带着钥匙的人在这里被打倒：钥匙掉在他倒下的地方，不跟着他回检查点
+            // 带着钥匙卡的人在这里被打倒：钥匙卡留在他身上，跟着他回检查点
             Kill(s, p); Idle(s, p, 0.1);
-            Assert.Equal(KeyState.Dropped, s.MechState[KeyK]); Assert.Equal(-1, s.KeyCarrier[KeyK]); Assert.Equal(38.6f, s.KeyAt[KeyK].X, 1);
+            Assert.Equal(KeyState.Carried, s.MechState[KeyK]); Assert.Equal(p, s.KeyCarrier[KeyK]);
             Idle(s, p, 2);                                   // 他回到了检查点
             Assert.True(s.E[p].Alive); Assert.Equal(t.Course.Checkpoints[0].X, s.E[p].M.Pos.X, 1);
-            Assert.Equal(KeyState.Dropped, s.MechState[KeyK]);
-            // 19 秒时还在地上；过了 20 秒没人捡：回到原来的地方
-            Idle(s, p, 16.5);
-            Assert.Equal(KeyState.Dropped, s.MechState[KeyK]);
-            Idle(s, p, 1.5);
-            Assert.Equal(KeyState.Home, s.MechState[KeyK]); Assert.Equal(key.Pos.X, s.KeyAt[KeyK].X);
-            // 再捡一次，再被打倒；这次 20 秒之内走回去捡起来
-            Put(s, p, key.Pos.X, t.Course.Checkpoints[0].Y); Idle(s, p, 0.2);
+            Assert.Equal(KeyState.Carried, s.MechState[KeyK]); Assert.Equal(t.Course.Checkpoints[0].X, s.KeyAt[KeyK].X, 1);
+            // 过多久都还在身上（原来 20 秒归位的规则作废）
+            Idle(s, p, 25);
+            Assert.Equal(KeyState.Carried, s.MechState[KeyK]); Assert.Equal(p, s.KeyCarrier[KeyK]);
             Put(s, p, 38.6f, floor); Idle(s, p, 0.2);
-            Kill(s, p); Idle(s, p, 3);
-            Assert.Equal(KeyState.Dropped, s.MechState[KeyK]);
-            Put(s, p, 38.6f, floor); Idle(s, p, 0.2);
-            Assert.Equal(KeyState.Carried, s.MechState[KeyK]);
             // 带到门跟前：门开，钥匙用掉；之后人走开、被打倒，门都还开着
             Put(s, p, door.Min.X - 1f, floor); Idle(s, p, 0.2);
             Assert.Equal(KeyState.Used, s.MechState[KeyK]); Assert.Equal(1, s.MechState[LockK]);
@@ -686,33 +677,27 @@ namespace StarStaker.Sim.Tests
             Assert.InRange(both, 2 * r.TickHz - 2, 2 * r.TickHz + 2);
         }
 
-        // ARC-R70（用户 2026-12-12 08:58）：“钥匙归位本来就是为了避免玩家无法再次取得钥匙，如果掉到够不着的地方能够立即被识别出来，就设定5秒归位”
+        // ARC-R131、R135：“多人时一人拿到就行”——一个人带着钥匙卡，队里另一个人走到门跟前门也开；带着的人离开对局，钥匙卡回到原处
         [Fact]
-        public void AKeyDroppedWhereNobodyCanReachItGoesHomeAfterFiveSeconds()
+        public void AKeyCardHeldByOnePlayerOpensTheDoorForATeammateAndGoesHomeIfItsCarrierLeaves()
         {
             MatchRuleSet r; Log log; int p;
             var s = Start(out r, out log, out p);
-            var key = s.Terrain.Mech[KeyK];
-            Assert.Equal(5f, r.Inner.KeyLostReturnSec); Assert.Equal(20f, r.Inner.KeyReturnSec);
-            // 捡起钥匙，走进大缺口掉下去
-            Put(s, p, key.Pos.X, s.Terrain.Course.Checkpoints[0].Y); Idle(s, p, 0.2);
-            Assert.Equal(KeyState.Carried, s.MechState[KeyK]);
-            for (int t = 0; t < 10 * r.TickHz && s.InnerFails[0] == 0; t++) Step(s, p, 1f, 0f, false);
-            Assert.Equal(1, s.InnerFails[0]);
-            Idle(s, p, 0.1);
-            Assert.Equal(KeyState.Dropped, s.MechState[KeyK]);
-            Assert.True(s.KeyAt[KeyK].X > 30f && s.KeyAt[KeyK].Y < 3f);   // 在缺口里、比两边的地板低
-            // 4.5 秒时还在缺口里，过了 5 秒就回到原处；回去之后照常能捡
-            Idle(s, p, 4.4);
-            Assert.Equal(KeyState.Dropped, s.MechState[KeyK]);
-            Idle(s, p, 0.8);
+            int mate = s.JoinPlayer(0, MatchRuleSet.UnitSword);
+            var t = s.Terrain; var key = t.Mech[KeyK]; var door = t.DoorSolid(LockK); float floor = door.Min.Y;
+            Put(s, p, key.Pos.X, t.Course.Checkpoints[0].Y); Idle(s, p, 0.2);
+            Assert.Equal(KeyState.Carried, s.MechState[KeyK]); Assert.Equal(p, s.KeyCarrier[KeyK]);
+            // 带着的人离开对局：钥匙卡回到原处
+            s.LeavePlayer(p);
+            s.Step();
             Assert.Equal(KeyState.Home, s.MechState[KeyK]); Assert.Equal(key.Pos.X, s.KeyAt[KeyK].X);
-            Put(s, p, key.Pos.X, s.Terrain.Course.Checkpoints[0].Y); Idle(s, p, 0.2);
-            Assert.Equal(KeyState.Carried, s.MechState[KeyK]);
-            // 掉在站得上去的地板上的，仍然是 20 秒（上面那条测试查的）：这里只确认它被认作“够得着”
-            Put(s, p, 38.6f, s.Terrain.Course.Checkpoints[1].Y); Idle(s, p, 0.2);
-            Kill(s, p); Idle(s, p, 6);
-            Assert.Equal(KeyState.Dropped, s.MechState[KeyK]);
+            // 队友捡起来；第三个人（新加入的）走到门跟前，门开，钥匙卡用掉
+            Put(s, mate, key.Pos.X, t.Course.Checkpoints[0].Y); for (int k = 0; k < 6; k++) s.Step();
+            Assert.Equal(KeyState.Carried, s.MechState[KeyK]); Assert.Equal(mate, s.KeyCarrier[KeyK]);
+            int third = s.JoinPlayer(0, MatchRuleSet.UnitSword);
+            Assert.Equal(0, s.MechState[LockK]);
+            Put(s, third, door.Min.X - 0.8f, floor); for (int k = 0; k < 6; k++) s.Step();
+            Assert.Equal(KeyState.Used, s.MechState[KeyK]); Assert.NotEqual(0, s.MechState[LockK]);
         }
 
         // ------------------------------------------------------------------ 箱子与能源光束（ARC-R73、R74，用户 2026-12-12 09:13）
@@ -805,7 +790,7 @@ namespace StarStaker.Sim.Tests
             for (int t = 0; t < 10 * r.TickHz && s.MechState[0] == 0; t++) Step(s, p, s.E[p].M.Pos.X < 19.7f ? 1f : 0f, 0f, false);   // 箱子要整个出了台边才往下掉（占位）
             Assert.True(s.MechState[0] == CrateState.Lost, "crate at " + CrateAt(s, 0).X + "," + CrateAt(s, 0).Y + " player at " + s.E[p].M.Pos.X + "," + s.E[p].M.Y + " alive " + s.E[p].Alive);
             Put(s, p, 8f, 6f);
-            Idle(s, p, r.Inner.KeyLostReturnSec - 0.5); Assert.Equal(CrateState.Lost, s.MechState[0]);
+            Idle(s, p, r.Inner.CrateLostReturnSec - 0.5); Assert.Equal(CrateState.Lost, s.MechState[0]);
             Idle(s, p, 1.0);
             Assert.Equal(0, s.MechState[0]);
             Assert.Equal(12f, CrateAt(s, 0).X, 3); Assert.Equal(6f, CrateAt(s, 0).Y, 2);
@@ -1031,7 +1016,7 @@ namespace StarStaker.Sim.Tests
             var now = new List<Vec3>(); var prev = new List<Vec3>();
             Put(s, p, 6f, 2f);
             Idle(s, p, 2.5);
-            Bolts.At(s.Terrain, s.Terrain.Mech[0], s.Tick, r.TickHz, r.Inner, now, prev);
+            Bolts.At(s.Terrain, 0, s.Tick, r.TickHz, r.Inner, now, prev);
             Assert.NotEmpty(now);
             // 画面是按地形记着的 tick 画弹丸的：这张关卡没有会动的方块体，这个 tick 也得跟着走（2026-12-12 在 Unity 里看到弹丸没画出来，就是它停在 0）
             s.Terrain.SetMoverTick(s.Tick); Assert.Equal(s.Tick, s.Terrain.MoverTick); Assert.Empty(s.Terrain.Movers);
@@ -1369,7 +1354,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(4, bp.Mech.Length);
             Assert.Equal(MechKind.Plate, bp.Mech[0].Kind); Assert.Equal(5f, bp.Mech[0].HoldSec);
             var hz = Array.Find(bp.Mech, m => m.Kind == MechKind.Hazard); Assert.Equal(hz.Track.A.X, hz.Track.B.X); Assert.Equal(4.2f, hz.Track.A.Y, 3);
-            var sh = Array.Find(bp.Mech, m => m.Kind == MechKind.Shooter); Assert.Equal(90f, sh.Turn.Z); Assert.Equal(2f, sh.PeriodSec);
+            var sh = Array.Find(bp.Mech, m => m.Kind == MechKind.Shooter); Assert.Equal(90f, sh.Turn.Z); Assert.Equal(3f, sh.PeriodSec);   // 一般是间隔 3 秒一发（ARC-R152）
             var tp = Array.Find(bp.Mech, m => m.Kind == MechKind.Teleport); Assert.True(tp.Return); Assert.Equal(26f, tp.Track.B.X);
             var again = LevelEditor.FromBlueprint(LevelBlueprint.Parse(bp.ToText()));
             Assert.Equal(bp.ToText(), again.ToBlueprint().ToText());
@@ -1794,7 +1779,7 @@ namespace StarStaker.Sim.Tests
             for (int t = 0; t < 30 * 4 && s.ObjectCount == 1; t++)
             {
                 Step(s, p, 0f, facing ? Pi : 0f, false);
-                Bolts.At(s.Terrain, s.Terrain.Mech[0], s.Tick, r.TickHz, r.Inner, now, null, s.Field, r);
+                Bolts.At(s.Terrain, 0, s.Tick, r.TickHz, r.Inner, now, null, s.Field, r);
                 foreach (var b in now) if (b.X > 24f - r.Growth.Barrier.Ahead + 0.5f) beyond = true;
             }
             if (facing)
@@ -1979,7 +1964,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(1, s.ObjectCount);
             Assert.True(s.Objects[0].Hp < hp, "the station took no damage from the bolts");
             Assert.Equal(full, s.E[p].Shield);                                       // 站替人挡着
-            Bolts.At(s.Terrain, s.Terrain.Mech[0], s.Tick, r.TickHz, r.Inner, now, null, s.Field, r);
+            Bolts.At(s.Terrain, 0, s.Tick, r.TickHz, r.Inner, now, null, s.Field, r);
             foreach (var b in now) if (b.X > 21f) beyond = true;
             Assert.False(beyond, "a bolt is drawn behind the station it hit");
             for (int t = 0; t < 30 * 60 && s.ObjectCount > 0; t++) Step(s, p, 0f, 0f, false);
@@ -2167,7 +2152,7 @@ namespace StarStaker.Sim.Tests
             for (int t = 0; t < 30 * 4 && s2.ObjectCount == 1; t++)
             {
                 Step(s2, p, 0f, Pi, false);
-                Bolts.At(s2.Terrain, s2.Terrain.Mech[0], s2.Tick, r.TickHz, r.Inner, now, null, s2.Field, r);
+                Bolts.At(s2.Terrain, 0, s2.Tick, r.TickHz, r.Inner, now, null, s2.Field, r);
                 foreach (var b in now) if (b.X > 23f) beyond = true;
             }
             Assert.True(beyond, "bolts above the barrier's top were stopped by it");
@@ -2423,7 +2408,29 @@ namespace StarStaker.Sim.Tests
             Assert.True(s.E[p].M.Y < top - 1f);
         }
 
-        // 磁性开关（ARC-R100“磁性开关吸上去就通”）：带近战武器的人在它跟前就通，走开就断；带枪的人不算
+        // 联动的标签（ARC-R130“连线画法用颜色+数字标签来辨识”）：被读着的触发器按摆放先后从 1 起编号；没被读着的没有编号；断开之后编号收回
+        [Fact]
+        public void LinkedTriggersAreNumberedInTheOrderTheyWerePlaced()
+        {
+            var ed = new LevelEditor { Name = "labels" };
+            ed.Place(Piece("floor 8x2"), 10f, 3f);
+            var loose = ed.Place(Piece("switch"), 6f, 6f);
+            var a = ed.Place(Piece("switch"), 8f, 6f);
+            var b = ed.Place(Piece("plate (hold)"), 10f, 4f);
+            var door1 = ed.Place(Piece("door"), 12f, 6f);
+            var door2 = ed.Place(Piece("door"), 14f, 6f);
+            Assert.Empty(ed.LinkNumbers());
+            Assert.Null(ed.Connect(b.Id, door1.Id)); Assert.Null(ed.Connect(a.Id, door2.Id)); Assert.Null(ed.Connect(b.Id, door2.Id));
+            var n = ed.LinkNumbers();
+            Assert.Equal(2, n.Count);
+            Assert.Equal(1, n[a.Id]); Assert.Equal(2, n[b.Id]);          // 按摆放的先后，不按连线的先后
+            Assert.False(n.ContainsKey(loose.Id)); Assert.False(n.ContainsKey(door1.Id));
+            ed.Disconnect(a.Id, door2.Id);
+            n = ed.LinkNumbers();
+            Assert.Equal(1, n.Count); Assert.Equal(1, n[b.Id]);
+        }
+
+        // 磁性开关（ARC-R100“磁性开关吸上去就通”）：带近战武器的人在它跟前就通，走开之后再保持一会儿才断（ARC-R127“磁性开关用保持一会儿”）；带枪的人不算
         [Fact]
         public void AMagnetSwitchIsOnWhileAMeleePlayerIsNextToIt()
         {
@@ -2437,8 +2444,10 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(0, s.MechState[0]); Assert.Equal(0, s.MechState[1]);
             Put(s, p, 20f, 2f); Idle(s, p, 0.3);
             Assert.Equal(1, s.MechState[0]); Assert.Equal(1, s.MechState[1]);        // 门开了
-            Put(s, p, 10f, 2f); Idle(s, p, 0.3);
-            Assert.Equal(0, s.MechState[0]);
+            Put(s, p, 10f, 2f); Idle(s, p, r.Inner.MagnetSwitchHoldSec - 0.5);
+            Assert.Equal(1, s.MechState[0]); Assert.Equal(1, s.MechState[1]);        // 走开了：还保持着
+            Idle(s, p, 0.7);
+            Assert.Equal(0, s.MechState[0]); Assert.Equal(0, s.MechState[1]);        // 过了保持的时间：断了，门关上
             var s2 = PlayLevel(bp, out r, out p, MatchRuleSet.UnitRifle);
             Put(s2, p, 20f, 2f); Idle(s2, p, 0.3);
             Assert.Equal(0, s2.MechState[0]);
@@ -2661,6 +2670,81 @@ namespace StarStaker.Sim.Tests
             Assert.True(s2.E[car2].Shield < full2, "the guard ignored a parked car inside its leash");
         }
 
+        // ------------------------------------------------------------------ 机关一览（用户 2026-12-12 16:57：试手感用的关卡）
+
+        // 这张关卡摆得合格、文本与编辑器往返不变、开得起来；里面有说好的那些机关
+        [Fact]
+        public void TheShowcaseLevelIsValidAndHasEveryMechanismItPromises()
+        {
+            var bp = Levels.Showcase();
+            Assert.Empty(bp.Validate());
+            string text = bp.ToText();
+            Assert.Equal(text, LevelBlueprint.Parse(text).ToText());
+            Assert.Equal(text, LevelEditor.FromBlueprint(LevelBlueprint.Parse(text)).ToBlueprint().ToText());
+            Assert.Equal(text, SolidLevels.Blueprint("showcase").ToText());
+            foreach (var kind in new[] { MechKind.Plate, MechKind.Door, MechKind.Bounce, MechKind.Gravity, MechKind.Wind, MechKind.Rail, MechKind.Swing, MechKind.Seesaw, MechKind.Magnet, MechKind.MagnetSwitch, MechKind.Hazard, MechKind.Shooter, MechKind.Teleport })
+                Assert.Contains(bp.Mech, m => m.Kind == kind);
+            Assert.Contains(bp.Mech, m => m.Kind == MechKind.Gravity && m.Power < 0f); Assert.Contains(bp.Mech, m => m.Kind == MechKind.Gravity && m.Power > 0f);
+            Assert.Equal(1, bp.Cars.Length); Assert.Equal(2, bp.Guards.Length); Assert.Equal(3, bp.HiddenSolids.Length); Assert.Equal(5, bp.Checkpoints.Length);
+            Assert.Contains(bp.Guards, g => g.Patrols); Assert.Contains(bp.Guards, g => g.Cloaked);
+            MatchRuleSet r; int p;
+            var s = PlayLevel(bp, out r, out p, MatchRuleSet.UnitSword);
+            Assert.Equal(7f, s.E[p].M.Pos.X, 1); Assert.Equal(4f, s.E[p].M.Y, 2);
+            // 射击装置朝左打；弹丸被 119 米的方块挡住，飞不到 108 米的检查点
+            var sh = Array.Find(bp.Mech, m => m.Kind == MechKind.Shooter);
+            Assert.Equal(180f, Math.Abs(sh.Turn.Z), 1);
+            var bolts = new List<Vec3>(); Idle(s, p, 6);
+            Bolts.At(s.Terrain, Array.FindIndex(s.Terrain.Mech, m => m.Kind == MechKind.Shooter), s.Tick, r.TickHz, r.Inner, bolts, null);
+            Assert.NotEmpty(bolts);
+            foreach (var b in bolts) Assert.InRange(b.X, 119.4f, 123.1f);
+            Idle(s, p, 3);                                                           // 开局站着不会掉下去、不会挨打
+            Assert.Equal(0, s.InnerFails[s.SlotOf[p]]);
+        }
+
+        // 沿路走一遍关键的几处，确认试手感的时候不会卡死：踩板开门走过去；磁性开关开第二扇门；隐形的平台托得住人；传送装置把人送到终点跟前
+        [Fact]
+        public void TheShowcaseLevelCanBeWalkedThroughAtItsGates()
+        {
+            MatchRuleSet r; int p;
+            var s = PlayLevel(Levels.Showcase(), out r, out p, MatchRuleSet.UnitSword);
+            // 门关着：走不过去；踩过板再走：过去了
+            for (int t = 0; t < 30 * 4 && s.E[p].M.Pos.X < 22f; t++) Step(s, p, 1f, 0f, false);
+            Assert.True(s.E[p].M.Pos.X > 21f, "stuck at the first door: x=" + s.E[p].M.Pos.X);
+            // 磁性开关和第二扇门都在 104 米：带剑的人走过去门是开的
+            Put(s, p, 101f, 4f);
+            for (int t = 0; t < 30 * 3 && s.E[p].M.Pos.X < 108f; t++) Step(s, p, 1f, 0f, false);
+            Assert.True(s.E[p].M.Pos.X >= 108f, "stuck at the magnet door: x=" + s.E[p].M.Pos.X);
+            // 隐形的平台（166 至 174 米的缺口）：走得过去，没有掉下去
+            int fails = s.InnerFails[s.SlotOf[p]];
+            Put(s, p, 162f, 4f);
+            for (int t = 0; t < 30 * 4 && s.E[p].M.Pos.X < 175.5f; t++) Step(s, p, 1f, 0f, false);
+            Assert.True(s.E[p].M.Pos.X >= 175.5f); Assert.Equal(fails, s.InnerFails[s.SlotOf[p]]);
+            // 走上传送装置：到了 183 米那一头；再走到终点：通关
+            for (int t = 0; t < 30 * 2 && s.E[p].M.Pos.X < 182f; t++) Step(s, p, 1f, 0f, false);
+            Assert.True(s.E[p].M.Pos.X >= 182f, "the teleporter did not carry the player: x=" + s.E[p].M.Pos.X);
+            for (int t = 0; t < 30 * 3 && s.InnerClearedTick < 0; t++) Step(s, p, 1f, 0f, false);
+            Assert.True(s.InnerClearedTick >= 0, "never reached the goal: x=" + s.E[p].M.Pos.X);
+        }
+
+        // 一个只会“按住右、走不动了就跳”的人，从起点出发能一路过到第四个检查点（125 米，车和守卫之前）：
+        // 路上的机关没有一样会把人卡死（挨打、失败了回检查点接着走都算正常）
+        [Fact]
+        public void TheShowcaseLevelDoesNotTrapAPlayerWhoJustWalksRightAndJumps()
+        {
+            MatchRuleSet r; int p;
+            var s = PlayLevel(Levels.Showcase(), out r, out p, MatchRuleSet.UnitSword);
+            int q = s.SlotOf[p]; float lastX = s.E[p].M.Pos.X, best = lastX; int stuck = 0; string where = "";
+            for (int t = 0; t < 30 * 240 && s.InnerCheckpoint[q] < 3; t++)
+            {
+                float x = s.E[p].M.Pos.X;
+                stuck = Math.Abs(x - lastX) < 0.01f ? stuck + 1 : 0; lastX = x;
+                if (x > best) best = x;
+                Step(s, p, 1f, 0f, stuck > 3 && (t / 10) % 2 == 0);                 // 走不动了：隔一会儿跳一下
+                if (t % 900 == 0) where += " t" + (t / 30) + "s:x" + x.ToString("0") + "/cp" + s.InnerCheckpoint[q] + "/fails" + s.InnerFails[q];
+            }
+            Assert.True(s.InnerCheckpoint[q] >= 3, "got no further than x=" + best + " (checkpoint " + s.InnerCheckpoint[q] + ", fails " + s.InnerFails[q] + "):" + where);
+        }
+
         static int Piece(string name) { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new ArgumentException(name); }
 
         /// <summary>用编辑器的操作从零搭一关：两块地板、起点终点、一块踩着才开的板、一扇门、一只箱子。鼠标都放得不太准，靠吸附对齐。</summary>
@@ -2783,7 +2867,7 @@ namespace StarStaker.Sim.Tests
             Assert.False(ed.TrySave(proof, out level, out proofText, out why)); Assert.Null(level); Assert.Contains("different version", why);
         }
 
-        sealed class NetPipe : StarStaker.Sim.Net.IOutbox
+        internal sealed class NetPipe : StarStaker.Sim.Net.IOutbox
         {
             public readonly StarStaker.Sim.Net.ClientCore Core = new StarStaker.Sim.Net.ClientCore();
             public double Now;

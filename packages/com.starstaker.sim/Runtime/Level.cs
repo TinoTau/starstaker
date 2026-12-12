@@ -77,6 +77,20 @@ namespace StarStaker.Sim
         public LevelGuard[] Guards = new LevelGuard[0];
         public Vec3[] Cars = new Vec3[0];         // 车停在哪（ARC-R99：占位的小车）
         public const int MaxCars = 4;
+        /// <summary>
+        /// 房间（ARC-R126、R130 的“跨房间联动”）：关卡里的一块长方体范围（中心与半宽）。一件东西在哪个房间，看它的位置落在哪一块里；都不在的算“房间外面”。
+        /// 房间只是给编辑和提示用的划分：整张关卡还是同一份模拟，机关的状态本来就是全关卡共用的，所以跨房间的联动和房间里的联动是同一套。
+        /// </summary>
+        public LevelRoom[] Rooms = new LevelRoom[0];
+        public const int MaxRooms = 12;
+        public const float MaxSize = 768f;   // 关卡（内部世界）最大多大：按产区尺寸的 768 米（ARC-R150，用户 2026-12-12 20:10）；房间不能伸到关卡外面，所以房间的上限也是它
+        /// <summary>这一点在第几个房间里（从 0 起）；不在任何房间里返回 -1。</summary>
+        public static int RoomAt(LevelRoom[] rooms, Vec3 p)
+        {
+            for (int r = 0; r < rooms.Length; r++)
+                if (Math.Abs(p.X - rooms[r].Pos.X) <= rooms[r].Half.X && Math.Abs(p.Y - rooms[r].Pos.Y) <= rooms[r].Half.Y && Math.Abs(p.Z - rooms[r].Pos.Z) <= rooms[r].Half.Z) return r;
+            return -1;
+        }
         public int[] HiddenSolids = new int[0];   // 哪几块不动的方块体是隐形的（ARC-R110），按 Solids 里的序号，从小到大
         public const int MaxSolids = 400, MaxMovers = 40, MaxMech = 30, MaxCheckpoints = 20;
         /// <summary>通关录像最长多少秒（占位）。</summary>
@@ -102,6 +116,7 @@ namespace StarStaker.Sim
             foreach (var g in Guards) sb.Append("guard ").Append(V(g.Pos)).Append(' ').Append(GuardKinds.Names[(int)g.Kind]).Append(g.Cloaked ? " cloaked" : "").Append(g.Patrols ? " patrol " + V(g.PatrolTo) : "").Append('\n');
             foreach (var c in Cars) sb.Append("car ").Append(V(c)).Append('\n');
             foreach (int h in HiddenSolids) sb.Append("hidden ").Append(h.ToString(CultureInfo.InvariantCulture)).Append('\n');
+            foreach (var rm in Rooms) sb.Append("room ").Append(V(rm.Pos)).Append(' ').Append(V(rm.Half)).Append(rm.Floor != RoomFloor.Flat ? " " + RoomFloors.Names[(int)rm.Floor] : "").Append('\n');
             sb.Append("goal ").Append(V(Goal)).Append('\n');
             foreach (var p in Solids) PartText(sb, "solid", p);
             foreach (var m in Movers)
@@ -143,7 +158,7 @@ namespace StarStaker.Sim
         {
             if (text == null) throw new ArgumentNullException("text");
             var bp = new LevelBlueprint(); bool head = false, start = false, goal = false; int line = 0;
-            var solids = new List<BlueprintPart>(); var movers = new List<LevelMover>(); var mparts = new List<BlueprintPart>(); var cps = new List<Vec3>(); var mech = new List<MechPart>(); var guards = new List<LevelGuard>(); var hidden = new List<int>(); var cars = new List<Vec3>();
+            var solids = new List<BlueprintPart>(); var movers = new List<LevelMover>(); var mparts = new List<BlueprintPart>(); var cps = new List<Vec3>(); var mech = new List<MechPart>(); var guards = new List<LevelGuard>(); var hidden = new List<int>(); var rooms = new List<LevelRoom>(); var cars = new List<Vec3>();
             Action closeMover = () => { if (movers.Count > 0) { movers[movers.Count - 1].Parts = mparts.ToArray(); mparts.Clear(); } };
             foreach (string raw in text.Split('\n'))
             {
@@ -173,6 +188,11 @@ namespace StarStaker.Sim
                     case "car":
                         if (w.Length != 2) throw new FormatException("line " + line + ": expected 'car x,y,z'");
                         cars.Add(PV(w[1], line));
+                        break;
+                    case "room":
+                        RoomFloor rf = RoomFloor.Flat;
+                        if ((w.Length != 3 && w.Length != 4) || (w.Length == 4 && (!RoomFloors.TryParse(w[3], out rf) || rf == RoomFloor.Flat))) throw new FormatException("line " + line + ": expected 'room cx,cy,cz hx,hy,hz [planet|shell]'");
+                        rooms.Add(new LevelRoom { Pos = PV(w[1], line), Half = PV(w[2], line), Floor = rf });
                         break;
                     case "hidden":
                         if (w.Length != 2) throw new FormatException("line " + line + ": expected 'hidden <solid index>'");
@@ -240,7 +260,7 @@ namespace StarStaker.Sim
             closeMover();
             if (!head) throw new FormatException("the text has no 'level' line");
             if (!start || !goal) throw new FormatException("the level needs one 'start' and one 'goal'");
-            bp.Solids = solids.ToArray(); bp.Movers = movers.ToArray(); bp.Checkpoints = cps.ToArray(); bp.Mech = mech.ToArray(); bp.Guards = guards.ToArray(); bp.HiddenSolids = hidden.ToArray(); bp.Cars = cars.ToArray();
+            bp.Solids = solids.ToArray(); bp.Movers = movers.ToArray(); bp.Checkpoints = cps.ToArray(); bp.Mech = mech.ToArray(); bp.Guards = guards.ToArray(); bp.HiddenSolids = hidden.ToArray(); bp.Cars = cars.ToArray(); bp.Rooms = rooms.ToArray();
             return bp;
         }
 
@@ -331,7 +351,7 @@ namespace StarStaker.Sim
         {
             var problems = new List<string>();
             if (Name.Length == 0 || Name.IndexOf(' ') >= 0) problems.Add("the level needs a name without spaces");
-            if (Size < 16f || Size > 512f) problems.Add("the level size " + Size + " m is outside 16 to 512");
+            if (Size < 16f || Size > MaxSize) problems.Add("the level size " + Size + " m is outside 16 to " + MaxSize);
             if (Solids.Length == 0) problems.Add("the level has no solids");
             if (Solids.Length > MaxSolids) problems.Add("the level has " + Solids.Length + " solids; at most " + MaxSolids);
             if (Movers.Length > MaxMovers) problems.Add("the level has " + Movers.Length + " movers; at most " + MaxMovers);
@@ -339,6 +359,17 @@ namespace StarStaker.Sim
             // 守卫追不到重生的地方（ARC-R106，用户 2026-12-12 13:29：“不应该追到重生点”）：起点、检查点都要在每个守卫的追踪距离之外
             if (Cars.Length > MaxCars) problems.Add("the level has " + Cars.Length + " cars; at most " + MaxCars);
             for (int c = 0; c < Cars.Length; c++) if (Side && Math.Abs(Cars[c].Z - PlaneZ) > 1e-3f) problems.Add("car " + c + " is not on the side-scroller's plane");
+            if (Rooms.Length > MaxRooms) problems.Add("the level has " + Rooms.Length + " rooms; at most " + MaxRooms);
+            for (int a = 0; a < Rooms.Length; a++)
+            {
+                if (Rooms[a].Half.X <= 0f || Rooms[a].Half.Y <= 0f || Rooms[a].Half.Z <= 0f) problems.Add("room " + (a + 1) + " has no size");
+                if (Rooms[a].Floor != RoomFloor.Flat && Side) problems.Add("room " + (a + 1) + " has a " + RoomFloors.Names[(int)Rooms[a].Floor] + " floor; side-scroller levels only have flat rooms");
+                // 房间可以放大（ARC-R145），但不能伸到关卡外面：关卡的大小有上限（Size 的检查），所以房间也就有了上限
+                if (Rooms[a].Pos.X - Rooms[a].Half.X < -1e-3f || Rooms[a].Pos.X + Rooms[a].Half.X > Size + 1e-3f || (!Side && (Rooms[a].Pos.Z - Rooms[a].Half.Z < -1e-3f || Rooms[a].Pos.Z + Rooms[a].Half.Z > Size + 1e-3f))) problems.Add("room " + (a + 1) + " reaches outside the level");
+                for (int b = a + 1; b < Rooms.Length; b++)
+                    if (Math.Abs(Rooms[a].Pos.X - Rooms[b].Pos.X) < Rooms[a].Half.X + Rooms[b].Half.X - 1e-3f && Math.Abs(Rooms[a].Pos.Y - Rooms[b].Pos.Y) < Rooms[a].Half.Y + Rooms[b].Half.Y - 1e-3f && Math.Abs(Rooms[a].Pos.Z - Rooms[b].Pos.Z) < Rooms[a].Half.Z + Rooms[b].Half.Z - 1e-3f)
+                        problems.Add("rooms " + (a + 1) + " and " + (b + 1) + " overlap");
+            }
             for (int h = 0; h < HiddenSolids.Length; h++)
             {
                 if (HiddenSolids[h] < 0 || HiddenSolids[h] >= Solids.Length) problems.Add("hidden solid " + HiddenSolids[h] + " does not exist");
@@ -442,7 +473,7 @@ namespace StarStaker.Sim
             }
             var hiddenFlags = new bool[Solids.Length];
             foreach (int h in HiddenSolids) hiddenFlags[h] = true;
-            var course = new InnerCourse { Side = Side, PlaneZ = PlaneZ, FailBelowY = FailBelowY, Start = Start, Goal = Goal, Checkpoints = (Vec3[])Checkpoints.Clone(), Guards = (LevelGuard[])Guards.Clone(), HiddenSolid = hiddenFlags, Cars = (Vec3[])Cars.Clone() };
+            var course = new InnerCourse { Side = Side, PlaneZ = PlaneZ, FailBelowY = FailBelowY, Start = Start, Goal = Goal, Checkpoints = (Vec3[])Checkpoints.Clone(), Guards = (LevelGuard[])Guards.Clone(), Rooms = (LevelRoom[])Rooms.Clone(), HiddenSolid = hiddenFlags, Cars = (Vec3[])Cars.Clone() };
             return new SolidLevel { Statics = new SolidSet(statics), Movers = movers, Course = course, Mech = mech.Length > 0 ? mech : null };
         }
 
@@ -557,6 +588,150 @@ namespace StarStaker.Sim
         ///   一台朝右的发射器、一面镜子（平时把光束反到天上）、一个打一下就翻的开关（让镜子转过去，把光束反到下面的接收器上）、第二扇门。
         /// 尺寸全是占位。
         /// </summary>
+        /// <summary>
+        /// 机关一览（用户 2026-12-12 16:57：“生成一个包含各种机关的关卡，让我试一下手感”）：一条平路，沿路每隔十来米摆一样机关，中间有检查点。
+        /// 是用关卡编辑器的那一套摆出来的（所以在编辑器里打开能接着改）。全是占位的摆法，只为了挨个试手感，不是一张正式的关卡。
+        /// 默认带剑进去（磁铁只吸带近战武器的人）。从左到右：
+        ///   10 至 22 米  踩过就一直通的压力板 → 门
+        ///   24 至 36 米  弹跳垫、上面一块台子；低重力的范围
+        ///   38 至 56 米  检查点；往上吹的气流；滑轨
+        ///   58 至 72 米  摆荡点；两级台阶、跷跷板
+        ///   74 至 86 米  检查点；颠倒重力的范围，上面是天花板
+        ///   88 至 106 米 天花板下的磁条；磁性开关 → 门（门就在开关的范围里）
+        ///   108 至 124 米 检查点；尖刺、上下扫的横杆、一块挡弹丸的方块、朝左打的射击装置
+        ///   125 至 150 米 检查点；两级台阶和一辆车（从台阶上走下去落在车顶上）；一个巡逻的守卫、一个隐形的守卫
+        ///   158 至 190 米 检查点；缺口上三块隐形的平台；传送装置；终点
+        /// </summary>
+        /// <summary>
+        /// 两个房间的测试关（箱庭；ARC-R142、R143）：房间 1 里有起点、一块踩过就一直通的压力板、传送装置的一头；
+        /// 房间 2 里有传送装置的另一头、一扇由房间 1 那块压力板打开的门（跨房间联动）、门后面是终点。全是占位摆法。
+        /// </summary>
+        public static LevelBlueprint RoomsTest()
+        {
+            var ed = new LevelEditor { Name = "rooms-test", Side = false, Size = 96f };
+            Func<string, int> piece = name => { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new InvalidOperationException("no editor piece named " + name); };
+            Func<string, float, float, float, EditItem> at = (name, x, y, z) => ed.Place(piece(name), x, y, z);
+            const float top = 2f;
+            foreach (float cx in new[] { 16f, 60f })
+                for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) at("floor 8x2", cx - 4f + 8f * i, top - 1f, 12f + 8f * j);   // 每个房间一块 16 x 16 的地面
+            at("room 24x10", 16f, 6f, 16f); at("room 24x10", 60f, 6f, 16f);
+            at("START", 11f, top + 0.9f, 11f);
+            var plate = at("plate (stays)", 16f, top + 0.07f, 20f);
+            var tp = at("teleporter", 21f, top + 0.1f, 16f);
+            ed.MoveEnd(tp.Id, 55f, top, 16f);
+            var door = at("door", 62f, top + 1.75f, 16f);
+            at("GOAL", 65f, top + 0.9f, 16f);
+            string why = ed.Connect(plate.Id, door.Id);
+            if (why != null) throw new InvalidOperationException(why);
+            return ed.ToBlueprint();
+        }
+
+        public static LevelBlueprint Showcase()
+        {
+            const float top = 4f;   // 地板顶面
+            var ed = new LevelEditor { Name = "showcase", Size = 200f };
+            Func<string, int> piece = name => { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new InvalidOperationException("no editor piece named '" + name + "'"); };
+            // 放在地板上的件（脚底吸到地板顶面）；放在指定高度的件（y 是它的中心）
+            Func<string, float, EditItem> onFloor = (name, x) => ed.Place(piece(name), x, top + LevelEditor.Catalogue[piece(name)].HalfY);
+            Func<string, float, float, EditItem> at = (name, x, y) => ed.Place(piece(name), x, y);
+            // 地板：从 6 米到 190 米，166 到 174 米留一个缺口（上面是隐形的平台）
+            for (int k = 0; k <= 22; k++) if (k != 20) at("floor 8x2", 10f + 8f * k, top - 1f);
+            onFloor("START", 7f);
+            // 压力板 → 门
+            var plate = onFloor("plate (stays)", 12f); var door = onFloor("door", 20f);
+            Wire(ed, plate, door);
+            // 弹跳垫、台子、低重力
+            onFloor("bounce pad", 26f); at("ledge 3x0.5", 30f, 8f);
+            at("low gravity", 34f, top + 3f);
+            // 气流（朝上）、滑轨
+            onFloor("checkpoint", 38f);
+            at("wind (fan)", 43f, top + 3f);   // 目录里的气流本来就是朝上吹的
+            var rail = at("rail (slide)", 47f, top + 0.2f); ed.MoveEnd(rail.Id, 55f, top + 0.2f);
+            // 摆荡点、跷跷板
+            at("swing point", 60f, top + 5f);
+            at("block 1x1", 61.5f, top + 0.5f); at("block 2x2", 63f, top + 1f);   // 两级台阶，走上跷跷板的一头
+            at("seesaw", 68f, top + 1.8f);
+            // 颠倒重力，上面是天花板
+            onFloor("checkpoint", 74f);
+            at("gravity (upside down)", 80f, top + 3f);
+            at("ledge 3x0.5", 78.5f, top + 6.25f); at("ledge 3x0.5", 81.5f, top + 6.25f);
+            // 磁条、磁性开关 → 门
+            var strip = at("magnet strip", 90f, top + 3.2f); ed.MoveEnd(strip.Id, 100f, top + 3.2f);
+            // 磁性开关是“人在跟前才通”：门就立在它的范围里，带剑的人走过去门开着、过去了门在身后关上
+            var magSwitch = at("magnet switch", 104f, top + 1.5f); var door2 = onFloor("door", 104f);
+            Wire(ed, magSwitch, door2);
+            // 陷阱
+            onFloor("checkpoint", 108f);
+            onFloor("spikes", 112f);
+            var bar = at("hazard bar", 116f, top + 0.6f); ed.MoveEnd(bar.Id, 116f, top + 4f);
+            at("block 1x1", 119f, top + 0.5f);                                  // 挡住弹丸：弹丸只在这块方块和装置之间飞，检查点那边打不到
+            var shooter = at("shooter", 123f, top + 0.6f); for (int k = 0; k < 4; k++) ed.Rotate(shooter.Id);
+            // 车、守卫
+            onFloor("checkpoint", 125f);
+            at("block 1x1", 126.5f, top + 0.5f); at("block 2x2", 128f, top + 1f);   // 两级台阶，从上面走下去落在车顶上
+            onFloor("car (placeholder)", 130f);
+            var patrol = onFloor("guard patrol (melee)", 138f); ed.MoveEnd(patrol.Id, 146f, top);
+            onFloor("guard (melee, cloaked)", 149f);
+            // 隐形的平台、传送装置、终点
+            onFloor("checkpoint", 158f);
+            at("ledge 3x0.5 (hidden)", 167.5f, top - 0.25f); at("ledge 3x0.5 (hidden)", 170.5f, top - 0.25f); at("ledge 3x0.5 (hidden)", 173.5f, top - 0.25f);
+            var tele = onFloor("teleporter", 177f); ed.MoveEnd(tele.Id, 183f, top);
+            onFloor("GOAL", 187f);
+            var problems = ed.Problems();
+            if (problems.Count > 0) throw new InvalidOperationException("the showcase level is not valid: " + string.Join("; ", problems.ToArray()));
+            return ed.ToBlueprint();
+        }
+
+        /// <summary>
+        /// 箱庭的第一张测试关（IW-007：“3D 箱庭，可包含多层房间、隐藏路线、跳跳乐、机关及战斗”；ARC-R14：功能设施的内部世界是箱庭）。
+        /// 不锁平面：人可以前后左右走。全是占位的摆法，只为了验证“同一套方块体和机关在不锁平面的关卡里照样成立”。
+        ///   底层：一整块地面（4 到 44 米见方，顶面 2 米）。起点在西北角。东南边有一个来回巡逻的守卫，守着一块踩过就一直通的压力板。
+        ///   楼梯：三级台阶（每级高 1 米），上到二层。楼梯顶上是检查点。
+        ///   二层（顶面 5 米，压在底层的东北角上面，下面还能走人）：西边一块楼板，尽头是一扇门（压力板开）；
+        ///         门后面是一段空当，中间两块垫脚石（跳跳乐）；空当对面是东边一小块楼板，终点在上面。
+        ///   隐藏路线：从楼梯顶上往东有一条隐形的走道，绕过门和空当，直接通到东边那块楼板。
+        /// </summary>
+        public static LevelBlueprint BoxTest()
+        {
+            Func<float, float, float, float, float, float, BlueprintPart> slab = (x0, x1, y0, y1, z0, z1) => new BlueprintPart
+            {
+                Class = PartClass.Wall, Group = -1, Pos = new Vec3((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f), Half = new Vec3((x1 - x0) * 0.5f, (y1 - y0) * 0.5f, (z1 - z0) * 0.5f),
+            };
+            const float ground = 2f, upper = 5f;
+            var solids = new[]
+            {
+                slab(4f, 44f, 0f, ground, 4f, 44f),                 // 0 底层地面
+                slab(26f, 30f, ground, 3f, 26f, 28f),               // 1 台阶 1
+                slab(26f, 30f, ground, 4f, 24f, 26f),               // 2 台阶 2
+                slab(26f, 30f, ground, upper, 20f, 24f),            // 3 台阶 3（楼梯顶，接着二层）
+                slab(24f, 34f, upper - 0.4f, upper, 4f, 20f),       // 4 二层西边的楼板（下面净高 2.6 米）
+                slab(33.7f, 34.3f, upper, upper + 3f, 4f, 20f),     // 5 门（压力板开）
+                slab(35.8f, 37f, upper - 0.4f, upper, 11f, 13f),    // 6 垫脚石
+                slab(38.4f, 39.6f, upper - 0.4f, upper, 11f, 13f),  // 7 垫脚石
+                slab(41f, 44f, upper - 0.4f, upper, 4f, 20f),       // 8 二层东边的楼板（终点）
+                slab(30f, 44f, upper - 0.4f, upper, 20f, 23f),      // 9 隐形的走道（隐藏路线）
+            };
+            return new LevelBlueprint
+            {
+                Name = "box-test", Version = 1, Side = false, PlaneZ = 0f, FailBelowY = 0.5f, Size = 48f,
+                Start = new Vec3(8f, ground, 8f), Goal = new Vec3(42.5f, upper, 8f),
+                Checkpoints = new[] { new Vec3(28f, upper, 22f) },
+                Solids = solids, HiddenSolids = new[] { 9 },
+                Guards = new[] { new LevelGuard { Pos = new Vec3(36f, ground, 38f), Patrols = true, PatrolTo = new Vec3(26f, ground, 38f) } },
+                Mech = new[]
+                {
+                    new MechPart { Kind = MechKind.Plate, Pos = new Vec3(36f, ground, 32f), Radius = 1f, Latch = true },   // 0 压力板：踩过就一直通
+                    new MechPart { Kind = MechKind.Door, Pos = new Vec3(34f, upper, 12f), Solid = 5, Inputs = new[] { 0 } },   // 1 二层的门
+                },
+            };
+        }
+
+        static void Wire(LevelEditor ed, EditItem from, EditItem to)
+        {
+            string why = ed.Connect(from.Id, to.Id);
+            if (why != null) throw new InvalidOperationException("the showcase level could not wire " + from.Kind + " to " + to.Kind + ": " + why);
+        }
+
         public static LevelBlueprint PuzzleTest()
         {
             const float z = 32f, top = 2f;

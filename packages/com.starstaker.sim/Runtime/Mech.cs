@@ -17,7 +17,7 @@ namespace StarStaker.Sim
         bool[] mechPressed = new bool[0];   // 倒计时压力板：上一个 tick 有没有人踩着   // 能源光束：每件接收器这一个 tick 有没有被照到
         /// <summary>钥匙：谁带着（实体编号，没人带是 -1）、此刻在哪、什么时候掉在地上的。</summary>
         public int[] KeyCarrier = new int[0]; public Vec3[] KeyAt = new Vec3[0];
-        int[] keyDropTick = new int[0]; float[] keyFeetY = new float[0]; bool[] keyLost = new bool[0];
+        
         int[][] hazardHitTick = new int[0][]; // 周期障碍：每个席位上一次被它碰到的 tick
         int[] hazardBlockedPass = new int[0]; // 会动的横杆：它在第几趟（加 1）上碰到了挡它的实体（ARC-R114）；0 为没有
         Vec3[] hazardBlockedFrom = new Vec3[0]; // 那一趟上它刚碰到实体时自己的中心在哪：屏障只保护在屏障后面的人，“后面”是相对这一点说的（ARC-R117）
@@ -27,7 +27,7 @@ namespace StarStaker.Sim
             var parts = Terrain.Mech; int n = parts.Length;
             MechState = new byte[n]; mechHitTick = new int[n]; mechLostTick = new int[n]; mechRate = new int[n]; mechHoldUntil = new int[n]; beamLit = new bool[n]; mechPressed = new bool[n];
             foreach (var part in parts) if (part.Kind == MechKind.Emitter) hasBeams = true;
-            KeyCarrier = new int[n]; KeyAt = new Vec3[n]; keyDropTick = new int[n]; keyFeetY = new float[n]; keyLost = new bool[n]; hazardBlockedPass = new int[n]; hazardBlockedFrom = new Vec3[n]; hazardHitTick = new int[n][];
+            KeyCarrier = new int[n]; KeyAt = new Vec3[n]; hazardBlockedPass = new int[n]; hazardBlockedFrom = new Vec3[n]; hazardHitTick = new int[n][];
             for (int k = 0; k < n; k++)
             {
                 mechHitTick[k] = int.MinValue / 2; KeyCarrier[k] = -1; KeyAt[k] = parts[k].Pos;
@@ -47,8 +47,8 @@ namespace StarStaker.Sim
         }
 
         /// <summary>
-        /// 钥匙（ARC-R68）：在原处或掉在地上时，碰到它的玩家把它带走；带着的人被打倒或掉下去，钥匙掉在他倒下的地方，
-        /// KeyReturnSec 之内没人再捡就回到原处；带着它走到读它的门跟前，门开，钥匙用掉。
+        /// 钥匙卡（ARC-R68 的钥匙；规则按 ARC-R131、R134 改过）：在原处时，碰到它的玩家把它带走；带着的人失败回检查点，钥匙卡留在他身上；
+        /// 只要有人带着，队里任何一个人走到读它的门跟前，门就开，钥匙卡用掉（R135）。带着的人离开了对局，钥匙卡回到原处。
         /// </summary>
         void StepKey(int k)
         {
@@ -57,53 +57,36 @@ namespace StarStaker.Sim
             if (st == KeyState.Carried)
             {
                 int c = KeyCarrier[k];
-                if (!E[c].Alive || !E[c].Deployed)
-                {
-                    // 掉在他倒下的地方：用的是他还活着的最后一刻脚底的高度（倒下之后身体的高度会被改掉）；离地的高度与它在原处时一样
-                    KeyCarrier[k] = -1; keyDropTick[k] = Tick; KeyAt[k] = new Vec3(E[c].M.Pos.X, keyFeetY[k] + p.Pos.Y - Terrain.StandHeight(p.Pos.X, p.Pos.Z), E[c].M.Pos.Z);
-                    keyLost[k] = !KeyReachable(KeyAt[k]);
-                    SetMechByte(k, KeyState.Dropped);
-                    return;
-                }
-                KeyAt[k] = new Vec3(E[c].M.Pos.X, E[c].M.Y + Rules.BodyHeight + 0.3f, E[c].M.Pos.Z);   // 跟在头顶上
-                keyFeetY[k] = E[c].M.Y;
+                if (!E[c].Deployed) { KeyCarrier[k] = -1; KeyAt[k] = p.Pos; SetMechByte(k, KeyState.Home); return; }   // 带着的人走了：回到原处，别人还能拿
+                if (E[c].Alive) KeyAt[k] = new Vec3(E[c].M.Pos.X, E[c].M.Y + Rules.BodyHeight + 0.3f, E[c].M.Pos.Z);   // 跟在头顶上；他倒下到重新出现之间留在原地不动
                 for (int d = 0; d < Terrain.Mech.Length; d++)
                 {
                     var door = Terrain.Mech[d];
                     if (door.Kind != MechKind.Door || Array.IndexOf(door.Inputs, k) < 0) continue;
                     var box = Terrain.DoorSolid(d);
-                    float x = E[c].M.Pos.X, dx = x < box.Min.X ? box.Min.X - x : x > box.Max.X ? x - box.Max.X : 0f;
-                    float z = E[c].M.Pos.Z, dz = z < box.Min.Z ? box.Min.Z - z : z > box.Max.Z ? z - box.Max.Z : 0f;
-                    if (dx * dx + dz * dz > Rules.Inner.KeyUseReach * Rules.Inner.KeyUseReach || E[c].M.Y > box.Max.Y || E[c].M.Y + Rules.BodyHeight < box.Min.Y) continue;
-                    KeyCarrier[k] = -1; KeyAt[k] = new Vec3((box.Min.X + box.Max.X) * 0.5f, (box.Min.Y + box.Max.Y) * 0.5f, (box.Min.Z + box.Max.Z) * 0.5f);
-                    SetMechByte(k, KeyState.Used);
-                    return;
+                    for (int q = 0; q < SlotEntity.Length; q++)
+                    {
+                        int i = SlotEntity[q];
+                        if (!E[i].Alive || !E[i].Deployed) continue;
+                        float x = E[i].M.Pos.X, dx = x < box.Min.X ? box.Min.X - x : x > box.Max.X ? x - box.Max.X : 0f;
+                        float z = E[i].M.Pos.Z, dz = z < box.Min.Z ? box.Min.Z - z : z > box.Max.Z ? z - box.Max.Z : 0f;
+                        if (dx * dx + dz * dz > Rules.Inner.KeyUseReach * Rules.Inner.KeyUseReach || E[i].M.Y > box.Max.Y || E[i].M.Y + Rules.BodyHeight < box.Min.Y) continue;
+                        KeyCarrier[k] = -1; KeyAt[k] = new Vec3((box.Min.X + box.Max.X) * 0.5f, (box.Min.Y + box.Max.Y) * 0.5f, (box.Min.Z + box.Max.Z) * 0.5f);
+                        SetMechByte(k, KeyState.Used);
+                        return;
+                    }
                 }
                 return;
             }
-            // 掉在地上的钥匙没人捡就回到原处（ARC-R68：20 秒）；掉到够不着的地方的更快（ARC-R70：5 秒）
-            if (st == KeyState.Dropped && Tick - keyDropTick[k] >= Ticks(keyLost[k] ? Rules.Inner.KeyLostReturnSec : Rules.Inner.KeyReturnSec)) { KeyAt[k] = p.Pos; SetMechByte(k, KeyState.Home); }
             for (int q = 0; q < SlotEntity.Length; q++)
             {
                 int i = SlotEntity[q];
                 if (!E[i].Alive || !E[i].Deployed) continue;
                 float dx = E[i].M.Pos.X - KeyAt[k].X, dz = E[i].M.Pos.Z - KeyAt[k].Z, dy = E[i].M.Y + Rules.BodyHeight * 0.5f - KeyAt[k].Y;
                 if (dx * dx + dz * dz > p.Radius * p.Radius || Math.Abs(dy) > Rules.BodyHeight) continue;
-                KeyCarrier[k] = i; keyFeetY[k] = E[i].M.Y; SetMechByte(k, KeyState.Carried);
+                KeyCarrier[k] = i; SetMechByte(k, KeyState.Carried);
                 return;
             }
-        }
-
-        /// <summary>
-        /// 掉在这里的钥匙还够不够得着（ARC-R70，用户 2026-12-12 08:58：“钥匙归位本来就是为了避免玩家无法再次取得钥匙，如果掉到够不着的地方能够立即被识别出来，就设定5秒归位”）。
-        /// 够得着：它的正下方有一块静止的方块体顶面可以站，那个顶面在失败线以上，而且站在上面的人够得到它（不比顶面高出“身高 + 跳跃高度”）。
-        /// 掉进缺口底下、掉在会动的板上（板会开走）都算够不着。
-        /// </summary>
-        bool KeyReachable(Vec3 at)
-        {
-            float ground;
-            if (Terrain.Solids == null || !Terrain.Solids.GroundBelow(at.X, at.Z, at.Y + 0.1f, out ground)) return false;
-            return ground >= Terrain.Course.FailBelowY && at.Y - ground <= Rules.BodyHeight + Rules.JumpHeight;
         }
 
         /// <summary>周期障碍（ARC-R69）：此刻碰到它的玩家扣一次护盾（走同一条伤害管线；扣光了就是被打倒，算一次失败）。不挡路。</summary>
@@ -210,7 +193,25 @@ namespace StarStaker.Sim
             bool active = p.Inputs.Length == 0 || MechInput(p);
             SetMech(k, active);
             if (!active) return;
-            Bolts.At(Terrain, p, Tick, Rules.TickHz, Rules.Inner, boltNow, boltPrev);
+            if (Terrain.Aims(k))
+            {
+                // 箱庭：开火的这个 tick 瞄离它最近的玩家，只定水平方向（ARC-R138、R140）；没有人就照上一发的方向
+                int period = Math.Max(1, Ticks(p.PeriodSec));
+                if (Tick % period == 0)
+                {
+                    float[] aim = Terrain.AimOf(k); int shot = Tick / period, slot = shot % Terrain.AimSlots;
+                    aim[slot] = aim[(slot + Terrain.AimSlots - 1) % Terrain.AimSlots];
+                    float best = float.MaxValue;
+                    for (int q = 0; q < SlotEntity.Length; q++)
+                    {
+                        int i = SlotEntity[q];
+                        if (!E[i].Alive || !E[i].Deployed) continue;
+                        float dx = E[i].M.Pos.X - p.Pos.X, dz = E[i].M.Pos.Z - p.Pos.Z, d2 = dx * dx + dz * dz;
+                        if (d2 < best && d2 > 1e-4f) { best = d2; aim[slot] = (float)Math.Atan2(dz, dx); }
+                    }
+                }
+            }
+            Bolts.At(Terrain, k, Tick, Rules.TickHz, Rules.Inner, boltNow, boltPrev);
             for (int b = 0; b < boltNow.Count; b++)
             {
                 // 陷阱算攻击（ARC-R112）：弹丸这一个 tick 走的这一段撞上了挡它的实体——伤害记在实体上（打空了它消失），这一发没了；
@@ -333,14 +334,14 @@ namespace StarStaker.Sim
 
         /// <summary>
         /// 箱子（ARC-R73）：推它是移动的规则（Terrain.PushFree）；这里只管它往下掉——底下没有东西托着就匀速下落，落到托得住的地方为止。
-        /// 掉到失败线以下就是丢了：过 KeyLostReturnSec 回到原处（与钥匙掉到够不着的地方同一个数，ARC-R70；箱子这一条是占位）。状态见 CrateState：低位是挨了几下，Lost 是丢了。
+        /// 掉到失败线以下就是丢了：过 CrateLostReturnSec 回到原处（箱子这一条是占位）。状态见 CrateState：低位是挨了几下，Lost 是丢了。
         /// </summary>
         void StepCrate(int k)
         {
             var p = Terrain.Mech[k]; int m = p.Mover;
             if (CrateLost(k))
             {
-                if (Tick - mechLostTick[k] >= Ticks(Rules.Inner.KeyLostReturnSec)) { Terrain.SetFree(m, p.Pos); SetMechByte(k, 0); }
+                if (Tick - mechLostTick[k] >= Ticks(Rules.Inner.CrateLostReturnSec)) { Terrain.SetFree(m, p.Pos); SetMechByte(k, 0); }
                 return;
             }
             Vec3 at = Terrain.FreePos[m];
@@ -423,7 +424,10 @@ namespace StarStaker.Sim
                     case MechKind.Switch: break;                       // 状态由 StrikeSwitch 改
                     case MechKind.Key: StepKey(k); break;
                     case MechKind.Sensor: SetMech(k, SomeoneNear(p)); break;
-                    case MechKind.MagnetSwitch: SetMech(k, MeleeNear(p)); break;   // 磁性开关（ARC-R100“磁性开关吸上去就通”）：带近战武器的人在它跟前就通
+                    case MechKind.MagnetSwitch:   // 磁性开关（ARC-R100“磁性开关吸上去就通”）：带近战武器的人在它跟前就通；人走开之后再保持一会儿（ARC-R127）
+                        if (MeleeNear(p)) mechHoldUntil[k] = Tick + Ticks(Rules.Inner.MagnetSwitchHoldSec);
+                        SetMech(k, Tick < mechHoldUntil[k]);
+                        break;
                     case MechKind.Relay: SetMech(k, MechInput(p)); break;
                     case MechKind.Timer:
                         if (p.Inputs.Length == 0)

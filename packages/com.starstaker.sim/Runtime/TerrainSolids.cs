@@ -23,6 +23,26 @@ namespace StarStaker.Sim
         // ---- 机关在地形里的那一半（统一架构 A4 第二步）：哪些门开着、受控的平台走到了哪。模拟与客户端各有一份，客户端的由快照更新 ----
         /// <summary>这张场地的机关清单（没有为 null）。</summary>
         public MechPart[] Mech;
+        /// <summary>
+        /// 箱庭里射击装置的瞄准（ARC-R138、R140）：每一发开火那一刻定下的水平方向（弧度），按“第几发 % AimSlots”存最近几发的。
+        /// 服务器在开火的那个 tick 写，随快照发给客户端；弹丸的位置由它和时间算出来（Bolts.At），两边用的是同一段。横版关卡不用它。
+        /// </summary>
+        public const int AimSlots = 4;
+        float[][] shooterAim;
+        public float[] AimOf(int k)
+        {
+            if (shooterAim == null) shooterAim = new float[Mech.Length][];
+            if (shooterAim[k] == null)
+            {
+                // 还没开过火：朝它自己摆的方向（投到水平面上）
+                var p = Mech[k]; Vec3 d = global::StarStaker.Sim.Solid.Turned(p.Pos, new Vec3(0.3f, 0.3f, 0.3f), p.Turn.X, p.Turn.Y, p.Turn.Z).AxisX;
+                float a = (float)Math.Atan2(d.Z, d.X);
+                shooterAim[k] = new float[AimSlots]; for (int n = 0; n < AimSlots; n++) shooterAim[k][n] = a;
+            }
+            return shooterAim[k];
+        }
+        /// <summary>这台射击装置是不是自动瞄准的：不锁平面的关卡（箱庭）里的都是。</summary>
+        public bool Aims(int k) { return Course != null && !Course.Side && Mech[k].Kind == MechKind.Shooter; }
         Solid[] levelStatics;          // 关卡全部的静止方块体（含关着的门）；Solids 是其中此刻挡路的那些
         /// <summary>开着的门：第 k 位对应机关清单里的第 k 件。</summary>
         public int DoorsOpen;
@@ -445,7 +465,7 @@ namespace StarStaker.Sim
     /// Plate 压力板：有人站在上面就通；Latch 为真时踩过一次就一直通。Switch 开关：挨一下攻击切换一次（ARC-R65）。
     /// Door 门：通了就开（它的方块体不再挡路），断了就关——门框里有人时等人走开再关（ARC-R66）。
     /// Platform 受控的平台、升降机：通着的时候沿自己的轨迹走，断了就停在原地；Return 为真的是另一种——通了走到另一头停住，断了自己走回起点。
-    /// Key 钥匙（ARC-R68）：碰到就捡起、带着走；带到读它的那扇门跟前，门就开，钥匙用掉。它也是触发器：用掉了才算“通”。
+    /// Key 钥匙卡（ARC-R68、R131）：碰到就捡起、带着走，失败回检查点也留在身上；队里任何人走到读它的那扇门跟前，门就开，钥匙卡用掉。它也是触发器：用掉了才算“通”。
     /// Sensor 感应器：它的范围里（一个球）有它认的人就通——不用踩着，路过、跳过去都算。
     /// Relay 线路（IW-020 的“能源传导”、IW-037 的“能源线路”）：自己不感应什么，把读到的几件按“任何一件 / 全部 / 反过来”合成一个通断，再给后面的用。
     /// Timer 定时器：不读别的时自己按“通 OnSec、断 OffSec”循环；读了别的时是延时——读到通就通，读到断之后再通 HoldSec 才断。
@@ -497,7 +517,22 @@ namespace StarStaker.Sim
     }
 
     /// <summary>钥匙的状态（MechState 里的那个字节）。只有 Used 算“通”。</summary>
-    public static class KeyState { public const byte Home = 0, Carried = 1, Dropped = 2, Used = 3; }
+    /// <summary>关卡里的一个房间：一块长方体范围（见 LevelBlueprint.Rooms）。</summary>
+    public struct LevelRoom { public Vec3 Pos, Half; public RoomFloor Floor; }
+
+    /// <summary>
+    /// 房间的地板是什么形状（ARC-R144、R153：“迷你星球的每个星球也应该是房间，只是把地板变成球形，壳中斗同理”“允许一个内部世界里存在不同地板的房间”）。
+    /// Flat 平的；Planet 星球（站在球的外面）；Shell 壳（站在球壳的内壁上）。球的半径是房间三个方向里最小的那个半宽。
+    /// 现在这只是关卡里记下来的数据：对局里按它来走路、受重力还没有做（见设计文档第四十六节的做法与分步）。
+    /// </summary>
+    public enum RoomFloor : byte { Flat = 0, Planet = 1, Shell = 2 }
+    public static class RoomFloors
+    {
+        public static readonly string[] Names = { "flat", "planet", "shell" };
+        public static bool TryParse(string s, out RoomFloor f) { int k = Array.IndexOf(Names, s); f = (RoomFloor)Math.Max(0, k); return k >= 0; }
+    }
+
+    public static class KeyState { public const byte Home = 0, Carried = 1, Used = 2; }
 
     /// <summary>
     /// 受机关控制的一组会动的方块体走到了哪：Phase 是 AtTick 那一刻的“轨迹时间”，之后每个 tick 加 Rate（1 往前、0 停、-1 往回），
@@ -542,6 +577,7 @@ namespace StarStaker.Sim
         public Vec3 Goal;
         public float FailBelowY;        // 脚底低于这个高度就算掉下去了
         public LevelGuard[] Guards = new LevelGuard[0];   // 守卫（占位的巡逻单位，ARC-R105）
+        public LevelRoom[] Rooms = new LevelRoom[0];      // 房间（见 LevelBlueprint.Rooms）：对局里只画自己所在的那个房间（ARC-R146）
         public Vec3[] Cars = new Vec3[0];                 // 车停在哪（ARC-R99）
         public bool[] HiddenSolid = new bool[0];          // 第 k 块不动的方块体是不是隐形的（ARC-R110）：照样挡路、照样能站，只是要己方的眼照到才看得见
         public bool Side;               // 横版：所有玩家锁在 z = PlaneZ 这个竖直的平面上
@@ -570,13 +606,16 @@ namespace StarStaker.Sim
                 case "side-test": return Levels.SideTest();
                 case "lift-test": return Levels.LiftTest();
                 case "puzzle-test": return Levels.PuzzleTest();
+                case "showcase": return Levels.Showcase();
+                case "box-test": return Levels.BoxTest();
+                case "rooms-test": return Levels.RoomsTest();
             }
             lock (registered)
             {
                 LevelBlueprint bp;
                 if (registered.TryGetValue(name, out bp)) return bp;
             }
-            throw new ArgumentException("solid level '" + name + "' is not known; built in: yard, side-test, lift-test, puzzle-test; and whatever was registered");
+            throw new ArgumentException("solid level '" + name + "' is not known; built in: yard, side-test, lift-test, puzzle-test, showcase, box-test, rooms-test; and whatever was registered");
         }
 
         /// <summary>登记一份关卡蓝图，返回取它用的名字（由它的内容算出来：同一份内容得到同一个名字）。不合规矩的蓝图直接报错。</summary>

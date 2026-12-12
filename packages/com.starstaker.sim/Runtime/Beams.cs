@@ -43,25 +43,32 @@ namespace StarStaker.Sim
     public static class Bolts
     {
         /// <summary>第 k 件射击装置此刻在飞的每一发弹丸的位置，以及它上一个 tick 的位置（prev，判定用）。</summary>
-        public static void At(Terrain t, MechPart p, int tick, int tickHz, InnerRules rules, List<Vec3> now, List<Vec3> prev) { At(t, p, tick, tickHz, rules, now, prev, null, null); }
+        public static void At(Terrain t, int k, int tick, int tickHz, InnerRules rules, List<Vec3> now, List<Vec3> prev) { At(t, k, tick, tickHz, rules, now, prev, null, null); }
 
         /// <summary>
         /// 同上，再去掉被场上的实体挡下的弹丸（ARC-R112，用户 2026-12-12 14:49：“陷阱算攻击”）：从装置到弹丸此刻位置的这一段，穿过了挡土著一方攻击的屏障或物理掩体，这一发就没了。
         /// field 为 null 时不看实体。
+        /// 横版：每一发都沿装置自己的朝向。箱庭：每一发沿它开火那一刻瞄好的水平方向（Terrain.AimOf，ARC-R138），在装置自己的高度上直着飞。
         /// </summary>
-        public static void At(Terrain t, MechPart p, int tick, int tickHz, InnerRules rules, List<Vec3> now, List<Vec3> prev, MotorField field, MatchRuleSet match)
+        public static void At(Terrain t, int k, int tick, int tickHz, InnerRules rules, List<Vec3> now, List<Vec3> prev, MotorField field, MatchRuleSet match)
         {
             now.Clear(); if (prev != null) prev.Clear();
+            var p = t.Mech[k];
             int period = Math.Max(1, (int)Math.Round(p.PeriodSec * tickHz));
-            Vec3 dir = Solid.Turned(p.Pos, new Vec3(0.3f, 0.3f, 0.3f), p.Turn.X, p.Turn.Y, p.Turn.Z).AxisX;
-            float range = rules.BoltMaxLen, tt;
-            if (t.Solids != null && t.Solids.Ray(p.Pos, dir, range, out tt) >= 0 && tt < range) range = tt;
-            for (int m = 0; m < t.Movers.Length; m++) if (t.Movers[m].Group.Ray(p.Pos, dir, range, out tt) >= 0 && tt < range) range = tt;
+            bool aims = t.Aims(k);
+            Vec3 fixedDir = Solid.Turned(p.Pos, new Vec3(0.3f, 0.3f, 0.3f), p.Turn.X, p.Turn.Y, p.Turn.Z).AxisX;
             float step = rules.BoltSpeed / tickHz;
-            for (int shot = tick / period; shot >= 0; shot--)
+            int newest = tick / period;
+            for (int shot = newest; shot >= 0; shot--)
             {
+                if (aims && newest - shot >= Terrain.AimSlots) break;   // 只记着最近几发的方向
+                Vec3 dir = fixedDir;
+                if (aims) { float a = t.AimOf(k)[shot % Terrain.AimSlots]; dir = new Vec3((float)Math.Cos(a), 0f, (float)Math.Sin(a)); }
+                float range = rules.BoltMaxLen, tt;
+                if (t.Solids != null && t.Solids.Ray(p.Pos, dir, range, out tt) >= 0 && tt < range) range = tt;
+                for (int m = 0; m < t.Movers.Length; m++) if (t.Movers[m].Group.Ray(p.Pos, dir, range, out tt) >= 0 && tt < range) range = tt;
                 float gone = (tick - shot * period) * step;
-                if (gone > range) break;
+                if (gone > range) { if (aims) continue; break; }
                 Vec3 at = p.Pos + dir * gone;
                 if (field != null && field.Count > 0 && field.StopsAttack(match, match.WildFaction, new Vec2(p.Pos.X, p.Pos.Z), p.Pos.Y, new Vec2(at.X, at.Z), at.Y)) continue;
                 now.Add(at);
