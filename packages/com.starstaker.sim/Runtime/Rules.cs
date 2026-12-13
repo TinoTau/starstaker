@@ -736,7 +736,7 @@ namespace StarStaker.Sim
         /// 每栋外墙的耐久（ARC-R44）：堡垒的总耐久（Pve.FortHealth）除以建筑的总数，平均分。建筑数取自围墙的蓝图定型的结果。
         /// 调参（Pve.FortHealth、Pve.Fort.*）套用之后调一次；服务器与客户端走同一个 Create，所以算出来的是同一个数。
         /// </summary>
-        void ApplyFortHealth() { Units[UnitFortBuilding].MaxShield = BuildingHealth.PerBuilding(Pve.FortHealth, Simulation.FortBuildingCount(this)); }
+        void ApplyFortHealth() { if (Simulation.FortBuildingCount(this) == 0) return; Units[UnitFortBuilding].MaxShield = BuildingHealth.PerBuilding(Pve.FortHealth, Simulation.FortBuildingCount(this)); }
 
         /// <summary>这一局套用的数值覆盖（MatchParams.Tuning），按套用的次序。</summary>
         public string[] Tuning = new string[0];
@@ -861,6 +861,8 @@ namespace StarStaker.Sim
         {
             if (Squad.Active) { PickSquadLandform(); Ceiling = Landform == Landform.Ruins ? OctagonCeiling : Land.FlightCeiling; return; }
             Vec2 spawn = Terrain.LandformSpawn(Landform, ArenaSize, TerrainSeed, Land);
+            // 产区里立着玩家落下的那一座（ARC-R316，可以在产区的任何地方）：出生在它的中心，与内置那一座摆在出生点时一样
+            if (Forts.IsZone(Pve.Fort.Layout)) { float half; ZoneFort.Extent(Bake.Run(Forts.Blueprint(Pve.Fort.Layout), new Vec3(0f, 0f, 0f)), out spawn, out half); }
             for (int f = 0; f < Factions.Length; f++) Factions[f].Spawn = spawn;
             Ceiling = Landform == Landform.Ruins ? OctagonCeiling : Land.FlightCeiling;
         }

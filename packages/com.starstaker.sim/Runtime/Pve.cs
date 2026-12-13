@@ -100,7 +100,7 @@ namespace StarStaker.Sim
         }
 
         /// <summary>这套规则的堡垒有几栋外墙：围墙的蓝图定型出来的建筑单位数（与 Terrain.PlaceFortress 用的是同一份蓝图、同一段定型）。</summary>
-        public static int FortBuildingCount(MatchRuleSet rules) { return Bake.Run(Blueprints.Fort(rules.Pve.Fort), new Vec3(0f, 0f, 0f)).Units.Length; }
+        public static int FortBuildingCount(MatchRuleSet rules) { return Forts.IsNone(rules.Pve.Fort.Layout) ? 0 : Bake.Run(Blueprints.Fort(rules.Pve.Fort), new Vec3(0f, 0f, 0f)).Units.Length; }
 
         void InitPve(int idx)
         {
@@ -123,6 +123,7 @@ namespace StarStaker.Sim
             }
             InitFortPower();
             InitFortArms();   // 堡垒上的攻击组件（ARC-R298）
+            InitFortRepair(); // 上一局留下的损伤、带进来的维修素材（ARC-R324、R329）
             animals = new AnimalState[animalCount];
             displaced = new bool[SlotEntity.Length]; displaceTo = new Vec2[SlotEntity.Length];
             fortField = new DistanceField(Terrain.NavN);
@@ -196,6 +197,7 @@ namespace StarStaker.Sim
             StepZoneEvent(t);
             StepFortPower();
             StepFortArms();   // 堡垒上的攻击组件（ARC-R296 至 R298；原来占位的炮台 StepTurrets 删掉了）
+            StepFortRepair(); // 己方玩家在附近的建筑每秒恢复 4%（ARC-R328）
             if (MatchTick >= nextAnimalTick)
             {
                 nextAnimalTick = MatchTick + Ticks(rng.Range(p.Animals.EveryMinSec, p.Animals.EveryMaxSec));
@@ -346,6 +348,9 @@ namespace StarStaker.Sim
         void TimeUp()
         {
             var p = Rules.Pve;
+            // 产区里还没有堡垒（ARC-R320 新产区没有初始堡垒）：谈不上守住，时间到算失败；打死首领仍算赢（ARC-R322）
+            // 开局时每栋都是上一局留下、还没修的废墟（ARC-R324）：同样没有堡垒可守
+            if (!Terrain.HasFort || Terrain.FortBuildingMask == 0) { EndMatch(PvePhase.Lost); return; }
             EndMatch(PvePhase.TimeUp);
             var env = Rules.Weapons[MatchRuleSet.WeaponEnvironment];
             float full = Rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield;

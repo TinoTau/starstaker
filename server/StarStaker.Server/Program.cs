@@ -12,6 +12,10 @@
 //   /vehicles     玩家的载具（ARC-R249）：POST 存一辆（带身份，正文是蓝图文本；验证不过不收），回“ok 编号”；GET 自己存过的（编号、名字）；
 //   /vehicles/编号 GET 这一辆的蓝图文本（客户端登记后用 /ws?mode=vehicleyard&vehicle=编号 进试验场试开）；
 //   /forts、/forts/编号  玩家的堡垒（ARC-R299、R303），用法与 /vehicles 一样（验证用 FortSpec，连建筑挂的关卡一起查）；PvE、产区闲逛、渗透测试的房间用 fort=编号 选它
+//   /zone         自己的产区（WLD-48；ARC-R314 至 R318）：GET 地貌、种子、地主仓库里的素材、立着的那一座（ZoneState 的写法；第一次来就开一个新产区）
+//   /zone/place   POST 把存过的一座堡垒落到自己的产区：fort=编号&x=&z=&turn=0..3&mode=replace（整座换掉）|add（在原地加建，重合的拆掉）；
+//                 多退少补，素材从仓库扣；回新的产区（ZoneState）。PvE、产区闲逛、渗透测试的房间用 zone=mine 进自己的产区
+//   /zone/repair  POST 用仓库里的素材修自己的堡垒（够多少修多少，ARC-R330）；/zone/autorepair?on=1|0 结算后自动修；/zone/test-materials 测试用：每种素材加一批（ARC-R331）
 //   /levels/编号  GET 这一关的蓝图文本（客户端按它造出同一份规则集，再用 /ws?mode=level&level=编号 进房间）；
 //                 DELETE 删关（只有上传者，带身份；ARC-R194）
 //   /levels/编号/like  POST 点赞（带身份；通关过这一关才能点，一人一次；ARC-R16a、R192）
@@ -102,6 +106,10 @@ static class Program
         /// <summary>建筑的内部房间（mode=fortinner）：它是外面哪一局的哪一栋（ARC-R203）。别的房间为 null。</summary>
         public Room Outer; public int Building = -1;
         public readonly Dictionary<int, string> Players = new Dictionary<int, string>(); // 连接编号 → 玩家的身份（存装备用的键）；由 gate 保护
+        /// <summary>这是谁的产区（zone=mine 开的房间）：守方胜时地上没捡的素材送进他的仓库（EQP-65.6）。别的房间为 null。</summary>
+        public string Landlord;
+        /// <summary>zone=mine 的 PvE 房间开局时产区里那一座的蓝图文本：结算时对得上才存损伤（ARC-R324）。</summary>
+        public string ZoneLayout;
     }
     static readonly List<Room> rooms = new List<Room>();   // 第 0 个是命令行指定的那一个，永不关；其余按需创建。由 gate 保护
     static bool roomsEnabled; static string tuningFile;
@@ -136,6 +144,38 @@ static class Program
         h.Tap = room.Recorder;
         // 玩家在堡垒里换装成功：把这一身按玩家存起来，下一次对局（PvE、PvP 都是）直接用（EQP-69）
         h.LoadoutChanged = (id, text) => { string who; if (room.Players.TryGetValue(id, out who)) loadouts.Save(who, text); };
+        // PvE 对局结束（ARC-R314 地主仓库）：每人背包里的素材送进他自己的仓库；守方胜时地上没捡的送进产区主人的仓库（EQP-65.6）
+        h.PveSettled = settled =>
+        {
+            foreach (var kv in settled.Packs)
+            {
+                string who;
+                if (!room.Players.TryGetValue(kv.Key, out who) || who == null) continue;   // 没带身份的人：没有仓库，背包里的就没了
+                ZoneOf(who); zones.AddMaterials(who, kv.Value);
+            }
+            if (room.Landlord == null) return;   // 不是谁的产区：地上的素材已经消失（规则集 HasLandlord 为 false，ARC-R319），损伤不存
+            ZoneOf(room.Landlord);
+            zones.Change(room.Landlord, z =>
+            {
+                for (int m = 0; m < z.Materials.Length; m++) z.Materials[m] += settled.Landlord[m];
+                // 局内修花的从仓库扣（ARC-R329）：按比例扣（ARC-R333 每秒扣一部分），不满一份的零头记着，攒满一份才从仓库里少一份
+                for (int m = 0; m < z.Materials.Length; m++)
+                {
+                    float owed = z.RepairOwed[m] + settled.RepairSpent[m];
+                    int whole = Math.Min(z.Materials[m], (int)Math.Floor(owed + 1e-4f));
+                    z.Materials[m] -= whole; z.RepairOwed[m] = Math.Max(0f, owed - whole);
+                }
+                // 损伤存进产区（ARC-R324 打坏多少留多少）；这一局期间产区里的堡垒被换过了就不存（对不上零件）
+                if (room.ZoneLayout != null && z.Layout == room.ZoneLayout && settled.BuildingHealth.Length > 0)
+                {
+                    var hp = ZoneRepair.PerPart(Blueprint.Parse(z.Layout), settled.BuildingHealth);
+                    bool full = true; foreach (float v in hp) if (v < 1f) full = false;
+                    z.Health = full ? "" : ZoneRepair.ListText(hp);
+                }
+                if (z.AutoRepair) RepairZone(z);   // 切成自动维修的：结算后立刻修（ARC-R330）
+                return true;
+            });
+        };
         rooms.Add(room);
         return room;
     }
@@ -182,6 +222,32 @@ static class Program
             fortSet = "Pve.Fort.Layout=" + Forts.Register(Blueprint.Parse(text), MatchRuleSet.Create("pve-zone"));
         }
         string landform = q.ContainsKey("landform") ? q["landform"].ToString() : null;
+        // 进自己的产区（ARC-R314 至 R318）：地貌、种子、立着的那一座都按存着的；与 fort=、landform= 不同时用
+        string landlord = null, zoneLayout = null; int zoneSeed = -1; var zoneSets = new List<string>();
+        if (q.ContainsKey("zone"))
+        {
+            if (q["zone"].ToString() != "mine") throw new ArgumentException("zone= takes 'mine' (your own zone)");
+            if (mode != "pve" && mode != "visit" && mode != "infiltration") throw new ArgumentException("zone= goes with mode=pve, visit or infiltration");
+            if (fortSet != null || landform != null) throw new ArgumentException("zone=mine brings its own fortress and landform: leave out fort= and landform=");
+            landlord = IdentityOf(q);
+            if (landlord == null) throw new ArgumentException("zone=mine needs who you are: player=... or token=...");
+            var z = ZoneOf(landlord);
+            landform = z.Landform.ToString().ToLowerInvariant(); zoneSeed = z.Seed; zoneLayout = z.Layout.ToText();
+            // PvE：上一局留下的损伤开局就在（ARC-R324），仓库里的素材带进对局给局内维修花（ARC-R329）
+            if (mode == "pve" && z.Layout.Parts.Length > 0)
+            {
+                var per = ZoneRepair.PerBuilding(z.Layout, z.Health);
+                if (per != null) zoneSets.Add("Pve.Fort.StartHealth=" + ZoneRepair.ListText(per));
+                // 带进去的是仓库里有的减去还欠着的零头（ARC-R333）
+                var owedNow = zones.Get(landlord).RepairOwed; var stock = new string[z.Materials.Length];
+                for (int m = 0; m < stock.Length; m++) stock[m] = Math.Max(0f, z.Materials[m] - owedNow[m]).ToString("0.######", CultureInfo.InvariantCulture);
+                zoneSets.Add("Pve.Fort.RepairStock=" + string.Join(",", stock));
+                // 一局打完回大厅再开下一局：房间的规则集是开房时按产区定的（损伤、带进去的素材），自动再开一局会用过时的（Claude 先定）
+                zoneSets.Add("Pve.RematchAfterSec=0");
+            }
+            // 还没建堡垒的产区（ARC-R320 新产区没有初始堡垒）：没有堡垒地打，时间到算失败（ARC-R322）
+            fortSet = "Pve.Fort.Layout=" + (z.Layout.Parts.Length == 0 ? Forts.None : Forts.RegisterZone(z.Layout, ZoneState.Rules(z.Landform, z.Seed)));
+        }
         int civ = q.ContainsKey("civ") ? int.Parse(q["civ"].ToString(), CultureInfo.InvariantCulture) : -1;
         int bots = q.ContainsKey("bots") ? int.Parse(q["bots"].ToString(), CultureInfo.InvariantCulture) : -1;
         int party = q.ContainsKey("party") ? int.Parse(q["party"].ToString(), CultureInfo.InvariantCulture) : 1;
@@ -189,15 +255,19 @@ static class Program
         // 调参候选文件（--tuning-file）对每个 PvE 房间生效，并且在开房间时重新读：改了文件，退出再进就是新数值，不用重启服务器
         if ((mode == "pve" || mode == "infiltration") && tuningFile != null) sets.AddRange(MatchRuleSet.ParseTuning(File.ReadAllText(tuningFile)));
         foreach (string v in q["set"]) sets.Add(v);
+        // 不是谁的产区（内置堡垒、fort= 选的那一座）：守方胜时地上没捡的也消失（ARC-R319）
+        if ((mode == "pve" || mode == "infiltration") && landlord == null) sets.Add("Pve.HasLandlord=false");
+        sets.AddRange(zoneSets);
         if (fortSet != null) sets.Add(fortSet);   // 放在最后：调参文件、set= 里的 Layout 都让给房间选的这一座
-        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set" && k != "player" && k != "token" && k != "level" && k != "vehicle" && k != "fort") throw new ArgumentException("unknown room option '" + k + "'");
-        string key = mode + "|" + (levelRules ?? yardRules ?? "") + "|" + landform + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
+        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set" && k != "player" && k != "token" && k != "level" && k != "vehicle" && k != "fort" && k != "zone") throw new ArgumentException("unknown room option '" + k + "'");
+        string key = mode + "|" + (levelRules ?? yardRules ?? "") + "|" + landform + "|" + zoneSeed + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
         foreach (var r in rooms) if (r.Key == key) return r;
         if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
-        var h = MakeHost(levelRules != null ? levelRules : yardRules != null ? yardRules : mode == "pve" ? "pve-zone" : mode == "infiltration" ? "pve-infiltration-test" : mode == "visit" ? "zone-visit" : mode == "squad" ? "squad-4v4" : mode == "dualship" ? "dualship-4v4" : mode == "solidyard" ? "solid-yard" : mode == "vehicleyard" ? "vehicle-yard" : mode == "innerside" ? "inner-side-test" : mode == "innerpuzzle" ? "inner-puzzle-test" : mode == "innerbox" ? "inner-box-test" : mode, landform, -1, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
+        var h = MakeHost(levelRules != null ? levelRules : yardRules != null ? yardRules : mode == "pve" ? "pve-zone" : mode == "infiltration" ? "pve-infiltration-test" : mode == "visit" ? "zone-visit" : mode == "squad" ? "squad-4v4" : mode == "dualship" ? "dualship-4v4" : mode == "solidyard" ? "solid-yard" : mode == "vehicleyard" ? "vehicle-yard" : mode == "innerside" ? "inner-side-test" : mode == "innerpuzzle" ? "inner-puzzle-test" : mode == "innerbox" ? "inner-box-test" : mode, landform, zoneSeed, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
         if (h.Rules.TickHz != rooms[0].Host.Rules.TickHz) throw new ArgumentException("rule set '" + h.Rules.Name + "' ticks at " + h.Rules.TickHz + " Hz, the server loop at " + rooms[0].Host.Rules.TickHz);
         Console.WriteLine("room opened: " + key);
         var room = AddRoom(key, h);
+        room.Landlord = landlord; room.ZoneLayout = mode == "pve" ? zoneLayout : null;
         if (mode == "level") HookLevelStats(room, q["level"].ToString());
         return room;
     }
@@ -213,6 +283,84 @@ static class Program
             if (levels.AddClear(levelId, who, e.V, e.D == 1)) Console.WriteLine("level " + levelId + ": new solo best " + e.V.ToString("0.0", CultureInfo.InvariantCulture) + " s by " + who);
         };
     }
+
+    /// <summary>
+    /// 这名玩家的产区；第一次来就开一个新的：地貌平原（占位：星球与地貌的分配还没做），种子由身份算出来（同一个人每次同一张图；ARC-R321 照建议）。
+    /// 里面没有堡垒（ARC-R320：“新产区里没有初始堡垒，是玩家打怪获得素材以后再开始建造的”）。
+    /// </summary>
+    /// <summary>
+    /// 落地（ARC-R314 至 R318）：按存着的产区、选的那一座、位置与转角算出落完的样子和价钱（与客户端预览同一个 ZoneFort.Place），按产区的规矩查，再从仓库扣（多退少补）。
+    /// 不合规矩抛 ArgumentException；素材不够抛 InvalidOperationException（说清每种差多少）。成功返回新的产区（ZoneState 的写法）。
+    /// </summary>
+    static string PlaceInZone(string who, IQueryCollection q)
+    {
+        foreach (string k in q.Keys) if (k != "player" && k != "token" && k != "fort" && k != "x" && k != "z" && k != "turn" && k != "mode") throw new ArgumentException("unknown option '" + k + "'");
+        foreach (string k in new[] { "fort", "x", "z", "turn", "mode" }) if (!q.ContainsKey(k)) throw new ArgumentException("missing " + k + "=");
+        string mode = q["mode"].ToString();
+        if (mode != "replace" && mode != "add") throw new ArgumentException("mode= is replace (the whole fortress) or add (build inside it)");
+        string text = forts.Blueprint(q["fort"].ToString());
+        if (text == null) throw new ArgumentException("there is no saved fortress '" + q["fort"] + "'");
+        float x = float.Parse(q["x"].ToString(), CultureInfo.InvariantCulture), z = float.Parse(q["z"].ToString(), CultureInfo.InvariantCulture);
+        int turn = int.Parse(q["turn"].ToString(), CultureInfo.InvariantCulture);
+        var zone = ZoneOf(who);
+        var rules = ZoneState.Rules(zone.Landform, zone.Seed);
+        var p = ZoneFort.Place(zone.Layout, Blueprint.Parse(text), x, z, turn, mode == "replace", rules, ZoneFort.Ground(rules), zone.Health);
+        if (!p.Valid) throw new ArgumentException(string.Join("; ", p.Problems.ToArray()));
+        string before = zone.Layout.ToText(), after = p.Result.ToText();
+        // 留下的旧零件带着存着的损伤，新放的是满的（ARC-R324）
+        string health = "";
+        if (zone.Health != null)
+        {
+            var hp = new float[p.Result.Parts.Length]; bool full = true;
+            for (int i = 0; i < hp.Length; i++) { hp[i] = p.OldIndex[i] >= 0 ? zone.Health[p.OldIndex[i]] : 1f; if (hp[i] < 1f) full = false; }
+            if (!full) health = ZoneRepair.ListText(hp);
+        }
+        int[] shortBy = zones.Spend(who, p.Pay, before, after, health);
+        if (shortBy != null)
+        {
+            var need = new List<string>();
+            for (int m = 0; m < shortBy.Length; m++) if (shortBy[m] > 0) need.Add(shortBy[m] + " more " + rules.Materials[m]);
+            throw new InvalidOperationException("not enough materials in your warehouse: " + string.Join(", ", need.ToArray()));
+        }
+        Console.WriteLine("zone of " + who + ": placed '" + q["fort"] + "' (" + mode + "), +" + p.Added + " parts, -" + p.Removed + " parts");
+        return ZoneOf(who).ToText();
+    }
+
+    static ZoneState ZoneOf(string who)
+    {
+        var z = zones.Get(who);
+        if (z == null)
+        {
+            ulong h = 1469598103934665603UL; foreach (char c in who) { h ^= c; h *= 1099511628211UL; }
+            int seed = (int)(h & 0x7fffffff);
+            z = zones.Create(who, "plain", seed, new Blueprint { Name = "zone" }.ToText());
+            Console.WriteLine("zone opened for " + who + ": plain, seed " + seed);
+        }
+        return StateOf(z);
+    }
+
+    static ZoneState StateOf(ZoneStore.Zone z)
+    {
+        Landform lf = (Landform)Enum.Parse(typeof(Landform), z.Landform, true);
+        var layout = Blueprint.Parse(z.Layout);
+        return new ZoneState { Landform = lf, Seed = z.Seed, Materials = z.Materials, Layout = layout, Health = ZoneRepair.ParseHealth(z.Health, layout.Parts.Length), AutoRepair = z.AutoRepair };
+    }
+
+    /// <summary>局外维修（ARC-R325、R326、R330）：按仓库里有的修，够多少修多少（ZoneRepair.Apply，与客户端显示同一段）。修好了的存成“全满”。返回有没有修。</summary>
+    static bool RepairZone(ZoneStore.Zone z)
+    {
+        var st = StateOf(z);
+        if (st.Health == null) return false;
+        var pay = ZoneRepair.Apply(st.Layout, st.Health, z.Materials, ZoneState.Rules(st.Landform, st.Seed));
+        bool any = false;
+        for (int m = 0; m < pay.Length; m++) { z.Materials[m] -= pay[m]; if (pay[m] > 0) any = true; }
+        bool full = true; foreach (float h in st.Health) if (h < 1f) full = false;
+        z.Health = full ? "" : ZoneRepair.ListText(st.Health);
+        return any || full;
+    }
+
+    /// <summary>测试入口（ARC-R331，正式版去掉）：给自己的仓库每种素材加这么多，用来搭第一座堡垒、测维修。</summary>
+    const int TestMaterialGrant = 50;
 
     /// <summary>按名字找关卡：内置的（SolidLevels），否则玩家上传的编号；都没有返回 null。堡垒存的时候查建筑挂的关卡用。</summary>
     static LevelBlueprint FindLevel(string name)
@@ -329,6 +477,7 @@ static class Program
         levels = new LevelStore(Path.Combine(dataDir, "levels.db"));
         vehicles = new BlueprintStore(Path.Combine(dataDir, "vehicles.db"), "vehicle");
         forts = new BlueprintStore(Path.Combine(dataDir, "forts.db"), "fortress");   // 玩家的堡垒（ARC-R299、R303）
+        zones = new ZoneStore(Path.Combine(dataDir, "zones.db"), MatchRuleSet.Create("pve-zone").Materials.Length);   // 每人的产区与地主仓库（ARC-R314 至 R318）
         telemetry = new Recorder(recordStore);
         gameVersion = typeof(Program).Assembly.GetName().Version.ToString(); recordGroup = group;
         AddRoom("", host);
@@ -451,6 +600,43 @@ static class Program
                     telemetry.Add(activityContext, rec, Schema.Source.Client);
                     await ctx.Response.WriteAsync("{\"ok\":true}");
                 }
+                return;
+            }
+            // 自己的产区与落地（ARC-R314 至 R318）
+            if (path.StartsWith("/zone", StringComparison.Ordinal) && (path == "/zone" || path == "/zone/place" || path == "/zone/repair" || path == "/zone/autorepair" || path == "/zone/test-materials"))
+            {
+                ctx.Response.ContentType = "text/plain; charset=utf-8";
+                string who;
+                try { who = IdentityOf(ctx.Request.Query); }
+                catch (ArgumentException e) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync(e.Message); return; }
+                if (who == null) { ctx.Response.StatusCode = 401; await ctx.Response.WriteAsync("your zone needs who you are: player=... or token=..."); return; }
+                if (path == "/zone" && ctx.Request.Method == "GET") { await ctx.Response.WriteAsync(ZoneOf(who).ToText()); return; }
+                // 局外维修（ARC-R330 大厅里点“维修”）、切换自动维修（切成自动时立刻修一次）、测试用的素材（ARC-R331）
+                if ((path == "/zone/repair" || path == "/zone/autorepair" || path == "/zone/test-materials") && ctx.Request.Method == "POST")
+                {
+                    ZoneOf(who);
+                    string on = ctx.Request.Query.ContainsKey("on") ? ctx.Request.Query["on"].ToString() : null;
+                    if (path == "/zone/autorepair" && on != "1" && on != "0") { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync("autorepair takes on=1 or on=0"); return; }
+                    var after = zones.Change(who, z =>
+                    {
+                        if (path == "/zone/test-materials") for (int m = 0; m < z.Materials.Length; m++) z.Materials[m] += TestMaterialGrant;
+                        if (path == "/zone/autorepair") z.AutoRepair = on == "1";
+                        if (path == "/zone/repair" || z.AutoRepair) RepairZone(z);
+                        return true;
+                    });
+                    await ctx.Response.WriteAsync(StateOf(after).ToText());
+                    return;
+                }
+                if (path == "/zone/place" && ctx.Request.Method == "POST")
+                {
+                    string answer; int status = 200;
+                    try { answer = PlaceInZone(who, ctx.Request.Query); }
+                    catch (ArgumentException e) { status = 400; answer = "not placed: " + e.Message; }
+                    catch (InvalidOperationException e) { status = 409; answer = "not placed: " + e.Message; }
+                    ctx.Response.StatusCode = status; await ctx.Response.WriteAsync(answer);
+                    return;
+                }
+                ctx.Response.StatusCode = 405; await ctx.Response.WriteAsync("GET /zone, or POST /zone/place, /zone/repair, /zone/autorepair, /zone/test-materials");
                 return;
             }
             // 玩家的载具（ARC-R249）与堡垒（ARC-R299、R303）：同一段存取，只是验证不同（VehicleSpec、FortSpec）
@@ -605,7 +791,7 @@ static class Program
         return 0;
     }
 
-    static AccountStore accounts; static LoadoutStore loadouts; static LevelStore levels; static BlueprintStore vehicles, forts;
+    static AccountStore accounts; static LoadoutStore loadouts; static LevelStore levels; static BlueprintStore vehicles, forts; static ZoneStore zones;
     static Recorder telemetry; static RecordContext activityContext;
     const int MaxVehicleChars = 48 * 1024;   // 一份载具、堡垒的蓝图文本最长多少字节（占位：几百个零件；对局里要整份发给客户端，一条消息装得下）
     static int telemetryFailedSeen;

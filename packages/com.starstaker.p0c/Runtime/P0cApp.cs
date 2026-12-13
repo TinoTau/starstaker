@@ -1244,6 +1244,9 @@ namespace StarStaker.P0c
             var t = core.Terrain;
             if (t == null || !t.HasFort) return;
             view.DrawFort(t, pv.FortBuilding01, pv.FortArmDeploy01);
+            // 正在修的建筑头上的维修标志（ARC-R328：己方玩家在附近才修）
+            for (int k = 0; k < t.FortBuildings && k < 32; k++)
+                if ((pv.FortRepairing & (1 << k)) != 0) { var u = t.Fort.Units[k]; view.DrawRepairSign(new Vector3((u.Min.X + u.Max.X) * 0.5f, u.Max.Y + 1.6f, (u.Min.Z + u.Max.Z) * 0.5f)); }
             RenderEntrances(pv.FortBuilding01, pv.FortDown);
             view.DrawMarker(new Vector3(pv.Beacon.X, GroundY(pv.Beacon.X, pv.Beacon.Z) + 0.05f, pv.Beacon.Z), ArenaView.Yellow, 1.2f);
             if (pv.Hurricane)
@@ -1600,7 +1603,7 @@ namespace StarStaker.P0c
             // ---- 结局与本局素材（PVE-75：只显示，不入库）----
             if (over)
             {
-                string text = pv.Phase == PvePhase.Won ? T("VICTORY: the chief is dead", "胜利：首领被击杀") : pv.Phase == PvePhase.Lost ? T("DEFEAT: the fortress has fallen", "失败：堡垒被毁") : T("HELD: time is up, the chief retreats", "守住了：时间到，首领撤退");
+                string text = pv.Phase == PvePhase.Won ? T("VICTORY: the chief is dead", "胜利：首领被击杀") : pv.Phase == PvePhase.Lost ? (core.Terrain != null && !core.Terrain.HasFort ? T("DEFEAT: time is up and there is no fortress to hold", "失败：时间到，没有堡垒可守") : T("DEFEAT: the fortress has fallen", "失败：堡垒被毁")) : T("HELD: time is up, the chief retreats", "守住了：时间到，首领撤退");
                 string list = "";
                 if (g.Seen && g.Materials != null)
                     for (int k = 0; k < g.Materials.Length && k < rules.Materials.Length; k++) if (g.Materials[k] > 0) list += (list.Length > 0 ? "    " : "") + rules.Materials[k] + " x" + g.Materials[k];
@@ -1609,7 +1612,7 @@ namespace StarStaker.P0c
                 GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 10f, 580f, 30f), text, inkBig);
                 inkBig.alignment = a0;
                 GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 42f, 580f, 20f), T("kills ", "击杀 ") + pv.Kills + T("    energy animals ", "    能源动物 ") + pv.Captured + (rules.Pve.RematchAfterSec > 0f ? T("    next match in about ", "    下一局约 ") + rules.Pve.RematchAfterSec + " s" : ""), inkCentre);
-                GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 66f, 580f, 50f), T("materials this match (placeholder list, not stored): ", "本局材料（占位清单，未入库）：") + (list.Length > 0 ? list : T("none", "无")), ink);
+                GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 66f, 580f, 50f), T("materials in your pack (they go to your warehouse when the match ends): ", "背包里的素材（结算时带回你的仓库）：") + (list.Length > 0 ? list : T("none", "无")), ink);
             }
         }
 
@@ -2042,14 +2045,14 @@ namespace StarStaker.P0c
             string q = "?mode=" + ModeKeys[mode];
             bool pveMode = PveModeKey(ModeKeys[mode]);
             if (ModeKeys[mode] == "level") return q + "&level=" + levelPick + "&bots=0";
-            if (ModeKeys[mode] == "visit") return q + "&landform=" + LandformKeys[pveLandform] + "&bots=0" + (pveFort != null ? "&fort=" + pveFort : "");   // 也能逛自己搭的堡垒、闯它挂的内部关卡（安保测试）   // 在产区里闲逛（ARC-R216）：只选地貌   // 玩家传上来的关卡（ARC-R186）：和下面一样，多一个关卡编号
+            if (ModeKeys[mode] == "visit") return q + (pveZone ? "&zone=mine" : "&landform=" + LandformKeys[pveLandform]) + "&bots=0" + (pveFort != null ? "&fort=" + pveFort : "");   // 也能逛自己搭的堡垒、闯它挂的内部关卡（安保测试）   // 在产区里闲逛（ARC-R216）：只选地貌   // 玩家传上来的关卡（ARC-R186）：和下面一样，多一个关卡编号
             if (InnerModeKey(ModeKeys[mode])) return q + "&bots=0";   // 内部关卡：合作闯关，没有代打；成长线由规则集关着，没有别的选项
             if (ModeKeys[mode] == "solidyard" || ModeKeys[mode] == "vehicleyard") return q + "&bots=0";   // 载具试验场（ARC-R229、R230）：一样不要代打   // 测试场用来试走方块体：不要代打（进去就被打死，什么也试不了）
             if (ModeKeys[mode] == "squad" || ModeKeys[mode] == "dualship") return q;   // 战术小队：成长线与 15 个升级道具是这个玩法自带的，没有别的选项
             if (!pveMode && !pvpGrowth) return q;
             if (pveMode)
             {
-                q += "&landform=" + LandformKeys[pveLandform] + "&civ=" + pveCiv + "&bots=" + pveMates;
+                q += (pveZone ? "&zone=mine" : "&landform=" + LandformKeys[pveLandform]) + "&civ=" + pveCiv + "&bots=" + pveMates;   // 我的产区：地貌按存着的（ARC-R316）
                 foreach (string s in PveTestCases.Sets[pveCase].Split(' ')) if (s.Length > 0) q += "&set=" + System.Uri.EscapeDataString(s);
                 if (pveFort != null) q += "&fort=" + pveFort;   // 自己搭的堡垒（ARC-R303）；不带就是内置的
             }
@@ -2083,13 +2086,13 @@ namespace StarStaker.P0c
             if (ModeKeys[mode] == "visit")
             {
                 GUILayout.Label("zone visit: walk around the zone; stand at a building's entrance for 5 s to enter its inner world (security test, no PvE match)", small);
-                pveLandform = Choice(LandformKeys, new[] { 0, 1, 2, 3, 4 }, pveLandform);
+                if (!pveZone) pveLandform = Choice(LandformKeys, new[] { 0, 1, 2, 3, 4 }, pveLandform);   // 我的产区：地貌按存着的
                 FortList();
             }
             if (PveModeKey(ModeKeys[mode]))
             {
                 GUILayout.Label("PvE: landform, civilisation level, bot teammates, test case", small);
-                pveLandform = Choice(LandformKeys, new[] { 0, 1, 2, 3, 4 }, pveLandform);
+                if (!pveZone) pveLandform = Choice(LandformKeys, new[] { 0, 1, 2, 3, 4 }, pveLandform);   // 我的产区：地貌按存着的
                 pveCiv = Choice(new[] { "civ 1", "civ 2", "civ 3", "civ 4", "civ 5" }, new[] { 1, 2, 3, 4, 5 }, pveCiv);
                 pveMates = Choice(new[] { "alone", "1 bot", "3 bots" }, new[] { 0, 1, 3 }, pveMates);
                 for (int c = 0; c < PveTestCases.Names.Length; c += 2)
@@ -2114,7 +2117,8 @@ namespace StarStaker.P0c
             if (ModeKeys[mode] == "level") LevelList();
             if (GUILayout.Button("JOIN  " + ModeNames[mode], GUILayout.Height(40))) // 放在玩法选择下面：选项多的时候不会被挤出屏幕
             {
-                if ((PveModeKey(ModeKeys[mode]) || ModeKeys[mode] == "visit") && pveFort != null) { playingLevel = null; StartCoroutine(JoinWithFort(pveFort)); }   // 先取回那座堡垒、本机登记，再进房间
+                if ((PveModeKey(ModeKeys[mode]) || ModeKeys[mode] == "visit") && pveZone) { playingLevel = null; StartCoroutine(JoinMyZone()); }   // 先取回自己的产区、本机登记立着的那一座，再进房间
+                else if ((PveModeKey(ModeKeys[mode]) || ModeKeys[mode] == "visit") && pveFort != null) { playingLevel = null; StartCoroutine(JoinWithFort(pveFort)); }   // 先取回那座堡垒、本机登记，再进房间
                 else if (ModeKeys[mode] != "level") { playingLevel = null; Connect(); }
                 else if (levelPick == null) levelMsg = "pick a level first";
                 else StartCoroutine(JoinLevel(levelPick));
@@ -2437,10 +2441,13 @@ namespace StarStaker.P0c
         {
             GUILayout.BeginHorizontal();
             GUILayout.Label("fortress", small, GUILayout.Width(60));
-            if (GUILayout.Toggle(pveFort == null, "built-in", GUI.skin.button, GUILayout.Width(80)) && pveFort != null) pveFort = null;
+            if (GUILayout.Toggle(pveFort == null && !pveZone, "built-in", GUI.skin.button, GUILayout.Width(80)) && (pveFort != null || pveZone)) { pveFort = null; pveZone = false; }
+            // 我的产区（ARC-R314 至 R318）：服务器存着的地貌、种子和立着的那一座；仓库与落地在下面
+            if (GUILayout.Toggle(pveZone, "my zone", GUI.skin.button, GUILayout.Width(80)) && !pveZone) { pveZone = true; pveFort = null; if (zone == null) StartCoroutine(LoadZone()); }
             if (GUILayout.Button("my fortresses", GUILayout.Width(110))) StartCoroutine(LoadFortList());
             GUILayout.Label(pveFortMsg, small);
             GUILayout.EndHorizontal();
+            if (pveZone) { ZonePanel(); return; }
             if (pveForts == null) return;
             foreach (var row in pveForts)
                 if (GUILayout.Toggle(pveFort == row[0], row[1] + "  (" + row[0].Substring(0, 6) + ")", GUI.skin.button) && pveFort != row[0]) pveFort = row[0];

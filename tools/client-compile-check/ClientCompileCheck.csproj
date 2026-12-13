@@ -6,6 +6,7 @@
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/P0cApp.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/P0cApp.Editor.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/P0cApp.VehicleEditor.cs" />
+    <Compile Include="../../packages/com.starstaker.p0c/Runtime/P0cApp.Zone.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/GearUi.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/RobotCommandUi.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/ArenaView.cs" />

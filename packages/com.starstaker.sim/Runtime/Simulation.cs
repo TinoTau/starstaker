@@ -2238,6 +2238,8 @@ namespace StarStaker.Sim
             for (int b = 0; b < FortDown.Length; b++) h = (h ^ (uint)FortDown[b]) * 1099511628211UL;
             for (int b = 0; b < fortDeploy.Length; b++) h = (h ^ (uint)fortDeploy[b] ^ ((uint)fortNearTick[b] << 8)) * 1099511628211UL;   // 堡垒攻击组件展开到几成（ARC-R300）
             h = (h ^ (uint)Terrain.FortDoorOpen) * 1099511628211UL;   // 开着的门（ARC-R305）
+            h = (h ^ (uint)FortRepairMask) * 1099511628211UL;         // 正在修的建筑（ARC-R328）
+            foreach (float v in RepairSpent) h = (h ^ (uint)BitConverter.SingleToInt32Bits(v)) * 1099511628211UL;
             for (int k = 0; k < MechState.Length; k++) h = (h ^ MechState[k]) * 1099511628211UL;
             for (int m = 0; m < Terrain.FreePos.Length; m++)
                 if (Terrain.Drive[m].Free) { h = (h ^ (uint)BitConverter.SingleToInt32Bits(Terrain.FreePos[m].X)) * 1099511628211UL; h = (h ^ (uint)BitConverter.SingleToInt32Bits(Terrain.FreePos[m].Y)) * 1099511628211UL; h = (h ^ (uint)BitConverter.SingleToInt32Bits(Terrain.FreePos[m].Z)) * 1099511628211UL; }

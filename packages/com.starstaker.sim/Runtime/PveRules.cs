@@ -68,6 +68,26 @@ namespace StarStaker.Sim
         public float ArmRetractDelaySec = 3f;   // 占位：附近没有敌人多久以后收起来
         public bool WeaponsFire = true;     // 堡垒上的攻击组件开不开火（测试用的开关：各看一件事的测试把它关掉）
         public float WorkshopPower = 40f;   // 每座机器人车间耗电
+        // ---- 把堡垒落到产区（ARC-R314 至 R318，用户 2026-12-14）：试验场与编辑器里不花，落到产区才从地主的仓库扣素材（BLD-17、20） ----
+        // 每个零件花哪种素材、几份（ARC-R315“照载具的做法”：每种零件一种素材一个数量；素材是 MatchRuleSet.Materials 的序号；数字全是占位）。
+        // 攻击组件与机关（载具类的零件）用 VehicleRules.CostMaterial/CostCount，与造车同一张表，不另记一份
+        public int CostWallMaterial = 6, CostWallCount = 1;              // 外墙段（不分长短：每段一样，占位）
+        public int CostDoorMaterial = 1, CostDoorCount = 1;              // 门
+        public int[] CostFacilityMaterial = { 6, 7, 2 };                 // 功能设施，下标按 FacilityKind：没有功能的、能源设施、机器人车间
+        public int[] CostFacilityCount = { 2, 2, 2 };
+        // 产区里不能建设的那片进攻方落点（WLD-52：沼泽或森林，贴着产区边缘，是 WLD-45“建造范围是整个产区”的例外）。
+        // 地形里还没有这片沼泽、森林：先只是一块长方形（占位）——贴着离出生点最远的那条边，正对出生点，沿边 LandingWidth 米、往里 LandingDepth 米
+        public float LandingWidth = 96f, LandingDepth = 48f;
+        public float ZoneEdgeMargin = 8f;   // 零件离产区边缘至少这么远（占位：要比 EdgeBuffer 宽，人还能绕到墙外）
+        public float PlaceSnap = 1f;        // 落地的位置吸附到这么大的格子（米，占位）
+        // ---- 损伤与维修（ARC-R323 至 R331，用户 2026-12-14 09:28、09:41） ----
+        public float RepairNearPerSec = 0.04f;   // R328：局内只有己方玩家在建筑附近才修，每秒恢复 4%（不会自动修）
+        public float RepairReach = 3f;           // “附近”：离这栋建筑的外包范围（水平）这么近（米，占位）
+        public float RepairPriceScale = 1f;      // R325 按零件价钱的比例修：修回 x 成花价钱的 x 成 × 这个倍数（占位 1）
+        /// <summary>开局时每栋的耐久（R324 打坏多少留多少）：逗号分隔，按建筑编号，0 到 1；空的是全满。服务器按产区存着的填（ZoneRepair.PerBuilding）。</summary>
+        public string StartHealth = "";
+        /// <summary>开局时从地主仓库带进来、局内维修能花的素材（R329）：逗号分隔，按素材序号；空的是没有（局内修不了）。</summary>
+        public string RepairStock = "";
     }
 
     /// <summary>能源动物（PVE-12、SPC-18 至 21；数值是原型 P1k 的占位）。</summary>
@@ -98,6 +118,11 @@ namespace StarStaker.Sim
         /// <summary>这一局的文明等级（MatchParams.CivLevel）。0：没有土著，不开对局。</summary>
         public int CivLevel;
         public bool Active { get { return Enabled && CivLevel > 0; } }
+        /// <summary>
+        /// 这个产区有没有主人（ARC-R319，用户 2026-12-14：“没捡的归产区地主，产区不属于任何玩家的话没捡的就消失”）：守方胜时地上没捡的素材与装备送进地主的仓库（EQP-65.6）；
+        /// 没有主人时消失。服务器给不是谁的产区的房间（内置堡垒、fort= 选的那一座）设成 false；默认 true（自己的产区、离线的自动对局）。
+        /// </summary>
+        public bool HasLandlord = true;
         /// <summary>地主小队的人数（MatchParams.Party，PVE-63）：全员入场时开战，开战后不再接受加入（PVE-51）。</summary>
         public int Party;
         public CivBehaviour Behaviour { get { return Civ[CivLevel]; } }

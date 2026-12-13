@@ -344,16 +344,17 @@ namespace StarStaker.Sim
         {
             if (Pickups == null) return;
             int materials = 0, gear = 0;
+            bool toLandlord = defendersWon && Rules.Pve.HasLandlord;   // 产区没有主人：守方胜也消失（ARC-R319）
             for (int k = PickupCount - 1; k >= 0; k--)
             {
                 bool material = Pickups[k].IsMaterial;
                 if (!material && Pickups[k].Dim != Pickup.Gear) continue;
-                if (material) { materials += Pickups[k].Count; if (defendersWon) LandlordMaterials[Pickups[k].Material] += Pickups[k].Count; }
-                else { gear++; if (defendersWon) LandlordGear[Pickups[k].Item]++; }
+                if (material) { materials += Pickups[k].Count; if (toLandlord) LandlordMaterials[Pickups[k].Material] += Pickups[k].Count; }
+                else { gear++; if (toLandlord) LandlordGear[Pickups[k].Item]++; }
                 Pickups[k] = Pickups[--PickupCount];
             }
-            if (!defendersWon) LootVanished += materials + gear;
-            if (Events != null) { var e = new MatchEvent { Tick = Tick, Type = MatchEventType.LootSettled, A = defendersWon ? 1 : 0, B = gear, C = materials }; Events.OnEvent(in e); }
+            if (!toLandlord) LootVanished += materials + gear;
+            if (Events != null) { var e = new MatchEvent { Tick = Tick, Type = MatchEventType.LootSettled, A = toLandlord ? 1 : 0, B = gear, C = materials }; Events.OnEvent(in e); }
         }
 
         /// <summary>地上掉一个血瓶的充能（小怪有概率掉，EQP-33）。不占肉鸽元素的掉落上限。</summary>

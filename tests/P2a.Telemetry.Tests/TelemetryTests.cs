@@ -212,6 +212,84 @@ namespace StarStaker.Telemetry.Tests
         }
 
         [Fact]
+        public void AtTheEndOfAPveMatchPacksGoToEachPlayersWarehouseAndTheGroundToTheLandlords()
+        {
+            // ARC-R314 地主仓库：对局结束，背包里的素材进自己的仓库；守方胜时地上没捡的进地主的仓库（EQP-65.6）
+            var p = MatchRuleSet.Create("pve-zone").Params;
+            p.Landform = Landform.Plain; p.CivLevel = 1; p.Party = 1; p.Seed = 3;
+            p.Tuning = new[] { "Pve.MatchSec=40", "Pve.BossLastSec=10", "Pve.Animals.FirstSec=1000", "Pve.SpawnBasePerSec=0", "Pve.SpawnRampPerMin=0", "Pve.EliteEverySec=1000", "Pve.HurricaneEverySec=1000" };
+            var rules = MatchRuleSet.Create("pve-zone", p);
+            const string who = "guest:0123456789abcdef", landlord = "guest:landlord-0001";
+            using (var zones = new ZoneStore(TempFile("zones.db"), rules.Materials.Length))
+            {
+                zones.Create(who, "plain", 1, "x"); zones.Create(landlord, "plain", 2, "y");
+                var host = new ArenaHost(rules, 0);
+                host.PveSettled = settled =>
+                {
+                    Assert.Single(settled.Packs);
+                    zones.AddMaterials(who, settled.Packs[0].Value); zones.AddMaterials(landlord, settled.Landlord);
+                };
+                double now = 0; var buf = new byte[64];
+                int id = host.Connect(new Sink());
+                host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
+                host.Receive(id, buf, new ClientCore().WriteHello(buf, rules.Pve.Defenders, Proto.TierNone, "p"), now);
+                int me = host.GetSession(id).Entity; var sim = host.Sim;
+                for (int k = 0; k < 5; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); }
+                Vec2 at = sim.E[me].M.Pos;
+                sim.Pickups[sim.PickupCount++] = new Pickup { Pos = at, Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatHide), Count = 3, DieTick = int.MaxValue };
+                sim.Pickups[sim.PickupCount++] = new Pickup { Pos = new Vec2(at.X + 25f, at.Z), Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatCore), Count = 5, DieTick = int.MaxValue };
+                for (int k = 0; k < 45 * rules.TickHz && !sim.Ended; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); }
+                Assert.True(sim.Ended);
+                Assert.Equal(3, zones.Get(who).Materials[MatchRuleSet.MatHide]); Assert.Equal(0, zones.Get(who).Materials[MatchRuleSet.MatCore]);
+                Assert.Equal(5, zones.Get(landlord).Materials[MatchRuleSet.MatCore]); Assert.Equal(0, zones.Get(landlord).Materials[MatchRuleSet.MatHide]);
+            }
+        }
+
+        [Fact]
+        public void AnUnfinishedPveMatchThatEveryoneLeftSettlesNothing()
+        {
+            // ARC-R332：玩家主动开启的对局没打完、所有玩家都退出，产区回到开打之前（不结算：捡的、修的、打坏的都不算）
+            var p = MatchRuleSet.Create("pve-zone").Params;
+            p.Landform = Landform.Plain; p.CivLevel = 1; p.Party = 1; p.Seed = 3;
+            p.Tuning = new[] { "Pve.MatchSec=40", "Pve.Animals.FirstSec=1000", "Pve.SpawnBasePerSec=0", "Pve.SpawnRampPerMin=0", "Pve.EliteEverySec=1000", "Pve.HurricaneEverySec=1000" };
+            var rules = MatchRuleSet.Create("pve-zone", p);
+            var host = new ArenaHost(rules, 0);
+            int settled = 0; host.PveSettled = s => settled++;
+            double now = 0; var buf = new byte[64];
+            int id = host.Connect(new Sink());
+            host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
+            host.Receive(id, buf, new ClientCore().WriteHello(buf, rules.Pve.Defenders, Proto.TierNone, "p"), now);
+            for (int k = 0; k < 5 * rules.TickHz; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); }
+            host.Disconnect(id);
+            for (int k = 0; k < 50 * rules.TickHz; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); }
+            Assert.Equal(0, settled);
+        }
+
+        [Fact]
+        public void PlacingInTheZoneTakesOnlyWhatTheWarehouseHasAndRefundsNegativePrices()
+        {
+            // ARC-R317 多退少补：不够扣就什么都不变，回每种差多少；负的价钱退回仓库
+            using (var zones = new ZoneStore(TempFile("zones2.db"), 3))
+            {
+                const string who = "guest:0123456789abcdef";
+                Assert.Null(zones.Get(who));
+                var z = zones.Create(who, "plain", 7, "fort-a");
+                Assert.Equal(new[] { 0, 0, 0 }, z.Materials);
+                Assert.Equal("fort-a", zones.Create(who, "desert", 9, "other").Layout);   // 已经有了：不覆盖
+                zones.AddMaterials(who, new[] { 5, 1, 0 });
+                Assert.Equal(new[] { 0, 2, 0 }, zones.Spend(who, new[] { 4, 3, 0 }, "fort-a", "fort-b"));
+                Assert.Equal("fort-a", zones.Get(who).Layout); Assert.Equal(new[] { 5, 1, 0 }, zones.Get(who).Materials);
+                Assert.Null(zones.Spend(who, new[] { 4, -2, 0 }, "fort-a", "fort-b"));
+                Assert.Equal("fort-b", zones.Get(who).Layout); Assert.Equal(new[] { 1, 3, 0 }, zones.Get(who).Materials);
+                Assert.Throws<InvalidOperationException>(() => zones.Spend(who, new[] { 0, 0, 0 }, "fort-a", "fort-c"));   // 价钱按的是换掉之前那一座
+                // 局内维修不满一份的零头记着（ARC-R333），存得住、读得回
+                Assert.Equal(new[] { 0f, 0f, 0f }, zones.Get(who).RepairOwed);
+                zones.Change(who, z => { z.RepairOwed[1] = 0.375f; return true; });
+                Assert.Equal(new[] { 0f, 0.375f, 0f }, zones.Get(who).RepairOwed);
+            }
+        }
+
+        [Fact]
         public void APvpPlayerWhoLeavesMidRoundStillGetsThatRoundsRecord()
         {
             // 中途离开的人（自己退出，或连续两回合第一名在回合结束时被请出场，ARE-29 至 31）当场写下这一回合的记录。

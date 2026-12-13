@@ -327,7 +327,7 @@ namespace StarStaker.Sim
         /// <summary>规则集选的那座堡垒（FortRules.Layout）。服务器、客户端、数建筑数的地方都只走这一个入口。</summary>
         public static Blueprint Fort(FortRules f)
         {
-            if (f.Layout.StartsWith(Forts.RegisteredPrefix, StringComparison.Ordinal)) return Forts.Blueprint(f.Layout);   // 玩家搭的、登记过的（ARC-R303）
+            if (f.Layout.StartsWith(Forts.RegisteredPrefix, StringComparison.Ordinal) || Forts.IsZone(f.Layout)) return Forts.Blueprint(f.Layout);   // 玩家搭的、登记过的（ARC-R303）
             switch (f.Layout)
             {
                 case "pve-fort": return PveFortWithEnergyAndWorkshop(f);

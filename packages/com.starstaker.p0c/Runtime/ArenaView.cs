@@ -1746,5 +1746,14 @@ namespace StarStaker.P0c
         {
             Draw(disc, unlit, Trs(p + Vector3.up * 0.06f, 0, new Vector3(size, 1, size)), c);
         }
+
+        /// <summary>建筑头上的维修标志（ARC-R328，占位画法：一个慢慢转的绿色加号；美术以后再定）。</summary>
+        public void DrawRepairSign(Vector3 p)
+        {
+            var rot = Quaternion.Euler(0f, Time.time * 90f, 0f);
+            var c = new Color(0.35f, 0.95f, 0.45f);
+            Draw(box, unlit, Matrix4x4.TRS(p, rot, new Vector3(1.6f, 0.45f, 0.2f)), c);
+            Draw(box, unlit, Matrix4x4.TRS(p, rot, new Vector3(0.45f, 1.6f, 0.2f)), c);
+        }
     }
 }

@@ -99,7 +99,49 @@ namespace StarStaker.Sim
                     if ((uint)(cx0 + dx) < (uint)N && (uint)(cz0 + dz) < (uint)N && (solid[c] == 1 || solid[c] == 3)) solid[c] = 0;
                 }
             Obstacles = ClipObstacles(Obstacles, cx0 - clear, cz0 - clear, cx0 + clear, cz0 + clear);
-            Fort = Bake.Run(Blueprints.Fort(f), new Vec3(centre.X, FortBase, centre.Z));
+            AdoptFort(Bake.Run(Blueprints.Fort(f), new Vec3(centre.X, FortBase, centre.Z)));
+        }
+
+        /// <summary>
+        /// 放产区里立着的那一座（ZoneFort，ARC-R316）：蓝图的坐标就是产区里的位置、高度是绝对的，原样定型；不整平地形，只清掉每块零件底下原有的天然障碍。
+        /// FortCentre、FortHalf 取它的外包范围（土著围攻、信标、换装范围都按它）。
+        /// </summary>
+        public void PlaceZoneFortress(Blueprint bp)
+        {
+            if (Solids != null) throw new InvalidOperationException("this terrain already has solids; a fortress and a solid level on the same map are not supported yet");
+            var baked = Bake.Run(bp, new Vec3(0f, 0f, 0f));
+            ZoneFort.Extent(baked, out FortCentre, out FortHalf);
+            HasFort = true;
+            FortBase = FieldHeight(FortCentre.X, FortCentre.Z);
+            FortTop = float.MinValue;
+            foreach (var b in baked.Solids.Items)
+            {
+                FortTop = Math.Max(FortTop, b.Max.Y);
+                int x0 = (int)Math.Floor(b.Min.X) - 1, z0 = (int)Math.Floor(b.Min.Z) - 1, x1 = (int)Math.Ceiling(b.Max.X) + 1, z1 = (int)Math.Ceiling(b.Max.Z) + 1;
+                for (int z = z0; z < z1; z++)
+                    for (int x = x0; x < x1; x++)
+                        if ((uint)x < (uint)N && (uint)z < (uint)N && (solid[z * N + x] == 1 || solid[z * N + x] == 3)) solid[z * N + x] = 0;
+                Obstacles = ClipObstacles(Obstacles, x0, z0, x1, z1);
+            }
+            AdoptFort(baked);
+        }
+
+        /// <summary>
+        /// 产区里还没有堡垒（ARC-R320）：HasFort 为 false，没有一栋建筑。FortCentre 是出生点、FortHalf 为 0：土著仍朝这里来，没有建筑可拆就打人（ARC-R322 时间到算失败）。
+        /// Fort 是一份空的定型结果（不是 null），按建筑循环的地方都走零次。
+        /// </summary>
+        public void PlaceNoFortress(Vec2 spawn)
+        {
+            HasFort = false; FortCentre = spawn; FortHalf = 0f;
+            FortBase = FieldHeight(spawn.X, spawn.Z); FortTop = FortBase;
+            Fort = new Baked { Solids = new SolidSet(new Solid[0]), Units = new BuildingUnit[0], UnitOfSolid = new int[0], Parts = new BlueprintPart[0], Origin = new Vec3(spawn.X, FortBase, spawn.Z) };
+            FortWallBits = 0; FortDoorPart = new int[0]; FortDoorOpen = 0; FortBuildingMask = 0;
+        }
+
+        /// <summary>定型好的堡垒交给地形：哪几栋是外墙、门、全部建筑都在。两种放法（PlaceFortress、PlaceZoneFortress）共用。</summary>
+        void AdoptFort(Baked baked)
+        {
+            Fort = baked;
             if (Fort.Units.Length > MaxFortBuildings) throw new InvalidOperationException("the fortress has " + Fort.Units.Length + " buildings; the 'buildings still standing' mask holds " + MaxFortBuildings);
             FortWallBits = 0;
             for (int b = 0; b < Fort.Units.Length; b++) if (Fort.Units[b].Class == PartClass.Wall) FortWallBits |= 1 << b;

@@ -188,7 +188,23 @@ namespace StarStaker.Sim.Net
             tickEvents.Add(e); EventCounts[(int)e.Type]++; if (Tap != null) Tap.OnEvent(in e);
             if (e.Type == MatchEventType.InnerCleared && ReachedGoal != null)
                 for (int i = 0; i < sessionList.Count; i++) if (sessionList[i].Entity == e.A) { ReachedGoal(sessionList[i].Id, e); break; }
+            // PvE 对局结束（ARC-R314 地主仓库）：还在场的每名玩家背包里的素材、守方胜时地上没捡的（Sim.LandlordMaterials，EQP-65.6）交给服务器送进仓库
+            if (e.Type == MatchEventType.MatchEnd && Rules.Pve.Active && PveSettled != null)
+            {
+                var packs = new List<KeyValuePair<int, int[]>>();
+                for (int i = 0; i < sessionList.Count; i++)
+                {
+                    var s = sessionList[i];
+                    if (s.Entity < 0) continue;
+                    packs.Add(new KeyValuePair<int, int[]>(s.Id, (int[])Sim.MaterialsOf[Sim.SlotOf[s.Entity]].Clone()));
+                }
+                // 所有玩家都已经退出（ARC-R332）：不结算，产区回到开打之前（房间空了几秒就关，这里管的是空着的时候刚好打完）
+                if (packs.Count > 0) PveSettled(new PveSettlement { Packs = packs, Landlord = (int[])Sim.LandlordMaterials.Clone(), BuildingHealth = Sim.FortBuildingHealth(), RepairSpent = (float[])Sim.RepairSpent.Clone() });
+            }
         }
+
+        /// <summary>PvE 对局结束时交给服务器的（ARC-R314、R324、R329）：服务器按玩家的身份送进各自的仓库，地上的送进产区主人的仓库，损伤存进产区，局内修花的从仓库扣。</summary>
+        public Action<PveSettlement> PveSettled;
 
         public int Connect(IOutbox outbox)
         {
@@ -780,5 +796,18 @@ namespace StarStaker.Sim.Net
                 sparring++;
             }
         }
+    }
+
+    /// <summary>PvE 对局结束时的结算（ArenaHost.PveSettled）。</summary>
+    public sealed class PveSettlement
+    {
+        /// <summary>（连接编号、他背包里的素材）：只有结束时还在场的玩家（ARC-R314、R319）。</summary>
+        public List<KeyValuePair<int, int[]>> Packs;
+        /// <summary>送给地主的素材：守方胜、产区有主人时地上没捡的（EQP-65.6、ARC-R319）；否则全是 0。</summary>
+        public int[] Landlord;
+        /// <summary>每栋结束时的耐久（0 到 1，按建筑编号；ARC-R324 打坏多少留多少）。</summary>
+        public float[] BuildingHealth;
+        /// <summary>局内维修花掉的素材（带小数，ARC-R329）。</summary>
+        public float[] RepairSpent;
     }
 }

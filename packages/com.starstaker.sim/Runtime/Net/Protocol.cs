@@ -13,7 +13,7 @@ namespace StarStaker.Sim.Net
 
     public static class Proto
     {
-        public const byte Version = 83;   // v83 快照头里多了开着的门的位掩码（有堡垒的局，ARC-R305）；堡垒蓝图多了门零件；v82 PvE 画面里每栋多一个字节：攻击组件展开了几成（ARC-R300）；v81 堡垒墙上换成载具的攻击组件、去掉占位炮台（武器编号往前挪了一位，堡垒蓝图多了攻击组件，ARC-R298）；v68 运动状态的开关字节里多了降落伞（ARC-R245），长度不变；v69 对局里造载具（CBuildVehicle、SVehicleDef，ARC-R250）；v70 变形键与 VehicleTransform 事件（ARC-R270）；v80 去掉 v79 那个字节（ARC-R294 取消了火箭跳以后一段时间不摔），火箭跳在空中被挡就不再算火箭跳；v79 运动状态多一个字节：火箭跳以后不摔的剩余 tick（ARC-R290）；v78 实体标志里多了降落伞、火箭跳、火箭冲刺、断电四位（别人的车也看得见，ARC-R289），长度不变；v77 零件种类 swing（来回摆的机构，ARC-R260）；v76 变形后锯齿强化、伸缩杆伸开后的形态不再判成散架（ARC-R285，两边定型要一致）；v75 浮空载具的火箭是空中冲刺（ARC-R284，预测要一致）；v74 火箭跳（运动状态的开关字节里多了一位，ARC-R283），火箭冲刺按支数、朝推的方向（ARC-R281、R282）；v73 零件种类 rocket、fan（火箭冲刺、风扇，ARC-R266、R267）；v72 载具耗电（运动状态的开关字节里多了断电，长度不变，ARC-R274）；v71 载具的攻击组件（零件种类 cannon、laser、saw、cage，VehicleFire、VehicleCage 事件，ARC-R269）
+        public const byte Version = 84;   // v84 PvE 快照里多了正在修的建筑的位掩码（头上画维修标志，ARC-R328）；v83 快照头里多了开着的门的位掩码（有堡垒的局，ARC-R305）；堡垒蓝图多了门零件；v82 PvE 画面里每栋多一个字节：攻击组件展开了几成（ARC-R300）；v81 堡垒墙上换成载具的攻击组件、去掉占位炮台（武器编号往前挪了一位，堡垒蓝图多了攻击组件，ARC-R298）；v68 运动状态的开关字节里多了降落伞（ARC-R245），长度不变；v69 对局里造载具（CBuildVehicle、SVehicleDef，ARC-R250）；v70 变形键与 VehicleTransform 事件（ARC-R270）；v80 去掉 v79 那个字节（ARC-R294 取消了火箭跳以后一段时间不摔），火箭跳在空中被挡就不再算火箭跳；v79 运动状态多一个字节：火箭跳以后不摔的剩余 tick（ARC-R290）；v78 实体标志里多了降落伞、火箭跳、火箭冲刺、断电四位（别人的车也看得见，ARC-R289），长度不变；v77 零件种类 swing（来回摆的机构，ARC-R260）；v76 变形后锯齿强化、伸缩杆伸开后的形态不再判成散架（ARC-R285，两边定型要一致）；v75 浮空载具的火箭是空中冲刺（ARC-R284，预测要一致）；v74 火箭跳（运动状态的开关字节里多了一位，ARC-R283），火箭冲刺按支数、朝推的方向（ARC-R281、R282）；v73 零件种类 rocket、fan（火箭冲刺、风扇，ARC-R266、R267）；v72 载具耗电（运动状态的开关字节里多了断电，长度不变，ARC-R274）；v71 载具的攻击组件（零件种类 cannon、laser、saw、cage，VehicleFire、VehicleCage 事件，ARC-R269）
         // 客户端 -> 服务器
         public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CSpawn = 13 /* 选出生点（SQD-11）：u8 己方出生点的序号 */, CDropGear = 12 /* 把背包里的一件装备扔在脚下：u16 装备清单里的序号 */, CBuildVehicle = 14 /* 造一辆自己存过的载具（ARC-R250）：Text 载具的编号（16 位十六进制） */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
@@ -381,6 +381,7 @@ namespace StarStaker.Sim.Net
             float octFull = rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield;
             w.U8(sim.Terrain.FortBuildings);   // 外墙有几栋由围墙的蓝图决定，不是固定的八个
             for (int k = 0; k < sim.Terrain.FortBuildings; k++) { w.U8((int)Math.Ceiling(255f * sim.E[sim.FortBuildingEntity(k)].Shield / octFull)); w.U8((int)sim.FortDown[k]); w.U8((int)Math.Round(255f * sim.FortArmDeploy01(k))); }
+            w.U32((uint)sim.FortRepairMask);   // 正在修的建筑（ARC-R328）
             w.U16((int)Math.Min(65535f, sim.PowerSupply)); w.U16((int)Math.Min(65535f, sim.PowerDemand));
             w.U16(QPos(sim.Beacon[f].X, rules.ArenaSize)); w.U16(QPos(sim.Beacon[f].Z, rules.ArenaSize));
             w.U8((sim.HurricaneOn ? ZoneHurricane : 0) | (sim.Flooded ? ZoneFlooded : 0) | (sim.RoofBroken ? ZoneRoofBroken : 0) | (sim.LandBridges ? ZoneLandBridges : 0));
@@ -580,6 +581,7 @@ namespace StarStaker.Sim.Net
             int walls = r.U8();
             if (v.FortBuilding01 == null || v.FortBuilding01.Length != walls) { v.FortBuilding01 = new float[walls]; v.FortDown = new BuildingDown[walls]; v.FortArmDeploy01 = new float[walls]; }
             for (int k = 0; k < walls; k++) { v.FortBuilding01[k] = r.U8() / 255f; v.FortDown[k] = (BuildingDown)r.U8(); v.FortArmDeploy01[k] = r.U8() / 255f; }
+            v.FortRepairing = (int)r.U32();
             v.PowerSupply = r.U16(); v.PowerDemand = r.U16();
             v.Beacon = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
             int flags = r.U8();
@@ -750,6 +752,7 @@ namespace StarStaker.Sim.Net
         public float[] FortBuilding01;          // 每栋建筑的耐久比例；0 为已毁
         public BuildingDown[] FortDown;         // 每栋建筑不工作的原因（被毁、断电、被渗透）
         public float[] FortArmDeploy01;         // 每栋上的攻击组件展开了几成（0 收着、1 展开完；ARC-R300）
+        public int FortRepairing;               // 正在修的建筑（位掩码；头上画维修标志，ARC-R328）
         public int PowerSupply, PowerDemand;    // 此刻的供电与耗电
         public Vec2 Beacon;
         public bool Hurricane, Flooded, RoofBroken, LandBridges; public ZoneStage Worm; public Vec2 ZonePos; // ZonePos：飓风中心；沙虫时 X 是虫头、Z 是这一轮那一段的中点（都是 x 坐标）

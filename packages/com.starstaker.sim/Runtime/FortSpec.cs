@@ -22,7 +22,12 @@ namespace StarStaker.Sim
         /// <param name="findLevel">
         /// 按名字找建筑挂的内部关卡（内置的或玩家上传的）：给了就查“外墙挂横版、功能设施挂箱庭”（ARC-R14）和关卡在不在；不给（对局开局时）不查——存的时候查过了。
         /// </param>
-        public static FortSpec Of(Blueprint bp, MatchRuleSet rules, Func<string, LevelBlueprint> findLevel = null)
+        /// <param name="zone">
+        /// false：编辑器里搭的、存的那一份——原点是堡垒中心，零件都在 HalfSize 的地块里、不低于地面。
+        /// true：落在产区里的那一份（ZoneFort，ARC-R314 至 R318）——坐标就是产区里的位置，零件都在产区里（离边 ZoneEdgeMargin 以上）、不碰进攻方落点（WLD-52）；
+        /// 每栋按它脚下的地面放（R316），所以不查“不低于零”。
+        /// </param>
+        public static FortSpec Of(Blueprint bp, MatchRuleSet rules, Func<string, LevelBlueprint> findLevel = null, bool zone = false)
         {
             var s = new FortSpec();
             var f = rules.Pve.Fort;
@@ -42,9 +47,10 @@ namespace StarStaker.Sim
                 catch (ArgumentException e) { s.Problems.Add(e.Message); }
             }
             foreach (var u in baked.Units) if (u.InnerLevel != null) s.WithLevels++;
+            if (zone) ZoneFort.CheckInZone(baked, rules, s.Problems);
             // 地块：每一块都在中心 HalfSize 以内、不低于地面（对局里整平的就是这一块，ARC 现有的 PlaceFortress）
             float half = f.HalfSize;
-            for (int i = 0; i < baked.Solids.Items.Length; i++)
+            for (int i = 0; i < baked.Solids.Items.Length && !zone; i++)
             {
                 var b = baked.Solids.Items[i];
                 if (b.Min.X < -half - 1e-3f || b.Max.X > half + 1e-3f || b.Min.Z < -half - 1e-3f || b.Max.Z > half + 1e-3f) { s.Problems.Add("part " + i + " is outside the fortress plot (" + (half * 2f).ToString("0") + " m square around the centre)"); break; }
@@ -85,6 +91,21 @@ namespace StarStaker.Sim
             lock (registered) registered[name] = Sim.Blueprint.Parse(text);
             return name;
         }
+
+        /// <summary>落在产区里的那一份（ZoneFort，坐标是产区里的位置）：登记的名字是 zone:编号，对局按原样放、不整平（R316）。查的是产区的规矩（FortSpec zone）。</summary>
+        public const string ZonePrefix = "zone:";
+        public static string RegisterZone(Blueprint bp, MatchRuleSet rules)
+        {
+            var spec = FortSpec.Of(bp, rules, null, true);
+            if (!spec.Valid) throw new ArgumentException("the fortress standing in this zone is not valid: " + string.Join("; ", spec.Problems.ToArray()));
+            string name = ZonePrefix + bp.ContentId();
+            lock (registered) registered[name] = Sim.Blueprint.Parse(bp.ToText());
+            return name;
+        }
+        /// <summary>产区里还没有堡垒（ARC-R320 新产区没有初始堡垒）：规则集用 Pve.Fort.Layout = none。</summary>
+        public const string None = "none";
+        public static bool IsNone(string layout) { return layout == None; }
+        public static bool IsZone(string layout) { return layout != null && layout.StartsWith(ZonePrefix, StringComparison.Ordinal); }
 
         public static Blueprint Blueprint(string name)
         {
