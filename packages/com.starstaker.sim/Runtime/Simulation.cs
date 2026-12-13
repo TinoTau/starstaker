@@ -34,6 +34,8 @@ namespace StarStaker.Sim
         public Vec2 ChaseFrom; public bool Chasing; public int NoChaseUntil; // 成队的小怪追玩家：从哪里开始追的、是不是正在追、放弃之后到哪个 tick 之前不再追（PVE-114）
         public RobotOrderKind Order;
         public Vec2 OrderPos, OrderPos2;
+        public int ReadyTick;    // 对局里造的载具（ARC-R258）：到这个 tick 才组装好、坐得进去
+        public int FormTo, FormDoneTick;   // 开着的车正在变形（ARC-R270）：变完之后换成的单位加 1（0 是没在变）、到哪个 tick 变完
         public bool IsCar;       // 停着的车（ARC-R99）：场上的一个单位，不动、不出手；玩家坐进去的时候它从场上取下
         public int TrapHitTick;  // 停着的车上一次被陷阱打到是哪个 tick（同一件陷阱的间隔，占位：所有陷阱共用一个）
         public int PulledTick;   // 守卫：上一次被引力雷拉着是哪个 tick（被拉着的时候不往回走）
@@ -129,7 +131,7 @@ namespace StarStaker.Sim
         public int NavFieldBuilds; // 开局以来重算过多少张寻路场（压测与测试读）
 
         // 指令队列
-        enum CmdKind : byte { RobotOrder, DeployPod, UseElement, DropElement, DropGear, DropMaterial }
+        enum CmdKind : byte { RobotOrder, DeployPod, UseElement, DropElement, DropGear, DropMaterial, BuildVehicle }
         struct Cmd
         {
             public CmdKind Kind;
@@ -198,6 +200,7 @@ namespace StarStaker.Sim
             for (int f = 0; f < rules.Factions.Length; f++)
                 n += rules.Factions[f].Players + (rules.Factions[f].HasPods ? rules.Pods.TotalUnits : 0);
             if (rules.Pve.Active) n += PveEntityCount(rules);
+            VehicleFirst = n; n += VehicleSlotCount(rules);   // 对局里造的载具（ARC-R250）占的位置
             n += SquadEntityCount(rules);
             Count = n;
             E = new Entity[n];
@@ -268,6 +271,8 @@ namespace StarStaker.Sim
             InitRobotEnhance();
             if (rules.Growth.Enabled) InitGrowth();
             if (rules.Inner.Enabled) InitInner();
+            if (rules.Yard.Enabled) InitYard();   // 载具试验场（ARC-R229、R230）：停着的载具
+            if (VehicleSlotCount(rules) > 0) InitVehicleBuild();   // 对局里造载具（ARC-R250）
             if (InfiltrationOn) InitInfiltration();   // 要在堡垒（InitPve）之后：入口按定型出来的建筑算
             if (Terrain.Mech != null) InitMech();
 
@@ -365,7 +370,8 @@ namespace StarStaker.Sim
         {
             float max = Rules.Units[unit].MaxShield * Rules.Pve.PartyShield(unit);
             // 护盾上限属性：玩家来自装备（GDD-05-R006），机器人来自强化（GDD-06-R003）；同一条换算
-            int lv = kind == EntityKind.Player || kind == EntityKind.Robot ? AttrOf(e, Attr.Shield) : 0;
+            // 开着车的玩家：护盾就是车的血量（ARC-R95），不按自己装备的护盾上限放大
+            int lv = (kind == EntityKind.Player || kind == EntityKind.Robot) && !Rules.Units[unit].Drivable ? AttrOf(e, Attr.Shield) : 0;
             return lv > 0 ? max * Rules.Equip.ShieldMul(lv) : max;
         }
 
@@ -461,6 +467,12 @@ namespace StarStaker.Sim
             cmds.Add(new Cmd { Kind = CmdKind.DropGear, Robot = entity, Target = item });
         }
 
+        /// <summary>造一辆载具（ARC-R250）：在下一个 tick 里造（与别的指令一起，事件随那一 tick 发出去）。unit 为 -1：没有这辆，发“造不了”。</summary>
+        public void SubmitBuildVehicle(int entity, int unit)
+        {
+            cmds.Add(new Cmd { Kind = CmdKind.BuildVehicle, Robot = entity, Target = unit });
+        }
+
         public void SubmitDropMaterial(int entity, int material)
         {
             cmds.Add(new Cmd { Kind = CmdKind.DropMaterial, Robot = entity, Target = material });
@@ -502,6 +514,9 @@ namespace StarStaker.Sim
                         break;
                     case CmdKind.DropMaterial:
                         DiscardMaterial(c.Robot, c.Target);
+                        break;
+                    case CmdKind.BuildVehicle:
+                        BuildVehicle(c.Robot, c.Target);
                         break;
                 }
             }
@@ -631,6 +646,7 @@ namespace StarStaker.Sim
         {
             Tick++;
             if (Terrain.Mech != null) StepMech();   // 先算机关：平台这一个 tick 走不走、门开没开
+            if (Terrain.HasFort) StepFortDoors();   // 堡垒的门：这一个 tick 开不开（ARC-R305）
             Terrain.SetMoverTick(Tick);   // 会动的方块体摆到这一个 tick 的位置（没有的场地什么都不做）
             fieldBuildsThisTick = 0;
             ApplyCommands();
@@ -638,6 +654,7 @@ namespace StarStaker.Sim
             UpdateArenaClock();
             if (Rules.Pve.Active) StepPve();
             if (Rules.Inner.Enabled) StepInner();
+            if (Rules.Yard.Enabled || VehicleSlotCount(Rules) > 0) StepCars();   // 试验场、对局里造的车：上车、下车（与内部世界的车同一段）
             if (InfiltrationOn) StepInfiltration();
             UpdateRespawns();
             RebuildSpatial();
@@ -1216,6 +1233,7 @@ namespace StarStaker.Sim
             PlayerMotor.ApplyPending(ref E[i].M, seq);
             c = PlayerMotor.GateFlask(c, E[i].Shield, MaxShieldOf(i));
             var res = PlayerMotor.Step(ref E[i].M, c, Terrain, Rules, def, E[i].Faction, Field);
+            if (IsDriving(i)) RocketHits(i, res);   // 火箭跳落下来砸人（ARC-R283）；火箭跳、空中冲刺撞空中的单位（ARC-R284）
             if (growth) CrossAfterMotor(i, res, Rules.Weapons[def.Weapon]);
             if (res.Dodged) { var bw = DodgeBuffSource(i, Rules.Weapons[def.Weapon]); if (bw != null) E[i].DodgeBuffUntil = Tick + Ticks(bw.DodgeBuffSec); }
             // 大风车转着的每一下：打周围一圈（不回退到出手者看到的画面：转起来之后的命中按服务器此刻的位置算）
@@ -1721,11 +1739,17 @@ namespace StarStaker.Sim
         /// <summary>dir 是三维单位方向的水平分量，dirY 是纵向分量。</summary>
         void SpawnProjectile(int owner, Vec2 dir, float dirY, WeaponDef w, int weaponId, float amount, uint shotSeq)
         {
+            SpawnProjectileFrom(owner, E[owner].M.Room, E[owner].M.Pos, E[owner].M.Y + Rules.SightHeight, dir, dirY, w, weaponId, amount, shotSeq);
+        }
+
+        /// <summary>从 room 号房间里的一点（pos、高度 y）射出：载具的火炮从它摆在车上的位置出手（ARC-R269）；别的都从出手者的枪口（上面那个）。</summary>
+        void SpawnProjectileFrom(int owner, int room, Vec2 pos, float y, Vec2 dir, float dirY, WeaponDef w, int weaponId, float amount, uint shotSeq)
+        {
             if (ProjCount == Proj.Length) Array.Resize(ref Proj, Proj.Length * 2);
             if (nextProjId == 0) nextProjId = 1;
             Proj[ProjCount++] = new Projectile
             {
-                Room = E[owner].M.Room, Pos = E[owner].M.Pos, Vel = dir * w.ProjectileSpeed, Y = E[owner].M.Y + Rules.SightHeight, VelY = dirY * w.ProjectileSpeed, Owner = owner, Faction = E[owner].Faction,
+                Room = (byte)room, Pos = pos, Vel = dir * w.ProjectileSpeed, Y = y, VelY = dirY * w.ProjectileSpeed, Owner = owner, Faction = E[owner].Faction,
                 Weapon = (short)weaponId, DieTick = Tick + Ticks(w.Range / w.ProjectileSpeed), Damage = amount, ShotSeq = shotSeq, Id = nextProjId++, Lock = -1, Part = -1, Band = (byte)BandOf(owner),
             };
         }
@@ -2212,6 +2236,8 @@ namespace StarStaker.Sim
                 h = (h ^ (E[i].Alive ? 1u : 0u)) * 1099511628211UL;
             }
             for (int b = 0; b < FortDown.Length; b++) h = (h ^ (uint)FortDown[b]) * 1099511628211UL;
+            for (int b = 0; b < fortDeploy.Length; b++) h = (h ^ (uint)fortDeploy[b] ^ ((uint)fortNearTick[b] << 8)) * 1099511628211UL;   // 堡垒攻击组件展开到几成（ARC-R300）
+            h = (h ^ (uint)Terrain.FortDoorOpen) * 1099511628211UL;   // 开着的门（ARC-R305）
             for (int k = 0; k < MechState.Length; k++) h = (h ^ MechState[k]) * 1099511628211UL;
             for (int m = 0; m < Terrain.FreePos.Length; m++)
                 if (Terrain.Drive[m].Free) { h = (h ^ (uint)BitConverter.SingleToInt32Bits(Terrain.FreePos[m].X)) * 1099511628211UL; h = (h ^ (uint)BitConverter.SingleToInt32Bits(Terrain.FreePos[m].Y)) * 1099511628211UL; h = (h ^ (uint)BitConverter.SingleToInt32Bits(Terrain.FreePos[m].Z)) * 1099511628211UL; }

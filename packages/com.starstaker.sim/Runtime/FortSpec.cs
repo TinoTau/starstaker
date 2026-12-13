@@ -1,0 +1,95 @@
+// 玩家搭的堡垒（ARC-R299 编辑器堡垒模式、R301 能放什么、R302 限制、R303 建房时选）。
+// 与载具一样只有一种存法：蓝图。这里只有验证（FortSpec）与登记（Forts）；编辑器、服务器收上传、房间开局都走这同一段。
+// 原点是堡垒的中心、地面的高度（与内置蓝图 Blueprints.PveFort 一样），所以编辑器里摆在哪，对局里就在堡垒中心的哪个方位。
+using System;
+using System.Collections.Generic;
+
+namespace StarStaker.Sim
+{
+    /// <summary>一份堡垒蓝图能不能用、用电够不够（边搭边显示，存的时候再查一次）。</summary>
+    public sealed class FortSpec
+    {
+        public bool Valid;
+        public readonly List<string> Problems = new List<string>();
+        public int Buildings, Walls, Facilities, Energy, Workshops, WithLevels, Doors;   // WithLevels：挂了内部关卡的建筑（ARC-R203）
+        public float Supply, Demand;   // 全部完好时的发电与耗电
+
+        /// <summary>
+        /// 规矩（ARC-R302“必须有一座能源设施，耗电不能超过发电，先不限制”），再加上对局里放得下所需的几条（Claude 先定，见文档）：
+        /// 只能有外墙段、功能设施、攻击组件、门和机关（R301）；攻击组件、门和机关要粘在一栋建筑上（Bake）；都在堡垒的地块里（HalfSize 以内）；
+        /// 建筑不超过“还在的建筑”掩码装得下的数目（Terrain.MaxFortBuildings）。
+        /// </summary>
+        /// <param name="findLevel">
+        /// 按名字找建筑挂的内部关卡（内置的或玩家上传的）：给了就查“外墙挂横版、功能设施挂箱庭”（ARC-R14）和关卡在不在；不给（对局开局时）不查——存的时候查过了。
+        /// </param>
+        public static FortSpec Of(Blueprint bp, MatchRuleSet rules, Func<string, LevelBlueprint> findLevel = null)
+        {
+            var s = new FortSpec();
+            var f = rules.Pve.Fort;
+            if (bp.Parts.Length == 0) { s.Problems.Add("a fortress needs parts"); return s; }
+            for (int i = 0; i < bp.Parts.Length; i++)
+            {
+                var p = bp.Parts[i];
+                if (p.Class == PartClass.Vehicle && !Bake.IsAttachment(p)) s.Problems.Add("part " + i + " (" + p.Vehicle.ToString().ToLowerInvariant() + ") cannot go on a fortress: only wall pieces, facilities, doors, attack components and mechanisms");
+            }
+            if (s.Problems.Count > 0) return s;
+            Baked baked;
+            try { baked = Bake.Run(bp, new Vec3(0f, 0f, 0f)); }
+            catch (ArgumentException e) { s.Problems.Add(e.Message); return s; }
+            if (findLevel != null)
+            {
+                try { Bake.CheckInnerLevels(baked, findLevel); }
+                catch (ArgumentException e) { s.Problems.Add(e.Message); }
+            }
+            foreach (var u in baked.Units) if (u.InnerLevel != null) s.WithLevels++;
+            // 地块：每一块都在中心 HalfSize 以内、不低于地面（对局里整平的就是这一块，ARC 现有的 PlaceFortress）
+            float half = f.HalfSize;
+            for (int i = 0; i < baked.Solids.Items.Length; i++)
+            {
+                var b = baked.Solids.Items[i];
+                if (b.Min.X < -half - 1e-3f || b.Max.X > half + 1e-3f || b.Min.Z < -half - 1e-3f || b.Max.Z > half + 1e-3f) { s.Problems.Add("part " + i + " is outside the fortress plot (" + (half * 2f).ToString("0") + " m square around the centre)"); break; }
+                if (b.Min.Y < -1e-3f) { s.Problems.Add("part " + i + " goes below the ground"); break; }
+            }
+            s.Buildings = baked.Units.Length;
+            foreach (var p in bp.Parts) if (p.Class == PartClass.Door) s.Doors++;
+            if (s.Doors > Terrain.MaxFortDoors) s.Problems.Add(s.Doors + " doors; a fortress holds at most " + Terrain.MaxFortDoors);
+            if (s.Buildings > Terrain.MaxFortBuildings) s.Problems.Add(s.Buildings + " buildings; a fortress holds at most " + Terrain.MaxFortBuildings);
+            for (int b = 0; b < baked.Units.Length; b++)
+            {
+                var u = baked.Units[b];
+                if (u.Class == PartClass.Wall) s.Walls++; else s.Facilities++;
+                if (u.Class == PartClass.Facility && u.Kind == FacilityKind.Energy) { s.Energy++; s.Supply += f.EnergyOutput; }
+                if (u.Class == PartClass.Facility && u.Kind == FacilityKind.Workshop) s.Workshops++;
+                PowerClass cls; s.Demand += Simulation.BuildingPower(baked, b, rules, out cls);
+            }
+            if (s.Energy == 0) s.Problems.Add("a fortress needs an energy facility");
+            if (s.Demand > s.Supply + 1e-3f) s.Problems.Add("needs " + s.Demand.ToString("0") + " power but makes " + s.Supply.ToString("0"));
+            s.Valid = s.Problems.Count == 0;
+            return s;
+        }
+    }
+
+    /// <summary>登记过的玩家堡垒（ARC-R303）：房间开局前，服务器和客户端各登记同一份，规则集用 Pve.Fort.Layout = fort:编号 选它。</summary>
+    public static class Forts
+    {
+        public const string RegisteredPrefix = "fort:";
+        static readonly Dictionary<string, Blueprint> registered = new Dictionary<string, Blueprint>();
+
+        /// <summary>登记一座，返回规则集里选它用的名字（fort:编号，编号由内容算出）。不合规矩的报错。</summary>
+        public static string Register(Blueprint bp, MatchRuleSet rules)
+        {
+            var spec = FortSpec.Of(bp, rules);
+            if (!spec.Valid) throw new ArgumentException("fortress '" + bp.Name + "' is not valid: " + string.Join("; ", spec.Problems.ToArray()));
+            string text = bp.ToText();
+            string name = RegisteredPrefix + bp.ContentId();
+            lock (registered) registered[name] = Sim.Blueprint.Parse(text);
+            return name;
+        }
+
+        public static Blueprint Blueprint(string name)
+        {
+            lock (registered) { Blueprint b; if (registered.TryGetValue(name, out b)) return b; }
+            throw new ArgumentException("fortress '" + name + "' is not registered here (fetch it from the server and register it before joining the room)");
+        }
+    }
+}

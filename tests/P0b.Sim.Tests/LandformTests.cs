@@ -94,7 +94,7 @@ namespace StarStaker.Sim.Tests
                 AssertSameTerrain(a, b, lf + " generated twice");
                 bool differs = false;
                 for (int i = 0; i < a.H.Length && !differs; i++) differs = a.H[i] != c.H[i];
-                Assert.True(differs == (lf != Landform.Flat), lf + ": another seed gives " + (differs ? "another" : "the same") + " map");
+                Assert.True(differs == (lf != Landform.Flat && lf != Landform.Yard), lf + ": another seed gives " + (differs ? "another" : "the same") + " map");   // 平地与载具试验场（ARC-R229，手画的）不随种子变
                 for (int i = 0; i < a.H.Length; i++) Assert.False(float.IsNaN(a.H[i]) || float.IsInfinity(a.H[i]), lf + " height " + i);
                 // 出生点不用生成整张图也算得出来，规则集里各阵营的出生点就是它
                 Assert.Equal(a.Spawn.X, Terrain.LandformSpawn(lf, r.ArenaSize, 3, r.Land).X);

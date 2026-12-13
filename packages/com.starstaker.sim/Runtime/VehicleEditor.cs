@@ -1,0 +1,318 @@
+// 载具编辑器的模型（V1c；ARC-R226 同一个编辑器、R228 同一套块按造物区分：载具三轴可转、贴着表面粘；R248 零件固定尺寸；R249 存在蓝图里、保存就上传）。
+// 与关卡编辑器（LevelEditor）一样：这里只有数据与规矩，不碰画面；界面只把鼠标、键盘翻译成这里的几个操作，所以都能在测试里跑。
+// 编辑器里的东西只有一种存法：蓝图（Blueprint）。打开 = FromBlueprint，编辑完 = ToBlueprint；没有另一种草稿格式。
+using System;
+using System.Collections.Generic;
+
+namespace StarStaker.Sim
+{
+    /// <summary>
+    /// 目录里的一种零件（ARC-R248“零件使用固定尺寸”）：名字、种类、半边长。尺寸是 Claude 先定的占位（BLD-21 的零件目录还没审定）。
+    /// Class、Facility：堡垒模式（ARC-R299、R301）的外墙段、功能设施用；载具零件是 Vehicle 类，种类看 Kind。
+    /// </summary>
+    public sealed class VehiclePiece { public string Name; public VehicleKind Kind; public Vec3 Half; public float Travel; public PartClass Class = PartClass.Vehicle; public FacilityKind Facility; }
+
+    public sealed class VehicleEditor
+    {
+        public const float RotateStep = 45f, FineStep = 5f;   // 转一下 45 度；细调一下 5 度（ARC-R228 的“三轴可转”；细调的角度是占位）
+        public const float Snap = 0.25f;                       // 贴到表面上时，沿着表面的位置吸到这么大的格子上（占位）
+
+        public static readonly VehiclePiece[] Catalogue =
+        {
+            new VehiclePiece { Name = "body block 1x1x1", Kind = VehicleKind.Body, Half = new Vec3(0.5f, 0.5f, 0.5f) },
+            new VehiclePiece { Name = "body plate 2x0.5x2", Kind = VehicleKind.Body, Half = new Vec3(1f, 0.25f, 1f) },
+            new VehiclePiece { Name = "body beam 3x0.5x1", Kind = VehicleKind.Body, Half = new Vec3(1.5f, 0.25f, 0.5f) },
+            new VehiclePiece { Name = "driver seat", Kind = VehicleKind.Seat, Half = new Vec3(0.4f, 0.4f, 0.4f) },
+            new VehiclePiece { Name = "wheel", Kind = VehicleKind.Wheel, Half = new Vec3(0.4f, 0.4f, 0.2f) },
+            new VehiclePiece { Name = "leg", Kind = VehicleKind.Leg, Half = new Vec3(0.2f, 0.7f, 0.2f) },
+            new VehiclePiece { Name = "track", Kind = VehicleKind.Track, Half = new Vec3(1.5f, 0.4f, 0.3f) },
+            new VehiclePiece { Name = "hover pad", Kind = VehicleKind.Hover, Half = new Vec3(0.5f, 0.25f, 0.6f) },
+            // 运动机构（ARC-R260、R270）：粘在两件中间，离驾驶座远的那一边跟着它动。转动关节绕它自己的 z 轴转（用 R、T、F 转它就是转轴的方向），伸缩沿它自己的 y 轴伸
+            new VehiclePiece { Name = "hinge (turns 90)", Kind = VehicleKind.Hinge, Half = new Vec3(0.15f, 0.15f, 0.15f), Travel = 90f },
+            new VehiclePiece { Name = "slider (moves 1 m)", Kind = VehicleKind.Slider, Half = new Vec3(0.15f, 0.15f, 0.15f), Travel = 1f },
+            // 来回摆的机构（ARC-R260“纵向和横向摆动”）：开着车一直绕它自己的 z 轴来回摆，不参与变形。转它就是改摆的方向（竖着摆、横着摆）
+            new VehiclePiece { Name = "swing (sways 45)", Kind = VehicleKind.Swing, Half = new Vec3(0.15f, 0.15f, 0.15f), Travel = 45f },
+            // 攻击组件（ARC-R264、R268、R269）：按住攻击键时火炮、激光炮、铁笼各自瞄准、轮流开火；锯齿碰到就伤害，装在机构上就跟着摆
+            new VehiclePiece { Name = "cannon", Kind = VehicleKind.Cannon, Half = new Vec3(0.5f, 0.25f, 0.2f) },
+            new VehiclePiece { Name = "laser cannon", Kind = VehicleKind.Laser, Half = new Vec3(0.3f, 0.2f, 0.2f) },
+            new VehiclePiece { Name = "saw blade", Kind = VehicleKind.Saw, Half = new Vec3(0.5f, 0.5f, 0.06f) },
+            new VehiclePiece { Name = "cage", Kind = VehicleKind.Cage, Half = new Vec3(0.35f, 0.35f, 0.35f) },
+            // 火箭（ARC-R266、R281 至 R283）：能转向，装在哪、朝哪都一样；没变形时跳、变形后冲刺，支数越多越猛（三支到顶）。风扇（ARC-R267）：朝它自己的 +x 吹，开着车一直吹，用 R、T、F 转它就是改方向
+            new VehiclePiece { Name = "rocket (jump / dash)", Kind = VehicleKind.Rocket, Half = new Vec3(0.4f, 0.15f, 0.15f) },
+            new VehiclePiece { Name = "fan (blows)", Kind = VehicleKind.Fan, Half = new Vec3(0.1f, 0.3f, 0.3f) },
+        };
+        public const float HingeStep = 15f, SliderStep = 0.25f;   // 面板上改机构行程一下改多少（占位）
+
+        /// <summary>
+        /// 堡垒模式的零件目录（ARC-R301：外墙段、功能设施、攻击组件、门和机关）。外墙高 6 米、厚 2 米与内置堡垒一样；设施 6 米见方、4 米高与内置的一样；
+        /// 攻击组件、机构与载具上的同一个尺寸。长度是 Claude 先定的占位。铁笼不放（堡垒上不动作）。
+        /// </summary>
+        public static readonly VehiclePiece[] FortCatalogue =
+        {
+            new VehiclePiece { Name = "wall 8 m", Class = PartClass.Wall, Half = new Vec3(4f, 3f, 1f) },
+            new VehiclePiece { Name = "wall 4 m", Class = PartClass.Wall, Half = new Vec3(2f, 3f, 1f) },
+            new VehiclePiece { Name = "wall post 2 m", Class = PartClass.Wall, Half = new Vec3(1f, 3f, 1f) },
+            new VehiclePiece { Name = "energy facility", Class = PartClass.Facility, Facility = FacilityKind.Energy, Half = new Vec3(3f, 2f, 3f) },
+            new VehiclePiece { Name = "robot workshop", Class = PartClass.Facility, Facility = FacilityKind.Workshop, Half = new Vec3(3f, 2f, 3f) },
+            // 门（ARC-R307 另做一种门零件）：宽 4 米、与外墙一样高 6 米、厚 1 米（占位）。粘在墙的一头，填在两段墙中间留的口子里；总是立在地面上
+            new VehiclePiece { Name = "door 4 m", Class = PartClass.Door, Half = new Vec3(2f, 3f, 0.5f) },
+            new VehiclePiece { Name = "cannon", Kind = VehicleKind.Cannon, Half = new Vec3(0.5f, 0.25f, 0.2f) },
+            new VehiclePiece { Name = "laser cannon", Kind = VehicleKind.Laser, Half = new Vec3(0.3f, 0.2f, 0.2f) },
+            new VehiclePiece { Name = "saw blade", Kind = VehicleKind.Saw, Half = new Vec3(0.5f, 0.5f, 0.06f) },
+            new VehiclePiece { Name = "hinge (door, turns 90)", Kind = VehicleKind.Hinge, Half = new Vec3(0.15f, 0.15f, 0.15f), Travel = 90f },
+            new VehiclePiece { Name = "slider (moves 1 m)", Kind = VehicleKind.Slider, Half = new Vec3(0.15f, 0.15f, 0.15f), Travel = 1f },
+            new VehiclePiece { Name = "swing (sways 45)", Kind = VehicleKind.Swing, Half = new Vec3(0.15f, 0.15f, 0.15f), Travel = 45f },
+        };
+
+        /// <summary>搭的是堡垒（ARC-R299 编辑器堡垒模式）；否则是载具。同一个编辑器、同一套粘法，只换零件目录、原点和验证。</summary>
+        public readonly bool Fortress;
+        public VehicleEditor() : this(false) { }
+        public VehicleEditor(bool fortress) { Fortress = fortress; Name = fortress ? "my-fortress" : "my-vehicle"; }
+
+        /// <summary>这个模式的零件目录。</summary>
+        public VehiclePiece[] Pieces { get { return Fortress ? FortCatalogue : Catalogue; } }
+
+        /// <summary>这一件能不能直接放在地上：载具只有第一件放在地上（之后都粘上去）；堡垒的外墙段、功能设施每一件都可以放在地上，攻击组件、门和机关要粘在建筑上。</summary>
+        public bool GroundPiece(int piece) { return Fortress ? Pieces[piece].Class == PartClass.Wall || Pieces[piece].Class == PartClass.Facility : Parts.Count == 0; }
+
+        public string Name;
+        /// <summary>摆好的零件（位置是编辑器里的位置；ToBlueprint 时整体挪到车底中心在原点）。</summary>
+        public readonly List<BlueprintPart> Parts = new List<BlueprintPart>();
+
+        /// <summary>
+        /// 堡垒模式：哪几栋建筑挂了内部关卡（ARC-R203、R211：建造者给每栋选关卡和闯入方式）。用这一栋里的一块零件指它（与蓝图里的 inner 行同一种写法）；
+        /// 删零件时跟着改编号。一栋只能挂一张：两栋各挂了一张、后来粘成一栋的，验证会报出来。
+        /// </summary>
+        public readonly List<BuildingLevel> Inner = new List<BuildingLevel>();
+
+        /// <summary>第 part 块零件所在的那一栋挂的关卡在 Inner 里的位置；没挂返回 -1。零件不在任何一栋里（定型不了）时按零件本身找。</summary>
+        public int InnerOf(int part)
+        {
+            int[] unitOf = UnitsOfParts();
+            for (int k = 0; k < Inner.Count; k++)
+            {
+                int p = Inner[k].Part;
+                if (p == part || (unitOf != null && p < unitOf.Length && unitOf[p] == unitOf[part])) return k;
+            }
+            return -1;
+        }
+
+        /// <summary>给第 part 块零件所在的那一栋挂关卡（level 为 null：取下）。只能是外墙段或功能设施所在的那一栋（攻击组件、机构挂在它粘着的那一栋上，选它们也指那一栋）。</summary>
+        public void SetInner(int part, InnerEntry entry, string level)
+        {
+            if (!Fortress) throw new InvalidOperationException("only fortress buildings have inner levels");
+            if (entry == InnerEntry.Teleporter) throw new ArgumentException("a building cannot be entered by a teleporter (ARC-R202)");
+            if (level != null && (level.Length == 0 || level.IndexOfAny(new[] { ' ', '\t', '\n', '\r' }) >= 0)) throw new ArgumentException("a level name has no spaces");
+            int k = InnerOf(part);
+            if (k >= 0) Inner.RemoveAt(k);
+            if (level != null) Inner.Add(new BuildingLevel { Part = part, Entry = entry, Level = level });
+        }
+
+        /// <summary>每块零件属于第几栋（按现在的零件定型一次）；定型不了（比如有悬空的攻击组件）时返回 null。</summary>
+        int[] UnitsOfParts()
+        {
+            if (Parts.Count == 0) return null;
+            try { return Bake.Run(new Blueprint { Name = "x", Parts = Parts.ToArray() }, new Vec3(0f, 0f, 0f)).UnitOfSolid; }
+            catch (ArgumentException) { return null; }
+        }
+
+        BlueprintPart Make(int piece, Vec3 pos, float yaw, float pitch, float roll)
+        {
+            var c = Pieces[piece];
+            return new BlueprintPart { Class = c.Class, Kind = c.Facility, Vehicle = c.Kind, Group = -1, Pos = pos, Half = c.Half, Yaw = yaw, Pitch = pitch, Roll = roll, Travel = c.Travel };
+        }
+
+        /// <summary>放在地面上（第一件，或者先摆着、再粘上去的）：底面贴着 y = 0，位置吸到格子上。返回它的编号。</summary>
+        public int PlaceOnGround(int piece, float x, float z, float yaw, float pitch, float roll) { Parts.Add(OnGround(piece, x, z, yaw, pitch, roll)); return Parts.Count - 1; }
+
+        /// <summary>
+        /// 粘在第 target 件朝 normal 的那个面上（ARC-R228“粘表面”）：新零件沿着法线贴上去、正好挨着；沿着表面的位置是鼠标点的那一点（吸到格子上）。
+        /// normal 是那个面朝外的方向（目标零件自己的一根轴，或者它的反方向）。返回新零件的编号。
+        /// </summary>
+        public int Attach(int piece, int target, Vec3 normal, Vec3 hit, float yaw, float pitch, float roll) { Parts.Add(Attached(piece, target, normal, hit, yaw, pitch, roll)); return Parts.Count - 1; }
+
+        /// <summary>PlaceOnGround 会放成什么样（不放）：界面拿它画“拿在手上的那一件会落在哪”。</summary>
+        public BlueprintPart OnGround(int piece, float x, float z, float yaw, float pitch, float roll)
+        {
+            var p = Make(piece, new Vec3(Round(x), 0f, Round(z)), yaw, pitch, roll);
+            p.Pos = new Vec3(p.Pos.X, Extent(p, new Vec3(0f, 1f, 0f)), p.Pos.Z);
+            return p;
+        }
+
+        /// <summary>Attach 会放成什么样（不放）。</summary>
+        public BlueprintPart Attached(int piece, int target, Vec3 normal, Vec3 hit, float yaw, float pitch, float roll)
+        {
+            var t = Parts[target];
+            var p = Make(piece, new Vec3(0f, 0f, 0f), yaw, pitch, roll);
+            // 点的那一点在面上的位置：相对目标中心，去掉法线方向，剩下的两个方向吸到格子上，再放回面上
+            Vec3 rel = hit - t.Pos;
+            Vec3 lateral = rel - normal * Dot(rel, normal);
+            lateral = new Vec3(Round(lateral.X), Round(lateral.Y), Round(lateral.Z));
+            lateral = lateral - normal * Dot(lateral, normal);
+            Vec3 face = t.Pos + normal * Extent(t, normal) + lateral;
+            p.Pos = face + normal * Extent(p, normal);
+            // 移动组件粘在侧面上：底面对齐到整辆车最低的那一点（Claude 先定）——四个轮子各点各的高度，吸格子之后会高低不齐，
+            // 而只有最低的那些才算贴地、才托重（ARC-R232、R236、R237）。对齐之后还得挨着它粘的那一件，挨不着就不对齐
+            // 门（ARC-R307）总是立在地面上：点在墙的哪个高度都一样
+            if (p.Class == PartClass.Door) { p.Pos = new Vec3(p.Pos.X, Extent(p, new Vec3(0f, 1f, 0f)), p.Pos.Z); return p; }
+            // 堡垒的墙段、设施粘在别的零件侧面上：底面对齐它粘的那一件的底面（点在侧面的哪个高度都一样；Unity 里试出来的：按点的高度会沉到地下）。粘在顶面上照旧是摞上去
+            if (Fortress && (p.Class == PartClass.Wall || p.Class == PartClass.Facility) && Math.Abs(normal.Y) < 0.5f)
+            {
+                var up = new Vec3(0f, 1f, 0f);
+                p.Pos = new Vec3(p.Pos.X, t.Pos.Y - Extent(t, up) + Extent(p, up), p.Pos.Z);
+                return p;
+            }
+            bool mover = p.Class == PartClass.Vehicle && (p.Vehicle == VehicleKind.Wheel || p.Vehicle == VehicleKind.Leg || p.Vehicle == VehicleKind.Track || p.Vehicle == VehicleKind.Hover);
+            if (mover && Math.Abs(normal.Y) < 0.5f)
+            {
+                var up = new Vec3(0f, 1f, 0f);
+                float lowest = float.MaxValue;
+                foreach (var q in Parts) lowest = Math.Min(lowest, q.Pos.Y - Extent(q, up));
+                float y = lowest + Extent(p, up), ty = Extent(t, up), py = Extent(p, up);
+                if (y - py < t.Pos.Y + ty && y + py > t.Pos.Y - ty) p.Pos = new Vec3(p.Pos.X, y, p.Pos.Z);
+            }
+            return p;
+        }
+
+        /// <summary>零件沿着方向 n 伸出去多远（中心到它在 n 方向上最远的那一点）：按它转过之后的三根轴算。</summary>
+        public static float Extent(BlueprintPart p, Vec3 n)
+        {
+            var s = Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll);
+            return Math.Abs(Dot(n, s.AxisX)) * p.Half.X + Math.Abs(Dot(n, s.AxisY)) * p.Half.Y + Math.Abs(Dot(n, s.AxisZ)) * p.Half.Z;
+        }
+
+        /// <summary>转一下：axis 0 偏航（绕竖直轴）、1 俯仰、2 滚转；fine 时转 FineStep，否则 RotateStep；back 时反着转。</summary>
+        public void Rotate(int i, int axis, bool fine, bool back)
+        {
+            var p = Parts[i];
+            float step = (fine ? FineStep : RotateStep) * (back ? -1f : 1f);
+            if (axis == 0) p.Yaw = Wrap(p.Yaw + step); else if (axis == 1) p.Pitch = Wrap(p.Pitch + step); else p.Roll = Wrap(p.Roll + step);
+            Parts[i] = p;
+        }
+
+        public void Remove(int i)
+        {
+            // 挂关卡用的那块零件要被删：同一栋里还有别的建筑零件（外墙段、设施）就改指它，关卡还挂在这一栋上；没有了就取下
+            int[] unitOf = Inner.Count > 0 ? UnitsOfParts() : null;
+            for (int k = Inner.Count - 1; k >= 0; k--)
+            {
+                if (Inner[k].Part != i) continue;
+                int other = -1;
+                if (unitOf != null)
+                    for (int j = 0; j < Parts.Count && other < 0; j++)
+                        if (j != i && unitOf[j] == unitOf[i] && Parts[j].Class != PartClass.Vehicle) other = j;
+                if (other < 0) { Inner.RemoveAt(k); continue; }
+                var b = Inner[k]; b.Part = other; Inner[k] = b;
+            }
+            Parts.RemoveAt(i);
+            // 后面的零件编号往前挪一位
+            for (int k = 0; k < Inner.Count; k++) { var b = Inner[k]; if (b.Part > i) { b.Part--; Inner[k] = b; } }
+        }
+
+        /// <summary>改一个机构开着时转多少、伸多少（转动关节一下 HingeStep 度，伸缩一下 SliderStep 米；dir 是 +1 或 -1）。不是机构的不改。</summary>
+        public void ChangeTravel(int i, int dir)
+        {
+            var p = Parts[i];
+            if (p.Vehicle == VehicleKind.Hinge) p.Travel = Math.Max(-180f, Math.Min(180f, p.Travel + dir * HingeStep));
+            else if (p.Vehicle == VehicleKind.Swing) p.Travel = Math.Max(0f, Math.Min(90f, p.Travel + dir * HingeStep));
+            else if (p.Vehicle == VehicleKind.Slider) p.Travel = Math.Max(-4f, Math.Min(4f, p.Travel + dir * SliderStep));
+            else return;
+            Parts[i] = p;
+        }
+
+        /// <summary>编辑器里的“开关”（ARC-R270：搭建时运动机构可以通过开关控制）：全车的机构走到 f（0 全关、1 全开）时零件在哪（编辑器里的位置，不挪原点）。</summary>
+        public Blueprint Preview(float f)
+        {
+            var bp = new Blueprint { Name = SafeName(Name), Version = 1, Parts = Parts.ToArray() };
+            var rig = new VehicleRig(bp);
+            if (!rig.HasJoints || f == 0f) return bp;
+            var posed = rig.Pose(f);
+            // Pose 把最低点挪到 y = 0；编辑器里本来最低点就在地面上，所以只差这一截（全关时为 0）
+            return posed;
+        }
+
+        /// <summary>
+        /// 一条射线最先碰到哪一件、碰到的那个面朝哪（零件自己的轴或其反方向）、碰到的那一点。没碰到返回 -1。
+        /// 界面用它选零件、找要粘的面。
+        /// </summary>
+        public int Ray(Vec3 origin, Vec3 dir, out Vec3 hit, out Vec3 normal)
+        {
+            hit = new Vec3(0f, 0f, 0f); normal = new Vec3(0f, 1f, 0f);
+            int best = -1; float bestT = float.MaxValue;
+            for (int i = 0; i < Parts.Count; i++)
+            {
+                var p = Parts[i];
+                var s = Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll);
+                Vec3[] axes = { s.AxisX, s.AxisY, s.AxisZ }; float[] half = { p.Half.X, p.Half.Y, p.Half.Z };
+                Vec3 o = origin - p.Pos;
+                float t0 = float.MinValue, t1 = float.MaxValue; int enterAxis = -1; float enterSign = 0f; bool miss = false;
+                for (int a = 0; a < 3; a++)
+                {
+                    float od = Dot(o, axes[a]), dd = Dot(dir, axes[a]);
+                    if (Math.Abs(dd) < 1e-6f) { if (Math.Abs(od) > half[a]) { miss = true; break; } continue; }
+                    float ta = (-half[a] - od) / dd, tb = (half[a] - od) / dd;
+                    float sign = -1f;
+                    if (ta > tb) { float x = ta; ta = tb; tb = x; sign = 1f; }
+                    if (ta > t0) { t0 = ta; enterAxis = a; enterSign = sign; }
+                    if (tb < t1) t1 = tb;
+                    if (t0 > t1) { miss = true; break; }
+                }
+                if (miss || t1 < 0f || enterAxis < 0 || t0 < 0f || t0 >= bestT) continue;
+                bestT = t0; best = i;
+                normal = axes[enterAxis] * enterSign;
+                hit = origin + dir * t0;
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// 变成蓝图：整体挪到车底在 y = 0、前后左右居中（零件间的相对位置不变）。VehicleSpec 把原点当作车底中心的地面。
+        /// 空的时候是一份没有零件的蓝图（验证会说“需要零件”）。
+        /// </summary>
+        public Blueprint ToBlueprint()
+        {
+            var parts = Parts.ToArray();
+            // 堡垒不挪：编辑器的原点就是堡垒的中心、地面（与内置蓝图一样），摆在哪个方位对局里就在哪个方位
+            if (parts.Length > 0 && !Fortress)
+            {
+                float minY = float.MaxValue, minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+                foreach (var p in parts)
+                {
+                    float ex = Extent(p, new Vec3(1f, 0f, 0f)), ey = Extent(p, new Vec3(0f, 1f, 0f)), ez = Extent(p, new Vec3(0f, 0f, 1f));
+                    minY = Math.Min(minY, p.Pos.Y - ey); minX = Math.Min(minX, p.Pos.X - ex); maxX = Math.Max(maxX, p.Pos.X + ex); minZ = Math.Min(minZ, p.Pos.Z - ez); maxZ = Math.Max(maxZ, p.Pos.Z + ez);
+                }
+                Vec3 shift = new Vec3(Round((minX + maxX) * 0.5f), minY, Round((minZ + maxZ) * 0.5f));
+                for (int i = 0; i < parts.Length; i++) parts[i].Pos = parts[i].Pos - shift;
+            }
+            return new Blueprint { Name = SafeName(Name), Version = 1, Parts = parts, Inner = Fortress ? Inner.ToArray() : new BuildingLevel[0] };
+        }
+
+        public static VehicleEditor FromBlueprint(Blueprint bp)
+        {
+            bool fort = false;
+            foreach (var p in bp.Parts) if (p.Class != PartClass.Vehicle) fort = true;   // 有外墙或功能设施的是堡垒
+            var e = new VehicleEditor(fort) { Name = bp.Name };
+            foreach (var p in bp.Parts) e.Parts.Add(p);
+            if (fort) foreach (var b in bp.Inner) e.Inner.Add(b);
+            return e;
+        }
+
+        /// <summary>此刻这一份的验证与性能（P6、ARC-R231 至 R237）：编辑器边搭边显示。</summary>
+        public VehicleSpec Spec(VehicleRules r) { return VehicleSpec.Of(ToBlueprint(), r); }
+
+        /// <summary>堡垒模式的验证（ARC-R302）：编辑器边搭边显示，存的时候服务器再查一次。</summary>
+        public FortSpec FortSpec(MatchRuleSet rules, Func<string, LevelBlueprint> findLevel = null) { return Sim.FortSpec.Of(ToBlueprint(), rules, findLevel); }
+
+        /// <summary>蓝图的名字只用字母、数字、- 和 _（文本里名字后面跟着空格分隔的版本号）。空的叫 vehicle。</summary>
+        public static string SafeName(string name)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (char c in name ?? "") sb.Append(char.IsLetterOrDigit(c) || c == '-' || c == '_' ? c : '_');
+            return sb.Length == 0 ? "vehicle" : sb.ToString();   // 堡垒也走这里（编辑器给堡垒的默认名字是 my-fortress，不会是空的）
+        }
+
+        static float Round(float v) { return (float)Math.Round(v / Snap) * Snap; }
+        static float Wrap(float deg) { deg %= 360f; if (deg <= -180f) deg += 360f; else if (deg > 180f) deg -= 360f; return deg; }
+        static float Dot(Vec3 a, Vec3 b) { return a.X * b.X + a.Y * b.Y + a.Z * b.Z; }
+    }
+}

@@ -106,6 +106,7 @@ namespace StarStaker.P0c
         /// <summary>每帧：移镜头、画示意图。鼠标和按键的操作都在 EditorEvents 里（走界面事件：与目录、按钮是同一条输入的路，被面板吃掉的点击到不了场地）。</summary>
         void EditorUpdate()
         {
+            if (edVehicle) { if (cam != null) VehicleEditorUpdate(); return; }   // 同一个编辑器的载具模式（ARC-R226）
             var kb = Keyboard.current;
             if (kb == null || cam == null) return;
             bool typing = GUIUtility.keyboardControl != 0;
@@ -407,12 +408,13 @@ namespace StarStaker.P0c
 
         void EditorGui(float w, float h)
         {
+            if (edVehicle) { VehicleEditorGui(w, h); return; }   // 同一个编辑器的载具模式（ARC-R226）
             EditorLinkLabels(w, h);
             float guiScale = Mathf.Max(1f, Screen.height / 720f);
             // 顶上一条：名字、新建、打开、试玩、保存、返回
             GUILayout.BeginArea(new Rect(6, 4, w - 12, EdTopH), boxStyle);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("level", GUILayout.Width(34));
+            EdModeToggle();   // 关卡 / 载具（ARC-R226 同一个入口）
             string name = GUILayout.TextField(ed.Name, 40, GUILayout.Width(180));
             if (name != ed.Name) { ed.Name = name; EditorChanged(); }
             if (GUILayout.Button("new side", GUILayout.Width(70))) EditorNew(true);

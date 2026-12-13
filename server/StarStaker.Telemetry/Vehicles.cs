@@ -1,0 +1,102 @@
+// 玩家搭的载具与堡垒（V1c；ARC-R249，用户 2026-12-13 19:25：“玩家的车也存在蓝图里，保存后直接上传”；ARC-R299、R303 堡垒同一种存法）。
+// 存在服务器本机的 SQLite 文件里，一份一行：编号（蓝图文本的指纹，Blueprint.ContentId）、名字、上传者、蓝图、上传的时刻。
+// 载具与堡垒各一个文件、同一个类（只是叫法不同）。收不收由服务器先用模拟验证（VehicleSpec、FortSpec），这里只管存取和数量。
+// 上传者是这条连接的身份（与存装备、传关卡同一个）；以后接上登录，换的只是身份从哪来。
+using System;
+using System.Collections.Generic;
+using Microsoft.Data.Sqlite;
+
+namespace StarStaker.Telemetry
+{
+    public sealed class BlueprintStore : IDisposable
+    {
+        public const int MaxEntries = 5000, MaxPerOwner = 100;   // 占位：服务器上最多几份、一个人最多存几份（载具、堡垒各算各的）
+        readonly SqliteConnection db;
+        readonly object gate = new object();
+
+        public sealed class Entry { public string Id, Name, Owner; public DateTime Uploaded; }
+
+        readonly string noun;   // 说给人听的叫法：vehicle、fortress
+
+        /// <summary>noun：报错里的叫法（vehicle、fortress）。表名都叫 vehicles（载具那个文件原来就是这个表名；堡垒另存一个文件）。</summary>
+        public BlueprintStore(string path, string noun)
+        {
+            this.noun = noun;
+            db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString());
+            db.Open();
+            using (var c = db.CreateCommand())
+            {
+                c.CommandText = "CREATE TABLE IF NOT EXISTS vehicles (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, blueprint TEXT NOT NULL, uploaded TEXT NOT NULL);";
+                c.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>存一辆（已经验证过的）。同一份蓝图已经在了：不重复存，返回 null（算成功），added 是 false。超了数量返回原因。</summary>
+        public string Add(string id, string name, string owner, string blueprint, DateTime now, out bool added)
+        {
+            added = false;
+            if (!LevelStore.IdOk(id)) throw new ArgumentException(noun + " id must be 16 lowercase hex digits");
+            if (string.IsNullOrEmpty(owner)) throw new ArgumentException("an uploaded " + noun + " needs an owner");
+            lock (gate)
+            {
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "SELECT COUNT(*) FROM vehicles WHERE id = $i";
+                    c.Parameters.AddWithValue("$i", id);
+                    if ((long)c.ExecuteScalar() > 0) return null;
+                }
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "SELECT COUNT(*), SUM(owner = $o) FROM vehicles";
+                    c.Parameters.AddWithValue("$o", owner);
+                    using (var r = c.ExecuteReader())
+                    {
+                        r.Read();
+                        long all = r.GetInt64(0), mine = r.IsDBNull(1) ? 0 : r.GetInt64(1);
+                        if (all >= MaxEntries) return "the server already holds " + MaxEntries + " " + noun + " blueprints";
+                        if (mine >= MaxPerOwner) return "you already saved " + MaxPerOwner + " " + noun + " blueprints";
+                    }
+                }
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "INSERT INTO vehicles (id, name, owner, blueprint, uploaded) VALUES ($i, $n, $o, $b, $t)";
+                    c.Parameters.AddWithValue("$i", id); c.Parameters.AddWithValue("$n", name ?? ""); c.Parameters.AddWithValue("$o", owner);
+                    c.Parameters.AddWithValue("$b", blueprint); c.Parameters.AddWithValue("$t", now.ToString("o"));
+                    c.ExecuteNonQuery();
+                }
+                added = true;
+                return null;
+            }
+        }
+
+        /// <summary>这个人存过的载具，新的在前。</summary>
+        public List<Entry> ListOf(string owner)
+        {
+            var list = new List<Entry>();
+            lock (gate)
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "SELECT id, name, owner, uploaded FROM vehicles WHERE owner = $o ORDER BY uploaded DESC";
+                    c.Parameters.AddWithValue("$o", owner);
+                    using (var r = c.ExecuteReader())
+                        while (r.Read()) list.Add(new Entry { Id = r.GetString(0), Name = r.GetString(1), Owner = r.GetString(2), Uploaded = DateTime.Parse(r.GetString(3), null, System.Globalization.DateTimeStyles.RoundtripKind) });
+                }
+            return list;
+        }
+
+        /// <summary>这一辆的蓝图文本；没有返回 null。</summary>
+        public string Blueprint(string id)
+        {
+            if (!LevelStore.IdOk(id)) return null;
+            lock (gate)
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "SELECT blueprint FROM vehicles WHERE id = $i";
+                    c.Parameters.AddWithValue("$i", id);
+                    return c.ExecuteScalar() as string;
+                }
+        }
+
+        public void Dispose() { db.Dispose(); }
+    }
+}

@@ -13,13 +13,13 @@ namespace StarStaker.Sim.Net
 
     public static class Proto
     {
-        public const byte Version = 67;
+        public const byte Version = 83;   // v83 快照头里多了开着的门的位掩码（有堡垒的局，ARC-R305）；堡垒蓝图多了门零件；v82 PvE 画面里每栋多一个字节：攻击组件展开了几成（ARC-R300）；v81 堡垒墙上换成载具的攻击组件、去掉占位炮台（武器编号往前挪了一位，堡垒蓝图多了攻击组件，ARC-R298）；v68 运动状态的开关字节里多了降落伞（ARC-R245），长度不变；v69 对局里造载具（CBuildVehicle、SVehicleDef，ARC-R250）；v70 变形键与 VehicleTransform 事件（ARC-R270）；v80 去掉 v79 那个字节（ARC-R294 取消了火箭跳以后一段时间不摔），火箭跳在空中被挡就不再算火箭跳；v79 运动状态多一个字节：火箭跳以后不摔的剩余 tick（ARC-R290）；v78 实体标志里多了降落伞、火箭跳、火箭冲刺、断电四位（别人的车也看得见，ARC-R289），长度不变；v77 零件种类 swing（来回摆的机构，ARC-R260）；v76 变形后锯齿强化、伸缩杆伸开后的形态不再判成散架（ARC-R285，两边定型要一致）；v75 浮空载具的火箭是空中冲刺（ARC-R284，预测要一致）；v74 火箭跳（运动状态的开关字节里多了一位，ARC-R283），火箭冲刺按支数、朝推的方向（ARC-R281、R282）；v73 零件种类 rocket、fan（火箭冲刺、风扇，ARC-R266、R267）；v72 载具耗电（运动状态的开关字节里多了断电，长度不变，ARC-R274）；v71 载具的攻击组件（零件种类 cannon、laser、saw、cage，VehicleFire、VehicleCage 事件，ARC-R269）
         // 客户端 -> 服务器
-        public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CSpawn = 13 /* 选出生点（SQD-11）：u8 己方出生点的序号 */, CDropGear = 12 /* 把背包里的一件装备扔在脚下：u16 装备清单里的序号 */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
+        public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CSpawn = 13 /* 选出生点（SQD-11）：u8 己方出生点的序号 */, CDropGear = 12 /* 把背包里的一件装备扔在脚下：u16 装备清单里的序号 */, CBuildVehicle = 14 /* 造一辆自己存过的载具（ARC-R250）：Text 载具的编号（16 位十六进制） */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
         public const byte CRtcOffer = 6, SRtcAnswer = 8;
         // 服务器 -> 客户端
-        public const byte SWelcome = 1, SSnapshot = 2, STerrain = 3, SPong = 4, SRemoved = 5, SFull = 6, SEvents = 7, SReject = 9, SLandform = 10, SGear = 11, SBag = 12 /* 背包里的装备变了（扔了、捡了）：u16 件数、各一段装备文本 */;
+        public const byte SWelcome = 1, SSnapshot = 2, STerrain = 3, SPong = 4, SRemoved = 5, SFull = 6, SEvents = 7, SReject = 9, SLandform = 10, SGear = 11, SBag = 12 /* 背包里的装备变了（扔了、捡了）：u16 件数、各一段装备文本 */, SVehicleDef = 13 /* 这一局多了一种载具单位（ARC-R250）：u16 单位编号、Text 蓝图文本；客户端用同一个 AddVehicleUnit 加，编号必须一样 */;
         /// <summary>SReject 的原因：握手或入场请求被拒绝，服务器不会再回别的。消息体是 u8 原因 + u8 服务器的协议版本（这两个字节的位置不随版本变）。</summary>
         public const byte RejectVersion = 1, RejectSide = 3, RejectMalformed = 4, RejectInProgress = 5; // 2 原来是“机体不合法”：机体不再由客户端指定（v42）
         public const byte SideAuto = 255, SideSpectator = 254;
@@ -35,6 +35,8 @@ namespace StarStaker.Sim.Net
         public const int MaxNameChars = 16;
         // 实体标志位（u16，高 8 位空着）。FBeam：正在发射激光，这一行后面多一个 u16 是照着的目标（NoEntity 为没照到人，BeamSweep 为横扫）
         public const int FAlive = 1, FGolden = 2, FSafe = 4, FDodge = 8, FHidden = 16, FBeam = 32, FStagger = 64, FWindup = 128;
+        // 第 8 到 10 位是体型（SizeShift）。载具与降落伞（ARC-R289：别人的车也看得见）：FChute 打着降落伞；FRocketUp 火箭跳正往上冲；FRocketDash 火箭冲刺当中（开着车）；FNoPower 开着的车断了电
+        public const int FChute = 1 << 11, FRocketUp = 1 << 12, FRocketDash = 1 << 13, FNoPower = 1 << 14;
         /// <summary>标志的第 8 至 10 位：体型缩小了几档（0 没缩，7 缩到最小；肉鸽范围 6 级）。</summary>
         public const int SizeShift = 8, SizeSteps = 7;
         public const float SizeMin = 0.69f; // 7 档对应的体型倍数：体积 1/3 的立方根
@@ -57,7 +59,7 @@ namespace StarStaker.Sim.Net
             w.F32(m.Y); w.F32(m.VelY); w.F32(m.PeakY); w.U8(m.Flight); w.U8(m.HangLeft); w.U8((m.DashFloat ? 1 : 0) | (m.Hover ? 2 : 0) | (m.FlipInvert ? 4 : 0) | ((m.Warps & MotorState.WarpMask) << 3)); w.F32(m.DashVelY);
             w.U8(m.StaggerLeft); w.U8(m.PendStagger); w.U32(m.PendStaggerSeq); w.U8(m.ChargeTicks);
             w.U8((m.Momentum & 3) | (m.LastAct << 2)); w.U8(Math.Min(255, m.ChainLeft));
-            w.U8(m.WindLeft); w.U8((m.WindHeavy ? 1 : 0) | (m.WindLungeTarget ? 2 : 0) | (m.Bursting ? 4 : 0)); w.U8(m.WindLunge); w.F32(m.WindLungePitch); w.U8(m.BurstLeft); w.U8(m.GlideLeft);
+            w.U8(m.WindLeft); w.U8((m.WindHeavy ? 1 : 0) | (m.WindLungeTarget ? 2 : 0) | (m.Bursting ? 4 : 0) | (m.Chute ? 8 : 0) | (m.NoPower ? 16 : 0) | (m.RocketJump ? 32 : 0)); w.U8(m.WindLunge); w.F32(m.WindLungePitch); w.U8(m.BurstLeft); w.U8(m.GlideLeft);
             w.U8(m.RogSpeed); w.U8(m.AttrSpeed); w.U8(m.FlaskLeft); w.U8(m.FlaskCharges); w.U8(m.SpinLeft); w.U8(m.Slow);
         }
 
@@ -75,7 +77,7 @@ namespace StarStaker.Sim.Net
             int mo = r.U8(); m.Momentum = (byte)(mo & 3); m.LastAct = (byte)(mo >> 2);
             m.ChainLeft = r.U8();
             m.WindLeft = r.U8();
-            int wf = r.U8(); m.WindHeavy = (wf & 1) != 0; m.WindLungeTarget = (wf & 2) != 0; m.Bursting = (wf & 4) != 0;
+            int wf = r.U8(); m.WindHeavy = (wf & 1) != 0; m.WindLungeTarget = (wf & 2) != 0; m.Bursting = (wf & 4) != 0; m.Chute = (wf & 8) != 0; m.NoPower = (wf & 16) != 0; m.RocketJump = (wf & 32) != 0;
             m.WindLunge = (byte)r.U8(); m.WindLungePitch = r.F32(); m.BurstLeft = r.U8(); m.GlideLeft = r.U8();
             m.RogSpeed = (byte)r.U8(); m.AttrSpeed = (byte)r.U8(); m.FlaskLeft = (byte)r.U8(); m.FlaskCharges = (byte)r.U8(); m.SpinLeft = (byte)r.U8(); m.Slow = (byte)r.U8();
             return m;
@@ -220,6 +222,8 @@ namespace StarStaker.Sim.Net
             // v65 内部关卡：全队开到的检查点（加 1，0 是起点）、按下停止按钮的人（加 1，0 是还没有）——中途进来的人靠它知道进度（ARC-R190、R201）
             // v66：停止按钮的保护罩还在不在（终点区里有没有守卫，ARC-R206）
             if (rules.Inner.Enabled) { w.U8(sim.InnerCheckpoint + 1); w.U16(sim.InnerClearedBy < 0 ? 0 : sim.InnerClearedBy + 1); w.U8(sim.InnerCoverUp ? 1 : 0); }
+            // v83 堡垒的门（ARC-R305）：开着的门的位掩码。有堡垒的局才有；客户端按它开关门，预测走同一份方块体
+            if (rules.HasFortress) w.U32((uint)sim.Terrain.FortDoorOpen);
             // v67 从外面闯进内部世界（ARC-R210、R212、R214）：正在入口旁边倒计时的人与此刻在里面的人，一人一行——实体编号、饼图走了几成（0 到 255）、在哪一栋里面（加 1，0 是不在）
             if (rules.Infiltration.Mode != InfiltrationMode.None)
             {
@@ -376,7 +380,7 @@ namespace StarStaker.Sim.Net
             w.U8(sim.ElitesSpawned); w.U8(Math.Min(255, sim.AnimalsCaptured)); w.U8(robots); w.U8(sim.Pods[f].Waiting);
             float octFull = rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield;
             w.U8(sim.Terrain.FortBuildings);   // 外墙有几栋由围墙的蓝图决定，不是固定的八个
-            for (int k = 0; k < sim.Terrain.FortBuildings; k++) { w.U8((int)Math.Ceiling(255f * sim.E[sim.FortBuildingEntity(k)].Shield / octFull)); w.U8((int)sim.FortDown[k]); }
+            for (int k = 0; k < sim.Terrain.FortBuildings; k++) { w.U8((int)Math.Ceiling(255f * sim.E[sim.FortBuildingEntity(k)].Shield / octFull)); w.U8((int)sim.FortDown[k]); w.U8((int)Math.Round(255f * sim.FortArmDeploy01(k))); }
             w.U16((int)Math.Min(65535f, sim.PowerSupply)); w.U16((int)Math.Min(65535f, sim.PowerDemand));
             w.U16(QPos(sim.Beacon[f].X, rules.ArenaSize)); w.U16(QPos(sim.Beacon[f].Z, rules.ArenaSize));
             w.U8((sim.HurricaneOn ? ZoneHurricane : 0) | (sim.Flooded ? ZoneFlooded : 0) | (sim.RoofBroken ? ZoneRoofBroken : 0) | (sim.LandBridges ? ZoneLandBridges : 0));
@@ -574,8 +578,8 @@ namespace StarStaker.Sim.Net
             v.Phase = (PvePhase)r.U8(); v.TicksLeft = r.U16(); v.Monsters = r.U16(); v.Kills = r.U16();
             v.Elites = r.U8(); v.Captured = r.U8(); v.Robots = r.U8(); v.PodWaiting = r.U8();
             int walls = r.U8();
-            if (v.FortBuilding01 == null || v.FortBuilding01.Length != walls) { v.FortBuilding01 = new float[walls]; v.FortDown = new BuildingDown[walls]; }
-            for (int k = 0; k < walls; k++) { v.FortBuilding01[k] = r.U8() / 255f; v.FortDown[k] = (BuildingDown)r.U8(); }
+            if (v.FortBuilding01 == null || v.FortBuilding01.Length != walls) { v.FortBuilding01 = new float[walls]; v.FortDown = new BuildingDown[walls]; v.FortArmDeploy01 = new float[walls]; }
+            for (int k = 0; k < walls; k++) { v.FortBuilding01[k] = r.U8() / 255f; v.FortDown[k] = (BuildingDown)r.U8(); v.FortArmDeploy01[k] = r.U8() / 255f; }
             v.PowerSupply = r.U16(); v.PowerDemand = r.U16();
             v.Beacon = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
             int flags = r.U8();
@@ -596,7 +600,7 @@ namespace StarStaker.Sim.Net
 
         static readonly int[] NoInfiltration = new int[0]; static readonly float[] NoProgress = new float[0];
         /// <summary>inner：这一局是不是内部关卡；infiltration：这一局能不能从外面闯进内部世界（都是规则集说了算，写的一边按同一条件多写）。</summary>
-        public static SnapshotHeader ReadSnapshotHeader(ref R r, bool inner = false, bool infiltration = false)
+        public static SnapshotHeader ReadSnapshotHeader(ref R r, bool inner = false, bool infiltration = false, bool fortress = false)
         {
             var h = new SnapshotHeader();
             h.Tick = (int)r.U32(); h.Ack = r.U32(); h.AckTime = r.U32(); h.Own = r.U8() != 0;
@@ -613,6 +617,7 @@ namespace StarStaker.Sim.Net
             h.TerrainIndex = r.U8();
             h.InnerCheckpoint = -1; h.InnerClearedBy = -1; h.InnerCoverUp = false;
             if (inner) { h.InnerCheckpoint = r.U8() - 1; h.InnerClearedBy = r.U16() - 1; h.InnerCoverUp = r.U8() != 0; }
+            if (fortress) h.FortDoors = (int)r.U32();
             h.InfEntity = NoInfiltration; h.InfProgress = NoProgress; h.InfBuilding = NoInfiltration;
             if (infiltration)
             {
@@ -638,6 +643,10 @@ namespace StarStaker.Sim.Net
             if (beam) flags |= FBeam;
             if (!hidden && sim.E[i].M.StaggerLeft > 0) flags |= FStagger;
             if (!hidden && (sim.E[i].M.WindLeft > 0 || sim.E[i].M.ChargeTicks > 0)) flags |= FWindup;
+            if (!hidden && sim.E[i].M.Chute) flags |= FChute;
+            if (!hidden && sim.E[i].M.RocketJump && sim.E[i].M.VelY > 0f) flags |= FRocketUp;
+            if (!hidden && sim.E[i].M.DashLeft > 0 && sim.IsDriving(i)) flags |= FRocketDash;
+            if (!hidden && sim.E[i].M.NoPower) flags |= FNoPower;
             if (!hidden) flags |= Math.Min(SizeSteps, Math.Max(0, (int)Math.Round((1f - sim.SizeOf(i)) / (1f - SizeMin) * SizeSteps))) << SizeShift;
             w.U16(i); w.U16(flags); w.U8(sim.E[i].Unit); w.U8(sim.E[i].Faction); w.U8(hidden ? 0 : sim.E[i].M.Room);
             w.U16(hidden ? 0 : QPos(sim.E[i].M.Pos.X, rules.ArenaSize)); w.U16(hidden ? 0 : QPos(sim.E[i].M.Pos.Z, rules.ArenaSize));
@@ -657,6 +666,7 @@ namespace StarStaker.Sim.Net
                 Present = true, Kind = kind, Alive = (flags & FAlive) != 0, Golden = (flags & FGolden) != 0, Safe = (flags & FSafe) != 0,
                 Dodging = (flags & FDodge) != 0, Hidden = (flags & FHidden) != 0, Staggered = (flags & FStagger) != 0, Windup = (flags & FWindup) != 0,
                 Size = 1f - ((flags >> SizeShift) & 7) / (float)SizeSteps * (1f - SizeMin),
+                Chute = (flags & FChute) != 0, RocketUp = (flags & FRocketUp) != 0, RocketDash = (flags & FRocketDash) != 0, NoPower = (flags & FNoPower) != 0,
             };
             e.Unit = r.U8(); e.Faction = r.U8(); e.Room = r.U8();
             e.Pos = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
@@ -729,6 +739,7 @@ namespace StarStaker.Sim.Net
         public bool InnerCoverUp;                     // v66：停止按钮的保护罩还在（终点区里有守卫，ARC-R206）
         /// <summary>v67：正在入口旁边倒计时、或此刻在内部世界里的人（ARC-R210、R212）：实体、饼图走了几成（0 到 1）、在哪一栋里面（-1 不在）。</summary>
         public int[] InfEntity; public float[] InfProgress; public int[] InfBuilding;
+        public int FortDoors;   // 开着的门（ARC-R305）；没有堡垒的局为 0
     }
 
     /// <summary>客户端眼里的 PvE 对局状态（Proto.ReadPve 填）：画对局时钟、堡垒象限、首领部位、地貌事件、能源动物的进度用。</summary>
@@ -738,6 +749,7 @@ namespace StarStaker.Sim.Net
         public PvePhase Phase; public int TicksLeft, Monsters, Kills, Elites, Captured, Robots, PodWaiting;
         public float[] FortBuilding01;          // 每栋建筑的耐久比例；0 为已毁
         public BuildingDown[] FortDown;         // 每栋建筑不工作的原因（被毁、断电、被渗透）
+        public float[] FortArmDeploy01;         // 每栋上的攻击组件展开了几成（0 收着、1 展开完；ARC-R300）
         public int PowerSupply, PowerDemand;    // 此刻的供电与耗电
         public Vec2 Beacon;
         public bool Hurricane, Flooded, RoofBroken, LandBridges; public ZoneStage Worm; public Vec2 ZonePos; // ZonePos：飓风中心；沙虫时 X 是虫头、Z 是这一轮那一段的中点（都是 x 坐标）

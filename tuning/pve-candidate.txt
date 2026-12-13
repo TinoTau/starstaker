@@ -31,8 +31,7 @@ Pods.ProduceEverySec=7                 # 默认 8。车间每隔几秒造一台
 # Pve.MaxMonsters=320                 # 场上怪物上限
 # Pods.ProduceEverySec=8              # 车间每隔多少秒造一台机器人
 # Pods.TotalUnits=20                  # 友军机器人上限
-# Weapons.fort-turret.Damage=10       # 外墙武器每下伤害（每 0.5 秒一下；每栋外墙一座，现在四座）
-# Weapons.fort-turret.Range=20        # 外墙武器射程
+# （原来这里调外墙上占位的炮台 fort-turret；ARC-R298 换成堡垒上的攻击组件，它们用载具的武器 vehicle-cannon、vehicle-laser，开关是 Pve.Fort.WeaponsFire）
 # Pve.FortHealth=64000   # 堡垒的总耐久：平均分给每一栋建筑（现在的围墙是四栋，每栋 16000）
 # Units.native-chief.MaxShield=15000     # 首领的血量
 # Units.native-elite.MaxShield=1100      # 精英的血量

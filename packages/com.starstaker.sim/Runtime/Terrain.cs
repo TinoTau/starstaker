@@ -62,6 +62,28 @@ namespace StarStaker.Sim
 
         // 走路的规则数值。唯一的定义在规则集；持有地形的一方用 ApplyRules 照规则集设置（与 BodyHeight、SightHeight 同一处）
         public float MaxWalkSlope = 1f, DeepWaterDepth = 1f, NavCell = 1f, NavSlopeMargin = 1f;
+        /// <summary>
+        /// 正在走的这一步按哪一种走法（载具，ARC-R229）：迈得上去的台阶有多高（0：没有另外的台阶，脚边那一截只按坡度算，FootClear）、是不是浮空（浮空时脚边那一截就是 StepUp）。
+        /// 平时是走路的规矩（StepUp 0、不浮空）；Motor.Step 给自带走法的单位（UnitDef.OwnMobility）在走这一步时换上它的，走完换回来（BeginMove、EndMove）。
+        /// </summary>
+        public float StepUp; public bool HoverMove;
+        /// <summary>这一步的身体是倒圆的圆柱（载具，ARC-R247；见 RoundedBlocks），不是胶囊。</summary>
+        public bool RoundedBody;
+
+        /// <summary>
+        /// 一种走法（ARC-R229 载具；BLD-08 由零件算出来）：爬得上去的最大坡度、能进多深的水、迈得上去的台阶、是不是浮空；
+        /// 还有对地形的身体有多高（BodyHeight）、是不是倒圆的圆柱（Rounded，ARC-R247 载具；否则是胶囊）——ARC-R34 的简化底盘外形。
+        /// </summary>
+        public struct Mobility { public float MaxSlope, DeepWater, StepUp, BodyHeight; public bool Hover, Rounded; }
+
+        /// <summary>这一步换成单位自己的走法，返回原来的（走完交给 EndMove）。坡度、水、台阶的判断全在地形里，都读这几项，所以换了这里就全换了。</summary>
+        public Mobility BeginMove(Mobility m)
+        {
+            var old = new Mobility { MaxSlope = MaxWalkSlope, DeepWater = DeepWaterDepth, StepUp = StepUp, BodyHeight = BodyHeight, Hover = HoverMove, Rounded = RoundedBody };
+            MaxWalkSlope = m.MaxSlope; DeepWaterDepth = m.DeepWater; StepUp = m.StepUp; BodyHeight = m.BodyHeight; HoverMove = m.Hover; RoundedBody = m.Rounded;
+            return old;
+        }
+        public void EndMove(Mobility old) { MaxWalkSlope = old.MaxSlope; DeepWaterDepth = old.DeepWater; StepUp = old.StepUp; BodyHeight = old.BodyHeight; HoverMove = old.Hover; RoundedBody = old.Rounded; }
         public float EdgeBuffer, ArenaSize;
         /// <summary>离场地最近的边还有多远。</summary>
         public float EdgeDistance(float x, float z) { return Math.Min(Math.Min(x, z), Math.Min(ArenaSize - x, ArenaSize - z)); }
@@ -990,7 +1012,7 @@ namespace StarStaker.Sim
                         const float inset = 0.05f;
                         float mx = k == 0 ? (cx + 0.5f) * NavCell : (cx + (k < 3 ? 0f : 1f)) * NavCell + (k < 3 ? inset : -inset);
                         float mz = k == 0 ? (cz + 0.5f) * NavCell : (cz + ((k & 1) == 0 ? 1f : 0f)) * NavCell + ((k & 1) == 0 ? -inset : inset);
-                        blocked = SolidsContain(new Vec3(mx, FieldHeight(mx, mz) + BodyHeight * 0.5f, mz));
+                        blocked = NavSolidsContain(new Vec3(mx, FieldHeight(mx, mz) + BodyHeight * 0.5f, mz));   // 寻路不算堡垒的门（NavSolids，ARC-R305）
                     }
                     navBlocked[cz * navN + cx] = blocked;
                 }

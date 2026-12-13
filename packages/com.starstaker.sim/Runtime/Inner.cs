@@ -54,18 +54,8 @@ namespace StarStaker.Sim
                 g++;
             }
             // 车（ARC-R99）：规则集也给它们留了位置；停着的车是玩家一方的一个不动的单位（守卫会打它，玩家打不到自己的车）
-            var cars = Terrain.Course.Cars; int nc = 0, slots = SlotEntity.Length;
-            Driving = new int[slots]; drivingOwnUnit = new int[slots]; carExitTick = new int[slots]; drivingOwnShield = new float[slots];
-            for (int q = 0; q < slots; q++) { Driving[q] = -1; carExitTick[q] = int.MinValue / 2; }
-            for (int i = 0; i < Count && nc < cars.Length; i++)
-            {
-                if (E[i].Kind != EntityKind.Monster || E[i].Posted) continue;
-                var park = Terrain.Rooms.ToRoom(cars[nc]);
-                Spawn(i, EntityKind.Monster, CarFaction, (short)MatchRuleSet.UnitCar, park.Room, park.Pos, true);
-                E[i].M.Y = park.Y; E[i].M.PeakY = park.Y; E[i].IsCar = true;
-                nc++;
-            }
-            if (nc != cars.Length) throw new InvalidOperationException("level '" + Rules.SolidLevel + "' has " + cars.Length + " cars but the rule set left room for " + nc + " (Rules.Monsters)");
+            int nc = InitCars(Terrain.Course.Cars, null);
+            if (nc != Terrain.Course.Cars.Length) throw new InvalidOperationException("level '" + Rules.SolidLevel + "' has " + Terrain.Course.Cars.Length + " cars but the rule set left room for " + nc + " (Rules.Monsters)");
             if (g != guards.Length) throw new InvalidOperationException("level '" + Rules.SolidLevel + "' has " + guards.Length + " guards but the rule set left room for " + g + " (Rules.Monsters)");
         }
 
@@ -120,13 +110,44 @@ namespace StarStaker.Sim
         /// <summary>停着的车算哪一方的：玩家一方（内部世界里玩家都在 0 号一方）。</summary>
         const int CarFaction = 0;
 
+        /// <summary>
+        /// 摆好停着的车（内部世界的，ARC-R99；试验场的蓝图载具，ARC-R229）：规则集留的敌人位置里还空着的（不是守卫的），一个位置一辆。
+        /// units 为 null 时都是内部世界的占位小车；否则第 k 辆用 units[k] 这个单位。返回摆了几辆。
+        /// </summary>
+        int InitCars(Vec3[] spots, short[] units)
+        {
+            int slots = SlotEntity.Length, nc = 0;
+            Driving = new int[slots]; drivingOwnUnit = new int[slots]; carExitTick = new int[slots]; drivingOwnShield = new float[slots]; transformHeld = new bool[slots];
+            for (int q = 0; q < slots; q++) { Driving[q] = -1; carExitTick[q] = int.MinValue / 2; }
+            InitArms(slots);
+            for (int i = 0; i < Count && nc < spots.Length; i++)
+            {
+                if (E[i].Kind != EntityKind.Monster || E[i].Posted) continue;
+                var park = Terrain.Rooms.ToRoom(spots[nc]);
+                Spawn(i, EntityKind.Monster, CarFaction, units == null ? (short)MatchRuleSet.UnitCar : units[nc], park.Room, park.Pos, true);
+                E[i].M.Y = park.Y; E[i].M.PeakY = park.Y; E[i].IsCar = true;
+                nc++;
+            }
+            return nc;
+        }
+
+        /// <summary>试验场（ARC-R229、R230）：规则集写的每辆载具停在它写的位置上（地面的高度按地形放）。</summary>
+        void InitYard()
+        {
+            var y = Rules.Yard;
+            var spots = new Vec3[y.Parks.Length];
+            for (int k = 0; k < spots.Length; k++) spots[k] = new Vec3(y.Parks[k].X, Terrain.Ground(Terrain.MainRoom, y.Parks[k].X, y.Parks[k].Z, 0.1f, 50f), y.Parks[k].Z);
+            int nc = InitCars(spots, y.Units);
+            if (nc != spots.Length) throw new InvalidOperationException("the yard parks " + spots.Length + " vehicles but the rule set left room for " + nc + " (Rules.Monsters)");
+        }
+
         /// <summary>玩家换成另一种单位：出手相关的运动状态清零（和换主武器同一段，Simulation.Wear 也用它）。</summary>
         void ChangeUnit(int player, int unit)
         {
             E[player].Unit = (short)unit;
             ref MotorState m = ref E[player].M;
             m.Heat = 0; m.Ammo = 0; m.AttackCd = 0; m.StallLeft = 0; m.WindLeft = 0; m.WindHeavy = false; m.WindLunge = 0; m.BurstLeft = 0; m.Bursting = false;
-            m.Momentum = 0; m.LastAct = 0; m.ChainLeft = 0; m.ChargeTicks = 0;
+            m.Momentum = 0; m.LastAct = 0; m.ChainLeft = 0; m.ChargeTicks = 0; m.Chute = false; m.NoPower = false;
         }
 
         /// <summary>坐进车里（ARC-R95“跳到载具头上就坐进去开始驾驶”）：车从场上取下，玩家自己换成车这个单位，护盾就是车的血量；自己原来的单位和护盾记着。</summary>
@@ -134,7 +155,9 @@ namespace StarStaker.Sim
         {
             int q = SlotOf[i];
             Driving[q] = car; drivingOwnUnit[q] = E[i].Unit; drivingOwnShield[q] = E[i].Shield;
-            ChangeUnit(i, MatchRuleSet.UnitCar);
+            ChangeUnit(i, E[car].Unit);   // 停着的车是哪种单位，坐进去就换成哪种（内部世界的占位小车，或者蓝图搭的载具；停下时是哪种形态就是哪种）
+            E[i].FormTo = 0; transformHeld[q] = true;   // 起跳上车的那一下不算按了变形键
+            ResetArms(q, E[car].Unit);
             E[i].Shield = E[car].Shield;
             E[i].M.Room = E[car].M.Room; E[i].M.Pos = E[car].M.Pos; E[i].M.Y = E[car].M.Y; E[i].M.PeakY = E[i].M.Y; E[i].M.VelY = 0f;
             E[car].Alive = false; E[car].Deployed = false;
@@ -148,14 +171,50 @@ namespace StarStaker.Sim
         {
             int q = SlotOf[i], car = Driving[q];
             float left = E[i].Shield;
-            Driving[q] = -1; carExitTick[q] = Tick;
+            // 停下来的车是此刻的形态（正在变的算变完：ARC-R270）
+            int form = E[i].FormTo > 0 ? E[i].FormTo - 1 : E[i].Unit;
+            E[i].FormTo = 0;
+            if (Rules.Units[form].Drivable) E[car].Unit = (short)form;
+            Driving[q] = -1; carExitTick[q] = Tick; DropArms(q);
             ChangeUnit(i, drivingOwnUnit[q]);
             E[i].Shield = drivingOwnShield[q];
+            // 在半空中下车（浮空车飞得高，ARC-R243），或者车在半空中坏了：开降落伞（ARC-R245，用户 2026-12-13 18:55：“给降落伞”）
+            if (E[i].M.Y - Terrain.Ground(E[i].M.Room, E[i].M.Pos.X, E[i].M.Pos.Z, Rules.Units[E[i].Unit].Radius, E[i].M.Y) > Rules.ChuteFromHeight) { E[i].M.Chute = true; E[i].M.PeakY = E[i].M.Y; }
             if (destroyed) return;
             E[car].Alive = true; E[car].Deployed = true; E[car].Shield = left;
             E[car].M.Room = E[i].M.Room; E[car].M.Pos = E[i].M.Pos; E[car].M.Y = E[i].M.Y; E[car].M.PeakY = E[i].M.Y; E[car].M.Vel = new Vec2(0f, 0f); E[car].M.VelY = 0f;
+            E[car].M.Facing = E[i].M.Facing;   // 车头朝着下车时开的方向
             E[i].M.VelY = Rules.JumpSpeed;
         }
+
+        /// <summary>
+        /// 变形（ARC-R270，用户 2026-12-13 20:49：“在驾驶室里准备一个按钮来控制全车的运动机构启动，就能进行变形了”）：按下变形键（按住不算多次），
+        /// 全车机构开始从关到开、或从开到关；走完（最慢的机构走完，UnitDef.TransformSec）换成另一种形态的单位——走法、速度、底盘外形跟着换（ARC-R232）。
+        /// 变的过程中照常开（机构在动，车身跟着；画面由客户端按同一个 VehicleRig.Pose 摆零件）。
+        /// </summary>
+        void StepTransform(int i, int q)
+        {
+            bool down = (LastInput[q].Buttons & InputCmd.Transform) != 0, was = transformHeld[q];
+            transformHeld[q] = down;
+            if (E[i].FormTo > 0)
+            {
+                if (Tick < E[i].FormDoneTick) return;
+                float shield = E[i].Shield;
+                ChangeUnit(i, E[i].FormTo - 1);
+                E[i].Shield = shield;                 // 同一辆车：血量不变
+                E[i].FormTo = 0;
+                return;
+            }
+            var def = Rules.Units[E[i].Unit];
+            if (!down || was || def.OtherForm < 0 || E[i].M.NoPower) return;   // 断了电机构动不了（ARC-R274）；已经在变的照样变完
+            int ticks = Math.Max(1, Ticks(def.TransformSec));
+            E[i].FormTo = def.OtherForm + 1; E[i].FormDoneTick = Tick + ticks;
+            Emit(MatchEventType.VehicleTransform, i, def.OtherForm, E[i].M.Pos, ticks);
+        }
+
+        bool[] transformHeld = new bool[0];
+
+        const float JumpOffBand = 0.6f;   // 起跳的头一两步：脚离地面不超过这么高（几何上的量：跳起来一个 tick 升不了这么多）
 
         /// <summary>这名玩家是不是正开着车。</summary>
         public bool IsDriving(int player) { int q = SlotOf[player]; return Driving != null && q >= 0 && Driving[q] >= 0; }
@@ -169,8 +228,10 @@ namespace StarStaker.Sim
                 if (!E[i].Deployed || !E[i].Alive) continue;
                 if (Driving[q] >= 0)
                 {
-                    if (Terrain.LevelSpace(E[i].M.Room) && E[i].M.Y < Terrain.Course.FailBelowY) { LeaveCar(i, true); continue; }   // 连车带人掉出去了：车没了，人按掉下去算（球面房间里掉不下去）
+                    if (Terrain.Course != null && Terrain.LevelSpace(E[i].M.Room) && E[i].M.Y < Terrain.Course.FailBelowY) { LeaveCar(i, true); continue; }   // 连车带人掉出去了：车没了，人按掉下去算（球面房间里掉不下去）
                     if (LastInput[q].MoveZ < -40 && (LastInput[q].Buttons & InputCmd.Jump) != 0) { LeaveCar(i, false); continue; }
+                    StepTransform(i, q);
+                    StepArms(i, q);   // 车上的攻击组件（ARC-R269）
                     // 碾压：碰到的敌人隔一会儿扣一次
                     if (Tick % Math.Max(1, Ticks(inner.CarCrushSec)) == 0)
                     {
@@ -185,11 +246,27 @@ namespace StarStaker.Sim
                     }
                     continue;
                 }
-                if (Tick - carExitTick[q] < Ticks(inner.CarReenterSec) || E[i].M.VelY > 0f) continue;
+                if (Tick - carExitTick[q] < Ticks(inner.CarReenterSec)) continue;
+                // 在车旁起跳：坐进去（ARC-R241，用户 2026-12-13 18:45：“人在车旁跳起就默认要驾驶，不管车多高，都有一个一跃而起从顶部入舱的动画动作”）。
+                // 起跳就是这一步按着跳跃、正往上升、脚还贴着地面附近；入舱的那一跃是客户端的动画，模拟里当场就换成车
+                if (E[i].M.VelY > 0f)
+                {
+                    if ((LastInput[q].Buttons & InputCmd.Jump) == 0 || E[i].M.Y - Terrain.Ground(E[i].M.Room, E[i].M.Pos.X, E[i].M.Pos.Z, Rules.Units[E[i].Unit].Radius, E[i].M.Y) > JumpOffBand) continue;
+                    int best = -1; float bestD = float.MaxValue;
+                    for (int c = 0; c < Count; c++)
+                    {
+                        if (!E[c].IsCar || !E[c].Alive || E[c].M.Room != E[i].M.Room || Tick < E[c].ReadyTick) continue;   // 还在组装的坐不进去（ARC-R258）
+                        float reach = Rules.Units[E[c].Unit].Radius + inner.CarBesideReach, d = Toward(i, E[c].M.Pos).LenSq;
+                        if (d <= reach * reach && Math.Abs(E[i].M.Y - E[c].M.Y) <= Rules.BodyHeight && d < bestD) { bestD = d; best = c; }
+                    }
+                    if (best >= 0) EnterCar(i, best);
+                    continue;
+                }
+                if (E[i].M.Chute) continue;   // 打着降落伞往下飘：不会又落回刚下的那辆车里（车就在正下方，ARC-R245）
                 // 从上面落到车顶上：坐进去
                 for (int c = 0; c < Count; c++)
                 {
-                    if (!E[c].IsCar || !E[c].Alive || E[c].M.Room != E[i].M.Room) continue;
+                    if (!E[c].IsCar || !E[c].Alive || E[c].M.Room != E[i].M.Room || Tick < E[c].ReadyTick) continue;
                     float top = E[c].M.Y + inner.CarTopHeight, r = Rules.Units[E[c].Unit].Radius;
                     if (Toward(i, E[c].M.Pos).LenSq > r * r || E[i].M.Y > top + 0.05f || E[i].M.Y < top - inner.CarEnterBand) continue;
                     if (E[i].M.VelY >= 0f && E[i].M.PeakY < top) continue;   // 没有从车顶以上落下来过：是从旁边走进来的

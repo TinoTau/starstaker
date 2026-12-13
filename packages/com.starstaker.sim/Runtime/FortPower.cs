@@ -14,8 +14,10 @@ namespace StarStaker.Sim
     /// <summary>
     /// 断电的先后（数字小的先保）。传送门 > 悬浮 > 移动：ARC-R38（用户 2026-12-11 23:22）。
     /// 外墙武器 > 机器人车间 > 其他：用户 2026-12-12 06:57。前三种现在还没有耗电的东西，先把次序写在这一处。
+    /// 开着的载具排在最后（ARC-R274，用户 2026-12-13 21:23：“总能源是指堡垒能源分配，载具的所有机关都会额外消耗能源”；ARC-R277 断电先后选了“排在最后”）：
+    /// 一辆车算一个用电的，几辆车按玩家的位置先后。
     /// </summary>
-    public enum PowerClass { Portal = 0, Hover = 1, Move = 2, WallWeapon = 3, Workshop = 4, Other = 5 }
+    public enum PowerClass { Portal = 0, Hover = 1, Move = 2, WallWeapon = 3, Workshop = 4, Other = 5, Vehicle = 6 }
 
     [Flags]
     public enum BuildingDown : byte { None = 0, Destroyed = 1, Unpowered = 2, Infiltrated = 4 }
@@ -55,16 +57,32 @@ namespace StarStaker.Sim
             StepFortPower();
         }
 
-        /// <summary>这栋建筑想用多少电、排在哪一级。不用电的返回 0。</summary>
+        /// <summary>这栋建筑想用多少电、排在哪一级。不用电的返回 0。被渗透的建筑照样占电（ARC-R07、ARC-R56）：渗透的意思是它仍在运行、只是不产出结果。</summary>
         float PowerWanted(int b, out PowerClass cls)
         {
-            var f = Rules.Pve.Fort; var u = Terrain.Fort.Units[b];
             cls = PowerClass.Other;
             if ((FortDown[b] & BuildingDown.Destroyed) != 0) return 0f;
-            // 被渗透的建筑照样占电（ARC-R07、ARC-R56）：渗透的意思是它仍在运行、只是不产出结果
-            if (u.Class == PartClass.Wall) { cls = PowerClass.WallWeapon; return f.TurretPower; }
-            if (u.Kind == FacilityKind.Workshop) { cls = PowerClass.Workshop; return f.WorkshopPower; }
-            return 0f;
+            return BuildingPower(Terrain.Fort, b, Rules, out cls);
+        }
+
+        /// <summary>
+        /// 一栋完好的建筑要用多少电、排在哪一级（对局里与编辑器检查“耗电不超过发电”同一段，ARC-R302）。
+        /// 粘在这一栋上的攻击组件、门和机关各耗各的电（ARC-R298、R301，与载具同一张 VehicleRules.Power）：外墙排在“外墙武器”那一级。
+        /// </summary>
+        public static float BuildingPower(Baked fort, int b, MatchRuleSet rules, out PowerClass cls)
+        {
+            var u = fort.Units[b];
+            float arms = 0f;
+            foreach (int k in u.Solids)
+            {
+                var p = fort.Parts[k];
+                if (p.Class == PartClass.Door) arms += rules.Pve.Fort.DoorPower;   // 门也是会动的机关（ARC-R305、R273）
+                else if (Bake.IsAttachment(p)) arms += rules.Vehicles.Power[(int)p.Vehicle];
+            }
+            cls = PowerClass.Other;
+            if (u.Class == PartClass.Wall) { cls = PowerClass.WallWeapon; return arms; }
+            if (u.Kind == FacilityKind.Workshop) { cls = PowerClass.Workshop; return rules.Pve.Fort.WorkshopPower + arms; }
+            return arms;
         }
 
         /// <summary>每个 tick 一次（有建筑被毁、被渗透时也立刻算一次）：重算每栋建筑的状态、供电与耗电。</summary>
@@ -89,6 +107,16 @@ namespace StarStaker.Sim
                     demand += want;
                     if (!cut && want <= left) { left -= want; continue; }
                     cut = true; FortDown[b] |= BuildingDown.Unpowered;
+                }
+            // 开着的载具（ARC-R274）：建筑都给过了，剩下的电按玩家的位置先后一辆一辆给；给不上的那辆和它后面的都断电（开不动，浮空的落地）
+            if (Driving != null)
+                for (int q = 0; q < Driving.Length; q++)
+                {
+                    if (Driving[q] < 0) continue;
+                    int i = SlotEntity[q]; float want = Rules.Units[E[i].Unit].Power;
+                    demand += want;
+                    if (!cut && want <= left) { left -= want; E[i].M.NoPower = false; continue; }
+                    cut = true; E[i].M.NoPower = true;
                 }
             PowerSupply = supply; PowerDemand = demand;
         }

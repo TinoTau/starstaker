@@ -122,6 +122,7 @@ namespace StarStaker.Sim
                 E[octFirst + k].M.Y = Terrain.FortBase;
             }
             InitFortPower();
+            InitFortArms();   // 堡垒上的攻击组件（ARC-R298）
             animals = new AnimalState[animalCount];
             displaced = new bool[SlotEntity.Length]; displaceTo = new Vec2[SlotEntity.Length];
             fortField = new DistanceField(Terrain.NavN);
@@ -194,7 +195,7 @@ namespace StarStaker.Sim
             }
             StepZoneEvent(t);
             StepFortPower();
-            StepTurrets();
+            StepFortArms();   // 堡垒上的攻击组件（ARC-R296 至 R298；原来占位的炮台 StepTurrets 删掉了）
             if (MatchTick >= nextAnimalTick)
             {
                 nextAnimalTick = MatchTick + Ticks(rng.Range(p.Animals.EveryMinSec, p.Animals.EveryMaxSec));
@@ -446,24 +447,6 @@ namespace StarStaker.Sim
             Emit(MatchEventType.BeaconPlaced, f, 0, pos);
         }
 
-        // ------------------------------------------------------------------ 外墙上的武器（PVE-72，占位）
-        /// <summary>每个还在的象限一座：冷却好了就打墙角 Range 以内最近的敌人，直接命中（走同一条伤害管线，来源是那个象限）。象限被毁，它的武器也没了。</summary>
-        void StepTurrets()
-        {
-            var w = Rules.Weapons[MatchRuleSet.WeaponFortTurret];
-            if (w.Damage <= 0f) return;
-            for (int k = 0; k < Terrain.FortBuildings; k++)
-            {
-                int e = octFirst + k;
-                if (!Terrain.FortBuildingIsWall(k)) continue; // 占位的炮台只长在外墙上；功能设施没有武器
-                if (!FortBuildingWorking(k) || Tick < E[e].NextAttackTick) continue; // 被毁、断电、被渗透都不开火（ARC-06）
-                int t = NearestHostile(E[e].M.Room, Terrain.FortBuildingCorner(k, 0f), w.Range, E[e].Faction, -1);
-                if (t < 0) continue;
-                E[e].NextAttackTick = Tick + Ticks(w.CooldownSec);
-                Damage(e, E[e].Faction, BandOf(e), t, w, w.Damage, 0, 0, -1);
-            }
-        }
-
         // ------------------------------------------------------------------ 地貌的招牌事件（PVE-13、WLD-114 至 117）
         // 事件对玩家、机器人、怪物一视同仁：挪位置走 Displace，伤害走伤害管线（来源是环境：没有阵营，不分敌我）。
         void StepZoneEvent(float t)
@@ -671,6 +654,14 @@ namespace StarStaker.Sim
             Emit(MatchEventType.AnimalAppeared, free, high ? 1 : 0, E[free].M.Pos);
         }
 
+        /// <summary>能源动物 i 被玩家 by 抓到了（紧跟着追满了进度，或者被他车上的铁笼套住，ARC-R268）。</summary>
+        void CaptureAnimal(int i, int by)
+        {
+            E[i].Alive = false;
+            AnimalsCaptured++;
+            if (Events != null) { var e = new MatchEvent { Tick = Tick, Type = MatchEventType.AnimalCaptured, A = by, B = i, C = E[i].Unit == MatchRuleSet.UnitAnimalHigh ? 1 : 0, X = E[i].M.Pos.X, Z = E[i].M.Pos.Z }; Events.OnEvent(in e); }
+        }
+
         /// <summary>
         /// 能源动物的个体行为：玩家靠近到 FleeRange 就背着他跑（走的是与别的单位同一条移动规则，跑不过水和崖壁）；
         /// 有玩家紧跟在 FollowRange 以内，进度每 tick 加一，否则按 LoseMul 倍往回掉；进度满了被那名玩家捕获。太久没人抓到就离开。
@@ -696,12 +687,7 @@ namespace StarStaker.Sim
             E[i].M.Vel = run * def.Speed;
             if (near >= 0 && best <= a.FollowRange * a.FollowRange) animals[k].Near += 1f;
             else animals[k].Near = Math.Max(0f, animals[k].Near - a.LoseMul);
-            if (animals[k].Near >= animals[k].NeedTicks)
-            {
-                E[i].Alive = false;
-                AnimalsCaptured++;
-                if (Events != null) { var e = new MatchEvent { Tick = Tick, Type = MatchEventType.AnimalCaptured, A = near, B = i, C = E[i].Unit == MatchRuleSet.UnitAnimalHigh ? 1 : 0, X = E[i].M.Pos.X, Z = E[i].M.Pos.Z }; Events.OnEvent(in e); }
-            }
+            if (animals[k].Near >= animals[k].NeedTicks) CaptureAnimal(i, near);
             else if (MatchTick >= animals[k].LeaveTick)
             {
                 E[i].Alive = false;

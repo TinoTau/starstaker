@@ -38,6 +38,7 @@ namespace StarStaker.Sim.Net
         public bool Beam; public int BeamTarget;
         public float Size;               // 体型倍数（1 为正常；被肉鸽范围 6 级缩小时小于 1）
         public bool Staggered; public bool Windup; // 正在发射激光；BeamTarget 为 -1 表示没照到人
+        public bool Chute, RocketUp, RocketDash, NoPower;   // 打着降落伞、火箭跳正往上冲、火箭冲刺当中、开着的车断了电（ARC-R289：画别人的车）
     }
 
     public struct RemoteProjectile { public int Id, Room, Weapon, Owner; public Vec2 Pos; public float Y; public float Angle; }
@@ -102,7 +103,7 @@ namespace StarStaker.Sim.Net
         public PveView Pve;
         public GrowthView Growth;
         /// <summary>自己的护盾上限：机体的、组队的倍率、护盾属性等级（随快照下发；还没收到时按没穿装备算）。与 Simulation.MaxShieldOf 同一个算法。</summary>
-        public float OwnMaxShield { get { return Rules.Units[Unit].MaxShield * Rules.Pve.PartyShield(Unit) * Rules.Equip.ShieldMul(Growth.Seen && Growth.Own && Growth.Attrs != null ? Growth.Attrs[Attr.Shield] : 0); } }
+        public float OwnMaxShield { get { return Rules.Units[Unit].MaxShield * Rules.Pve.PartyShield(Unit) * Rules.Equip.ShieldMul(Growth.Seen && Growth.Own && Growth.Attrs != null && !Rules.Units[Unit].Drivable ? Growth.Attrs[Attr.Shield] : 0); } }   // 开着车：车的血量，不按装备放大（与 Simulation.MaxShield 同一条）
         public readonly List<ClientEvent> Events = new List<ClientEvent>(); // 由使用者读取后清空
 
         // ---- 预测历史 ----
@@ -192,6 +193,13 @@ namespace StarStaker.Sim.Net
                 field.Add(new Obstacle { Kind = o.Kind, Flags = o.Flags, Faction = o.Faction, Room = o.Room, Pos = o.Pos, Facing = o.Facing, Width = o.Width, Arc = o.Arc, Body = o.Body, Gravity = o.Gravity, Y = o.Y, Lift = o.Lift, Top = ObjectShape.TopOf(Rules, o.Kind, o.Y, o.Body) });
             }
             return field;
+        }
+
+        /// <summary>造一辆自己存过的载具（ARC-R250）：载具的编号。造好了有 VehicleBuilt 事件，造不了有 VehicleRefused。</summary>
+        public int WriteBuildVehicle(byte[] dst, string vehicleId)
+        {
+            var w = new W(dst); w.U8(Proto.CBuildVehicle); w.Text(vehicleId);
+            return w.N;
         }
 
         /// <summary>换装：想穿成的整身装备（Loadout.ToString 的文本）。结果由 SGear 回来。</summary>
@@ -344,6 +352,16 @@ namespace StarStaker.Sim.Net
                     r.Done(); GearSeq++;
                     break;
                 }
+                case Proto.SVehicleDef:
+                {
+                    // 这一局多了一种载具单位（ARC-R250）：用和服务器同一个函数加，编号必须一样
+                    int unit = r.U16(); string text = r.Text();
+                    r.Done();
+                    if (Rules == null) throw new ProtocolException("a vehicle arrived before the welcome");
+                    int got = Rules.AddVehicleUnit(Blueprint.Parse(text));
+                    if (got != unit) throw new ProtocolException("server added vehicle unit " + unit + ", this client made it unit " + got);
+                    break;
+                }
                 case Proto.SBag:
                 {
                     ReadBag(ref r);
@@ -436,7 +454,8 @@ namespace StarStaker.Sim.Net
 
         void ReadSnapshot(ref R r, double nowMs)
         {
-            var h = Proto.ReadSnapshotHeader(ref r, Rules != null && Rules.Inner.Enabled, Rules != null && Rules.Infiltration.Mode != InfiltrationMode.None);
+            var h = Proto.ReadSnapshotHeader(ref r, Rules != null && Rules.Inner.Enabled, Rules != null && Rules.Infiltration.Mode != InfiltrationMode.None, Rules != null && Rules.HasFortress);
+            if (Terrain != null && Terrain.HasFort) Terrain.SetFortDoors(h.FortDoors);   // 门开着就不挡自己的预测（ARC-R305）
             int tick = h.Tick;
             if (M.Snapshots > 0 && tick <= ServerTick) return; // 不可靠传输下可能乱序：旧快照丢弃
             M.Snapshots++;

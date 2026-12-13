@@ -22,6 +22,43 @@ namespace StarStaker.Sim
         public int FortBuildingMask;       // 还在的建筑：第 k 位对应第 k 栋
         public int FortWallBits;           // 哪几栋是外墙（其余是功能设施）；由蓝图决定，不变
         public bool FortBuildingAlive(int b) { return (FortBuildingMask & (1 << b)) != 0; }
+
+        // ---- 门（ARC-R305、R307）：堡垒蓝图里的门零件，第 k 扇是 FortDoorPart[k] 号零件。开着的门不挡路、不挡弹道；关着的就是一块墙 ----
+        public const int MaxFortDoors = 32;     // “开着的门”是一个 32 位的位掩码
+        public int[] FortDoorPart = new int[0];
+        public int FortDoorOpen;                // 开着的门：第 k 位对应第 k 扇
+        public bool FortDoorIsOpen(int k) { return (FortDoorOpen & (1 << k)) != 0; }
+        /// <summary>寻路用的方块体：不算门（门开着、关着寻路都当能走：己方单位走到门口门就开；敌人走到门口门是关的，就去打墙）。没有堡垒时为 null，寻路用 Solids。</summary>
+        public SolidSet NavSolids;
+
+        /// <summary>哪几扇门开着（模拟每个 tick 定，客户端按快照里带的设）。变了才重建方块体；不动 Version（不重发地形、不重建寻路，寻路本来就不算门）。</summary>
+        public void SetFortDoors(int mask)
+        {
+            if (mask == FortDoorOpen) return;
+            FortDoorOpen = mask;
+            RebuildFortSolids();
+        }
+
+        /// <summary>第 i 块方块体此刻挡不挡（还在的建筑里的、不是开着的门）。</summary>
+        bool FortSolidStands(int i, bool forNav)
+        {
+            if (!FortBuildingAlive(Fort.UnitOfSolid[i])) return false;
+            if (Fort.Parts == null || Fort.Parts[i].Class != PartClass.Door) return true;
+            if (forNav) return false;
+            int k = Array.IndexOf(FortDoorPart, i);
+            return k < 0 || !FortDoorIsOpen(k);
+        }
+
+        void RebuildFortSolids()
+        {
+            var stand = new System.Collections.Generic.List<Solid>(); var nav = new System.Collections.Generic.List<Solid>();
+            for (int i = 0; i < Fort.Solids.Items.Length; i++)
+            {
+                if (FortSolidStands(i, false)) stand.Add(Fort.Solids.Items[i]);
+                if (FortSolidStands(i, true)) nav.Add(Fort.Solids.Items[i]);
+            }
+            Solids = new SolidSet(stand.ToArray()); NavSolids = new SolidSet(nav.ToArray());
+        }
         public bool FortBuildingIsWall(int b) { return (FortWallBits & (1 << b)) != 0; }
         /// <summary>土著与机器人此刻可以去拆的建筑（ARC-R43）：还有外墙就只有外墙；外墙全部拆完之后才是功能设施。</summary>
         public int FortSiegeMask { get { int walls = FortBuildingMask & FortWallBits; return walls != 0 ? walls : FortBuildingMask; } }
@@ -66,6 +103,10 @@ namespace StarStaker.Sim
             if (Fort.Units.Length > MaxFortBuildings) throw new InvalidOperationException("the fortress has " + Fort.Units.Length + " buildings; the 'buildings still standing' mask holds " + MaxFortBuildings);
             FortWallBits = 0;
             for (int b = 0; b < Fort.Units.Length; b++) if (Fort.Units[b].Class == PartClass.Wall) FortWallBits |= 1 << b;
+            var doors = new System.Collections.Generic.List<int>();
+            for (int i = 0; i < Fort.Parts.Length; i++) if (Fort.Parts[i].Class == PartClass.Door) doors.Add(i);
+            if (doors.Count > MaxFortDoors) throw new InvalidOperationException("the fortress has " + doors.Count + " doors; the 'doors open' mask holds " + MaxFortDoors);
+            FortDoorPart = doors.ToArray(); FortDoorOpen = 0;   // 一开始都关着
             FortBuildingMask = -1; // 与任何有效的值都不同：下面这次一定重建
             SetFortBuildings((1 << Fort.Units.Length) - 1);
         }
@@ -92,9 +133,7 @@ namespace StarStaker.Sim
         {
             if (mask == FortBuildingMask) return;
             FortBuildingMask = mask;
-            var alive = new System.Collections.Generic.List<Solid>();
-            for (int i = 0; i < Fort.Solids.Items.Length; i++) if (FortBuildingAlive(Fort.UnitOfSolid[i])) alive.Add(Fort.Solids.Items[i]);
-            Solids = new SolidSet(alive.ToArray());
+            RebuildFortSolids();
             Version++;
         }
 

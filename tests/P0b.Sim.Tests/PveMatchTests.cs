@@ -42,7 +42,7 @@ namespace StarStaker.Sim.Tests
             r.Pods.ProduceEverySec = 1e6f;
             r.Pve.MatchSec = 1e5f; r.Pve.EliteEverySec = 5e4f; r.Pve.BossLastSec = 10f;
             r.Pve.HurricaneEverySec = 1e6f;
-            r.Weapons[MatchRuleSet.WeaponFortTurret].Damage = 0f; // 外墙上的武器不开火：这些测试各看一件事，由 WallTurrets… 那一条专门测它
+            r.Pve.Fort.WeaponsFire = false; // 堡垒上的攻击组件不开火：这些测试各看一件事，由 FortWeapons… 那一条专门测它（原来是把占位炮台的伤害设成 0，ARC-R298）
             return r;
         }
 
@@ -55,7 +55,7 @@ namespace StarStaker.Sim.Tests
             var r = Pve(Landform.Plain, civ);
             r.Pve.Animals.FirstSec = 1e6f; r.Pods.ProduceEverySec = 1e6f; r.Pve.HurricaneEverySec = 1e6f;
             r.Pve.EliteEverySec = 5f; r.Pve.MatchSec = 200f; r.Pve.BossLastSec = 150f;
-            r.Weapons[MatchRuleSet.WeaponFortTurret].Damage = 0f;
+            r.Pve.Fort.WeaponsFire = false;
             Log log; var s = Start(r, out log);
             s.Step();
             // 玩家站到堡垒外面的空地上（在墙里面精英看不见他，只会去拆墙），并且打不死
@@ -187,8 +187,11 @@ namespace StarStaker.Sim.Tests
             // 用户 2026-12-12 06:57：现有 PvE 堡垒里放一座能源设施、一座机器人车间，所以是六栋建筑，每栋是总耐久的六分之一（ARC-R44）
             Assert.Equal("pve-fort", r.Pve.Fort.Layout);
             Assert.Equal(r.Units[MatchRuleSet.UnitFortBuilding].MaxShield, r.Pve.FortHealth / 6f);
-            // 供电的占位数值（统一架构 A3）：一座能源设施 100；四栋外墙的炮台各 15、车间 40，合计正好 100
-            Assert.Equal(100f, r.Pve.Fort.EnergyOutput); Assert.Equal(15f, r.Pve.Fort.TurretPower); Assert.Equal(40f, r.Pve.Fort.WorkshopPower);
+            // 供电的占位数值（统一架构 A3）：四栋外墙的炮台各 15、车间 40，合计 100；一座能源设施原来 100，ARC-R279 改成 200（留 100 给开着的载具，ARC-R274）
+            Assert.Equal(200f, r.Pve.Fort.EnergyOutput); Assert.Equal(40f, r.Pve.Fort.WorkshopPower);
+            // 每栋外墙上的攻击组件合起来耗电 15（ARC-R298 取代占位炮台时取的：和原来一座炮台的耗电一样）
+            var baked = Bake.Run(Blueprints.Fort(r.Pve.Fort), new Vec3(0f, 0f, 0f));
+            for (int b = 0; b < 4; b++) { float pw = 0f; foreach (int k in baked.Units[b].Solids) if (Bake.IsAttachment(baked.Parts[k])) pw += r.Vehicles.Power[(int)baked.Parts[k].Vehicle]; Assert.Equal(15f, pw); }
             Assert.Equal(11f, r.Pve.Fort.FacilityOffset); Assert.Equal(3f, r.Pve.Fort.FacilityHalf); Assert.Equal(4f, r.Pve.Fort.FacilityHeight);
             // 部位：破坏 6%，断裂再 9%（PVE-20）；单手剑、步枪、激光能断裂，锤子、榴弹不能（PVE-18、19）
             Assert.Equal(0.06f, MatchRuleSet.PartBreakFraction); Assert.Equal(0.09f, MatchRuleSet.PartSeverFraction);
@@ -1270,12 +1273,54 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(300f, s.E[p].Shield); Assert.Equal(0, s.E[m3].WindTargetPlus1);
         }
 
+        // ARC-R300（用户 2026-12-14：“要有收起和展开”）：攻击组件平时收着；射程里有敌人才展开，展开完了才出手；附近没敌人一段时间收回去；断电时停在原处
         [Fact]
-        public void WallTurretsShootTheNearestEnemyInRangeAndDieWithTheirWallBuilding()
+        public void FortWeaponsStayRetractedUntilAnEnemyComesInRangeThenDeployFireAndRetractAgain()
         {
-            // PVE-72（占位）：每个还在的象限一座武器，打墙角射程内最近的敌人，飞行的也打；象限被毁就不再开火
             var r = Quiet(Pve(Landform.Plain, 1));
-            var tw = r.Weapons[MatchRuleSet.WeaponFortTurret]; tw.Damage = 15f;
+            r.Pve.Fort.WeaponsFire = true;
+            float range = r.Weapons[MatchRuleSet.WeaponVehicleLaser].Range;
+            Log log;
+            var s = Start(r, out log);
+            var t = s.Terrain;
+            int b = t.FortBuildingAt(true, false);
+            Run(s, 1);
+            for (int k = 0; k < t.FortBuildings; k++) Assert.Equal(0f, s.FortArmDeploy01(k));   // 没有敌人：都收着
+            Vec2 corner = t.FortBuildingCorner(b, 0f), dir = (corner - t.FortCentre).Normalized;
+            int m = Native(s, r.Pve.NativeFlyer, corner.X + dir.X * (range - 5f), corner.Z + dir.Z * (range - 5f), true);
+            float full = s.E[m].Shield;
+            // 展开到一半：还不出手
+            Run(s, r.Pve.Fort.ArmDeploySec * 0.5f);
+            Assert.InRange(s.FortArmDeploy01(b), 0.3f, 0.7f);
+            Assert.Equal(full, s.E[m].Shield);
+            // 展开完了就打
+            Run(s, r.Pve.Fort.ArmDeploySec * 0.5f + 0.6f);
+            Assert.Equal(1f, s.FortArmDeploy01(b));
+            Assert.True(s.E[m].Shield < full || !s.E[m].Alive, "deployed arms did not fire at a flyer in range");
+            // 敌人没了：等 ArmRetractDelaySec 之前还展开着，之后收回去
+            s.E[m].Alive = false;
+            Run(s, r.Pve.Fort.ArmRetractDelaySec - 0.5f);
+            Assert.Equal(1f, s.FortArmDeploy01(b));
+            Run(s, 0.5f + r.Pve.Fort.ArmDeploySec + 0.2f);
+            Assert.Equal(0f, s.FortArmDeploy01(b));
+            // 断电（能源设施毁掉）：敌人来了也不展开
+            for (int k = 0; k < t.FortBuildings; k++)
+                if (t.Fort.Units[k].Kind == FacilityKind.Energy) s.Damage(-1, -1, 0, s.FortBuildingEntity(k), W(s, MatchRuleSet.WeaponEnvironment), WallFull * 100f, 0, 0, -1);
+            Run(s, 0.2);
+            Assert.False(s.FortBuildingWorking(b));
+            int m2 = Native(s, r.Pve.NativeFlyer, corner.X + dir.X * (range - 5f), corner.Z + dir.Z * (range - 5f), true);
+            Run(s, r.Pve.Fort.ArmDeploySec + 0.5f);
+            Assert.Equal(0f, s.FortArmDeploy01(b));
+            Assert.True(s.E[m2].Alive);
+        }
+
+        [Fact]
+        public void FortWeaponsShootTheNearestEnemyInRangeAndDieWithTheirWallBuilding()
+        {
+            // ARC-R298（取代 PVE-72 的占位炮台）：每栋外墙墙角上的火炮、激光炮打射程内最近的敌人，飞行的也打；那一栋被毁就不再开火
+            var r = Quiet(Pve(Landform.Plain, 1));
+            r.Pve.Fort.WeaponsFire = true;
+            var tw = new WeaponDef { Range = Math.Max(r.Weapons[MatchRuleSet.WeaponVehicleCannon].Range, r.Weapons[MatchRuleSet.WeaponVehicleLaser].Range), CooldownSec = r.Weapons[MatchRuleSet.WeaponVehicleLaser].CooldownSec };   // 够得着的最远处、两下之间多久
             Log log;
             var s = Start(r, out log);
             var t = s.Terrain;
@@ -2104,7 +2149,7 @@ namespace StarStaker.Sim.Tests
         {
             r = Quiet(MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Plain, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = tuning }));
             r.Pods.ProduceEverySec = 2f;        // Quiet 把车间关了；这里要看它开工、停工
-            r.Weapons[MatchRuleSet.WeaponFortTurret].Damage = 15f;   // Quiet 把炮台也关了；这里要看它开火、停火
+            r.Pve.Fort.WeaponsFire = true;   // Quiet 把堡垒的攻击组件也关了；这里要看它开火、停火
             Log log;
             var s = Start(r, out log);
             Assert.Equal(FacilityKind.Energy, s.Terrain.Fort.Units[EnergyB].Kind); Assert.Equal(FacilityKind.Workshop, s.Terrain.Fort.Units[WorkshopB].Kind);
@@ -2120,14 +2165,14 @@ namespace StarStaker.Sim.Tests
             return n;
         }
 
-        /// <summary>东南角那栋外墙的炮台此刻会不会开火：在它的射程里放一只不动的飞行怪物，看它掉不掉护盾。</summary>
+        /// <summary>这栋外墙墙角上的攻击组件此刻会不会开火：在激光炮的射程里放一只不动的飞行怪物，看它掉不掉护盾。</summary>
         static bool TurretFires(Simulation s, int wall)
         {
-            var tw = s.Rules.Weapons[MatchRuleSet.WeaponFortTurret];
+            var tw = s.Rules.Weapons[MatchRuleSet.WeaponVehicleLaser];   // 墙角上的激光炮（ARC-R298）：在它的射程里放靶子
             Vec2 corner = s.Terrain.FortBuildingCorner(wall, 0f); Vec2 dir = (corner - s.Terrain.FortCentre).Normalized;
             int m = Native(s, s.Rules.Pve.NativeFlyer, corner.X + dir.X * (tw.Range - 5f), corner.Z + dir.Z * (tw.Range - 5f), true);
             float full = s.E[m].Shield;
-            Run(s, tw.CooldownSec * 2.5f);
+            Run(s, 1.25);   // 原来占位炮台的 0.5 秒冷却 × 2.5：激光炮轮到就打，等这么久足够；时长不变，后面数车间造了几台的测试不受影响
             bool hit = s.E[m].Shield < full || !s.E[m].Alive;
             s.E[m].Alive = false; s.E[m].Deployed = false;
             return hit;
@@ -2138,7 +2183,7 @@ namespace StarStaker.Sim.Tests
         {
             MatchRuleSet r;
             var s = PowerSim(out r);
-            Assert.Equal(100f, s.PowerSupply); Assert.Equal(100f, s.PowerDemand);   // 四座炮台各 15、车间 40
+            Assert.Equal(200f, s.PowerSupply); Assert.Equal(100f, s.PowerDemand);   // 四栋外墙上的攻击组件各 15、车间 40；发电 200（ARC-R279、R298）
             for (int b = 0; b < 6; b++) Assert.True(s.FortBuildingWorking(b));
             Assert.True(TurretFires(s, s.Terrain.FortBuildingAt(true, false)));
             int before = Built(s);
@@ -2171,7 +2216,7 @@ namespace StarStaker.Sim.Tests
             var s = PowerSim(out r);
             int built = Built(s);
             Raze(s, WorkshopB);
-            Assert.Equal(100f, s.PowerSupply); Assert.Equal(60f, s.PowerDemand);     // 废墟不耗电
+            Assert.Equal(200f, s.PowerSupply); Assert.Equal(60f, s.PowerDemand);     // 废墟不耗电；发电 200（ARC-R279）
             Run(s, 10);
             Assert.Equal(built, Built(s));
             Assert.True(TurretFires(s, s.Terrain.FortBuildingAt(true, false)));
@@ -2260,7 +2305,7 @@ namespace StarStaker.Sim.Tests
             MatchRuleSet r;
             r = Quiet(MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Plain, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, LagCompMaxMs = 350f,
                 Tuning = new[] { "Pve.Fort.Layout=walls" } }));
-            r.Pods.ProduceEverySec = 2f; r.Weapons[MatchRuleSet.WeaponFortTurret].Damage = 15f;
+            r.Pods.ProduceEverySec = 2f; r.Pve.Fort.WeaponsFire = true;
             Log log;
             var s = Start(r, out log);
             Run(s, 10);
@@ -2416,13 +2461,13 @@ namespace StarStaker.Sim.Tests
             var w = new W(new byte[Proto.MaxMessage]);
             Proto.WriteSnapshot(ref w, s2, me, s2.E[me].Faction, null);
             var rd = new R(w.B, 0, w.N); rd.U8();
-            var h = Proto.ReadSnapshotHeader(ref rd, false, true);
+            var h = Proto.ReadSnapshotHeader(ref rd, false, true, true);   // v83：有堡垒的局快照头里多了门的位掩码（ARC-R305）
             Assert.Single(h.InfEntity); Assert.Equal(me, h.InfEntity[0]); Assert.Equal(-1, h.InfBuilding[0]); Assert.InRange(h.InfProgress[0], 0.45f, 0.55f);
             Run(s2, 2.7);
             w = new W(new byte[Proto.MaxMessage]);
             Proto.WriteSnapshot(ref w, s2, me, s2.E[me].Faction, null);
             rd = new R(w.B, 0, w.N); rd.U8();
-            h = Proto.ReadSnapshotHeader(ref rd, false, true);
+            h = Proto.ReadSnapshotHeader(ref rd, false, true, true);
             Assert.Equal(1, h.InfBuilding[0]); Assert.Equal(0f, h.InfProgress[0]);
         }
 

@@ -24,6 +24,8 @@ namespace StarStaker.P0c
         int side = Proto.SideAuto, tier = Proto.TierNone;
         // 玩法选择（服务器带 --rooms 启动时）：0 = 服务器启动时指定的那一个；其余由客户端在连接地址的查询串里选，换玩法不用重启服务器
         int mode = 0, pveLandform = 0, pveCiv = 1, pveCase = 0, pveMates = 0;
+        string pveFort;                          // 建房时选的堡垒（ARC-R303）：null 是内置的，否则是自己存在服务器上的那一座的编号
+        List<string[]> pveForts; string pveFortMsg = "";   // 自己存过的堡垒（编号、名字）
         Vector2 menuScroll;
         // 装备的属性、套装、副武器、滞空不再在大厅里用开关指定（EQP-60，用户 2026-12-10：“不要再用测试菜单来设定装备了，改成在装备栏里真正穿上装备”）：进了对局按 I 打开装备界面穿
         bool pvpGrowth;         // 测试用：PvP 玩法里开不开局内成长（房间选项 Growth.Enabled=true）
@@ -35,7 +37,7 @@ namespace StarStaker.P0c
         /// <summary>稀有程度（0 到 3）的颜色：地上的光柱与背包里的格子用同一份。</summary>
         public static Color LootColor(int rarity) { return LootColors[Mathf.Clamp(rarity, 0, LootColors.Length - 1)]; }
         // 六种玩法，两排各三个。原来还有一项“server default”（不带玩法、进服务器默认的那个房间）：服务器入口只剩一个之后它就是八角笼，留着只是多一个选项（2026-12-11 清掉）
-        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "inner world: side test", "inner world: puzzle test", "inner world: box test", "player level (co-op)", "zone visit (security test)" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship", "solidyard", "innerside", "innerpuzzle", "innerbox", "level", "visit" };
+        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "inner world: side test", "inner world: puzzle test", "inner world: box test", "player level (co-op)", "zone visit (security test)", "vehicle yard" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship", "solidyard", "innerside", "innerpuzzle", "innerbox", "level", "visit", "vehicleyard" };
         /// <summary>主动 PvE 的那几种（大厅里给地貌、文明等级这些选项）。</summary>
         static bool PveModeKey(string k) { return k == "pve"; }
         static bool InnerModeKey(string k) { return k == "innerside" || k == "innerpuzzle" || k == "innerbox" || k == "level"; }
@@ -234,6 +236,93 @@ namespace StarStaker.P0c
         bool SideView { get { return core.Terrain != null && core.Terrain.Course != null && core.Terrain.Course.Side; } }
         bool CloseView { get { return viewMode != 0 && !touchUi && core.Entity >= 0 && core.Alive && !SideView; } }
         /// <summary>箱庭的内部关卡：只有第三人称和 MOBA 两种视角，参考《双影奇境》（ARC-R193、R200：“箱庭里不要第一人称”）。</summary>
+        /// <summary>
+        /// 自己正开着载具（ARC-R95 内部世界的车、ARC-R229 蓝图搭的载具：单位是坐得进去开的，UnitDef.Drivable）。驾驶视角只看这一处。
+        /// </summary>
+        bool Driving { get { return core.Entity >= 0 && core.Alive && core.Rules != null && core.Unit >= 0 && core.Unit < core.Rules.Units.Length && core.Rules.Units[core.Unit].Drivable; } }
+        bool wasDriving; int viewBeforeDriving;
+
+        // ---- 一跃入舱（ARC-R241，用户 2026-12-13 18:45：“人在车旁跳起就默认要驾驶，不管车多高，都有一个一跃而起从顶部入舱的动画动作，夸张搞笑为宜”） ----
+        // 模拟里一起跳就换成了车；这里只是画面：从起跳的地方高高地蹦过车顶、在空中翻两个跟头、头朝下栽进车顶的舱口。时长、高度、翻几圈都是占位
+        struct Leap { public Vector3 From, To; public float Top, Start; }
+        readonly Dictionary<int, Leap> leaps = new Dictionary<int, Leap>();
+        readonly Dictionary<int, Vector3> lastOnFoot = new Dictionary<int, Vector3>();
+        readonly Dictionary<int, bool> lastDriving = new Dictionary<int, bool>();
+        const float LeapSec = 0.9f, LeapOver = 2.5f, LeapTurns = 2f;
+
+        bool Leaping(int id) { Leap l; return leaps.TryGetValue(id, out l) && Time.unscaledTime - l.Start < LeapSec; }
+
+        /// <summary>每帧对每个玩家调一次：刚从走路变成开车，就从上一帧站的地方开始一跃；跃着的时候画那个翻跟头的人。</summary>
+        void LeapFor(int id, Vector3 pos, int unit, int faction)
+        {
+            if (!TrackLeap(id, pos, unit)) return;
+            Leap l;
+            if (!leaps.TryGetValue(id, out l)) return;
+            float t = (Time.unscaledTime - l.Start) / LeapSec;
+            if (t >= 1f) { leaps.Remove(id); return; }
+            // 横着从起跳点挪到车顶正上方；高度是一条抛物线：起跳点 → 车顶以上 LeapOver → 落进车顶（最后一段栽进去、压扁）
+            Vector3 flat = Vector3.Lerp(l.From, l.To, Mathf.SmoothStep(0f, 1f, Mathf.Min(1f, t * 1.4f)));
+            float peak = l.To.y + l.Top + LeapOver, y0 = l.From.y, y1 = l.To.y + l.Top * 0.6f;
+            float y = t < 0.6f ? Mathf.Lerp(y0, peak, 1f - (1f - t / 0.6f) * (1f - t / 0.6f)) : Mathf.Lerp(peak, y1, ((t - 0.6f) / 0.4f) * ((t - 0.6f) / 0.4f));
+            Vector3 dir = l.To - l.From; dir.y = 0f;
+            float yaw = dir.sqrMagnitude > 1e-4f ? Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg : 0f;
+            float spin = Mathf.Min(1f, t / 0.85f) * 360f * LeapTurns + (t > 0.85f ? 180f : 0f);   // 两个跟头，最后头朝下
+            float squash = t > 0.85f ? 1f - (t - 0.85f) / 0.15f * 0.5f : 1f;
+            view.DrawLeaper(new Vector3(flat.x, y, flat.z), yaw, spin, squash, faction);
+        }
+
+        /// <summary>记下这个玩家走路还是开车；刚换成开车就开始一跃。同一帧调几次都一样。返回他现在是不是在开车。</summary>
+        bool TrackLeap(int id, Vector3 pos, int unit)
+        {
+            var def = core.Rules.Units[Mathf.Clamp(unit, 0, core.Rules.Units.Length - 1)];
+            bool was, driving = def.Drivable;
+            if (lastDriving.TryGetValue(id, out was) && driving && !was)
+            {
+                Vector3 from;
+                if (!lastOnFoot.TryGetValue(id, out from)) from = pos;
+                leaps[id] = new Leap { From = from, To = pos, Top = CarTop(def), Start = Time.unscaledTime };
+            }
+            lastDriving[id] = driving;
+            if (!driving) { lastOnFoot[id] = pos; leaps.Remove(id); }
+            return driving;
+        }
+
+        /// <summary>车顶离地多高：蓝图搭的载具按零件的最高处；内部世界的占位小车按它的身高。</summary>
+        static float CarTop(UnitDef def)
+        {
+            if (def.Vehicle == null) return def.Height;
+            float top = 0f;
+            foreach (var part in def.Vehicle.Parts) top = Mathf.Max(top, part.Pos.Y + part.Half.Y);
+            return top;
+        }
+
+        /// <summary>
+        /// 第一、第三人称的眼睛离脚底多高：平时 1.5 米；开着蓝图搭的载具时在驾驶座上面（驾驶座的中心再往上 0.5 米，Claude 先定），从驾驶舱朝外看（ARC-R234）。
+        /// 驾驶座在前后左右的偏移不算（眼睛在车的竖直中线上）。
+        /// </summary>
+        float EyeHeight()
+        {
+            var car = Driving && core.Rules.Units[core.Unit].Vehicle != null ? PosedVehicle(core.Entity, core.Unit, false) : null;   // 变形时眼睛跟着驾驶座升降
+            if (car == null) return 1.5f;
+            foreach (var part in car.Parts) if (part.Vehicle == VehicleKind.Seat) return part.Pos.Y + SeatEyeLift;
+            return 1.5f;
+        }
+        const float SeatEyeLift = 0.5f;   // 占位
+
+        /// <summary>
+        /// 坐进载具就换成驾驶舱视角（ARC-R234“载具的驾驶视角应该是从驾驶舱朝外看”）：第一人称加上驾驶舱的窗框；下车换回原来的视角。
+        /// 开车时照样可以按 V 换。箱庭、横版没有第一人称（旧规矩），那里开车照旧（Claude 先定）。
+        /// </summary>
+        void FollowDriving()
+        {
+            if (core.Entity >= 0 && core.Alive) TrackLeap(core.Entity, SelfRenderPos(), core.Unit);
+            bool now = Driving && !Leaping(core.Entity);   // 一跃入舱的动画放完才进驾驶舱：先在外面看着自己跳进去（ARC-R241）
+            if (now == wasDriving) return;
+            wasDriving = now;
+            if (now) { viewBeforeDriving = viewMode; if (!BoxView && !SideView && !touchUi) viewMode = 2; }
+            else viewMode = viewBeforeDriving;
+        }
+
         bool BoxView { get { return core.Terrain != null && core.Terrain.Course != null && !core.Terrain.Course.Side; } }
         // 箱庭的镜头（占位，手感以后调，ARC-R123）：第三人称在身后多远、比眼睛高多少；MOBA 是《超级马力欧 3D 世界》那样的斜俯视（ARC-R129）
         const float BoxChaseDist = 6f, BoxChaseLift = 1.2f, BoxChaseWallGap = 0.3f, BoxMobaPitch = 45f, BoxMobaDist = 16f;
@@ -353,7 +442,7 @@ namespace StarStaker.P0c
         float squadEndedAt = -1f; // 看到这一局分出胜负的时刻（画“下一局还有几秒”用）；-1：还没结束
 
 
-        static string PlayerKey()
+        public static string PlayerKey()   // 编辑器菜单“把内置载具存进我的载具”也用它（同一个身份）
         {
             string key = PlayerPrefs.GetString("starstaker_player", "");
             if (key.Length == 0) { key = System.Guid.NewGuid().ToString("N"); PlayerPrefs.SetString("starstaker_player", key); PlayerPrefs.Save(); }
@@ -563,6 +652,8 @@ namespace StarStaker.P0c
                 bool capped = canFly && !CloseView && core.Predicted.Y >= mobaTop;
                 if (capped) jumpLatch = false;
                 else if (canFly && kb.spaceKey.isPressed) inButtons |= InputCmd.Jump;
+                if ((kb.tKey.isPressed || transformTap) && Driving) inButtons |= InputCmd.Transform;   // 开着车：T（或驾驶室里的按钮）让全车的运动机构开、关一次（变形，ARC-R270）
+                transformTap = false;
                 // 局内成长：F 用副武器（朝瞄准方向）；1、2、3 把带着的范围、速度、追踪元素用在主武器上，4、5、6 用在副武器上
                 if (core.Rules != null && core.Rules.Growth.Enabled && core.Entity >= 0)
                 {
@@ -813,11 +904,12 @@ namespace StarStaker.P0c
             // 镜头先在“脚下的坐标系”里摆好，再换到真实空间。俯视时屏幕朝上的方向用 northW（随移动连续地转）
             Quaternion frame = view.FrameRot(focus);
             if (core.Entity >= 0 && lookInit) frame = Quaternion.LookRotation(northW, lastUpW);
+            FollowDriving();
             if (BoxView && viewMode == 2) viewMode = 1;   // 从别的玩法带着第一人称进了箱庭：换成第三人称
             if (CloseView)
             {
                 // 第三人称：越肩；第一人称：眼睛的位置。箱庭的第三人称在身后正中、高一点（《双影奇境》那样），并且不穿墙
-                Vector3 eye = view.ToWorld(SelfRenderPos() + Vector3.up * 1.5f);
+                Vector3 eye = view.ToWorld(SelfRenderPos() + Vector3.up * EyeHeight());
                 var look = Quaternion.LookRotation(lookW, camUpW);
                 Vector3 at = viewMode == 2 ? eye + look * Vector3.forward * 0.1f
                     : BoxView ? eye - look * Vector3.forward * BoxChaseDist + look * Vector3.up * BoxChaseLift
@@ -856,6 +948,7 @@ namespace StarStaker.P0c
             }
 
             CineCamera();
+            if (CloseView && viewMode == 2 && Driving && transit == null && cine == null) view.DrawCockpit(cam);   // 驾驶舱的窗框（ARC-R234、R238）
             DrawCommandMarkers();
 
             // 多层房间：俯视里只画当前这一层（ARC-R124）。“当前这一层”按脚下的地面算（跳起来不变）；第一、第三人称和横版不受影响
@@ -900,6 +993,7 @@ namespace StarStaker.P0c
                 {
                     if (!core.Alive) continue;
                     Vector3 sp = SelfRenderPos();
+                    LeapFor(id, sp, core.Unit, e.Faction);   // 在车旁跳起：一跃入舱的动画（ARC-R241）
                     float sg = GroundY(sp.x, sp.z);
                     if (sp.y > sg + 0.05f) view.DrawMarker(new Vector3(sp.x, sg, sp.z), new Color(0.15f, 0.15f, 0.18f), radius * 1.6f); // 离地时在地面画影子，俯视时好判断高度
                     if (viewMode == 2 && CloseView) continue; // 第一人称不画自己的身体
@@ -912,7 +1006,10 @@ namespace StarStaker.P0c
                     var sPose = Animate(id, sp, sWind, true, s01, sHeavy, selfFired, selfFiredHeavy, core.Predicted.StaggerLeft > 0, core.Predicted.InvulnLeft > 0, clockMs < core.OwnBeamUntilMs, clockMs);
                     selfFired = false;
                     view.Alpha = AwayInside(id) ? GhostAlpha : 1f;
-                    view.DrawPlayer(sp, core.Predicted.Facing, e.Faction, e.Unit, e.Golden, core.Predicted.SafeLeft > 0, core.Predicted.InvulnLeft > 0, -1f, true, radius, sPose);
+                    var selfCar = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Vehicle;
+                    if (selfCar != null) DrawDriven(id, core.Unit, sp, core.Predicted.Facing, e.Faction, -1f, core.Predicted.DashLeft > 0, new Vector3(core.Predicted.DashDir.X, 0f, core.Predicted.DashDir.Z), core.Predicted.RocketJump && core.Predicted.VelY > 0f, core.Predicted.NoPower);   // 开着蓝图搭的载具：画车（ARC-R229），零件按机构此刻的位置（ARC-R270），移动组件动起来、火箭风扇（ARC-R289）
+                    else view.DrawPlayer(sp, core.Predicted.Facing, e.Faction, e.Unit, e.Golden, core.Predicted.SafeLeft > 0, core.Predicted.InvulnLeft > 0, -1f, true, radius, sPose);
+                    if (core.Predicted.Chute) view.DrawChute(sp, e.Faction);   // 降落伞（ARC-R245）；别人的在下面画（ARC-R289）
                     view.Alpha = 1f;
                     if (core.Predicted.WindLeft > 0 || core.Predicted.ChargeTicks > 0) view.DrawWindup(sp, radius);
                     if (core.Predicted.StaggerLeft > 0) view.DrawStun(sp, (float)clockMs);
@@ -923,19 +1020,31 @@ namespace StarStaker.P0c
                 {
                     // 机器人与怪物：占位画法（一个带朝向的方块加护盾条），硬直照样提示
                     var unitPos = new Vector3(e.Pos.X, e.Y, e.Pos.Z);
+                    var parked = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Vehicle;
+                    if (parked != null)   // 停着的蓝图载具（ARC-R229）；对局里刚造的还在组装（ARC-R258）
+                    {
+                        float built = AssemblyDone(id);
+                        if (built < 1f) view.DrawVehicleAssembling(unitPos, e.Facing, parked, e.Faction, built, (float)(clockMs * 0.001));
+                        else view.DrawVehicle(unitPos, e.Facing, PosedVehicle(id, e.Unit, false), e.Faction, e.Shield01);
+                        continue;
+                    }
                     view.DrawUnit(unitPos, e.Facing, e.Kind, e.Faction, e.Unit, e.Shield01, radius);
                     if (core.Pve.Seen && id == core.Pve.Boss) view.DrawParts(unitPos, e.Facing, core.Rules.Units[e.Unit].Parts, core.Pve.PartStage); // 首领的部位：完好、已破坏、已断裂各一种颜色
                     if (e.Staggered) view.DrawStun(unitPos, (float)clockMs);
                     continue;
                 }
+                LeapFor(id, new Vector3(e.Pos.X, e.Y, e.Pos.Z), e.Unit, e.Faction);
                 float eg = GroundY(e.Pos.X, e.Pos.Z);
                 if (e.Y > eg + 0.05f) view.DrawMarker(new Vector3(e.Pos.X, eg, e.Pos.Z), new Color(0.15f, 0.15f, 0.18f), radius * 1.6f);
                 if (e.Faction == core.Faction) view.DrawOccluded(new Vector3(e.Pos.X, e.Y, e.Pos.Z), e.Faction, radius); // 友军被挡住时的提示（ARN-31）
                 var ep = new Vector3(e.Pos.X, e.Y, e.Pos.Z);
                 view.Alpha = AwayInside(id) ? GhostAlpha : 1f;   // 人在建筑的内部世界里：留在外面的身体半透明（ARC-R214）
+                var theirCar = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Vehicle;
+                if (theirCar != null) { DrawDriven(id, e.Unit, ep, e.Facing, e.Faction, e.Shield01, e.RocketDash, Vector3.zero, e.RocketUp, e.NoPower); view.Alpha = 1f; continue; }   // 别人开着蓝图搭的载具：和自己的同一段画法（ARC-R289）
                 view.DrawPlayer(ep, e.Facing, e.Faction, e.Unit, e.Golden, e.Safe, e.Dodging, e.Shield01, false, radius,
                     Animate(id, ep, e.Windup, false, 0f, false, false, false, e.Staggered, e.Dodging, e.Beam && e.BeamTarget != -2, clockMs));
                 view.Alpha = 1f;
+                if (e.Chute) view.DrawChute(ep, e.Faction);   // 别人的降落伞（ARC-R245、R289）
                 if (e.Windup) view.DrawWindup(new Vector3(e.Pos.X, e.Y, e.Pos.Z), radius); // 对手正在前摇或蓄力：看得见才有得博弈
                 if (e.Staggered) view.DrawStun(new Vector3(e.Pos.X, e.Y, e.Pos.Z), (float)clockMs);
             }
@@ -996,6 +1105,7 @@ namespace StarStaker.P0c
                 }
                 view.DrawBeam(from, to, Color.Lerp(new Color(0.3f, 0.8f, 1f), Color.white, glow), 0.05f + 0.07f * glow);
             }
+            DrawArmFx();   // 激光炮的光、铁笼（ARC-R268、R269）
             // 爆炸：0.35 秒内从小放大
             for (int i = blasts.Count - 1; i >= 0; i--)
             {
@@ -1017,6 +1127,11 @@ namespace StarStaker.P0c
                 TraceEvent(e);
                 switch (e.Type)
                 {
+                    case MatchEventType.VehicleBuilt: VehicleBuiltEvent(e); break;
+                    case MatchEventType.VehicleTransform: VehicleTransformEvent(e); break;   // 变形：机构真的动过去（ARC-R270）       // 对局里造载具（ARC-R258）：开始放组装动画
+                    case MatchEventType.VehicleRefused: VehicleRefusedEvent(e); break;
+                    case MatchEventType.VehicleFire: VehicleFireEvent(e); break;     // 车上的攻击组件开火（ARC-R269）
+                    case MatchEventType.VehicleCage: VehicleCageEvent(e); break;     // 铁笼扔出去、落下（ARC-R268）
                     case MatchEventType.Kill:
                     {
                         if (core.Rules.Inner.Enabled && e.A < 0) break;   // 内部关卡里掉下去：不出文字，人回到检查点就是说明（ARC-R67）
@@ -1128,7 +1243,7 @@ namespace StarStaker.P0c
             var pv = core.Pve;
             var t = core.Terrain;
             if (t == null || !t.HasFort) return;
-            view.DrawFort(t, pv.FortBuilding01);
+            view.DrawFort(t, pv.FortBuilding01, pv.FortArmDeploy01);
             RenderEntrances(pv.FortBuilding01, pv.FortDown);
             view.DrawMarker(new Vector3(pv.Beacon.X, GroundY(pv.Beacon.X, pv.Beacon.Z) + 0.05f, pv.Beacon.Z), ArenaView.Yellow, 1.2f);
             if (pv.Hurricane)
@@ -1343,6 +1458,7 @@ namespace StarStaker.P0c
 
                 float sx = bx + 14f, sy = h - 88f;
                 const float sw = 76f, gap = 8f;
+                if (Driving && def.Vehicle != null) { VehicleSlots(sx, sy, sw, gap); return; }   // 开着车：载具自己的格子（ARC-R291）
                 int dodge = core.Predicted.DodgeCd;
                 Slot(new Rect(sx, sy, sw, sw), T("dodge", "闪避"), dodge > 0 ? (dodge / (float)hz).ToString("F1") : T("ready", "就绪"), "Shift", dodge > 0 ? new Color(0.85f, 0.85f, 0.85f) : Color.white);
                 sx += sw + gap;
@@ -1603,7 +1719,7 @@ namespace StarStaker.P0c
         {
             CineStop(); bool test = localMatch != null;
             if (!test && outerQuery != null) { string back = outerQuery; outerQuery = null; StartTransit(false); NetClose(); ConnectTo(back, false); return; }   // 回外面：也走通道（ARC-R215）
-            if (!test) SaveStats(); NetClose(); phase = test ? localBack : Phase.Menu; status = "";
+            if (!test) SaveStats(); NetClose(); phase = test ? localBack : driveBack ? Phase.Editor : Phase.Menu; status = ""; driveBack = false;   // 从载具编辑器去试开的：回编辑器
         }
 
         /// <summary>
@@ -1926,15 +2042,16 @@ namespace StarStaker.P0c
             string q = "?mode=" + ModeKeys[mode];
             bool pveMode = PveModeKey(ModeKeys[mode]);
             if (ModeKeys[mode] == "level") return q + "&level=" + levelPick + "&bots=0";
-            if (ModeKeys[mode] == "visit") return q + "&landform=" + LandformKeys[pveLandform] + "&bots=0";   // 在产区里闲逛（ARC-R216）：只选地貌   // 玩家传上来的关卡（ARC-R186）：和下面一样，多一个关卡编号
+            if (ModeKeys[mode] == "visit") return q + "&landform=" + LandformKeys[pveLandform] + "&bots=0" + (pveFort != null ? "&fort=" + pveFort : "");   // 也能逛自己搭的堡垒、闯它挂的内部关卡（安保测试）   // 在产区里闲逛（ARC-R216）：只选地貌   // 玩家传上来的关卡（ARC-R186）：和下面一样，多一个关卡编号
             if (InnerModeKey(ModeKeys[mode])) return q + "&bots=0";   // 内部关卡：合作闯关，没有代打；成长线由规则集关着，没有别的选项
-            if (ModeKeys[mode] == "solidyard") return q + "&bots=0";   // 测试场用来试走方块体：不要代打（进去就被打死，什么也试不了）
+            if (ModeKeys[mode] == "solidyard" || ModeKeys[mode] == "vehicleyard") return q + "&bots=0";   // 载具试验场（ARC-R229、R230）：一样不要代打   // 测试场用来试走方块体：不要代打（进去就被打死，什么也试不了）
             if (ModeKeys[mode] == "squad" || ModeKeys[mode] == "dualship") return q;   // 战术小队：成长线与 15 个升级道具是这个玩法自带的，没有别的选项
             if (!pveMode && !pvpGrowth) return q;
             if (pveMode)
             {
                 q += "&landform=" + LandformKeys[pveLandform] + "&civ=" + pveCiv + "&bots=" + pveMates;
                 foreach (string s in PveTestCases.Sets[pveCase].Split(' ')) if (s.Length > 0) q += "&set=" + System.Uri.EscapeDataString(s);
+                if (pveFort != null) q += "&fort=" + pveFort;   // 自己搭的堡垒（ARC-R303）；不带就是内置的
             }
             else q += "&set=" + System.Uri.EscapeDataString("Growth.Enabled=true");   // PvP 里开局内成长（副武器、套装、肉鸽、血瓶、装备界面）
             if (pveRogue > 0) q += "&set=" + System.Uri.EscapeDataString("Growth.StartMainLevel=" + pveRogue) + "&set=" + System.Uri.EscapeDataString("Growth.StartSecLevel=" + Mathf.Min(pveRogue, 5));
@@ -1961,10 +2078,13 @@ namespace StarStaker.P0c
                 for (int k = 0; k < n; k++) { names[k] = ModeNames[row + k]; ids[k] = row + k; }
                 mode = Choice(names, ids, mode);
             }
+            if (ModeKeys[mode] == "vehicleyard")
+                GUILayout.Label("vehicle yard: the built-in vehicles parked next to the spawn (four movers, strider transforms with T, warbuggy has weapons, rockets and a fan); jump next to one to get in, hold down + jump to get out. Ramps of 20/30/40/50 degrees in the north, steps of 0.25/0.5/1/1.5 m in the south, a low beam (2.3 m) east of the spawn, a pond in the east", small);
             if (ModeKeys[mode] == "visit")
             {
                 GUILayout.Label("zone visit: walk around the zone; stand at a building's entrance for 5 s to enter its inner world (security test, no PvE match)", small);
                 pveLandform = Choice(LandformKeys, new[] { 0, 1, 2, 3, 4 }, pveLandform);
+                FortList();
             }
             if (PveModeKey(ModeKeys[mode]))
             {
@@ -1974,6 +2094,7 @@ namespace StarStaker.P0c
                 pveMates = Choice(new[] { "alone", "1 bot", "3 bots" }, new[] { 0, 1, 3 }, pveMates);
                 for (int c = 0; c < PveTestCases.Names.Length; c += 2)
                     pveCase = c + 1 < PveTestCases.Names.Length ? Choice(new[] { PveTestCases.Names[c], PveTestCases.Names[c + 1] }, new[] { c, c + 1 }, pveCase) : Choice(new[] { PveTestCases.Names[c] }, new[] { c }, pveCase);
+                FortList();
             }
             if (ModeKeys[mode] == "squad") GUILayout.Label("tactical squad: no robots, 15 upgrade items each (keys 1-6 spend them). Win: destroy the enemy ship, hold the flag 10 min in total, or wipe them after minute 20.", small);
             if (ModeKeys[mode] == "dualship") GUILayout.Label("dual ship: 100 robots a side from drop pods (B places the beacon), no items at the start: kill enemy robots to earn them (keys 1-6 spend them). Win: destroy the enemy ship, or wipe them after minute 20.", small);
@@ -1993,11 +2114,12 @@ namespace StarStaker.P0c
             if (ModeKeys[mode] == "level") LevelList();
             if (GUILayout.Button("JOIN  " + ModeNames[mode], GUILayout.Height(40))) // 放在玩法选择下面：选项多的时候不会被挤出屏幕
             {
-                if (ModeKeys[mode] != "level") { playingLevel = null; Connect(); }
+                if ((PveModeKey(ModeKeys[mode]) || ModeKeys[mode] == "visit") && pveFort != null) { playingLevel = null; StartCoroutine(JoinWithFort(pveFort)); }   // 先取回那座堡垒、本机登记，再进房间
+                else if (ModeKeys[mode] != "level") { playingLevel = null; Connect(); }
                 else if (levelPick == null) levelMsg = "pick a level first";
                 else StartCoroutine(JoinLevel(levelPick));
             }
-            if (GUILayout.Button("LEVEL EDITOR (inner world, side-scroller; no server needed)", GUILayout.Height(30))) EditorOpen();
+            if (GUILayout.Button("EDITOR: inner-world levels and vehicles (levels need no server)", GUILayout.Height(30))) EditorOpen();
             if (GUILayout.Button("BOX TEST LEVEL (inner world, 3D rooms; no server needed)", GUILayout.Height(30))) StartLocal(Levels.BoxTest(), Phase.Menu);
             GUILayout.Label("You enter wearing what you wore at the end of your last match (first time: a one-handed sword). Change it inside the fortress or your safe zone: I opens the gear screen.", small);
             GUILayout.Label("simulated network (server side)");
@@ -2163,6 +2285,10 @@ namespace StarStaker.P0c
             // 装备界面开着的时候不画这两个按钮：它们正好压在仓库的页签上，会把点击吃掉
             if (!gearOpen && GUI.Button(new Rect(w - 250, by, 116, 26), "save stats")) SaveStats();
             if (!gearOpen && GUI.Button(new Rect(w - 128, by, 116, 26), "leave")) { LeaveMatch(); return; }
+            // 驾驶室：变形、闪避、近战、远程是护盾条下面载具自己的格子（VehicleSlots，ARC-R291）；断电的提示叠在护盾条上面
+            if (Driving && core.Predicted.NoPower) GUI.Label(new Rect(w * 0.5f - 200f, h - 262f, 400f, 28f), "NO POWER: the fortress has no power left for this vehicle", big);   // 断电（ARC-R274）：开不动，浮空的落地
+            if (!gearOpen && Simulation.VehicleSlotCount(core.Rules) > 0 && GUI.Button(new Rect(w - 250, by + 30, 238, 26), vehPanel ? "close vehicles [N]" : "build a vehicle [N]")) VehPanelToggle();   // 对局里造载具（ARC-R250）
+            VehiclePanel(w, h);
             if (lastSaved.Length > 0 && !pve) GUI.Label(new Rect(w - 250, 164, 244, 22), lastSaved, small);
 
             // 击杀信息
@@ -2306,6 +2432,52 @@ namespace StarStaker.P0c
             }
         }
 
+        /// <summary>建 PvE、产区闲逛的房间时选堡垒（ARC-R303）：内置的，或者自己存在服务器上的（编辑器的堡垒模式存的）。</summary>
+        void FortList()
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("fortress", small, GUILayout.Width(60));
+            if (GUILayout.Toggle(pveFort == null, "built-in", GUI.skin.button, GUILayout.Width(80)) && pveFort != null) pveFort = null;
+            if (GUILayout.Button("my fortresses", GUILayout.Width(110))) StartCoroutine(LoadFortList());
+            GUILayout.Label(pveFortMsg, small);
+            GUILayout.EndHorizontal();
+            if (pveForts == null) return;
+            foreach (var row in pveForts)
+                if (GUILayout.Toggle(pveFort == row[0], row[1] + "  (" + row[0].Substring(0, 6) + ")", GUI.skin.button) && pveFort != row[0]) pveFort = row[0];
+        }
+
+        System.Collections.IEnumerator LoadFortList()
+        {
+            string http = HttpBase();
+            if (http == null) { pveFortMsg = "the server address must end in /ws"; yield break; }
+            pveFortMsg = "loading...";
+            using (var req = UnityWebRequest.Get(http + "/forts?" + IdentityQuery()))
+            {
+                yield return req.SendWebRequest();
+                if (req.result != UnityWebRequest.Result.Success) { pveFortMsg = "list failed: " + req.error + " " + req.downloadHandler.text; yield break; }
+                pveForts = new List<string[]>();
+                foreach (var line in req.downloadHandler.text.Split('\n')) { var f = line.Split('\t'); if (f.Length >= 2) pveForts.Add(f); }
+                pveFortMsg = pveForts.Count == 0 ? "none yet: build one in the editor (fortress mode)" : "";
+            }
+        }
+
+        /// <summary>进一个用自己堡垒的 PvE 房间：先把蓝图取回来、本机登记同一份（规则集用 Pve.Fort.Layout = fort:编号 选它，两边要一样），再连。</summary>
+        System.Collections.IEnumerator JoinWithFort(string id)
+        {
+            string http = HttpBase();
+            if (http == null) { pveFortMsg = "the server address must end in /ws"; yield break; }
+            pveFortMsg = "fetching the fortress...";
+            using (var req = UnityWebRequest.Get(http + "/forts/" + id))
+            {
+                yield return req.SendWebRequest();
+                if (req.result != UnityWebRequest.Result.Success) { pveFortMsg = "could not get the fortress: " + req.error + " " + req.downloadHandler.text; yield break; }
+                try { Forts.Register(Blueprint.Parse(req.downloadHandler.text), MatchRuleSet.Create("pve-zone")); }
+                catch (Exception e) { pveFortMsg = "the fortress could not be used: " + e.Message; yield break; }
+            }
+            pveFortMsg = "";
+            Connect();
+        }
+
         void SortLevels()
         {
             if (levelSort == 0) return;   // 服务器给的就是新传的在前；切回来要重新取（点 refresh list）
@@ -2410,7 +2582,7 @@ namespace StarStaker.P0c
     /// </summary>
     public static class PveTestCases
     {
-        public static readonly string[] Names = { "normal (15 min)", "chief at once", "chief alone", "elite every 30 s", "event within 20 s", "no monsters", "heavy swarm", "fortress x10", "fortress weak", "short (3 min)", "short swarm (3 min)" };
+        public static readonly string[] Names = { "normal (15 min)", "chief at once", "chief alone", "elite every 30 s", "event within 20 s", "no monsters", "heavy swarm", "fortress x10", "fortress weak", "short (3 min)", "short swarm (3 min)", "free vehicles, no monsters", "free vehicles, with monsters", "free vehicles, chief at once" };
         public static readonly string[] Sets =
         {
             "",
@@ -2424,6 +2596,9 @@ namespace StarStaker.P0c
             "Pve.FortHealth=6400",
             "Pve.MatchSec=180 Pve.BossLastSec=60 Pve.EliteEverySec=60",
             "Pve.MatchSec=180 Pve.BossLastSec=60 Pve.EliteEverySec=60 Pve.SpawnBasePerSec=8",   // 测试用：三分钟打完（对局结束时才写装备数据），怪又来得多
+            "Vehicles.BuildCostScale=0 Pve.SpawnBasePerSec=0 Pve.SpawnRampPerMin=0 Pve.EliteEverySec=100000",   // 测试用：造载具不花素材、没有怪，看组装动画、开出车间（ARC-R250 至 R258）
+            "Vehicles.BuildCostScale=0 Pve.Animals.FirstSec=20",
+            "Vehicles.BuildCostScale=0 Pve.MatchSec=310 Pve.BossLastSec=300 Pve.HeavyEntryDist=70 Pve.EliteEverySec=30",   // 测试用：造载具不花素材，首领马上来、精英 30 秒一个：变形以后用锯齿打首领小队（ARC-R285）   // 测试用：造载具不花素材，照常来怪，能源动物 20 秒就出现：试攻击组件、铁笼（ARC-R264 至 R269）
         };
     }
 }

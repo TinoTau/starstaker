@@ -29,7 +29,7 @@ namespace StarStaker.Sim.Tests
                 "Growth.StartMainLevel=" + mainLevel + " Growth.StartSecLevel=" + secLevel, secondary);
             r.Pve.SpawnBasePerSec = 0f; r.Pve.SpawnRampPerMin = 0f; r.Pve.Animals.FirstSec = 1e6f; r.Pods.ProduceEverySec = 1e6f;
             r.Pve.MatchSec = 1e5f; r.Pve.EliteEverySec = 5e4f; r.Pve.BossLastSec = 10f; r.Pve.HurricaneEverySec = 1e6f;
-            r.Weapons[MatchRuleSet.WeaponFortTurret].Damage = 0f;
+            r.Pve.Fort.WeaponsFire = false;   // 堡垒上的攻击组件不开火（原来是把占位炮台的伤害设成 0，ARC-R298 换掉了）
             r.Growth.ElementDropChance = 0f; r.Growth.CommonDropChance = 0f; r.Growth.RareDropChance = 0f;
             return r;
         }
@@ -1055,7 +1055,7 @@ namespace StarStaker.Sim.Tests
                 Proto.WriteSnapshot(ref w, s, viewer, viewer >= 0 ? 0 : -1, null);
                 var rd = new R(buf, 0, w.N);
                 Assert.Equal(Proto.SSnapshot, rd.U8());
-                var h = Proto.ReadSnapshotHeader(ref rd);
+                var h = Proto.ReadSnapshotHeader(ref rd, false, false, r.HasFortress);   // v83：有堡垒的局快照头里多了门的位掩码（ARC-R305）
                 if (viewer >= 0) Assert.Equal(3, h.Motor.RogSpeed);
                 for (int kind = 0; kind < Proto.KindCount; kind++) { int n = rd.U16(); for (int k = 0; k < n; k++) { int id; Proto.ReadEntity(ref rd, r.ArenaSize, (EntityKind)kind, out id); } }
                 int pn = rd.U16(); for (int k = 0; k < pn; k++) Proto.ReadProjectile(ref rd, r.ArenaSize);

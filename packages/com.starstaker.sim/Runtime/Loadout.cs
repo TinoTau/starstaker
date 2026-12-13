@@ -197,7 +197,7 @@ namespace StarStaker.Sim
             why = "";
             int q = player >= 0 && player < SlotOf.Length ? SlotOf[player] : -1;
             if (RogMain == null || q < 0) { why = "not in a match with equipment"; return WearResult.NotInMatch; }
-            if (Rules.Inner.Enabled && IsDriving(player)) { why = "leave the vehicle before changing equipment"; return WearResult.NotInFort; }
+            if (IsDriving(player)) { why = "leave the vehicle before changing equipment"; return WearResult.NotInFort; }
             if (!CanSwitchHere(player)) { why = Rules.Inner.Enabled ? "equipment can only be changed at the start or at a checkpoint you have reached" : "equipment can only be changed inside your fortress"; return WearResult.NotInFort; }
             if (Tick < SwitchReadyTick[q]) { why = "equipment was changed a moment ago; wait " + ((SwitchReadyTick[q] - Tick + Rules.TickHz - 1) / Rules.TickHz) + " s"; return WearResult.Cooldown; }
             if (lo.Items[(int)Slot.Weapon] == null) { why = "you need a main weapon: pick one before taking this one off"; return WearResult.Invalid; } // 手上的主武器就是武器格里的那一件实物（EQP-69）

@@ -8,7 +8,7 @@ using System.Collections.Generic;
 namespace StarStaker.Sim
 {
     /// <summary>地貌的种类（WLD-74 起）。Flat 是没有起伏的测试场。数值写进握手，不要改次序。</summary>
-    public enum Landform : byte { Flat = 0, Plain = 1, Desert = 2, Canyon = 3, Archipelago = 4, Ruins = 5 }
+    public enum Landform : byte { Flat = 0, Plain = 1, Desert = 2, Canyon = 3, Archipelago = 4, Ruins = 5, Yard = 6 /* 载具试验场（ARC-R229），不是产区的地貌 */ }
 
     /// <summary>地貌的形状数值。全部是占位（PVE-37：先做出完整的一版，再调）；改这里的数，地图跟着变。</summary>
     public sealed class LandformRules
@@ -57,6 +57,10 @@ namespace StarStaker.Sim
         // 潮位（WLD-116）：开局涨潮，到 TideTurnSec 转退潮，到 TideLowSec 露出陆路并保持 TideHoldSec，再用 TideReturnSec 回到 0。第 5 步的模拟按它调水位。
         public float TideHigh = 2.5f, TideLow = -3.2f, TideTurnSec = 300f, TideLowSec = 600f, TideHoldSec = 180f, TideReturnSec = 60f;
         // ---- 遗迹（WLD-23、94、98）----
+        // 载具试验场（ARC-R229）：平地（高 0），水面在地面以下一点；一块池塘，浅的一边能蹚水、深的一边不能（WLD-87），地面载具都不能下水（WLD-59）。占位，为了试验
+        public float YardWaterLevel = -0.3f, YardShallowBed = -0.8f, YardDeepBed = -2.5f;
+        public float YardPondMinX = 64f, YardPondMaxX = 88f, YardPondMinZ = 36f, YardPondMaxZ = 64f, YardPondShallowToZ = 48f;   // 池塘的范围；z 小于 YardPondShallowToZ 的一边是浅的
+        public float YardSpawnX = 10f;   // 出生点离西边多远（南北居中）
         public float RuinGroundNoiseAmp = 0.3f, RuinGroundNoiseScale = 0.03f;
         public float RuinRowSpacing = 48f, RuinRowInset = 24f;         // 残墙一排排的间距；第一排离地图边缘多远
         public float RuinWallThickness = 4f, RuinWallHeight = 8f;      // 墙厚；墙高（高过限高，飞不过去）
@@ -206,6 +210,9 @@ namespace StarStaker.Sim
                     }
                     break;
                 }
+                case Landform.Yard:
+                    o.Spawn = new Vec2(L.YardSpawnX, half);
+                    break;
                 case Landform.Ruins:
                     o.RoofHole = new Vec2(half + (rng.Next01() * 2f - 1f) * half * L.RuinRoofHoleSpreadFrac, half + (rng.Next01() * 2f - 1f) * half * L.RuinRoofHoleSpreadFrac);
                     break;
@@ -242,7 +249,7 @@ namespace StarStaker.Sim
         public void LoadZone(MatchRuleSet rules)
         {
             LoadLandform(rules.Landform, rules.TerrainSeed, rules.Land);
-            if (rules.Pve.Active || rules.Infiltration.Mode != InfiltrationMode.None) PlaceFortress(Spawn, rules.Pve.Fort);
+            if (rules.HasFortress) PlaceFortress(Spawn, rules.Pve.Fort);
             if (rules.Squad.Active) LoadSquadGround(rules);
         }
 
@@ -267,6 +274,7 @@ namespace StarStaker.Sim
             Spawn = lay.Spawn; RoofHole = lay.RoofHole; Islands = lay.Islands; IslandRadius = lay.IslandR;
             float size = Size, half = size * 0.5f;
             if (kind == Landform.Plain || kind == Landform.Canyon || kind == Landform.Archipelago) WaterLevel = 0f;
+            if (kind == Landform.Yard) WaterLevel = L.YardWaterLevel;
 
             for (int iz = 0; iz <= HN; iz++)
                 for (int ix = 0; ix <= HN; ix++)
@@ -332,6 +340,10 @@ namespace StarStaker.Sim
                             h += (Noise(x * L.SeaNoiseScale, z * L.SeaNoiseScale, ns) - 0.5f) * L.SeaNoiseAmp;
                             break;
                         }
+                        case Landform.Yard:
+                            // 池塘：范围里面是池底（浅的一边、深的一边），外面是平地；边上的斜坡由格子插值出来
+                            if (x > L.YardPondMinX && x < L.YardPondMaxX && z > L.YardPondMinZ && z < L.YardPondMaxZ) h = z < L.YardPondShallowToZ ? L.YardShallowBed : L.YardDeepBed;
+                            break;
                         case Landform.Ruins:
                             h = L.RuinGroundNoiseAmp * Noise(x * L.RuinGroundNoiseScale, z * L.RuinGroundNoiseScale, ns);
                             break;

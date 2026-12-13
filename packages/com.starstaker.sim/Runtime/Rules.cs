@@ -118,6 +118,22 @@ namespace StarStaker.Sim
         public float Height;       // 身体有多高（米），只用于判断“一个在天上一个在地上碰不碰得到”。0：用规则集的 BodyHeight
         /// <summary>可破坏部位（PVE-17 至 26）：有部位的单位，命中判定按部位的体积来（打中哪个部位由命中几何决定），没有的按身体。</summary>
         public PartDef[] Parts = new PartDef[0];
+        /// <summary>坐得进去开的（ARC-R95 内部世界的车、ARC-R229 蓝图搭的载具）：停着时是场上一个不动的单位，玩家坐进去就换成它。客户端按这个认“正在开车”（驾驶舱视角）。</summary>
+        public bool Drivable;
+        /// <summary>蓝图搭的载具（ARC-R229）：它的蓝图（客户端按零件画）。内部世界的占位小车没有蓝图（null）。</summary>
+        public Blueprint Vehicle;
+        /// <summary>自带走法（载具，BLD-08 由零件算出来）：这个单位走的那一步换成 Mobility（坡度、水、台阶、浮空）；为假时按规则集的走路规矩。</summary>
+        public bool OwnMobility; public Terrain.Mobility Mobility;
+        /// <summary>浮空的载具离地（或水面）多高（Mobility.Hover 时有用）。</summary>
+        public float HoverHeight;
+        /// <summary>有运动机构的载具（ARC-R270）：这是第几种形态（0 全关、1 全开）、另一种形态是哪个单位（没有为 -1）、变一次要几秒。</summary>
+        public int Form, OtherForm = -1; public float TransformSec;
+        /// <summary>蓝图搭的载具：它的机构（变形当中按它摆零件）、这一种形态时零件摆在哪（攻击组件从这里出手，ARC-R269）。</summary>
+        public VehicleRig Rig; public Blueprint Posed;
+        /// <summary>蓝图搭的载具开着时耗多少电（ARC-R274：从堡垒的电里分，排在所有建筑之后）。</summary>
+        public float Power;
+        /// <summary>车上有几支火箭（ARC-R281 至 R283：形态 0 火箭跳、形态 1 火箭冲刺，支数决定冲多快多远、跳多高，三支到顶）；载具多大（火箭跳砸人的伤害按它）。</summary>
+        public int RocketCount; public VehicleSize VehicleSize;
         // ---- 首领的肉鸽技能与副武器（PVE-04）：放到下一步（PVE-15）。这里只留有名字的空位，没有任何行为 ----
         public string RoguelikeSkill = "";   // 空：没有
         public int SecondaryWeapon = -1;     // -1：没有
@@ -258,6 +274,7 @@ namespace StarStaker.Sim
         public int Cars;                        // 这张关卡有几辆车（由关卡蓝图定）
         public float CarTopHeight = 1.0f;       // 占位：车顶离它停的地面多高——从上面落到车顶上就坐进去（ARC-R95“跳到载具头上就坐进去”）
         public float CarEnterBand = 0.3f;       // 占位：脚落在车顶以下这么多以内都算落在车顶上（下落一步最多走这么远）
+        public float CarBesideReach = 1.5f;     // 占位：离车身（车的半径）不超过这么远起跳就算要开车（ARC-R241“人在车旁跳起就默认要驾驶，不管车多高”）
         public float CarCrushDamage = 60f;      // 占位：碾压——开着车碰到敌人，每隔 CarCrushSec 扣它这么多（ARC-R95“碾压能力”）
         public float CarCrushSec = 0.5f;
         public float CarCrushReach = 0.6f;      // 占位：车身之外这么远以内的敌人算被碾到
@@ -286,7 +303,7 @@ namespace StarStaker.Sim
         public float HazardReach = 0.1f;        // 身体离周期障碍这么近就算碰到
     }
 
-    public sealed class MatchRuleSet
+    public sealed partial class MatchRuleSet
     {
         public string Name = "unnamed";
         public int Seed = 1;
@@ -352,7 +369,7 @@ namespace StarStaker.Sim
         /// </summary>
         public RoomTable MakeRooms()
         {
-            if (SolidLevel != null && SolidLevel != SolidLevels.YardName) return RoomTable.ForLevel(SolidLevels.Blueprint(SolidLevel).Rooms, ArenaSize);
+            if (SolidLevel != null && !SolidLevels.HandWritten(SolidLevel)) return RoomTable.ForLevel(SolidLevels.Blueprint(SolidLevel).Rooms, ArenaSize);
             if (SphereRadius > 0f) return RoomTable.Single(new ArenaShape(SphereRadius, ArenaSize, SphereOuter));
             return RoomTable.Single(ShellCirc > 0f ? new ArenaShape(ShellCirc, ShellWidth) : ArenaShape.Flat);
         }
@@ -431,6 +448,8 @@ namespace StarStaker.Sim
         public float FallSafeHeight(int flight) { return flight >= MaxFlight ? float.MaxValue : JumpHeight / GravityScale(flight) + FallSafeMargin; }
         public float FallSafeMargin = 0.05f; // 比自己的跳跃高度多出这么多以内不算坠落（米）
         public float FallDamagePerM = 10f;
+        public float ChuteFallSpeed = 3f;    // 占位：降落伞下落最快多快（米/秒，ARC-R245）
+        public float ChuteFromHeight = 2f;   // 占位：下车时离地超过这么高才开伞
         public float RobotLeashDist = 45f;       // 移动指令下的机器人只打离指令地点这么近以内的目标（占位）
         public float NpcWindupReachSlack = 0.3f; // 机器人、怪物的近战前摇走完时，目标在“射程 + 这么多米”以内才算打中（占位）
         public float MeleeVertical = 1.5f;   // 近战在垂直方向够得着的范围
@@ -463,7 +482,7 @@ namespace StarStaker.Sim
 
         // ---- 单位与武器的编号：唯一的定义处。数值表（DefaultUnits、DefaultWeapons）按这些名字填，别处一律用名字，不写数字 ----
         public const int WeaponSword = 0, WeaponRifle = 1, WeaponClaw = 2, WeaponBolter = 3, WeaponLaser = 4, WeaponGrenade = 5, WeaponHammer = 6,
-                         WeaponNativeClaw = 7, WeaponNativeDart = 8, WeaponNativeSling = 9, WeaponEliteMaul = 10, WeaponBossFist = 11, WeaponNone = 12, WeaponEnvironment = 13, WeaponFortTurret = 14, WeaponTriMine = 15, WeaponMarkShot = 16, WeaponTrapShooter = 17, WeaponTrapSpikes = 18, WeaponTrapBar = 19, WeaponCount = 20;
+                         WeaponNativeClaw = 7, WeaponNativeDart = 8, WeaponNativeSling = 9, WeaponEliteMaul = 10, WeaponBossFist = 11, WeaponNone = 12, WeaponEnvironment = 13, WeaponTriMine = 14, WeaponMarkShot = 15, WeaponTrapShooter = 16, WeaponTrapSpikes = 17, WeaponTrapBar = 18, WeaponVehicleCannon = 19, WeaponVehicleLaser = 20, WeaponVehicleSaw = 21, WeaponVehicleStomp = 22, WeaponCount = 23;   // 原来 14 号是外墙上占位的炮台 fort-turret：ARC-R298 换成堡垒上的攻击组件，删掉了
         public const int UnitRifle = 0, UnitSword = 1, UnitMonster = 2, UnitRobotMelee = 3, UnitRobotRanged = 4, UnitLaser = 5, UnitGrenade = 6, UnitHammer = 7,
                          UnitNativeGrunt = 8, UnitNativeFlyer = 9, UnitNativeShooter = 10, UnitNativeElite = 11, UnitNativeBoss = 12, UnitAnimalLow = 13, UnitAnimalHigh = 14, UnitFortBuilding = 15, UnitShip = 16, UnitCar = 17, UnitCount = 18;
         /// <summary>玩家入场时可选的单位：步枪、剑、激光枪、榴弹炮、双手锤（CMB-08：目前只在入场时选）。陪练机器人也按这个次序轮换。</summary>
@@ -503,6 +522,12 @@ namespace StarStaker.Sim
         public InnerRules Inner = new InnerRules();
         /// <summary>能不能从外面闯进堡垒建筑的内部世界（ARC-R203、R210、R212）。默认不能。</summary>
         public InfiltrationRules Infiltration = new InfiltrationRules();
+        /// <summary>这一局有没有堡垒：PvE 对局，或者能从外面闯进内部世界（产区闲逛、渗透测试）。放堡垒、快照里写门的开关都按这一条。</summary>
+        public bool HasFortress { get { return Pve.Active || Infiltration.Mode != InfiltrationMode.None; } }
+        /// <summary>载具搭建的占位数值（ARC-R227）。</summary>
+        public VehicleRules Vehicles = new VehicleRules();
+        /// <summary>载具试验场（ARC-R229、R230）：停着哪些载具、停在哪。默认没有。</summary>
+        public YardRules Yard = new YardRules();
         /// <summary>材料的名字（占位）：部位破坏、断裂时掉落的东西，事件里用序号指它。</summary>
         public string[] Materials = { "native-crest", "native-shell", "native-claw", "native-greave", "native-tail-scale", "native-tail", "native-hide", "native-core" };
         /// <summary>各种素材的稀有程度（0 到 3，地上的光柱按它分颜色，PVE-128“素材也要根据稀有程度发出不同的光柱”；占位）：小怪的皮 0，核心 1，首领的部位 2，斩下的尾巴 3。</summary>
@@ -566,15 +591,17 @@ namespace StarStaker.Sim
             w[WeaponBossFist]    = new WeaponDef { Name = "boss-fist",    Class = DamageClass.Melee,  Damage = 60f, Range = 5f,   CooldownSec = 1f, WindupSec = 0.8f /* 占位 */ };
             w[WeaponNone]        = new WeaponDef { Name = "none",         Class = DamageClass.Fixed };   // 不出手的单位（建筑、能源动物）
             // 环境造成的伤害（沙虫、飓风拆墙、破顶的落石、首领撤退时的外墙损伤）：数额由事件给，不受单次伤害上限限制
-            // 堡垒外墙上的武器（PVE-72，占位：GDD-07 尚未展开）：每个还在的象限一座，每隔 CooldownSec 打一下 Range 以内最近的敌人，直接命中，飞行的也打
-            // 数值是 PVE-76（用户 2026-12-09 试玩后把候选值转正）：每下 5、射程 20 米
-            w[WeaponFortTurret]  = new WeaponDef { Name = "fort-turret",  Class = DamageClass.Ranged, Damage = 10f /* 占位：每栋外墙一座。原来每个象限一座、每下 5（PVE-76），八座合计与现在四座合计相同——外墙武器的总火力先保持不变（同 ARC-R46 对总耐久的处理）；2026-12-12 的自动对局里不翻倍时守方明显变弱 */, Range = 20f, CooldownSec = 0.5f };
             // 三角雷（GDD-03-R004）：落地后过一小段引信爆炸。基础形态固定造成目标最大护盾 33% 的伤害（GDD-01-R009.3：是 33%，不是 1/3）；爆炸半径是占位
             // 内部世界的射击装置开的武器（ARC-R174、R175、R177）：攻击范围以内有玩家才开火，一发沿地面飞到攻击范围为止；几秒一发是冷却。全部占位
             w[WeaponTrapShooter] = new WeaponDef { Name = "trap-shooter", Class = DamageClass.Fixed, Flags = DamageFlags.BypassSingleHitCap /* 同原来的“环境”伤害 */, Damage = 40f, Range = 15f, CooldownSec = 3f, ProjectileSpeed = 12f };
             // 尖刺、会动的横杆（ARC-R180、R181）：碰上的那一下就扣，一直碰着每隔冷却再扣一下。全部占位
             w[WeaponTrapSpikes]  = new WeaponDef { Name = "trap-spikes", Class = DamageClass.Fixed, Flags = DamageFlags.BypassSingleHitCap, Damage = 60f, CooldownSec = 1f };
             w[WeaponTrapBar]     = new WeaponDef { Name = "trap-bar",    Class = DamageClass.Fixed, Flags = DamageFlags.BypassSingleHitCap, Damage = 60f, CooldownSec = 1f };
+            // 载具的攻击组件（ARC-R264、R269、R271）：各自瞄准、轮流开火；冷却就是装弹或冷却的时间。伤害不高（用户 2026-12-13 20:31“伤害不用很高，让用户体验到边开边打就可以了”）。全部占位
+            w[WeaponVehicleCannon] = new WeaponDef { Name = "vehicle-cannon", Class = DamageClass.Ranged, Damage = 8f, Range = 18f, CooldownSec = 2f, ProjectileSpeed = 22f };
+            w[WeaponVehicleLaser]  = new WeaponDef { Name = "vehicle-laser",  Class = DamageClass.Ranged, Damage = 5f, Range = 15f, CooldownSec = 1.5f };   // 出手即中（画面上是一道光）
+            w[WeaponVehicleSaw]    = new WeaponDef { Name = "vehicle-saw",    Class = DamageClass.Melee,  Damage = 6f, CooldownSec = 0.5f };                 // 碰着就扣，一直碰着每隔冷却再扣
+            w[WeaponVehicleStomp]  = new WeaponDef { Name = "vehicle-stomp",  Class = DamageClass.Fixed };   // 火箭跳落下来砸人（ARC-R283）：伤害按载具大小，VehicleRules.StompDamage
             w[WeaponMarkShot]    = new WeaponDef { Name = "mark-shot", Class = DamageClass.Ranged, Range = 30f, ProjectileSpeed = 40f, Tracer = true }; // 永久标靶的派生弹道（肉鸽远程追踪 6 级）：伤害是目标最大护盾的 1%（SixRules.MarkDamage）；射程、弹速占位
             w[WeaponTriMine]     = new WeaponDef { Name = "tri-mine",     Class = DamageClass.Fixed, MaxShieldFraction = 0.33f, HeavyShieldFraction = 0.10f, StructureShieldFraction = 0.03f, BlastRadius = 5f };
             w[WeaponEnvironment] = new WeaponDef { Name = "environment",  Class = DamageClass.Fixed, Flags = DamageFlags.BypassSingleHitCap };
@@ -606,7 +633,7 @@ namespace StarStaker.Sim
             u[UnitShip]          = new UnitDef { Name = "transport-ship", MaxShield = 30000f /* 占位（SQD-03）：归档没有给运输船的耐久；30000 是自动对局里两边胜率持平、平均 12 分钟一局的值（docs/reports/2026-12-11-02-squad-balance.md） */, Radius = 2.5f, Weapon = WeaponNone, Immovable = true, Brain = UnitBrain.Inert, Structure = true };
             // 内部世界的占位小车（ARC-R99，用户 2026-12-12：“内部世界载具先做一个占位吧……只需要一个能驾驶的小车就可以进行一些验证了”）。数值全是占位。
             // 停着的时候是场上的一个单位（不动、不出手）；玩家坐进去之后，玩家自己就用这个单位（它的护盾就是车的血量）
-            u[UnitCar]           = new UnitDef { Name = "inner-car", MaxShield = 400f, Speed = 7f, Radius = 0.9f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponBolter, Brain = UnitBrain.Inert, Height = 1.2f };
+            u[UnitCar]           = new UnitDef { Name = "inner-car", MaxShield = 400f, Speed = 7f, Radius = 0.9f, SightRange = 40f, AggroRange = 40f, Weapon = WeaponBolter, Brain = UnitBrain.Inert, Height = 1.2f, Drivable = true };
             return u;
         }
 
@@ -643,7 +670,7 @@ namespace StarStaker.Sim
         // ---------- 规则集的身份：名字 + MatchParams。按名字取规则集只有这一个入口 ----------
         public static readonly string[] Names =
         {
-            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "inner-side-test", "inner-puzzle-test", "inner-box-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots", "pve-infiltration-test", "zone-visit",
+            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "inner-side-test", "inner-puzzle-test", "inner-box-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots", "pve-infiltration-test", "zone-visit", "vehicle-yard",
         };
 
         /// <summary>按名字取规则集（各量取默认值）。不认识的名字直接报错。</summary>
@@ -671,9 +698,12 @@ namespace StarStaker.Sim
                 case "pve-zone-400robots": return PveZoneStress();
                 case "pve-infiltration-test": return PveInfiltrationTest();
                 case "zone-visit": return ZoneVisit();
+                case "vehicle-yard": return VehicleYard();
                 default:
                     // 一份登记过的关卡蓝图的规则集（玩家搭的、试玩的）：名字里带着蓝图的名字，所以两端按名字造出来的是同一份。蓝图没登记过会报错
                     if (name.StartsWith(InnerLevelPrefix, StringComparison.Ordinal)) return InnerLevel(name, name.Substring(InnerLevelPrefix.Length));
+                    // 试开玩家搭的载具（V1c，ARC-R229、R249）：试验场里多停一辆登记过的载具；名字里带着登记的名字（由内容算出来），两端造出来的是同一份
+                    if (name.StartsWith(VehicleYardPrefix, StringComparison.Ordinal)) return VehicleYard(name.Substring(VehicleYardPrefix.Length));
                     throw new ArgumentException("unknown rule set '" + name + "'. Known rule sets: " + string.Join(", ", Names));
             }
         }
@@ -682,10 +712,11 @@ namespace StarStaker.Sim
         public static MatchRuleSet Create(string name, in MatchParams p)
         {
             var r = Create(name);
-            r.Seed = p.Seed; r.Monsters = r.Inner.Enabled ? r.Inner.Guards + r.Inner.Cars : p.Monsters;   // 内部关卡的敌人数量由关卡蓝图定（守卫），不由开局参数定
+            r.Seed = p.Seed; r.Monsters = r.Inner.Enabled ? r.Inner.Guards + r.Inner.Cars : r.Yard.Enabled ? r.Yard.Parks.Length : p.Monsters;   // 内部关卡的敌人数量由关卡蓝图定（守卫），试验场由停着的载具定，不由开局参数定
              r.DynamicJoin = p.DynamicJoin;
             r.LagCompMaxMs = p.LagCompMaxMs; r.RoundSec = p.RoundSec; r.RoundsPerTerrain = p.RoundsPerTerrain;
             r.Landform = p.Landform; r.TerrainSeed = p.TerrainSeed;
+            if (r.Yard.Enabled && r.Landform != Landform.Yard) throw new ArgumentException("rule set '" + name + "' is the vehicle yard; its ground is the yard landform, not " + r.Landform);
             if (p.CivLevel < 0 || p.CivLevel >= r.Pve.Civ.Length) throw new ArgumentException("civilisation level " + p.CivLevel + " is not one of 0 to " + (r.Pve.Civ.Length - 1));
             if (p.CivLevel > 0 && !r.Pve.Enabled) throw new ArgumentException("rule set '" + name + "' has no PvE match, so it takes no civilisation level");
             r.Pve.CivLevel = p.CivLevel;
@@ -901,6 +932,41 @@ namespace StarStaker.Sim
             r.Pve.Enabled = false;   // 没有 PvE 对局（给了文明等级就报错）；堡垒照样按 Pve.Fort 的尺寸放
             r.Growth.Enabled = false;   // 闲逛没有局内成长（内部世界里带得进副武器、套装是内部关卡的规则集管，ARC-R104）
             r.Infiltration.Mode = InfiltrationMode.SecurityTest;
+            return r;
+        }
+
+        /// <summary>
+        /// 载具试验场（V1b；ARC-R229，用户 2026-12-13：“搭好能在试验场里开”；ARC-R230“联网的试验场”）：96 米见方的平地，
+        /// 一片池塘（浅的一边、深的一边，WLD-59 地面载具不能过水）、四条不同坡度的坡道、四级不同高度的台阶（方块体，SolidLevels 的 vehicle-yard），
+        /// 四辆内置的载具停在出生点旁边，跳到车上坐进去开（ARC-R95 的做法），按住下加跳下车。没有敌人、没有成长、没有输赢。
+        /// 玩家在编辑器里搭的载具以后也停进来（V1c）。尺寸、位置都是为了试验，不是规则。
+        /// </summary>
+        public static MatchRuleSet VehicleYard() { return VehicleYard(null); }
+
+        /// <summary>“vehicle-yard:” 后面跟着一辆登记过的载具（Vehicles.Register 给的名字）：试验场里在四辆内置的旁边多停这一辆。</summary>
+        public const string VehicleYardPrefix = "vehicle-yard:";
+
+        /// <summary>extra 不为 null 时多停一辆登记过的载具（玩家搭的，V1c）。没登记过会报错。</summary>
+        static MatchRuleSet VehicleYard(string extra)
+        {
+            var r = Base(extra == null ? "vehicle-yard" : VehicleYardPrefix + extra, 96f);
+            r.LandformTerrain = true;
+            r.Landform = Landform.Yard; r.TerrainSeed = 1;
+            r.SolidLevel = SolidLevels.VehicleYardName;
+            r.WallDensity = 0f;
+            r.DynamicJoin = true;
+            r.Factions = new[] { new FactionSetup { Players = 4 } };
+            string[] builtIn = { "buggy", "crawler", "walker", "skimmer", "strider", "warbuggy" };
+            var names = new List<string>(builtIn); if (extra != null) names.Add(extra);
+            r.Yard.Enabled = true;
+            r.Yard.Units = new short[names.Count]; r.Yard.Parks = new Vec2[names.Count];
+            for (int k = 0; k < names.Count; k++)
+            {
+                r.Yard.Units[k] = (short)r.AddVehicleUnit(Sim.Vehicles.Blueprint(names[k]));   // 有机构的加两个单位（两种形态）
+                r.Yard.Parks[k] = k < builtIn.Length ? new Vec2(22f, 36f + 8f * k) : new Vec2(12f, 24f);   // 玩家搭的那辆停在出生点西南边的空地上（最长 16 米也放得下）
+            }
+            r.Monsters = r.Yard.Parks.Length;   // 停着的载具占敌人的位置（与内部世界的车同一种做法）
+            r.ApplyLandform();
             return r;
         }
 
@@ -1216,5 +1282,13 @@ namespace StarStaker.Sim
             r.Pods.MaxCharges = 20;
             return r;
         }
+    }
+
+    /// <summary>载具试验场（ARC-R229、R230）：停着的载具用哪个单位（规则集里由蓝图算出来的那些，MatchRuleSet.VehicleYard）、停在哪。</summary>
+    public sealed class YardRules
+    {
+        public bool Enabled;
+        public short[] Units = new short[0];
+        public Vec2[] Parks = new Vec2[0];
     }
 }

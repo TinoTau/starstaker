@@ -86,7 +86,7 @@ namespace StarStaker.Sim.Tests
             var sent = AllSet();
             var got = RoundTrip(sent, out n);
             foreach (var g in Fields) Assert.True(FieldEquals(g, sent, got), g.Name + " came back different");
-            Assert.Equal(88, n); // 玩家运动状态在线上的长度：改了就要升 Proto.Version（v62 加了 1 字节的房间编号，87 → 88；ARC-R155。v63 的传送次数挤在开关那个字节的高 5 位里，长度不变）
+            Assert.Equal(88, n); // 玩家运动状态在线上的长度：改了就要升 Proto.Version（v62 加了 1 字节的房间编号，87 → 88；ARC-R155。v63 的传送次数挤在开关那个字节的高 5 位里，长度不变。v79 曾加 1 字节、v80 又去掉，ARC-R290、R294）
         }
 
         [Fact]

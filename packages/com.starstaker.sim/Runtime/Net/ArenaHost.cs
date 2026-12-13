@@ -78,7 +78,7 @@ namespace StarStaker.Sim.Net
 
         public ArenaHost(MatchRuleSet rules, int bots)
         {
-            Rules = rules;
+            Rules = rules; baseUnits = rules.Units.Length;
             // 客户端按名字和 MatchParams 重建规则集（握手里只发这些）。开局前改过别的字段的规则集，客户端造不出来：不开局
             string changed = MatchRuleSet.FirstDifference(rules, MatchRuleSet.Create(rules.Name, rules.Params));
             if (changed != null)
@@ -466,6 +466,23 @@ namespace StarStaker.Sim.Net
                     else for (int k = 0; k < count; k++) Sim.SubmitPlayerRobotOrder(s.Faction, orderIds[k], (RobotOrderKind)kind, at, target);
                     break;
                 }
+                case Proto.CBuildVehicle:
+                {
+                    // 对局里造载具（ARC-R250）：按编号向宿主要蓝图（服务器存的，VehicleSource），加成这一局的一个单位（新的就把蓝图发给所有人），再让模拟去造
+                    string id = r.Text();
+                    r.Done();
+                    if (s.Entity < 0) return;
+                    string text = VehicleSource != null ? VehicleSource(id) : null;
+                    int unit = -1;
+                    if (text != null)
+                    {
+                        int before = Rules.Units.Length;
+                        unit = Rules.AddVehicleUnit(Blueprint.Parse(text));
+                        if (unit >= before) for (int k = 0; k < sessionList.Count; k++) SendVehicleDef(sessionList[k], unit, nowMs);
+                    }
+                    Sim.SubmitBuildVehicle(s.Entity, unit);   // 没有这辆（unit -1）也交给模拟：它发“造不了”的事件
+                    break;
+                }
                 case Proto.CWear:
                 {
                     // 换装（GDD-05-R008）：客户端发来想穿成的整身装备。每一件都得在这名玩家的仓库里；位置、冷却、合不合规由模拟判。结果用 SGear 回给他
@@ -608,6 +625,7 @@ namespace StarStaker.Sim.Net
             Proto.WriteRuleSet(ref w, Rules);
             SendTo(s, w.N, nowMs);
             SendTerrain(s, nowMs);
+            for (int u = baseUnits; u < Rules.Units.Length; u++) if (Rules.Units[u].Form == 0) SendVehicleDef(s, u, nowMs);   // 全开那一种形态由客户端跟着加   // 这一局里已经造过的载具单位（中途进来的人也要有，ARC-R250）
             SendGear(s, WearResult.Ok, "", true, nowMs); // 入场的玩家：仓库清单与此刻穿着的装备
         }
 
@@ -632,6 +650,18 @@ namespace StarStaker.Sim.Net
                 SendTo(s, w.N, nowMs);
             }
         }
+
+        /// <summary>一种载具单位的蓝图（SVehicleDef），走可靠通道。</summary>
+        void SendVehicleDef(Session s, int unit, double nowMs)
+        {
+            var w = new W(buf);
+            w.U8(Proto.SVehicleDef); w.U16(unit); w.Text(Rules.Units[unit].Vehicle.ToText());
+            SendTo(s, w.N, nowMs);
+        }
+
+        /// <summary>按编号取一辆玩家存过的载具的蓝图文本（服务器从它的存储里取；没有返回 null）。没设的宿主造不了载具。</summary>
+        public Func<string, string> VehicleSource;
+        int baseUnits;   // 开局时规则集里有几种单位；之后加的都是对局里造的载具
 
         void SendTo(Session s, int len, double nowMs) { SendTo(s, len, nowMs, false); }
 

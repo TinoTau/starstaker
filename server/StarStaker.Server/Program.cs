@@ -1,6 +1,6 @@
 // 八角笼服务器（P0c）。一个进程一个八角笼实例：
 //   /ws           对局的 WebSocket。带 --rooms 启动时可以加查询串选一个房间，不必重启服务器换玩法：
-//                 /ws?mode=octagon|shell|planet|pve[&landform=plain..][&civ=1..5][&bots=N][&party=N][&set=路径=数值]...
+//                 /ws?mode=octagon|shell|planet|vehicleyard|pve[&landform=plain..][&civ=1..5][&bots=N][&party=N][&set=路径=数值][&fort=编号]...
 //                 同样的查询串进同一个房间；房间在第一个人连上时创建，空了 RoomIdleSec 秒后关掉。不带查询串进命令行指定的那一个
 //   /status       运行状态（JSON）
 //   /p0c-result   客户端上传测量结果（POST），存到 results/
@@ -9,6 +9,9 @@
 //   /levels       玩家关卡（ARC-R186）：POST 上传（查询串带身份 player= 或 token=，正文是 LevelUpload.Pack 的写法；核对通关录像后才收）；
 //                 GET 列出全部（纯文本，一关一行，制表符隔开：编号、横版 side 或箱庭 box、是不是自己传的 mine 或 -、名字、
 //                 游玩次数、通关次数、点赞数、单人最快用时秒数（没有为 -）——ARC-R192、R195）
+//   /vehicles     玩家的载具（ARC-R249）：POST 存一辆（带身份，正文是蓝图文本；验证不过不收），回“ok 编号”；GET 自己存过的（编号、名字）；
+//   /vehicles/编号 GET 这一辆的蓝图文本（客户端登记后用 /ws?mode=vehicleyard&vehicle=编号 进试验场试开）；
+//   /forts、/forts/编号  玩家的堡垒（ARC-R299、R303），用法与 /vehicles 一样（验证用 FortSpec，连建筑挂的关卡一起查）；PvE、产区闲逛、渗透测试的房间用 fort=编号 选它
 //   /levels/编号  GET 这一关的蓝图文本（客户端按它造出同一份规则集，再用 /ws?mode=level&level=编号 进房间）；
 //                 DELETE 删关（只有上传者，带身份；ARC-R194）
 //   /levels/编号/like  POST 点赞（带身份；通关过这一关才能点，一人一次；ARC-R16a、R192）
@@ -87,7 +90,9 @@ static class Program
         if (!rules.DynamicJoin) throw new ArgumentException("rule set '" + ruleSet + "' starts with every seat taken, so nobody could join over the network");
         // 没有指定机器人数量时：把所有队伍填满，留一个位置给玩家；PvE 对局里玩家是一队，默认不放机器人玩家
         if (bots < 0) { int slots = 0; for (int f = 0; f < rules.Factions.Length; f++) slots += rules.Factions[f].Players; bots = rules.Pve.Active ? 0 : slots - 1; }
-        return new ArenaHost(rules, Math.Max(0, Math.Min(15, bots)));
+        var host = new ArenaHost(rules, Math.Max(0, Math.Min(15, bots)));
+        host.VehicleSource = id => vehicles != null ? vehicles.Blueprint(id) : null;   // 对局里造载具（ARC-R250）：玩家存过的载具从这里取
+        return host;
     }
 
     // ---- 房间（--rooms）：一个进程里同时开多个对局，客户端用查询串选，换玩法不用重启服务器。只给本机测试用 ----
@@ -144,7 +149,7 @@ static class Program
         if (roomOptions == 0) return rooms[0];
         if (!roomsEnabled) throw new ArgumentException("this server was started without --rooms; connect to /ws without a query");
         string mode = q["mode"].ToString();
-        if (mode != "octagon" && mode != "shell" && mode != "planet" && mode != "pve" && mode != "squad" && mode != "dualship" && mode != "solidyard" && mode != "innerside" && mode != "innerpuzzle" && mode != "innerbox" && mode != "level" && mode != "infiltration" && mode != "visit" && mode != "fortinner") throw new ArgumentException("mode must be octagon, shell, planet, pve, squad, dualship, solidyard, innerside, innerpuzzle, innerbox, level, infiltration, visit or fortinner, got '" + mode + "'");
+        if (mode != "octagon" && mode != "shell" && mode != "planet" && mode != "pve" && mode != "squad" && mode != "dualship" && mode != "solidyard" && mode != "vehicleyard" && mode != "innerside" && mode != "innerpuzzle" && mode != "innerbox" && mode != "level" && mode != "infiltration" && mode != "visit" && mode != "fortinner") throw new ArgumentException("mode must be octagon, shell, planet, pve, squad, dualship, solidyard, vehicleyard, innerside, innerpuzzle, innerbox, level, infiltration, visit or fortinner, got '" + mode + "'");
         if (mode == "fortinner") return FortInnerRoom(q);
         // 玩家传上来的关卡（ARC-R186）：按编号取出蓝图、登记成规则集（与客户端同一个 SolidLevels.Register），开一个合作闯关的房间
         string levelRules = null;
@@ -156,6 +161,26 @@ static class Program
             levelRules = MatchRuleSet.InnerLevelPrefix + SolidLevels.Register(LevelBlueprint.Parse(text));
         }
         else if (q.ContainsKey("level")) throw new ArgumentException("level= goes with mode=level");
+        // 试开玩家存的载具（V1c，ARC-R249）：按编号取出蓝图、登记（与客户端同一个 Vehicles.Register），试验场里多停这一辆
+        string yardRules = null;
+        if (q.ContainsKey("vehicle"))
+        {
+            if (mode != "vehicleyard") throw new ArgumentException("vehicle= goes with mode=vehicleyard");
+            string id = q["vehicle"].ToString();
+            string text = vehicles.Blueprint(id);
+            if (text == null) throw new ArgumentException("there is no saved vehicle '" + id + "'");
+            yardRules = MatchRuleSet.VehicleYardPrefix + Vehicles.Register(Blueprint.Parse(text), MatchRuleSet.Create("vehicle-yard").Vehicles);
+        }
+        // 玩家搭的堡垒（ARC-R303 建房时选）：按编号取出蓝图、登记（与客户端同一个 Forts.Register），规则集用 Pve.Fort.Layout 选它
+        string fortSet = null;
+        if (q.ContainsKey("fort"))
+        {
+            if (mode != "pve" && mode != "visit" && mode != "infiltration") throw new ArgumentException("fort= goes with mode=pve, visit or infiltration");   // 产区闲逛（安保测试）、渗透测试也能用玩家的堡垒：进它挂的内部关卡
+            string id = q["fort"].ToString();
+            string text = forts.Blueprint(id);
+            if (text == null) throw new ArgumentException("there is no saved fortress '" + id + "'");
+            fortSet = "Pve.Fort.Layout=" + Forts.Register(Blueprint.Parse(text), MatchRuleSet.Create("pve-zone"));
+        }
         string landform = q.ContainsKey("landform") ? q["landform"].ToString() : null;
         int civ = q.ContainsKey("civ") ? int.Parse(q["civ"].ToString(), CultureInfo.InvariantCulture) : -1;
         int bots = q.ContainsKey("bots") ? int.Parse(q["bots"].ToString(), CultureInfo.InvariantCulture) : -1;
@@ -164,11 +189,12 @@ static class Program
         // 调参候选文件（--tuning-file）对每个 PvE 房间生效，并且在开房间时重新读：改了文件，退出再进就是新数值，不用重启服务器
         if ((mode == "pve" || mode == "infiltration") && tuningFile != null) sets.AddRange(MatchRuleSet.ParseTuning(File.ReadAllText(tuningFile)));
         foreach (string v in q["set"]) sets.Add(v);
-        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set" && k != "player" && k != "token" && k != "level") throw new ArgumentException("unknown room option '" + k + "'");
-        string key = mode + "|" + (levelRules ?? "") + "|" + landform + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
+        if (fortSet != null) sets.Add(fortSet);   // 放在最后：调参文件、set= 里的 Layout 都让给房间选的这一座
+        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set" && k != "player" && k != "token" && k != "level" && k != "vehicle" && k != "fort") throw new ArgumentException("unknown room option '" + k + "'");
+        string key = mode + "|" + (levelRules ?? yardRules ?? "") + "|" + landform + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
         foreach (var r in rooms) if (r.Key == key) return r;
         if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
-        var h = MakeHost(levelRules != null ? levelRules : mode == "pve" ? "pve-zone" : mode == "infiltration" ? "pve-infiltration-test" : mode == "visit" ? "zone-visit" : mode == "squad" ? "squad-4v4" : mode == "dualship" ? "dualship-4v4" : mode == "solidyard" ? "solid-yard" : mode == "innerside" ? "inner-side-test" : mode == "innerpuzzle" ? "inner-puzzle-test" : mode == "innerbox" ? "inner-box-test" : mode, landform, -1, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
+        var h = MakeHost(levelRules != null ? levelRules : yardRules != null ? yardRules : mode == "pve" ? "pve-zone" : mode == "infiltration" ? "pve-infiltration-test" : mode == "visit" ? "zone-visit" : mode == "squad" ? "squad-4v4" : mode == "dualship" ? "dualship-4v4" : mode == "solidyard" ? "solid-yard" : mode == "vehicleyard" ? "vehicle-yard" : mode == "innerside" ? "inner-side-test" : mode == "innerpuzzle" ? "inner-puzzle-test" : mode == "innerbox" ? "inner-box-test" : mode, landform, -1, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
         if (h.Rules.TickHz != rooms[0].Host.Rules.TickHz) throw new ArgumentException("rule set '" + h.Rules.Name + "' ticks at " + h.Rules.TickHz + " Hz, the server loop at " + rooms[0].Host.Rules.TickHz);
         Console.WriteLine("room opened: " + key);
         var room = AddRoom(key, h);
@@ -186,6 +212,15 @@ static class Program
             string who; room.Players.TryGetValue(id, out who);
             if (levels.AddClear(levelId, who, e.V, e.D == 1)) Console.WriteLine("level " + levelId + ": new solo best " + e.V.ToString("0.0", CultureInfo.InvariantCulture) + " s by " + who);
         };
+    }
+
+    /// <summary>按名字找关卡：内置的（SolidLevels），否则玩家上传的编号；都没有返回 null。堡垒存的时候查建筑挂的关卡用。</summary>
+    static LevelBlueprint FindLevel(string name)
+    {
+        try { return SolidLevels.Blueprint(name); }
+        catch (ArgumentException) { }
+        string text = levels.Blueprint(name);
+        return text == null ? null : LevelBlueprint.Parse(text);
     }
 
     /// <summary>
@@ -292,6 +327,8 @@ static class Program
         accounts = new AccountStore(Path.Combine(dataDir, "accounts.db"));
         loadouts = new LoadoutStore(Path.Combine(dataDir, "loadouts.db"));
         levels = new LevelStore(Path.Combine(dataDir, "levels.db"));
+        vehicles = new BlueprintStore(Path.Combine(dataDir, "vehicles.db"), "vehicle");
+        forts = new BlueprintStore(Path.Combine(dataDir, "forts.db"), "fortress");   // 玩家的堡垒（ARC-R299、R303）
         telemetry = new Recorder(recordStore);
         gameVersion = typeof(Program).Assembly.GetName().Version.ToString(); recordGroup = group;
         AddRoom("", host);
@@ -416,6 +453,59 @@ static class Program
                 }
                 return;
             }
+            // 玩家的载具（ARC-R249）与堡垒（ARC-R299、R303）：同一段存取，只是验证不同（VehicleSpec、FortSpec）
+            string bpKind = path == "/vehicles" || path.StartsWith("/vehicles/", StringComparison.Ordinal) ? "vehicles" : path == "/forts" || path.StartsWith("/forts/", StringComparison.Ordinal) ? "forts" : null;
+            if (bpKind != null)
+            {
+                var store = bpKind == "vehicles" ? vehicles : forts;
+                string noun = bpKind == "vehicles" ? "vehicle" : "fortress";
+                string root = "/" + bpKind;
+                ctx.Response.ContentType = "text/plain; charset=utf-8";
+                if (path == root && (ctx.Request.Method == "POST" || ctx.Request.Method == "GET"))
+                {
+                    string who;
+                    try { who = IdentityOf(ctx.Request.Query); }
+                    catch (ArgumentException e) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync(e.Message); return; }
+                    if (who == null) { ctx.Response.StatusCode = 401; await ctx.Response.WriteAsync((ctx.Request.Method == "POST" ? "saving" : "listing") + " needs who you are: player=... or token=..."); return; }
+                    if (ctx.Request.Method == "GET")
+                    {
+                        // 自己存过的：一行一份，编号、名字
+                        var sb = new StringBuilder();
+                        foreach (var e in store.ListOf(who)) sb.Append(e.Id).Append('\t').Append(e.Name).Append('\n');
+                        await ctx.Response.WriteAsync(sb.ToString());
+                        return;
+                    }
+                    // 存一份（保存后直接上传）：谁存的、用模拟验证、存起来。编号由蓝图文本算出来，同一份存两次是同一份
+                    string text;
+                    using (var ms = new MemoryStream())
+                    {
+                        await ctx.Request.Body.CopyToAsync(ms);
+                        if (ms.Length > MaxVehicleChars) { ctx.Response.StatusCode = 413; await ctx.Response.WriteAsync("the " + noun + " is too large"); return; }
+                        text = Encoding.UTF8.GetString(ms.ToArray());
+                    }
+                    Blueprint bp;
+                    try { bp = Blueprint.Parse(text); }
+                    catch (FormatException e) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync("not accepted: " + e.Message); return; }
+                    List<string> problems;
+                    if (bpKind == "vehicles") { var spec = VehicleSpec.Of(bp, MatchRuleSet.Create("vehicle-yard").Vehicles); problems = spec.Valid ? null : spec.Problems; }
+                    else { var spec = FortSpec.Of(bp, MatchRuleSet.Create("pve-zone"), FindLevel); problems = spec.Valid ? null : spec.Problems; }   // 建筑挂的关卡在不在、外墙配横版、设施配箱庭（ARC-R14）
+                    if (problems != null) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync("not accepted: " + string.Join("; ", problems)); return; }
+                    string id = bp.ContentId();
+                    bool added;
+                    string full = store.Add(id, bp.Name, who, bp.ToText(), DateTime.UtcNow, out added);
+                    if (full != null) { ctx.Response.StatusCode = 409; await ctx.Response.WriteAsync("not accepted: " + full); return; }
+                    if (added) Console.WriteLine(noun + " saved: " + id + " '" + bp.Name + "' by " + who);
+                    await ctx.Response.WriteAsync("ok " + id);
+                    return;
+                }
+                if (path.StartsWith(root + "/", StringComparison.Ordinal) && ctx.Request.Method == "GET")
+                {
+                    string text = store.Blueprint(path.Substring(root.Length + 1));
+                    if (text == null) { ctx.Response.StatusCode = 404; await ctx.Response.WriteAsync("no such " + noun); return; }
+                    await ctx.Response.WriteAsync(text);
+                    return;
+                }
+            }
             if (path == "/levels" && ctx.Request.Method == "POST")
             {
                 // 上传一关：谁传的（与存装备同一个身份，IdentityOf；以后接上登录只换身份从哪来）、核对通关录像、存起来
@@ -515,7 +605,9 @@ static class Program
         return 0;
     }
 
-    static AccountStore accounts; static LoadoutStore loadouts; static LevelStore levels; static Recorder telemetry; static RecordContext activityContext;
+    static AccountStore accounts; static LoadoutStore loadouts; static LevelStore levels; static BlueprintStore vehicles, forts;
+    static Recorder telemetry; static RecordContext activityContext;
+    const int MaxVehicleChars = 48 * 1024;   // 一份载具、堡垒的蓝图文本最长多少字节（占位：几百个零件；对局里要整份发给客户端，一条消息装得下）
     static int telemetryFailedSeen;
 
     /// <summary>读请求体里的 JSON。太大回 413，不是 JSON 回 400，这两种情况返回 null（响应已经写好）。</summary>

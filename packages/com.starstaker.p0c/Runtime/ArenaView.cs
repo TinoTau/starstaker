@@ -1415,6 +1415,172 @@ namespace StarStaker.P0c
         }
 
         /// <summary>
+        /// 蓝图搭的载具（ARC-R229）：按零件一块一块画（零件的位置相对车底中心，+x 朝车头），跟着车头转。颜色按零件的种类，占位（美术以后再说，R238）。
+        /// 贴地在干活的移动组件让它动起来（ARC-R232“至少从外部能看到这个贴地组件在动”）放在 V1d。shield01 小于 0 时不画血条。
+        /// </summary>
+        public void DrawVehicle(Vector3 p, float facing, Blueprint bp, int faction, float shield01) { DrawVehicle(p, facing, bp, faction, shield01, null, 0f, 0f); }
+
+        /// <summary>
+        /// 同上；working 不为 null 时，在干活的移动组件动起来（ARC-R232“至少从外部能看到这个贴地组件在动”，ARC-R289；占位画法）：
+        /// 轮子按走过的路程 travel 绕轴转（多画一根深色的辐条看得出转）、步足一条一条地抬起放下、履带上一块深色的履齿往后走、浮空器一明一暗。time 是秒。
+        /// </summary>
+        public void DrawVehicle(Vector3 p, float facing, Blueprint bp, int faction, float shield01, bool[] working, float travel, float time)
+        {
+            var at = Matrix4x4.TRS(p, Quaternion.Euler(0f, -facing * Mathf.Rad2Deg, 0f), Vector3.one);
+            float top = 0f;
+            for (int i = 0; i < bp.Parts.Length; i++)
+            {
+                var part = bp.Parts[i];
+                var c = VehiclePartCol[Mathf.Clamp((int)part.Vehicle, 0, VehiclePartCol.Length - 1)];
+                if (part.Vehicle == VehicleKind.Body) c = Color.Lerp(c, FactionColor(faction), 0.3f);
+                bool on = working != null && i < working.Length && working[i];
+                var m = at * PartMatrix(part);
+                if (on && part.Vehicle == VehicleKind.Leg) m = Matrix4x4.Translate(Vector3.up * (0.25f * Mathf.Max(0f, Mathf.Sin(travel * 2.5f + i * Mathf.PI)))) * m;   // 两两交替地抬起
+                if (on && part.Vehicle == VehicleKind.Hover) c = Color.Lerp(c, Color.white, 0.35f * (0.5f + 0.5f * Mathf.Sin(time * 8f + i)));
+                if (on && part.Vehicle == VehicleKind.Wheel)
+                {
+                    var spin = Matrix4x4.Rotate(Quaternion.Euler(0f, 0f, -travel / Mathf.Max(0.05f, part.Half.Y) * Mathf.Rad2Deg));
+                    Draw(box, lit, m * spin, c);
+                    Draw(box, lit, m * spin * Matrix4x4.Scale(new Vector3(1.02f, 0.18f, 1.04f)), new Color(0.45f, 0.45f, 0.45f));
+                    top = Mathf.Max(top, part.Pos.Y + VehicleEditor.Extent(part, new Vec3(0f, 1f, 0f)));
+                    continue;
+                }
+                Draw(box, lit, m, c);
+                if (on && part.Vehicle == VehicleKind.Track)
+                {
+                    float u = 0.5f - Mathf.Repeat(travel / Mathf.Max(0.1f, 2f * part.Half.X), 1f);   // 上面那一截往后走
+                    Draw(box, lit, m * Matrix4x4.Translate(new Vector3(u, 0.5f, 0f)) * Matrix4x4.Scale(new Vector3(0.08f, 0.12f, 1.04f)), new Color(0.45f, 0.42f, 0.38f));
+                }
+                top = Mathf.Max(top, part.Pos.Y + VehicleEditor.Extent(part, new Vec3(0f, 1f, 0f)));
+            }
+            if (shield01 >= 0f) DrawBar(p + Vector3.up * (top + 0.4f), 1.2f, shield01, faction);
+        }
+
+        /// <summary>一个零件在车自己的坐标里的摆放（位置、三轴转过的朝向、大小）：朝向与模拟定型用的是同一个 Solid.Turned，画出来和撞上去的是同一个形状。</summary>
+        static Matrix4x4 PartMatrix(BlueprintPart part)
+        {
+            var s = Solid.Turned(part.Pos, part.Half, part.Yaw, part.Pitch, part.Roll);
+            var m = Matrix4x4.identity;
+            m.SetColumn(0, new Vector4(s.AxisX.X, s.AxisX.Y, s.AxisX.Z, 0f) * (2f * part.Half.X));
+            m.SetColumn(1, new Vector4(s.AxisY.X, s.AxisY.Y, s.AxisY.Z, 0f) * (2f * part.Half.Y));
+            m.SetColumn(2, new Vector4(s.AxisZ.X, s.AxisZ.Y, s.AxisZ.Z, 0f) * (2f * part.Half.Z));
+            m.SetColumn(3, new Vector4(part.Pos.X, part.Pos.Y, part.Pos.Z, 1f));
+            return m;
+        }
+
+        /// <summary>
+        /// 正在组装的载具（ARC-R258“给一个组装动画，10秒后可以使用”）：零件一个一个从上面落下来装上（按蓝图里的先后），没装上的画成半透明的虚影；
+        /// 下面一圈转着的光点，表示还在组装。t 是组装到几成（0 到 1），time 是秒（转圈用）。占位画法。
+        /// </summary>
+        public void DrawVehicleAssembling(Vector3 p, float facing, Blueprint bp, int faction, float t, float time)
+        {
+            var at = Matrix4x4.TRS(p, Quaternion.Euler(0f, -facing * Mathf.Rad2Deg, 0f), Vector3.one);
+            int n = bp.Parts.Length;
+            for (int k = 0; k < n; k++)
+            {
+                var part = bp.Parts[k];
+                var c = VehiclePartCol[Mathf.Clamp((int)part.Vehicle, 0, VehiclePartCol.Length - 1)];
+                if (part.Vehicle == VehicleKind.Body) c = Color.Lerp(c, FactionColor(faction), 0.3f);
+                // 第 k 件在 [k/n, (k+1)/n] 这段时间里（压到前 85%，最后一段整辆亮一下）从 5 米高落到位
+                float s0 = 0.85f * k / n, s1 = 0.85f * (k + 1) / n, f = Mathf.Clamp01((t - s0) / Mathf.Max(1e-4f, s1 - s0));
+                if (f <= 0f) { float keep = Alpha; Alpha = 0.18f; Draw(box, lit, at * PartMatrix(part), c); Alpha = keep; continue; }
+                float drop = (1f - f) * (1f - f) * 5f;
+                Draw(box, lit, Matrix4x4.Translate(Vector3.up * drop) * at * PartMatrix(part), f < 1f ? Color.Lerp(Color.white, c, f) : c);
+            }
+            for (int k = 0; k < 8; k++)
+            {
+                float a = time * 3f + k * Mathf.PI / 4f;
+                Draw(box, unlit, Matrix4x4.TRS(p + new Vector3(Mathf.Cos(a) * 2.2f, 0.15f, Mathf.Sin(a) * 2.2f), Quaternion.identity, Vector3.one * 0.18f), new Color(1f, 0.85f, 0.3f));
+            }
+        }
+
+        /// <summary>
+        /// 载具编辑器（V1c）：地面一块板加格子线、每个零件（选中的亮一点）、拿在手上的那一件会落在哪（半透明；ok 为假时是红的：放不下）。占位画法。
+        /// </summary>
+        /// <param name="plotHalf">堡垒模式（ARC-R299）：堡垒地块的半边长，地上画出地块的边；0 是载具（地上画车头朝向的箭头）。</param>
+        public void DrawVehicleEditor(System.Collections.Generic.List<BlueprintPart> parts, int selected, bool hasGhost, BlueprintPart ghost, float plotHalf = 0f)
+        {
+            int g = plotHalf > 0f ? Mathf.CeilToInt(plotHalf) + 4 : 12;
+            DrawRaw(box, lit, Matrix4x4.TRS(new Vector3(0f, -0.05f, 0f), Quaternion.identity, new Vector3(g * 2f, 0.1f, g * 2f)), new Color(0.32f, 0.34f, 0.36f));
+            int step = plotHalf > 0f ? 2 : 1;
+            for (int k = -g; k <= g; k += step)
+            {
+                Color line = k % 4 == 0 ? new Color(0.45f, 0.47f, 0.5f) : new Color(0.38f, 0.4f, 0.42f);
+                DrawRaw(box, unlit, Matrix4x4.TRS(new Vector3(k, 0.002f, 0f), Quaternion.identity, new Vector3(0.02f, 0.004f, g * 2f)), line);
+                DrawRaw(box, unlit, Matrix4x4.TRS(new Vector3(0f, 0.002f, k), Quaternion.identity, new Vector3(g * 2f, 0.004f, 0.02f)), line);
+            }
+            if (plotHalf > 0f)
+            {
+                // 堡垒的地块：零件都要在这个方框里（FortSpec）；中间一个小方块是堡垒的中心
+                Color edge = new Color(0.95f, 0.8f, 0.3f);
+                for (int sgn = -1; sgn <= 1; sgn += 2)
+                {
+                    DrawRaw(box, unlit, Matrix4x4.TRS(new Vector3(sgn * plotHalf, 0.01f, 0f), Quaternion.identity, new Vector3(0.2f, 0.01f, plotHalf * 2f)), edge);
+                    DrawRaw(box, unlit, Matrix4x4.TRS(new Vector3(0f, 0.01f, sgn * plotHalf), Quaternion.identity, new Vector3(plotHalf * 2f, 0.01f, 0.2f)), edge);
+                }
+                DrawRaw(box, unlit, Matrix4x4.TRS(new Vector3(0f, 0.01f, 0f), Quaternion.identity, new Vector3(0.6f, 0.01f, 0.6f)), edge);
+            }
+            else
+            {
+                // 车头朝 +x（开起来的时候朝前的那一边）：地上一个箭头
+                DrawRaw(box, unlit, Matrix4x4.TRS(new Vector3(9f, 0.01f, 0f), Quaternion.identity, new Vector3(3f, 0.01f, 0.25f)), new Color(0.95f, 0.8f, 0.3f));
+                DrawRaw(box, unlit, Matrix4x4.TRS(new Vector3(10.3f, 0.01f, 0f), Quaternion.Euler(0f, 45f, 0f), new Vector3(0.8f, 0.01f, 0.8f)), new Color(0.95f, 0.8f, 0.3f));
+            }
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var c = PartColor(parts[i]);
+                if (i == selected) c = Color.Lerp(c, new Color(1f, 0.95f, 0.5f), 0.55f);
+                DrawRaw(box, lit, PartMatrix(parts[i]), c);
+            }
+            if (hasGhost)
+            {
+                float keep = Alpha; Alpha = 0.45f;
+                DrawRaw(box, lit, PartMatrix(ghost), PartColor(ghost));
+                Alpha = keep;
+            }
+        }
+
+        /// <summary>
+        /// 一跃入舱的人（ARC-R241，夸张搞笑）：一个身体加一个头，绕横轴翻跟头（spin 度），squash 小于 1 时被压扁、横向变胖。占位画法。
+        /// </summary>
+        public void DrawLeaper(Vector3 p, float yawDeg, float spinDeg, float squash, int faction)
+        {
+            var at = Matrix4x4.TRS(p + Vector3.up * 0.8f, Quaternion.Euler(0f, yawDeg, 0f) * Quaternion.Euler(spinDeg, 0f, 0f), new Vector3(1f / Mathf.Sqrt(squash), squash, 1f / Mathf.Sqrt(squash)));
+            Draw(box, lit, at * Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(0.6f, 1.1f, 0.45f)), FactionColor(faction));
+            Draw(box, lit, at * Matrix4x4.TRS(new Vector3(0f, 0.8f, 0f), Quaternion.identity, new Vector3(0.45f, 0.45f, 0.45f)), new Color(0.95f, 0.85f, 0.7f));
+            // 张开的四肢：两只手两条腿，伸得老长
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Draw(box, lit, at * Matrix4x4.TRS(new Vector3(side * 0.55f, 0.35f, 0f), Quaternion.Euler(0f, 0f, side * 50f), new Vector3(0.18f, 0.8f, 0.18f)), FactionColor(faction));
+                Draw(box, lit, at * Matrix4x4.TRS(new Vector3(side * 0.25f, -0.8f, 0f), Quaternion.Euler(0f, 0f, side * 25f), new Vector3(0.2f, 0.8f, 0.2f)), new Color(0.2f, 0.2f, 0.24f));
+            }
+        }
+
+        /// <summary>降落伞（ARC-R245）：头顶上一块扁的伞面加四根伞绳。占位画法。</summary>
+        public void DrawChute(Vector3 p, int faction)
+        {
+            Vector3 top = p + Vector3.up * 4f;
+            Draw(box, lit, Matrix4x4.TRS(top, Quaternion.identity, new Vector3(3.2f, 0.35f, 3.2f)), Color.Lerp(FactionColor(faction), Color.white, 0.45f));
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3 corner = top + new Vector3((k & 1) == 0 ? -1.4f : 1.4f, -0.2f, (k & 2) == 0 ? -1.4f : 1.4f), hand = p + Vector3.up * 1.6f;
+                Draw(box, unlit, Matrix4x4.TRS((corner + hand) * 0.5f, Quaternion.LookRotation(corner - hand), new Vector3(0.04f, 0.04f, (corner - hand).magnitude)), new Color(0.15f, 0.15f, 0.15f));
+            }
+        }
+
+        // 占位颜色，按 VehicleKind：车身、驾驶座、轮子、步足、履带、浮空器、转动关节、伸缩
+        /// <summary>零件的占位颜色（编辑器与对局里的堡垒同一份）：外墙蓝灰、能源设施黄、车间橙、没有功能的设施灰；载具零件、堡垒上的攻击组件和机构按种类。</summary>
+        static Color PartColor(BlueprintPart p)
+        {
+            if (p.Class == PartClass.Wall) return new Color(0.55f, 0.62f, 0.68f);
+            if (p.Class == PartClass.Door) return new Color(0.45f, 0.35f, 0.25f);   // 门：深一点的木色（占位）
+            if (p.Class == PartClass.Facility) return p.Kind == FacilityKind.Energy ? new Color(0.85f, 0.75f, 0.30f) : p.Kind == FacilityKind.Workshop ? new Color(0.80f, 0.52f, 0.28f) : new Color(0.60f, 0.60f, 0.60f);
+            return VehiclePartCol[Mathf.Clamp((int)p.Vehicle, 0, VehiclePartCol.Length - 1)];
+        }
+
+        static readonly Color[] VehiclePartCol = { new Color(0.55f, 0.56f, 0.6f), new Color(0.3f, 0.45f, 0.75f), new Color(0.12f, 0.12f, 0.13f), new Color(0.4f, 0.36f, 0.3f), new Color(0.2f, 0.2f, 0.18f), new Color(0.35f, 0.8f, 0.9f), new Color(0.95f, 0.55f, 0.15f), new Color(0.9f, 0.75f, 0.2f), new Color(0.22f, 0.24f, 0.28f), new Color(0.85f, 0.25f, 0.65f), new Color(0.82f, 0.82f, 0.85f), new Color(0.55f, 0.45f, 0.3f), new Color(0.85f, 0.2f, 0.15f), new Color(0.75f, 0.9f, 0.95f) };   // 火炮、激光炮、锯齿、铁笼、火箭、风扇（占位）
+
+        /// <summary>
         /// 带部位的单位（首领）：每个部位在它的位置上画一个方块（位置的算法与命中判定是同一个函数 HitGeometry.PartCentre）。
         /// 完好是浅色，已破坏是橙色并缩小，已断裂的不画。stage 为 null（还没收到对局状态）时都按完好画。
         /// </summary>
@@ -1445,7 +1611,8 @@ namespace StarStaker.P0c
         /// 破损分四个阶段，由剩余耐久决定（BuildingHealth.Stage）：完好是墙的颜色；75%、50%、25% 以下逐级变深变红，表示露出了更多内部；
         /// 被摧毁的画成贴在地上的一层深色废墟，不挡路。**占位画法**：真正的“露出内部世界的贴图”“地基废墟”需要美术定。
         /// </summary>
-        public void DrawFort(StarStaker.Sim.Terrain t, float[] wall01)
+        /// <param name="arm01">每栋上的攻击组件展开了几成（ARC-R300）；null（闲逛、没有对局）当作收着。收着的画成沉进它下面的墙里（占位画法，没有展开的动画）。</param>
+        public void DrawFort(StarStaker.Sim.Terrain t, float[] wall01, float[] arm01 = null)
         {
             if (wall01 == null || t.Fort == null) return;
             var baked = t.Fort;
@@ -1456,18 +1623,27 @@ namespace StarStaker.P0c
                 var s = baked.Solids.Items[i];
                 var rot = Quaternion.LookRotation(new Vector3(s.AxisZ.X, s.AxisZ.Y, s.AxisZ.Z), new Vector3(s.AxisY.X, s.AxisY.Y, s.AxisY.Z));
                 int stage = BuildingHealth.Stage(wall01[w]);
+                bool arm = baked.Parts != null && i < baked.Parts.Length && Bake.IsAttachment(baked.Parts[i]);   // 攻击组件、门和机关：那一栋被毁时一起没了
+                bool deploys = arm && VehicleSpec.IsArm(baked.Parts[i].Vehicle);   // 只有攻击组件收起、展开（ARC-R300）；门和机关对局里收着不动（R296）
+                if (arm && stage == 4) continue;   // 墙上的攻击组件（ARC-R298）跟着那一栋一起没了，不留废墟
                 if (stage == 4)
                 {
                     // 废墟：同样的占地，高 0.2 米
                     Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, t.FortBase + 0.1f, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, 0.2f, s.Half.Z * 2f)), new Color(0.22f, 0.20f, 0.19f));
                     continue;
                 }
-                // 占位的颜色：外墙蓝灰、能源设施黄、车间橙、没有功能的设施灰；受损越重越偏红
-                var unit = baked.Units[w];
-                Color whole = unit.Class == PartClass.Wall ? new Color(0.55f, 0.62f, 0.68f) : unit.Kind == FacilityKind.Energy ? new Color(0.85f, 0.75f, 0.30f)
-                    : unit.Kind == FacilityKind.Workshop ? new Color(0.80f, 0.52f, 0.28f) : new Color(0.60f, 0.60f, 0.60f);
+                // 占位的颜色（PartColor，与编辑器同一份）；受损越重越偏红
+                Color whole = baked.Parts != null && i < baked.Parts.Length ? PartColor(baked.Parts[i]) : new Color(0.55f, 0.62f, 0.68f);
                 Color col = Color.Lerp(whole, new Color(0.70f, 0.28f, 0.22f), stage / 3f);
-                Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), col);
+                float sink = 0f;
+                // 开着的门（ARC-R305）：沉进地里（占位画法，没有开门的动画）
+                if (baked.Parts != null && i < baked.Parts.Length && baked.Parts[i].Class == PartClass.Door)
+                {
+                    int dk = System.Array.IndexOf(t.FortDoorPart, i);
+                    if (dk >= 0 && t.FortDoorIsOpen(dk)) sink = s.Max.Y - s.Min.Y - 0.15f;
+                }
+                if (deploys) { float d = arm01 != null && w < arm01.Length ? Mathf.Clamp01(arm01[w]) : 0f; sink = (1f - d) * (s.Max.Y - s.Min.Y + 0.05f); }
+                Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y - sink, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), col);
             }
         }
 
@@ -1521,6 +1697,30 @@ namespace StarStaker.P0c
         /// 建筑的入口（ARC-R210，占位的方块，黏土美术以后做）：p 在墙脚、贴着墙面，outward 是朝外的方向。
         /// 裂缝（WallPanel）：墙上一道竖着的黑缝；炸弹按钮（Blast）：一根矮柱子顶着一个红按钮；暗门（HiddenDoor）：墙上一块颜色稍浅的门板。
         /// </summary>
+        /// <summary>
+        /// 驾驶舱（ARC-R234、R238：开车时从驾驶舱朝外看，看得到窗框；先做一个所有载具共用的，不要仪表盘）。
+        /// 跟着镜头摆在镜头前面一米左右：下面一条台面，两边两根往里斜的窗柱，上面一根顶梁。造型、颜色都是占位（美术以后再说，R238）。
+        /// 宽度按画面的宽高比放，窗柱总在画面两边。
+        /// </summary>
+        public void DrawCockpit(Camera cam)
+        {
+            if (cam == null || box == null) return;
+            float halfH = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad), halfW = halfH * cam.aspect;   // 一米远处画面的一半高、一半宽
+            Matrix4x4 eye = cam.transform.localToWorldMatrix;
+            Color frame = CockpitFrameCol, dash = CockpitDashCol;
+            float keepAlpha = Alpha; Alpha = 1f;
+            // 台面：盖住画面下面约五分之一，朝外微微往下斜
+            DrawRaw(box, lit, eye * Matrix4x4.TRS(new Vector3(0f, -halfH * 0.86f, 1.05f), Quaternion.Euler(-8f, 0f, 0f), new Vector3(halfW * 2.4f, halfH * 0.42f, 0.7f)), dash);
+            // 两根窗柱：从台面两端往上、往里斜
+            for (int side = -1; side <= 1; side += 2)
+                DrawRaw(box, lit, eye * Matrix4x4.TRS(new Vector3(side * halfW * 0.86f, 0f, 1f), Quaternion.Euler(0f, 0f, side * 14f), new Vector3(halfW * 0.11f, halfH * 2.3f, 0.1f)), frame);
+            // 顶梁
+            DrawRaw(box, lit, eye * Matrix4x4.TRS(new Vector3(0f, halfH * 0.9f, 1f), Quaternion.identity, new Vector3(halfW * 2.4f, halfH * 0.24f, 0.25f)), frame);
+            Alpha = keepAlpha;
+        }
+
+        static readonly Color CockpitFrameCol = new Color(0.17f, 0.18f, 0.2f), CockpitDashCol = new Color(0.24f, 0.24f, 0.26f);   // 占位颜色
+
         public void DrawEntrance(Vector3 p, Vector3 outward, InnerEntry kind)
         {
             float yaw = Mathf.Atan2(outward.x, outward.z) * Mathf.Rad2Deg;

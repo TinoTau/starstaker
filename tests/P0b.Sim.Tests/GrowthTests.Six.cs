@@ -76,7 +76,7 @@ namespace StarStaker.Sim.Tests
                 var w = new StarStaker.Sim.Net.W(buf);
                 StarStaker.Sim.Net.Proto.WriteSnapshot(ref w, s, p, 0, null);
                 var rd = new StarStaker.Sim.Net.R(buf, 0, w.N);
-                rd.U8(); StarStaker.Sim.Net.Proto.ReadSnapshotHeader(ref rd);
+                rd.U8(); StarStaker.Sim.Net.Proto.ReadSnapshotHeader(ref rd, false, false, r.HasFortress);   // v83：有堡垒的局快照头里多了门的位掩码（ARC-R305）
                 for (int kind = 0; kind < StarStaker.Sim.Net.Proto.KindCount; kind++) { int n = rd.U16(); for (int k = 0; k < n; k++) { int id; StarStaker.Sim.Net.Proto.ReadEntity(ref rd, r.ArenaSize, (EntityKind)kind, out id); } }
                 int pn = rd.U16(); for (int k = 0; k < pn; k++) StarStaker.Sim.Net.Proto.ReadProjectile(ref rd, r.ArenaSize);
                 rd.U16();

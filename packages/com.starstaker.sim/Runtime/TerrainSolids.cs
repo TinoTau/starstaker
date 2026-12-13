@@ -704,18 +704,59 @@ namespace StarStaker.Sim
         /// <summary>
         /// 身体的脚边留出的一截：比脚底高出不到这么多的表面归“地面”管（Ground），不算挡路。
         /// 胶囊底部的球站在可行走的最陡坡面上时，会比脚底正下方的表面低 r·(√(1+坡度²) − 1)；不留这一截，人在斜面上每一步都被自己脚下的板挡住。
+        /// 自带走法的载具（Terrain.StepUp）：再加上迈得上去的台阶——取两者大的；浮空的就是离地的那一截（它浮着，坡度不管）。走路的 StepUp 是 0，与原来逐位相同。
         /// </summary>
-        public float FootClear(float r) { return r * ((float)Math.Sqrt(1f + MaxWalkSlope * MaxWalkSlope) - 1f) + StepEps; }
+        public float FootClear(float r)
+        {
+            if (HoverMove) return StepUp + StepEps;
+            return Math.Max(r * ((float)Math.Sqrt(1f + MaxWalkSlope * MaxWalkSlope) - 1f) + StepEps, StepUp + StepEps);
+        }
 
         bool SolidsBlockBody(float x, float z, float r, float y)
         {
             float clear = FootClear(r);
-            if (Solids.BlocksBody(x, z, r, y + clear, BodyHeight - clear)) return true;
-            for (int i = 0; i < Movers.Length; i++) if (Movers[i].Group.BlocksBody(x, z, r, y + clear, BodyHeight - clear)) return true;
+            if (RoundedBody) { if (RoundedBlocks(x, z, r, y + clear, BodyHeight - clear)) return true; }
+            else
+            {
+                if (Solids.BlocksBody(x, z, r, y + clear, BodyHeight - clear)) return true;
+                for (int i = 0; i < Movers.Length; i++) if (Movers[i].Group.BlocksBody(x, z, r, y + clear, BodyHeight - clear)) return true;
+            }
             // 脚下的表面比脚底高、而且陡得站不住：上不去（与高度场的崖壁同一条规则，MoveBlocked）。不拦往下走、不拦站在上面往下滑
             float top; Vec3 n;
             if (!Solids.GroundBelow(x, z, y + clear + StepEps, out top, out n) || top <= y + ClimbEps) return false;
             return n.Y <= 0f || (float)Math.Sqrt(n.X * n.X + n.Z * n.Z) > MaxWalkSlope * n.Y;
+        }
+
+        /// <summary>
+        /// 载具的身体（ARC-R247，用户 2026-12-13 18:55：“如果能按车身高度来画圆柱体的话就可以了吧”）：一个竖着的圆柱，半径是车的半径、高是车身的高，
+        /// 边上倒圆（倒圆的半径取高的一半，不超过车的半径）。做法：圆柱中间那一圈（半径减去倒圆）上铺一些竖着的细胶囊，胶囊的半径就是倒圆的半径，合起来就是这个倒圆的圆柱。
+        /// 胶囊之间的间距不超过倒圆的半径（大车最多铺四圈、每圈最多 32 根，再大就稀一点）。
+        /// </summary>
+        bool RoundedBlocks(float x, float z, float r, float feetY, float height)
+        {
+            float rho = Math.Max(0.05f, Math.Min(r, height * 0.5f)), core = r - rho;
+            if (BodyCapsuleBlocks(x, z, rho, feetY, height)) return true;
+            if (core <= 0.01f) return false;
+            int rings = Math.Min(MaxBodyRings, (int)Math.Ceiling(core / rho));
+            for (int k = 1; k <= rings; k++)
+            {
+                float rr = core * k / rings;
+                int n = Math.Min(MaxBodyRingCapsules, Math.Max(6, (int)Math.Ceiling(2.0 * Math.PI * rr / rho)));
+                for (int j = 0; j < n; j++)
+                {
+                    double a = 2.0 * Math.PI * j / n;
+                    if (BodyCapsuleBlocks(x + rr * (float)Math.Cos(a), z + rr * (float)Math.Sin(a), rho, feetY, height)) return true;
+                }
+            }
+            return false;
+        }
+        const int MaxBodyRings = 4, MaxBodyRingCapsules = 32;
+
+        bool BodyCapsuleBlocks(float x, float z, float r, float feetY, float height)
+        {
+            if (Solids.BlocksBody(x, z, r, feetY, height)) return true;
+            for (int i = 0; i < Movers.Length; i++) if (Movers[i].Group.BlocksBody(x, z, r, feetY, height)) return true;
+            return false;
         }
 
         /// <summary>脚底在 y 的身体脚下的方块体表面（从脚边那一截的上沿往下找）。</summary>
@@ -748,6 +789,14 @@ namespace StarStaker.Sim
         }
 
         Func<float, float, float> floorFn;
+
+        /// <summary>寻路用：同 SolidsContain，但堡垒的门不算（门开不开要看此刻谁在旁边，寻路只看墙）。</summary>
+        bool NavSolidsContain(Vec3 p)
+        {
+            if ((NavSolids ?? Solids).Contains(p)) return true;
+            for (int i = 0; i < Movers.Length; i++) if (Movers[i].Group.Contains(p)) return true;
+            return false;
+        }
 
         bool SolidsContain(Vec3 p)
         {
@@ -936,17 +985,25 @@ namespace StarStaker.Sim
     {
         /// <summary>A1 的方块体测试场：手写的，不是关卡蓝图。</summary>
         public const string YardName = "yard";
+        /// <summary>载具试验场的坡道与台阶（ARC-R229）：手写的，不是关卡蓝图。地面与池塘是 Landform.Yard 的高度场。</summary>
+        public const string VehicleYardName = "vehicle-yard";
+        /// <summary>手写的（不是关卡蓝图，没有房间表）。</summary>
+        public static bool HandWritten(string name) { return name == YardName || name == VehicleYardName; }
         public static SolidLevel Build(string name, int tickHz)
         {
             switch (name)
             {
                 case YardName: return Yard(tickHz);
+                case VehicleYardName: return VehicleYard();
                 default: return Blueprint(name).Build(tickHz);   // 其余的都是关卡蓝图：内置的，或者登记进来的（玩家搭的）
             }
         }
 
         // ---- 关卡蓝图的登记处：按名字取。内置的两份写在 Level.cs；玩家搭的由宿主（验证通关、开房间）登记进来 ----
         static readonly System.Collections.Generic.Dictionary<string, LevelBlueprint> registered = new System.Collections.Generic.Dictionary<string, LevelBlueprint>();
+
+        /// <summary>内置关卡的名字（建筑挂关卡时编辑器列出来给建造者选，ARC-R203）。</summary>
+        public static readonly string[] BuiltInLevels = { "side-test", "lift-test", "puzzle-test", "showcase", "box-test", "rooms-test" };
 
         public static LevelBlueprint Blueprint(string name)
         {
@@ -982,6 +1039,38 @@ namespace StarStaker.Sim
         /// 一段 25 度的坡道通到一个平台、一块 55 度的陡板（站不住）、两块拼成的矮台、一块悬空的板（底下能走、头会顶到）；
         /// 会动的：一块贴着地面来回平移的板、一台在地面与平台高度之间升降的升降机、一块原地慢慢转的转盘。尺寸与速度都是为了试验，不是规则。
         /// </summary>
+        // 载具试验场的坡道、台阶：角度、高度对着载具的占位数值挑的（轮子 0.6、履带 1.0、步足 1.4 的坡度；轮子 0.3、履带 0.6、步足 1.2 的台阶，ARC-R233）
+        public static readonly float[] VehicleYardRampDeg = { 20f, 30f, 40f, 50f }, VehicleYardRampZ = { 68f, 75f, 82f, 89f };
+        public static readonly float[] VehicleYardStepHeight = { 0.25f, 0.5f, 1f, 1.5f }, VehicleYardStepZ = { 8f, 15f, 22f, 29f };
+        public const float VehicleYardRampTopX = 48f, VehicleYardRampTop = 2.5f, VehicleYardStepX = 48f, VehicleYardLaneHalf = 2.75f;
+
+        /// <summary>
+        /// 载具试验场的方块体：北边四条坡道（20、30、40、50 度，各自通到一个 2.5 米高的平台，沿 +x 升高），南边四级台阶（0.25、0.5、1、1.5 米高的方台），
+        /// 出生点正东一根梁底离地 2.3 米的低梁。
+        /// 平地与池塘在高度场里（Landform.Yard）。尺寸为了试验，不是规则。
+        /// </summary>
+        static SolidLevel VehicleYard()
+        {
+            var list = new System.Collections.Generic.List<Solid>();
+            float top = VehicleYardRampTop, x1 = VehicleYardRampTopX, w = VehicleYardLaneHalf;
+            for (int k = 0; k < VehicleYardRampDeg.Length; k++)
+            {
+                double a = VehicleYardRampDeg[k] * Math.PI / 180.0;
+                float len = top / (2f * (float)Math.Sin(a)), run = (float)Math.Cos(a) * len, rise = (float)Math.Sin(a) * len, z = VehicleYardRampZ[k];
+                list.Add(Solid.Turned(new Vec3(x1 - run, rise - 0.2f, z), new Vec3(len, 0.2f, w), 0f, 0f, VehicleYardRampDeg[k]));   // 坡道：沿 +x 升高
+                list.Add(Solid.Aligned(new Vec3(x1 + 4f, top * 0.5f - 0.1f, z), new Vec3(4f, top * 0.5f, w)));                          // 平台
+            }
+            for (int k = 0; k < VehicleYardStepHeight.Length; k++)
+            {
+                float h = VehicleYardStepHeight[k];
+                list.Add(Solid.Aligned(new Vec3(VehicleYardStepX, h * 0.5f, VehicleYardStepZ[k]), new Vec3(4f, h * 0.5f, w)));   // 台阶：一块方台
+            }
+            // 一根悬空的低梁（ARC-R247 车身多高就按多高算）：梁底离地 VehicleYardBeamBottom，矮的车从底下钻过去，高的过不去
+            list.Add(Solid.Aligned(new Vec3(VehicleYardBeamX, VehicleYardBeamBottom + 0.15f, VehicleYardBeamZ), new Vec3(0.3f, 0.15f, 4f)));
+            return new SolidLevel { Statics = new SolidSet(list.ToArray()), Movers = new SolidMover[0] };
+        }
+        public const float VehicleYardBeamX = 40f, VehicleYardBeamZ = 48f, VehicleYardBeamBottom = 2.3f;
+
         static SolidLevel Yard(int tickHz)
         {
             float rampLen = 4f, rampRise = (float)Math.Sin(25.0 * Math.PI / 180.0) * rampLen, rampRun = (float)Math.Cos(25.0 * Math.PI / 180.0) * rampLen;

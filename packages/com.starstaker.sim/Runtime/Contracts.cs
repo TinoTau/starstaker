@@ -21,7 +21,7 @@ namespace StarStaker.Sim
         public sbyte MoveY;        // 纵向：正为升空，负为下降或俯冲。MOBA 视角来自升降键，第一、第三人称来自朝视线方向移动的纵向分量（ARN-20）
         public sbyte Pitch;        // 瞄准的俯仰角，±127 对应 ±90 度；PitchAuto 表示由服务器朝瞄中的目标自动取（MOBA 视角）
         public sbyte LungePitch;   // 空中突进的俯仰角，±127 对应 ±90 度：空中突进直接允许纵向移动（ARN-28）；在地面上无效
-        public const byte Light = 1, Heavy = 2, Dodge = 4, Jump = 8, LungeTarget = 16, Secondary = 32, Flask = 64; // LungeTarget：客户端出手时画面上有突进目标；Secondary：使用副武器（朝瞄准方向）；Flask：喝一口血瓶
+        public const byte Light = 1, Heavy = 2, Dodge = 4, Jump = 8, LungeTarget = 16, Secondary = 32, Flask = 64, Transform = 128; // LungeTarget：客户端出手时画面上有突进目标；Secondary：使用副武器（朝瞄准方向）；Flask：喝一口血瓶；Transform：开着车时按下，全车的运动机构开、关一次（变形，ARC-R270）
         public const sbyte PitchAuto = -128;
         public bool AutoPitch { get { return Pitch == PitchAuto; } }
         public float PitchRad { get { return Pitch == PitchAuto ? 0f : Pitch * (1.57079637f / 127f); } }
@@ -123,6 +123,11 @@ namespace StarStaker.Sim
         InnerCheckpoint = 38, // 内部关卡：有人开启了一个检查点（全队共享，ARC-R190）。A=碰到的玩家 B=检查点的编号
         MechChanged = 40,     // 一件机关的状态变了。A=它在机关清单里的编号 B=新状态（1：通、开、走；0：断、关、停）
         InnerEnter = 41,      // 有人从外面闯进了一栋建筑的内部世界（入口倒计时到了，ARC-R210）：A=玩家 B=建筑编号 X、Z=入口。服务器看它开里面的房间；身体留在外面（ARC-R212、R214）
+        VehicleBuilt = 43,    // 一辆载具开始在堡垒车间组装（ARC-R250、R252、R258）：A=载具这个实体 B=它的单位 C=组装要几个 tick（之后才坐得进去） X、Z=它在哪。客户端放组装动画
+        VehicleTransform = 45, // 开着的车开始变形（ARC-R270：全车的运动机构一起从关到开、或从开到关）：A=开车的玩家 B=变完之后的单位 C=要几个 tick。客户端按机构真的动过去来画
+        VehicleFire = 46,      // 车上的一件攻击组件开火（ARC-R269 各自瞄准、轮流开火）：A=开车的玩家 B=那件零件在蓝图里的下标 C=打的目标实体。激光炮出手即中（客户端画一道光），火炮另有弹道
+        VehicleCage = 47,      // 铁笼（ARC-R268）：A=开车的玩家 B=那件零件的下标 C=0 扔出去（前摇开始）、1 落下套住了、2 落下没套住 D=套的那只动物；X、Z 是落点
+        VehicleRefused = 44,  // 造不了（ARC-R251 至 R255）：A=玩家 B=原因（VehicleRefusal）
         InnerReturn = 42,     // 在里面的人出来了，回到入口（ARC-R212）：A=玩家 B=建筑编号 C=1 那一栋就此被渗透（ARC-R07、R12） X、Z=入口
         InnerCleared = 39,    // 内部关卡：有人到了终点（每人第一次各报一次，ARC-R188）。A=玩家 B=他失败过几次 C=1 是第一个到的（关卡就此通关） V=他从进来到碰到终点的秒数（ARC-R191、R195） D=1 是一路上房间里只有他一个人（单人速通）
         Showdown = 35,       // 战术小队进入 20 分钟决战：之后玩家不能复活（SQD-05）

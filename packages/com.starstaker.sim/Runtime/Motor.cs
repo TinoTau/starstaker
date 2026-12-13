@@ -23,6 +23,9 @@ namespace StarStaker.Sim
         public float PeakY;            // 离地以来到过的最高处，用来算坠落高度
         public byte Flight;            // 飞行等级 0..10（装备词条；ARN-06、ARN-16、ARN-22）
         public bool Hover;             // 正在飞行：停在空中不下落，直到落地
+        public bool Chute;             // 开着降落伞（ARC-R245：在半空中下浮空车）：下落最快 ChuteFallSpeed，落地不摔伤，落地就收起
+        public bool RocketJump;        // 火箭跳在空中（ARC-R283）：落地那一下砸到身边的敌人（MotorResult.RocketLanded），落地不摔伤；半空中被挡了一下（撞到外墙）就不算了，照常摔（ARC-R294）
+        public bool NoPower;           // 开着的载具断了电（ARC-R274、R277：堡垒的电先给堡垒，剩下的才给载具）：开不动，浮空的慢慢落地（同降落伞的下落，不摔伤）。服务器每 tick 定，跟着运动状态发给客户端
         public float DashVelY;         // 空中突进的纵向速度（ARN-28）；闪避为 0
         public int StaggerLeft;        // 硬直：不能移动、出手、闪避（GDD-01-R005.3、R007）
         public int PendStagger; public uint PendStaggerSeq; // 已经判定、还没开始的硬直：从这个输入序号起生效（让被打的人的画面不被拉回）
@@ -62,7 +65,7 @@ namespace StarStaker.Sim
                 && a.StallLeft == b.StallLeft && a.LungeCd == b.LungeCd
                 && a.DashDir.X == b.DashDir.X && a.DashDir.Z == b.DashDir.Z && a.DashSpeed == b.DashSpeed
                 && a.Heat == b.Heat && a.Ammo == b.Ammo
-                && a.VelY == b.VelY && a.PeakY == b.PeakY && a.Flight == b.Flight && a.Hover == b.Hover && a.DashVelY == b.DashVelY
+                && a.VelY == b.VelY && a.PeakY == b.PeakY && a.Flight == b.Flight && a.Hover == b.Hover && a.Chute == b.Chute && a.NoPower == b.NoPower && a.RocketJump == b.RocketJump && a.DashVelY == b.DashVelY
                 && a.StaggerLeft == b.StaggerLeft && a.PendStagger == b.PendStagger && a.PendStaggerSeq == b.PendStaggerSeq
                 && a.GlideLeft == b.GlideLeft
                 && a.WindLeft == b.WindLeft && a.WindHeavy == b.WindHeavy
@@ -76,6 +79,7 @@ namespace StarStaker.Sim
     public struct MotorResult
     {
         public bool Dodged;
+        public bool RocketLanded;   // 火箭跳落地了（ARC-R283）：模拟按载具大小砸身边的敌人
         public bool FiredLight, FiredHeavy, Overheated;
         public bool Reloading;
         public float Lunged; // 本次出手横向突进了多远（米）；0 为没有突进
@@ -161,6 +165,19 @@ namespace StarStaker.Sim
         /// </summary>
         public static MotorResult Step(ref MotorState s, InputCmd c, Terrain terrain, MatchRuleSet rules, UnitDef def, int faction, MotorField around)
         {
+            // 蓝图搭的载具不用驾驶员手里的武器：攻击键开的是车上的攻击组件（ARC-R269，Simulation.StepArms 读原来的按键）
+            if (def.Vehicle != null) c.Buttons = (byte)(c.Buttons & ~(InputCmd.Light | InputCmd.Heavy));
+            // 断了电的载具开不动（ARC-R278，用户 2026-12-13 21:23：“断电时开不动，浮空载具会落地”）：移动、跳、闪避都不算；下车照常（模拟读原来的按键）
+            if (def.Vehicle != null && s.NoPower) { c.MoveX = 0; c.MoveZ = 0; c.MoveY = 0; c.Buttons = (byte)(c.Buttons & ~(InputCmd.Jump | InputCmd.Dodge)); }
+            // 自带走法的单位（载具，ARC-R229；BLD-08 由零件算出来的坡度、水、台阶、浮空）：这一步按它的走法，走完换回走路的规矩
+            if (!def.OwnMobility) return StepAs(ref s, c, terrain, rules, def, faction, around);
+            var walk = terrain.BeginMove(def.Mobility);
+            try { return StepAs(ref s, c, terrain, rules, def, faction, around); }
+            finally { terrain.EndMove(walk); }
+        }
+
+        static MotorResult StepAs(ref MotorState s, InputCmd c, Terrain terrain, MatchRuleSet rules, UnitDef def, int faction, MotorField around)
+        {
             // 横版的内部关卡（ARC-R60）：人完全锁在一个竖直的平面上——纵深方向的输入不算数，位置与速度的纵深分量每步清掉
             // 关卡里的东西（方块体、会动的方块体、机关、箱子）都写在关卡坐标里：人在球面的房间里时一样都不碰（ARC-R155 第 2 步）
             bool level = terrain.LevelSpace(s.Room);
@@ -212,16 +229,36 @@ namespace StarStaker.Sim
             // 空中：没有飞行等级不能闪避；有则可以，并且闪避期间不受重力，横移一段（ARN-14）
             // 连段里的闪避：剑与锤在重击之后接闪避（正向衔接）不用等冷却（CMB-21）
             bool chainDodge = rules.ChainDodgeIgnoresCooldown && rules.Weapons[def.Weapon].Momentum && s.LastAct == ActHeavy && s.ChainLeft > 0 && s.WindLeft == 0;
-            if ((c.Buttons & InputCmd.Dodge) != 0 && (s.DodgeCd == 0 || chainDodge) && (grounded || s.Flight > 0) && !staggered) // 硬直期间不能主动闪避（GDD-01-R005.3）
+            // 蓝图搭的载具：跳跃、闪避都靠火箭（ARC-R266、R281 至 R283）。火箭能转向，不看装在哪、朝哪（R282）；支数决定多快多远多高，三支到顶（R281）。
+            // 地面载具没变形（形态 0）：跳跃键是火箭跳；变形以后（形态 1）：闪避键是火箭冲刺，朝推的方向。浮空载具（这一种形态浮空）：闪避键是空中冲刺（ARC-R284）。
+            // 两样共用火箭的冷却。没有火箭的车不跳也不闪避
+            bool rocket = def.Vehicle != null;
+            int rockets = rocket ? Math.Min(def.RocketCount, rules.Vehicles.RocketDashSpeed.Length) : 0;
+            if (rocket)
+            {
+                chainDodge = false;
+                bool wantJump = (c.Buttons & InputCmd.Jump) != 0;
+                c.Buttons = (byte)(c.Buttons & ~InputCmd.Jump);
+                bool hoverForm = def.OwnMobility && def.Mobility.Hover;
+                if (rockets == 0 || (def.Form == 0 && !hoverForm)) c.Buttons = (byte)(c.Buttons & ~InputCmd.Dodge);
+                bool onFloor = grounded || (def.OwnMobility && def.Mobility.Hover && s.Y <= Math.Max(terrain.Ground(s.Room, s.Pos.X, s.Pos.Z, def.Radius, s.Y), terrain.WaterLevel) + def.HoverHeight + GroundEps);
+                if (wantJump && rockets > 0 && def.Form == 0 && !hoverForm && s.DodgeCd == 0 && onFloor && !staggered && !s.NoPower)
+                {
+                    s.VelY = rules.Vehicles.RocketJumpSpeed[rockets - 1]; s.RocketJump = true; s.PeakY = s.Y;
+                    s.DodgeCd = Ticks(rules.Vehicles.RocketCooldownSec, hz);
+                    res.Jumped = true;
+                }
+            }
+            if ((c.Buttons & InputCmd.Dodge) != 0 && (s.DodgeCd == 0 || chainDodge) && (grounded || s.Flight > 0 || (rocket && def.OwnMobility && def.Mobility.Hover && !s.NoPower)) && !staggered)   // 浮空的载具浮着也算站稳（火箭冲刺） // 硬直期间不能主动闪避（GDD-01-R005.3）
             {
                 s.DashFloat = s.Flight > 0; s.DashVelY = 0f;
                 int inv = Ticks(rules.DodgeInvulnSec, hz);
-                s.DodgeCd = Ticks(rules.DodgeCooldownSec, hz);
+                s.DodgeCd = Ticks(rocket ? rules.Vehicles.RocketCooldownSec : rules.DodgeCooldownSec, hz);
                 s.InvulnLeft = inv;
-                s.DashLeft = inv;
-                s.DashSpeed = rules.DodgeSpeed * rules.Weapons[def.Weapon].DodgeDistanceMul;
+                s.DashLeft = rocket ? Ticks(rules.Vehicles.RocketDashSec[rockets - 1], hz) : inv;
+                s.DashSpeed = rocket ? rules.Vehicles.RocketDashSpeed[rockets - 1] : rules.DodgeSpeed * rules.Weapons[def.Weapon].DodgeDistanceMul;
                 s.StallLeft = 0;
-                s.DashDir = mv.LenSq > 0.01f ? mv.Normalized : new Vec2((float)Math.Cos(aim), (float)Math.Sin(aim));
+                s.DashDir = mv.LenSq > 0.01f ? mv.Normalized : new Vec2((float)Math.Cos(aim), (float)Math.Sin(aim));   // 火箭冲刺同样朝推的方向（R282）
                 res.Dodged = true;
                 s.WindLeft = 0; s.ChargeTicks = 0; s.SpinLeft = 0; // 闪避取消前摇、蓄力与大风车
                 // 主动闪避收尾不骤停：速度平滑降回走路速度；连段闪避（重击后接的那一下）保留原来的收招停顿（CMB-28）
@@ -388,6 +425,10 @@ namespace StarStaker.Sim
                 if (!Blocked(s.Room, s.Pos, n2.X, n2.Z, r, terrain, rules.Zones, faction, walkY)) s.Pos = n2;
             }
 
+            // 火箭跳在空中被挡了一下（撞到外墙之类，这一步横着走成的不到想走的六成）：火箭跳自己的“落地不摔”到此为止，落地照常按最高点算摔落（ARC-R294，
+            // 用户 2026-12-13 23:41：“火箭跳本身没伤害，如果被外墙挡了一下就应该解除火箭跳本身的无摔落伤害”）。也就不再算火箭跳落地砸人
+            if (s.RocketJump && s.Vel.LenSq * dt * dt > 1e-4f && (s.Pos - prePos).LenSq < s.Vel.LenSq * dt * dt * 0.36f) s.RocketJump = false;
+
             // ---- 纵向 ----
             float vert = c.Vert;
             if (staggered) vert = 0f;
@@ -438,7 +479,11 @@ namespace StarStaker.Sim
             // 磁性表面（ARC-R94、R98）：带近战武器的人被吸住
             if (terrain.HasMagnets && terrain.ZonesOn != 0 && rules.Weapons[def.Weapon].Class == DamageClass.Melee
                 && terrain.StickToMagnet(s.Room, ref s.Pos, ref s.Y, ref s.VelY, rules.BodyHeight, r, upDown, jump, def.Speed, rules.JumpSpeed, dt, rules.Inner)) s.PeakY = s.Y;
+            // 降落伞（ARC-R245）：往下最快这么快；一路把起落点跟着往下挪，落地不算坠落
+            bool landing = s.NoPower && def.OwnMobility && def.Mobility.Hover;   // 断了电的浮空载具：像打着降落伞一样慢慢落地（ARC-R278）
+            if ((s.Chute || landing) && s.VelY < -rules.ChuteFallSpeed) s.VelY = -rules.ChuteFallSpeed;
             float ny = s.Y + s.VelY * dt;
+            if (s.Chute || landing) s.PeakY = Math.Min(s.PeakY, ny);
             // 抓钩摆荡点（ARC-R92）：按住跳跃键、够得着就被绳子拴住，离点不超过绳长
             if (terrain.HasSwings && jump && !grounded && terrain.ZonesOn != 0 && terrain.HangOnSwing(s.Room, ref s.Pos, ref ny, ref s.VelY, rules.Inner)) s.PeakY = ny;
             if (shape.Inner && ny > shape.Radius)
@@ -464,26 +509,39 @@ namespace StarStaker.Sim
             bool steep = ground == field && terrain.Steep(s.Pos.X, s.Pos.Z);
             // 下坡：原来站在地面上，新位置的地面低了，但坡度可行走、落差也在这一步之内，就贴着地面走下去，不算离地。走出崖边则照常坠落
             if (onField && s.VelY <= 0f && ny > ground + GroundEps && ground == field && !steep
-                && ny - ground <= rules.MaxWalkSlope * (s.Pos - prePos).Len + Terrain.StepEps) { ny = ground; s.PeakY = ground; }
-            if (ny <= ground + GroundEps && s.VelY <= 0f)
+                && ny - ground <= terrain.MaxWalkSlope * (s.Pos - prePos).Len + Terrain.StepEps) { ny = ground; s.PeakY = ground; }   // 地形的坡度上限就是规则集的（Terrain.ApplyRules），载具这一步换成它自己的
+            if (def.OwnMobility && def.Mobility.Hover && !s.NoPower)
             {
-                if (!steep)
-                {
-                    if (s.PeakY > ground) res.Fell = s.PeakY - ground;
-                    s.PeakY = ground;
-                }
-                ny = ground; s.Hover = false;
-                if (s.VelY < 0f) s.VelY = 0f;
+                // 浮空的载具（ARC-R232 浮空优先）：托在地面或水面以上 HoverHeight，坡度、水都不管；不会掉下去，也不结算坠落
+                // 升到浮空高度不是一下子跳上去：最快按飞行的上升速度升（大的离地十几米，ARC-R244）；但不会低于脚下的地面
+                float floor = Math.Max(ground, terrain.WaterLevel) + def.HoverHeight;
+                if (ny <= floor) { ny = Math.Max(ground, Math.Min(floor, Math.Max(ny, s.Y + rules.FlySpeed * dt))); s.PeakY = ny; s.Hover = false; if (s.VelY < 0f) s.VelY = 0f; if (s.RocketJump) { s.RocketJump = false; res.RocketLanded = true; } }
+                else if (ny > s.PeakY) s.PeakY = ny;
+                s.Y = ny;
             }
-            else if (ny > s.PeakY) s.PeakY = ny;
-            s.Y = ny;
-
-            // 踩在站不住的方块体表面上（太陡，或者容不下身体）：从一边滑下去（ARC-R17、R22）。滑出去之后脚下空了，下一个 tick 起照常下落
-            Vec2 slide;
-            if (terrain.SlidesOffSolid(s.Room, s.Pos.X, s.Pos.Z, r, s.Y, out slide))
+            else
             {
-                Vec2 to = s.Pos + slide * (rules.SolidSlideSpeed / rules.TickHz);
-                if (!Blocked(s.Room, s.Pos, to.X, to.Z, r, terrain, rules.Zones, faction, s.Y)) s.Pos = to;
+                if (ny <= ground + GroundEps && s.VelY <= 0f)
+                {
+                    if (!steep)
+                    {
+                        if (s.PeakY > ground && !s.RocketJump) res.Fell = s.PeakY - ground;   // 火箭跳落地不摔伤（ARC-R283）；半空中被挡过的照常摔（ARC-R294）
+                        s.PeakY = ground;
+                    }
+                    ny = ground; s.Hover = false; s.Chute = false;
+                    if (s.RocketJump) { s.RocketJump = false; res.RocketLanded = true; }
+                    if (s.VelY < 0f) s.VelY = 0f;
+                }
+                else if (ny > s.PeakY) s.PeakY = ny;
+                s.Y = ny;
+
+                // 踩在站不住的方块体表面上（太陡，或者容不下身体）：从一边滑下去（ARC-R17、R22）。滑出去之后脚下空了，下一个 tick 起照常下落
+                Vec2 slide;
+                if (terrain.SlidesOffSolid(s.Room, s.Pos.X, s.Pos.Z, r, s.Y, out slide))
+                {
+                    Vec2 to = s.Pos + slide * (rules.SolidSlideSpeed / rules.TickHz);
+                    if (!Blocked(s.Room, s.Pos, to.X, to.Z, r, terrain, rules.Zones, faction, s.Y)) s.Pos = to;
+                }
             }
 
             if (around != null && around.Count > 0) around.Apply(ref s, startPos, terrain, rules, def, faction);

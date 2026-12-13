@@ -57,8 +57,16 @@ namespace StarStaker.Sim
         // pve-fort 里两座设施的位置与尺寸（占位）：中心在对角线上离堡垒正中这么远（两个方向各这么多米）、半边长、高
         public float FacilityOffset = 11f, FacilityHalf = 3f, FacilityHeight = 4f;
         // ---- 供电（统一架构 A3；数值都是占位）。电是“此刻的功率”：供电与耗电每个 tick 重新算，没有储电 ----
-        public float EnergyOutput = 100f;   // 每座正在工作的能源设施的发电量（用户 2026-12-12 06:57：固定发电量，占位；能源动物与繁育到产区经营再接）
-        public float TurretPower = 15f;     // 每栋外墙上的炮台耗电
+        public float EnergyOutput = 200f;   // 每座正在工作的能源设施的发电量（用户 2026-12-12 06:57：固定发电量，占位；能源动物与繁育到产区经营再接）。
+                                            // 原来 100，建筑正好用完；ARC-R279（用户 2026-12-13 22:09“都按建议”）改成 200：建筑用 100，留 100 给开着的载具（ARC-R274）
+        // 外墙上占位的炮台（每栋耗电 15）删掉了：ARC-R298 换成堡垒蓝图里的攻击组件，每件按 VehicleRules.Power 耗它那一栋的电（FortPower.PowerWanted）
+        // 门（ARC-R305、R307 至 R309，用户 2026-12-14）：己方玩家、己方机器人走近自动开；看得见的敌人靠近就关（隐形的敌人看不见，可以跟着潜进去）
+        public float DoorOpenReach = 3f;        // 占位：己方单位离门多近就开
+        public float DoorEnemyReach = 10f;      // 占位：看得见的敌人离门多近就关
+        public float DoorPower = 2f;            // 占位：一扇门耗多少电（会动的机关都耗电，ARC-R273）；断电、被渗透时门停在原样
+        public float ArmDeploySec = 0.6f;       // 占位：堡垒上的攻击组件从收着到展开要多久（ARC-R300“要有收起和展开”）；收起一样快
+        public float ArmRetractDelaySec = 3f;   // 占位：附近没有敌人多久以后收起来
+        public bool WeaponsFire = true;     // 堡垒上的攻击组件开不开火（测试用的开关：各看一件事的测试把它关掉）
         public float WorkshopPower = 40f;   // 每座机器人车间耗电
     }
 

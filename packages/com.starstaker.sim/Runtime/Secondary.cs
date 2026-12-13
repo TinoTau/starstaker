@@ -868,7 +868,7 @@ namespace StarStaker.Sim
         bool RegenBlocked(int e)
         {
             if (RogMain == null) return false;
-            if (Rules.Inner.Enabled && IsDriving(e)) return true;   // 开着车：护盾就是车的血量，不会自己回（ARC-R95）
+            if (IsDriving(e)) return true;   // 开着车：护盾就是车的血量，不会自己回（ARC-R95）
             if (HasEffect(e, StatusEffect.NoRegen)) return true;
             int q = SlotOf[e];
             if (q < 0 || Tick >= BuffUntilTick[q]) return false;
