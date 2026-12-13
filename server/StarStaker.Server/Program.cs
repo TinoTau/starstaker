@@ -6,6 +6,12 @@
 //   /p0c-result   客户端上传测量结果（POST），存到 results/
 //   /account/register、/account/login   注册、登录（POST，JSON：name、password）；登录返回令牌（V0.27.0）
 //   /telemetry    客户端上报对局之外的活动（POST，带令牌；记录种类见 StarStaker.Telemetry/Schema.cs）
+//   /levels       玩家关卡（ARC-R186）：POST 上传（查询串带身份 player= 或 token=，正文是 LevelUpload.Pack 的写法；核对通关录像后才收）；
+//                 GET 列出全部（纯文本，一关一行，制表符隔开：编号、横版 side 或箱庭 box、是不是自己传的 mine 或 -、名字、
+//                 游玩次数、通关次数、点赞数、单人最快用时秒数（没有为 -）——ARC-R192、R195）
+//   /levels/编号  GET 这一关的蓝图文本（客户端按它造出同一份规则集，再用 /ws?mode=level&level=编号 进房间）；
+//                 DELETE 删关（只有上传者，带身份；ARC-R194）
+//   /levels/编号/like  POST 点赞（带身份；通关过这一关才能点，一人一次；ARC-R16a、R192）
 //   其余路径      托管网页构建（带跨域隔离响应头，支持 Unity 的 .br/.gz 压缩文件）
 using System;
 using System.Collections.Concurrent;
@@ -88,6 +94,8 @@ static class Program
     sealed class Room
     {
         public string Key; public ArenaHost Host; public MatchRecorder Recorder; public int BadSeen; public double EmptySinceMs = -1;
+        /// <summary>建筑的内部房间（mode=fortinner）：它是外面哪一局的哪一栋（ARC-R203）。别的房间为 null。</summary>
+        public Room Outer; public int Building = -1;
         public readonly Dictionary<int, string> Players = new Dictionary<int, string>(); // 连接编号 → 玩家的身份（存装备用的键）；由 gate 保护
     }
     static readonly List<Room> rooms = new List<Room>();   // 第 0 个是命令行指定的那一个，永不关；其余按需创建。由 gate 保护
@@ -132,27 +140,89 @@ static class Program
     {
         // player、token 说的是“谁”，不是“哪个房间”（见 IdentityOf）
         int roomOptions = 0;
-        foreach (string k in q.Keys) if (k != "player" && k != "token") roomOptions++;
+        foreach (string k in q.Keys) if (k != "player" && k != "token") roomOptions++;   // 身份只说是谁；玩家关卡的 level= 跟着 mode=level
         if (roomOptions == 0) return rooms[0];
         if (!roomsEnabled) throw new ArgumentException("this server was started without --rooms; connect to /ws without a query");
         string mode = q["mode"].ToString();
-        if (mode != "octagon" && mode != "shell" && mode != "planet" && mode != "pve" && mode != "squad" && mode != "dualship" && mode != "solidyard" && mode != "innerside" && mode != "innerpuzzle" && mode != "innerbox") throw new ArgumentException("mode must be octagon, shell, planet, pve, squad, dualship, solidyard, innerside, innerpuzzle or innerbox, got '" + mode + "'");
+        if (mode != "octagon" && mode != "shell" && mode != "planet" && mode != "pve" && mode != "squad" && mode != "dualship" && mode != "solidyard" && mode != "innerside" && mode != "innerpuzzle" && mode != "innerbox" && mode != "level" && mode != "infiltration" && mode != "visit" && mode != "fortinner") throw new ArgumentException("mode must be octagon, shell, planet, pve, squad, dualship, solidyard, innerside, innerpuzzle, innerbox, level, infiltration, visit or fortinner, got '" + mode + "'");
+        if (mode == "fortinner") return FortInnerRoom(q);
+        // 玩家传上来的关卡（ARC-R186）：按编号取出蓝图、登记成规则集（与客户端同一个 SolidLevels.Register），开一个合作闯关的房间
+        string levelRules = null;
+        if (mode == "level")
+        {
+            string id = q["level"].ToString();
+            string text = levels.Blueprint(id);
+            if (text == null) throw new ArgumentException("there is no uploaded level '" + id + "'");
+            levelRules = MatchRuleSet.InnerLevelPrefix + SolidLevels.Register(LevelBlueprint.Parse(text));
+        }
+        else if (q.ContainsKey("level")) throw new ArgumentException("level= goes with mode=level");
         string landform = q.ContainsKey("landform") ? q["landform"].ToString() : null;
         int civ = q.ContainsKey("civ") ? int.Parse(q["civ"].ToString(), CultureInfo.InvariantCulture) : -1;
         int bots = q.ContainsKey("bots") ? int.Parse(q["bots"].ToString(), CultureInfo.InvariantCulture) : -1;
         int party = q.ContainsKey("party") ? int.Parse(q["party"].ToString(), CultureInfo.InvariantCulture) : 1;
         var sets = new List<string>();
         // 调参候选文件（--tuning-file）对每个 PvE 房间生效，并且在开房间时重新读：改了文件，退出再进就是新数值，不用重启服务器
-        if (mode == "pve" && tuningFile != null) sets.AddRange(MatchRuleSet.ParseTuning(File.ReadAllText(tuningFile)));
+        if ((mode == "pve" || mode == "infiltration") && tuningFile != null) sets.AddRange(MatchRuleSet.ParseTuning(File.ReadAllText(tuningFile)));
         foreach (string v in q["set"]) sets.Add(v);
-        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set" && k != "player" && k != "token") throw new ArgumentException("unknown room option '" + k + "'");
-        string key = mode + "|" + landform + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
+        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set" && k != "player" && k != "token" && k != "level") throw new ArgumentException("unknown room option '" + k + "'");
+        string key = mode + "|" + (levelRules ?? "") + "|" + landform + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
         foreach (var r in rooms) if (r.Key == key) return r;
         if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
-        var h = MakeHost(mode == "pve" ? "pve-zone" : mode == "squad" ? "squad-4v4" : mode == "dualship" ? "dualship-4v4" : mode == "solidyard" ? "solid-yard" : mode == "innerside" ? "inner-side-test" : mode == "innerpuzzle" ? "inner-puzzle-test" : mode == "innerbox" ? "inner-box-test" : mode, landform, -1, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
+        var h = MakeHost(levelRules != null ? levelRules : mode == "pve" ? "pve-zone" : mode == "infiltration" ? "pve-infiltration-test" : mode == "visit" ? "zone-visit" : mode == "squad" ? "squad-4v4" : mode == "dualship" ? "dualship-4v4" : mode == "solidyard" ? "solid-yard" : mode == "innerside" ? "inner-side-test" : mode == "innerpuzzle" ? "inner-puzzle-test" : mode == "innerbox" ? "inner-box-test" : mode, landform, -1, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
         if (h.Rules.TickHz != rooms[0].Host.Rules.TickHz) throw new ArgumentException("rule set '" + h.Rules.Name + "' ticks at " + h.Rules.TickHz + " Hz, the server loop at " + rooms[0].Host.Rules.TickHz);
         Console.WriteLine("room opened: " + key);
-        return AddRoom(key, h);
+        var room = AddRoom(key, h);
+        if (mode == "level") HookLevelStats(room, q["level"].ToString());
+        return room;
+    }
+
+    /// <summary>安保测试的数据（ARC-R192、R195）：进一次算一次游玩；每人第一次到终点算一次通关，单人的看是不是新的速通记录。</summary>
+    static void HookLevelStats(Room room, string levelId)
+    {
+        var h = room.Host;
+        h.PlayerEntered = id => levels.AddPlay(levelId);
+        h.ReachedGoal = (id, e) =>
+        {
+            string who; room.Players.TryGetValue(id, out who);
+            if (levels.AddClear(levelId, who, e.V, e.D == 1)) Console.WriteLine("level " + levelId + ": new solo best " + e.V.ToString("0.0", CultureInfo.InvariantCulture) + " s by " + who);
+        };
+    }
+
+    /// <summary>
+    /// 建筑的内部房间（ARC-R203 第 2 步）：这个人站满了入口的倒计时、断开了外面那一局（身体停放着），现在连进来。
+    /// 按他停放在哪一局、哪一栋找到要开的关卡：同一局同一栋的人进同一个房间（合作，ARC-R195）。
+    /// 外墙挂的必须是横版、功能设施挂的必须是箱庭（ARC-R14）；关卡是内置的名字或玩家上传的编号。
+    /// </summary>
+    static Room FortInnerRoom(IQueryCollection q)
+    {
+        string who = IdentityOf(q);
+        if (who == null) throw new ArgumentException("entering a building needs who you are: player=... or token=...");
+        foreach (string k in q.Keys) if (k != "mode" && k != "bots" && k != "player" && k != "token") throw new ArgumentException("unknown option '" + k + "' for mode=fortinner");
+        Room outer = null; int b = -1;
+        foreach (var r in rooms) { int bb = r.Host.ParkedBuilding(who); if (bb >= 0) { outer = r; b = bb; break; } }
+        if (outer == null) throw new ArgumentException("you are not inside any building: stand at a building's entrance for " + MatchRuleSet.Create("pve-infiltration-test").Infiltration.EnterSec + " s first");
+        string key = "fortinner|" + outer.Key + "|" + b;
+        outer.Host.InnerStarted(who);
+        foreach (var r in rooms) if (r.Key == key) return r;
+        if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
+        var unit = outer.Host.Sim.Terrain.Fort.Units[b];
+        string levelName = unit.InnerLevel; LevelBlueprint bp; bool uploaded = false;
+        try { bp = SolidLevels.Blueprint(levelName); }
+        catch (ArgumentException)
+        {
+            string text = levels.Blueprint(levelName);
+            if (text == null) throw new ArgumentException("building " + b + " has inner level '" + levelName + "', which is neither built in nor uploaded");
+            bp = LevelBlueprint.Parse(text); uploaded = true;
+        }
+        bool wantSide = unit.Class == PartClass.Wall;
+        if (bp.Side != wantSide) throw new ArgumentException("building " + b + " is a " + (wantSide ? "wall" : "facility") + " but its inner level '" + levelName + "' is a " + (bp.Side ? "side-scroller" : "box level") + " (ARC-R14)");
+        string rulesName = MatchRuleSet.InnerLevelPrefix + (uploaded ? SolidLevels.Register(bp) : levelName);
+        var h = MakeHost(rulesName, null, -1, -1, -1, 1, 0, new string[0], -1f, -1f, -1);
+        Console.WriteLine("room opened: " + key + " (level " + levelName + ")");
+        var room = AddRoom(key, h);
+        room.Outer = outer; room.Building = b;
+        if (uploaded) HookLevelStats(room, levelName);
+        return room;
     }
 
     static int Main(string[] args)
@@ -221,6 +291,7 @@ static class Program
         var recordStore = new SqliteRecordStore(Path.Combine(dataDir, "telemetry.db"));
         accounts = new AccountStore(Path.Combine(dataDir, "accounts.db"));
         loadouts = new LoadoutStore(Path.Combine(dataDir, "loadouts.db"));
+        levels = new LevelStore(Path.Combine(dataDir, "levels.db"));
         telemetry = new Recorder(recordStore);
         gameVersion = typeof(Program).Assembly.GetName().Version.ToString(); recordGroup = group;
         AddRoom("", host);
@@ -250,6 +321,8 @@ static class Program
                 catch (Exception e) when (e is ArgumentException || e is FormatException)
                 {
                     Console.WriteLine("room refused (" + ctx.Request.QueryString + "): " + e.Message);
+                    // 也记进数据目录里的一个文件：服务器窗口常被最小化，看不到时从这里查（2026-12-13 Unity 里测渗透时遇到）
+                    try { File.AppendAllText(Path.Combine(dataDir, "room-refusals.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " " + ctx.Request.QueryString + " : " + e.Message + "\n"); } catch (IOException) { }
                     ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync(e.Message); return;
                 }
                 using (var ws = await ctx.WebSockets.AcceptWebSocketAsync()) await Serve(ws, room, who);
@@ -343,6 +416,78 @@ static class Program
                 }
                 return;
             }
+            if (path == "/levels" && ctx.Request.Method == "POST")
+            {
+                // 上传一关：谁传的（与存装备同一个身份，IdentityOf；以后接上登录只换身份从哪来）、核对通关录像、存起来
+                ctx.Response.ContentType = "text/plain; charset=utf-8";
+                string who;
+                try { who = IdentityOf(ctx.Request.Query); }
+                catch (ArgumentException e) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync(e.Message); return; }
+                if (who == null) { ctx.Response.StatusCode = 401; await ctx.Response.WriteAsync("uploading needs who you are: player=... or token=..."); return; }
+                string text;
+                using (var ms = new MemoryStream())
+                {
+                    await ctx.Request.Body.CopyToAsync(ms);
+                    if (ms.Length > LevelUpload.MaxChars * 4L) { ctx.Response.StatusCode = 413; await ctx.Response.WriteAsync("the upload is too large"); return; }
+                    text = Encoding.UTF8.GetString(ms.ToArray());
+                }
+                LevelProof proof; string why;
+                var bp = LevelUpload.Check(text, out proof, out why);   // 用正式的模拟重放通关录像（与编辑器保存同一个核对）
+                if (bp == null) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync("not accepted: " + why); return; }
+                string id = bp.Hash().ToString("x16", CultureInfo.InvariantCulture);
+                bool added;
+                string full = levels.Add(id, bp.Name, bp.Side ? "side" : "box", who, bp.ToText(), proof.ToText(), DateTime.UtcNow, out added);
+                if (full != null) { ctx.Response.StatusCode = 409; await ctx.Response.WriteAsync("not accepted: " + full); return; }
+                if (added) Console.WriteLine("level uploaded: " + id + " '" + bp.Name + "' by " + who);
+                await ctx.Response.WriteAsync("ok " + id);
+                return;
+            }
+            if (path == "/levels" && ctx.Request.Method == "GET")
+            {
+                ctx.Response.ContentType = "text/plain; charset=utf-8";
+                string who = null;
+                try { who = IdentityOf(ctx.Request.Query); } catch (ArgumentException) { }
+                var sb = new StringBuilder();
+                // 单人最快用时舍到 0.1 秒（不四舍五入），和对局里顶部的通关用时一样
+                foreach (var e in levels.List())
+                    sb.Append(e.Id).Append('\t').Append(e.Kind).Append('\t').Append(who != null && e.Owner == who ? "mine" : "-").Append('\t').Append(e.Name)
+                      .Append('\t').Append(e.Plays).Append('\t').Append(e.Clears).Append('\t').Append(e.Likes).Append('\t').Append(e.BestSec < 0 ? "-" : (Math.Floor(e.BestSec * 10.0) / 10.0).ToString("0.0", CultureInfo.InvariantCulture)).Append('\n');
+                await ctx.Response.WriteAsync(sb.ToString());
+                return;
+            }
+            if (path.StartsWith("/levels/", StringComparison.Ordinal) && path.EndsWith("/like", StringComparison.Ordinal) && ctx.Request.Method == "POST")
+            {
+                ctx.Response.ContentType = "text/plain; charset=utf-8";
+                string who;
+                try { who = IdentityOf(ctx.Request.Query); }
+                catch (ArgumentException e) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync(e.Message); return; }
+                if (who == null) { ctx.Response.StatusCode = 401; await ctx.Response.WriteAsync("liking needs who you are: player=... or token=..."); return; }
+                string why = levels.Like(path.Substring(8, path.Length - 8 - 5), who);
+                if (why != null) { ctx.Response.StatusCode = 403; await ctx.Response.WriteAsync(why); return; }
+                await ctx.Response.WriteAsync("ok");
+                return;
+            }
+            if (path.StartsWith("/levels/", StringComparison.Ordinal) && ctx.Request.Method == "DELETE")
+            {
+                ctx.Response.ContentType = "text/plain; charset=utf-8";
+                string who;
+                try { who = IdentityOf(ctx.Request.Query); }
+                catch (ArgumentException e) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync(e.Message); return; }
+                if (who == null) { ctx.Response.StatusCode = 401; await ctx.Response.WriteAsync("deleting needs who you are: player=... or token=..."); return; }
+                string why = levels.Delete(path.Substring(8), who);
+                if (why != null) { ctx.Response.StatusCode = 403; await ctx.Response.WriteAsync(why); return; }
+                Console.WriteLine("level deleted: " + path.Substring(8) + " by " + who);
+                await ctx.Response.WriteAsync("ok");
+                return;
+            }
+            if (path.StartsWith("/levels/", StringComparison.Ordinal) && ctx.Request.Method == "GET")
+            {
+                ctx.Response.ContentType = "text/plain; charset=utf-8";
+                string text = levels.Blueprint(path.Substring(8));
+                if (text == null) { ctx.Response.StatusCode = 404; await ctx.Response.WriteAsync("no such level"); return; }
+                await ctx.Response.WriteAsync(text);
+                return;
+            }
             if (path == "/p0c-result" && ctx.Request.Method == "POST")
             {
                 using (var ms = new MemoryStream())
@@ -370,7 +515,7 @@ static class Program
         return 0;
     }
 
-    static AccountStore accounts; static LoadoutStore loadouts; static Recorder telemetry; static RecordContext activityContext;
+    static AccountStore accounts; static LoadoutStore loadouts; static LevelStore levels; static Recorder telemetry; static RecordContext activityContext;
     static int telemetryFailedSeen;
 
     /// <summary>读请求体里的 JSON。太大回 413，不是 JSON 回 400，这两种情况返回 null（响应已经写好）。</summary>
@@ -406,7 +551,7 @@ static class Program
                         room.Recorder.AfterTick();
                         if (room.Host.BadMessages != room.BadSeen) { room.BadSeen = room.Host.BadMessages; Console.WriteLine("bad client message #" + room.BadSeen + (room.Key.Length > 0 ? " in room " + room.Key : "") + ": " + room.Host.LastBadMessage); }
                         if (k == 0) continue;
-                        if (room.Host.SessionCount > 0) room.EmptySinceMs = -1;
+                        if (room.Host.SessionCount > 0 || room.Host.ParkedCount > 0) room.EmptySinceMs = -1;   // 有人在建筑的内部世界里（身体停放着）：外面这一局不关
                         else if (room.EmptySinceMs < 0) room.EmptySinceMs = now;
                         else if (now - room.EmptySinceMs > RoomIdleSec * 1000) { rooms.RemoveAt(k); Console.WriteLine("room closed: " + room.Key); }
                     }
@@ -436,6 +581,7 @@ static class Program
             if (who != null)
             {
                 room.Players[id] = who;
+                host.SetSessionKey(id, who);   // 进了建筑的内部世界、断开这条连接时，按它把身体停放着（ARC-R203）
                 // 存着的那一身：进场就穿上。从没存过的是第一次来（宿主默认给一把单手剑）
                 string saved = loadouts.Load(who);
                 if (saved != null)
@@ -499,7 +645,14 @@ static class Program
         }
         finally
         {
-            lock (gate) host.Disconnect(id);
+            lock (gate)
+            {
+                host.Disconnect(id);
+                // 从建筑的内部房间出来（ARC-R212）：告诉外面那一局，里面按过停止按钮没有；他连回外面时回到入口
+                if (room.Outer != null && who != null) room.Outer.Host.InnerDone(who, host.Sim.InnerClearedTick >= 0, Now);
+                // 所有人都退出了：这一栋的内部世界重置（ARC-R220）——下一个进来的人从头开始（机关、守卫、检查点、用时）
+                if (room.Outer != null && host.SessionCount == 0) host.Restart();
+            }
             if (pc != null) { box.Dc = null; try { pc.close(); } catch { } }
             cts.Cancel();
             box.Queue.CompleteAdding();

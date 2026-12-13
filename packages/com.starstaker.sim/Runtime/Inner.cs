@@ -6,26 +6,39 @@ using System;
 
 namespace StarStaker.Sim
 {
-    /// <summary>有人到了终点就通关：合作闯关只有一方，赢的就是这一方。（“要不要所有人都到”没有裁定，占位。）</summary>
-    public sealed class InnerGoalWinner : IWinEvaluator
-    {
-        public int Evaluate(Simulation s) { return s.InnerClearedTick >= 0 ? 0 : -1; }
-    }
-
     public sealed partial class Simulation
     {
-        /// <summary>按席位：碰到过的最后一个检查点（-1 是起点）、失败了几次。</summary>
-        public int[] InnerCheckpoint = new int[0], InnerFails = new int[0];
+        /// <summary>全队开启到的最后一个检查点（-1 是起点）：第一个人碰到就开启，所有人都从它重生（ARC-R190）。</summary>
+        public int InnerCheckpoint = -1;
+        /// <summary>按席位：失败了几次。</summary>
+        public int[] InnerFails = new int[0];
         /// <summary>每个席位：正在开的车是哪个单位（没有为 -1）；坐进去之前自己用的单位、自己的护盾；上一次下车的 tick。</summary>
         public int[] Driving; int[] drivingOwnUnit, carExitTick; float[] drivingOwnShield;
-        /// <summary>通关的那个 tick；没通关为 -1。</summary>
+        /// <summary>
+        /// 通关的那个 tick（第一个人到终点）；没通关为 -1。
+        /// ARC-R188：通关不结束对局——“给后面的玩家继续抵达终点的机会……给出提示，玩家可以继续游玩，然后给出手动退出关卡的按钮”。
+        /// </summary>
         public int InnerClearedTick = -1;
+        /// <summary>第一个到终点（按下停止按钮）的人；没通关为 -1。随快照发给客户端，中途进来的人也知道已经通关（ARC-R201）。</summary>
+        public int InnerClearedBy = -1;
+        /// <summary>按席位：到过终点没有（每个人第一次到终点各报一次）。</summary>
+        public bool[] InnerReached = new bool[0];
+        /// <summary>按席位：这个人进来的那个 tick（用时从这里算：顶部的用时、通关用时、速通，ARC-R191、R195）。</summary>
+        public int[] InnerJoinTick = new int[0];
+        /// <summary>按席位：从进来到现在房间里一直只有他一个人（单人闯关才算速通、拿奖励，ARC-R195）。有人进来就不算了。</summary>
+        public bool[] InnerSolo = new bool[0];
+        /// <summary>
+        /// 停止按钮的保护罩（ARC-R205、R206，用户 2026-12-13 14:32：“只要这个区域里有守卫，终点按钮就无法被触发，玩家把这个区域的守卫消灭，或者把守卫引出区域，都可以触发终点按钮”）：
+        /// 关卡有终点区时，每个 tick 看一次区里有没有活着的守卫；有就罩着（碰不到按钮），没有就开着。守卫走回区里又会罩上。
+        /// </summary>
+        public bool InnerCoverUp;
+        const float GoalZoneFloorSlack = 0.1f;   // 脚底比区的底面低这么多也算在区里（站在区底面那层地板上的守卫，量出来可能差一点点）
 
         void InitInner()
         {
             if (Terrain.Course == null) throw new InvalidOperationException("rule set '" + Rules.Name + "' is an inner world but its level '" + Rules.SolidLevel + "' has no course (start, checkpoints, goal)");
-            InnerCheckpoint = new int[SlotEntity.Length]; InnerFails = new int[SlotEntity.Length];
-            for (int q = 0; q < InnerCheckpoint.Length; q++) InnerCheckpoint[q] = -1;
+            InnerCoverUp = false;
+            InnerCheckpoint = -1; InnerFails = new int[SlotEntity.Length]; InnerReached = new bool[SlotEntity.Length]; InnerJoinTick = new int[SlotEntity.Length]; InnerSolo = new bool[SlotEntity.Length];
             // 守卫（ARC-R105）：规则集按关卡蓝图留了这么多个敌人的位置（Rules.Monsters），这里把它们摆到蓝图写的地方、换成守卫用的机器人
             var guards = Terrain.Course.Guards; int g = 0;
             for (int i = 0; i < Count && g < guards.Length; i++)
@@ -75,8 +88,26 @@ namespace StarStaker.Sim
                 }
                 if (best >= 0) return new Spot(Objects[best].Room, Objects[best].Pos, Objects[best].Y);
             }
-            var c = Terrain.Course; int cp = InnerCheckpoint[SlotOf[i]];
+            var c = Terrain.Course; int cp = InnerCheckpoint;
             return Terrain.Rooms.ToRoom(cp < 0 ? c.Start : c.Checkpoints[cp]);   // 起点、检查点在关卡里写的那一点所在的房间
+        }
+
+        /// <summary>
+        /// 终点区里有没有活着的守卫（ARC-R206、R207）。守卫的位置换回关卡里的一点，再写成区底面中心那一片地面坐标里的偏移（RoomTable.ToAnchor）：
+        /// 平地上就是减一下；星球、壳上横向是弧长、竖向是离球面的高度。和会动的方块体、水用的是同一个换算。
+        /// </summary>
+        bool GuardInGoalZone()
+        {
+            var c = Terrain.Course;
+            if (!c.HasGoalZone) return false;
+            for (int i = 0; i < Count; i++)
+            {
+                if (!E[i].Posted || !E[i].Alive || !E[i].Deployed) continue;
+                if (Terrain.Rooms.RoomOfPoint(c.GoalZonePos) != E[i].M.Room) continue;   // 别的房间里的守卫不算
+                var off = Terrain.Rooms.ToAnchor(c.GoalZonePos, Terrain.Rooms.ToLevel(new Spot(E[i].M.Room, E[i].M.Pos, E[i].M.Y)));
+                if (Math.Abs(off.X) <= c.GoalZoneHalf.X && Math.Abs(off.Z) <= c.GoalZoneHalf.Z && off.Y >= -GoalZoneFloorSlack && off.Y <= 2f * c.GoalZoneHalf.Y) return true;
+            }
+            return false;
         }
 
         /// <summary>刚被放到复活点的玩家：站在复活点那一层的地板上（复活点头顶上还有一层时，不会被放到上面那一层去）。</summary>
@@ -177,7 +208,6 @@ namespace StarStaker.Sim
 
         void StepInner()
         {
-            if (Ended) return;
             // 守卫出了追踪距离（引力雷把它吸走了）：丢下目标，快速跑回去；出了“追踪距离 + 缓冲距离”：归位——一路跑回岗位，到岗位之前不理人
             // （ARC-R115；ARC-R119，用户 2026-12-12 15:43：“归位的过渡画面应该是快速跑回去，脱离追踪范围的画面也是这样”——不再是一下子回到岗位）
             float leash = Rules.Inner.GuardLeash, far = leash + Rules.Inner.GuardBuffer;
@@ -195,16 +225,25 @@ namespace StarStaker.Sim
                 for (int i = 0; i < Count; i++)
                     if (E[i].Cloaked && E[i].Alive) Sustain(i, StatusKind.Cloak, E[i].Faction, i, 0f);
             var c = Terrain.Course; float r = Rules.Inner.CheckpointRadius;
+            InnerCoverUp = GuardInGoalZone();
             for (int q = 0; q < SlotEntity.Length; q++)
             {
                 int i = SlotEntity[q];
                 if (!E[i].Deployed || !E[i].Alive) continue;
                 // 掉下去了：算一次失败，过 RetrySec 回到检查点。被打倒走的是原有的死亡，同样在 Die 里记一次失败
                 if (Terrain.LevelSpace(E[i].M.Room) && E[i].M.Y < c.FailBelowY) { Die(-1, -1, i); continue; }   // 失败线是关卡坐标里的高度；球面的房间里掉不下去
-                // 检查点只往前记：碰到编号更大的才换
-                for (int k = c.Checkpoints.Length - 1; k > InnerCheckpoint[q]; k--)
-                    if (AtMark(i, c.Checkpoints[k], r)) { InnerCheckpoint[q] = k; Emit(MatchEventType.InnerCheckpoint, i, k, E[i].M.Pos); break; }
-                if (InnerClearedTick < 0 && AtMark(i, c.Goal, r)) { InnerClearedTick = Tick; Emit(MatchEventType.InnerCleared, i, InnerFails[q], E[i].M.Pos); }
+                // 检查点全队共享、只往前记（ARC-R190）：谁碰到编号更大的，全队都换
+                for (int k = c.Checkpoints.Length - 1; k > InnerCheckpoint; k--)
+                    if (AtMark(i, c.Checkpoints[k], r)) { InnerCheckpoint = k; Emit(MatchEventType.InnerCheckpoint, i, k, E[i].M.Pos); break; }
+                // 到终点：每个人第一次到各报一次（C=1 是第一个到的，那一下算关卡通关）；之后关卡照常进行（ARC-R188）
+                if (!InnerReached[q] && !InnerCoverUp && AtMark(i, c.Goal, r))   // 只要身体碰到就算按下，不用按键（ARC-R205）；罩着的时候碰不到
+                {
+                    InnerReached[q] = true;
+                    bool first = InnerClearedTick < 0;
+                    if (first) { InnerClearedTick = Tick; InnerClearedBy = i; }
+                    // V：从进来到碰到终点用了几秒；D=1：一路上房间里只有他一个人（单人速通，ARC-R195）
+                    if (Events != null) Events.OnEvent(new MatchEvent { Tick = Tick, Type = MatchEventType.InnerCleared, A = i, B = InnerFails[q], C = first ? 1 : 0, D = InnerSolo[q] ? 1 : 0, X = E[i].M.Pos.X, Z = E[i].M.Pos.Z, V = (Tick - InnerJoinTick[q]) / (float)Rules.TickHz });
+                }
             }
         }
     }

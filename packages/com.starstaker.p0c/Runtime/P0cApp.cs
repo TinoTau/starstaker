@@ -35,8 +35,10 @@ namespace StarStaker.P0c
         /// <summary>稀有程度（0 到 3）的颜色：地上的光柱与背包里的格子用同一份。</summary>
         public static Color LootColor(int rarity) { return LootColors[Mathf.Clamp(rarity, 0, LootColors.Length - 1)]; }
         // 六种玩法，两排各三个。原来还有一项“server default”（不带玩法、进服务器默认的那个房间）：服务器入口只剩一个之后它就是八角笼，留着只是多一个选项（2026-12-11 清掉）
-        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "inner world: side test", "inner world: puzzle test", "inner world: box test" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship", "solidyard", "innerside", "innerpuzzle", "innerbox" };
-        static bool InnerModeKey(string k) { return k == "innerside" || k == "innerpuzzle" || k == "innerbox"; }
+        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "inner world: side test", "inner world: puzzle test", "inner world: box test", "player level (co-op)", "zone visit (security test)" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship", "solidyard", "innerside", "innerpuzzle", "innerbox", "level", "visit" };
+        /// <summary>主动 PvE 的那几种（大厅里给地貌、文明等级这些选项）。</summary>
+        static bool PveModeKey(string k) { return k == "pve"; }
+        static bool InnerModeKey(string k) { return k == "innerside" || k == "innerpuzzle" || k == "innerbox" || k == "level"; }
         static readonly string[] LandformKeys = { "plain", "desert", "canyon", "archipelago", "ruins" };
         bool wantRtc = NetSocket.RtcSupported; // 网页版默认同时开不可靠通道；编辑器里没有
         int rtcPhase;   // 0 未开始 1 已启动，等 offer 2 offer 已发出
@@ -162,7 +164,38 @@ namespace StarStaker.P0c
         bool showScore;
         // 三种视角（GDD-01-R002.1）：0 俯视（MOBA），1 第三人称，2 第一人称。V 键切换；触屏只有俯视。切换视角不改变服务器的判定
         int viewMode;
-        int innerCheckpoint = -1;   // 内部关卡里自己碰到过的最后一个检查点（-1：还在起点）
+        // 内部关卡的进度（全队开到的检查点、谁按下了停止按钮）以快照里带的为准：core.InnerCheckpoint、core.InnerClearedBy（ARC-R190、R201）
+        float innerAlarmAt; ClientCore innerAlarmCore;   // 这一局里看到停止按钮被按下的时刻：红光从这时起闪（ARC-R196）
+        // 进出内部世界的镜头调度（ARC-R196）：内部关卡先以观战身份连上，播完闯入的那一段（或跳过）再进场；点“离开关卡”时播撤离的那一段再离开
+        InnerEntry innerEntry;                       // 这一次用哪一种方式闯入：从堡垒外面进去时按那一栋的（ARC-R211）；大厅里的测试关由测试开关选
+        /// <summary>
+        /// 人在建筑的内部世界里（ARC-R203、R212）：外面那一局的房间查询串；不在为 null。离开里面（通关后的“离开关卡”或右上角 leave）就连回它，
+        /// 服务器把停放着的身体接回来、放到入口处。
+        /// </summary>
+        string outerQuery;
+        string lastQuery = "";                       // 上一次连的房间查询串
+        // ---- 进出建筑时的通道（ARC-R215）：穿过墙以后、要去的那一局还没连好时，镜头在走廊或者洞里往前走，代替黑屏 ----
+        InnerTransit transit; float transitStart;
+        bool transitToInner;                         // 通道通往建筑里面（true）还是外面那一局（false）
+        bool transitArrived;                         // 刚从通道出来、进了里面：闯入镜头从穿墙那一刻接着播
+        int enteringBuilding = -1;                   // 外面那一局里，正在播闯入镜头的前半段（在那栋建筑真实的墙上）；-1 没有
+        bool innerJoinPending;                       // 连上了、还没进场：等闯入的镜头播完
+        InnerCinematic cine; float cineStart;
+        readonly IInnerCinematicArt cineArt = new PlaceholderCinematicArt();   // 美术做好以后换成真的（ARC-R196“留好接口”）
+        // 顶部的用时（ARC-R191）：从自己进来那一刻算，到了终点停在服务器报的通关用时；换了局重新算
+        float innerStartAt = -1f, innerMyTime = -1f; ClientCore innerTimeCore; string innerName = "";
+
+        string InnerTop(ClientCore c)
+        {
+            if (!ReferenceEquals(innerTimeCore, c) || c.Entity < 0)
+            {
+                innerTimeCore = c.Entity >= 0 ? c : null; innerStartAt = c.Entity >= 0 ? Time.unscaledTime : -1f; innerMyTime = -1f;
+                innerName = SolidLevels.Blueprint(c.Rules.SolidLevel).Name;   // 换了局才取一次（内置关卡每取一次都要重新搭）
+            }
+            string name = innerName;
+            float t = innerMyTime >= 0f ? innerMyTime : innerStartAt >= 0f ? Time.unscaledTime - innerStartAt : 0f;
+            return name + "      " + (innerMyTime >= 0f ? T("cleared in ", "通关用时 ") : T("time ", "用时 ")) + Clock((int)t) + "." + ((int)(t * 10f) % 10);
+        }   // 这一局里第一个到终点的人（通关之后一直显示提示和离开按钮，ARC-R188）；换了局就不算
         bool[] unseenSolids;   // 这一刻看不见的隐形方块体（每帧重算）
         const float SideCamDist = 22f, SideCamLift = 2f;   // 横版镜头离平面多远、比人高多少（占位）
         // 视线和镜头的方向都记在真实空间里：壳体里脚下的“上”一直在变，记在真实空间里才能随着移动连续地转，不会在某些位置突然甩一下
@@ -176,7 +209,7 @@ namespace StarStaker.P0c
         /// <summary>每帧一次：脚下的“上”变了多少，视线和屏幕朝向就跟着转多少（平行移动）。</summary>
         void UpdateFrames()
         {
-            if (core.Entity < 0 || core.Terrain == null) { lookInit = false; innerCheckpoint = -1; return; }
+            if (core.Entity < 0 || core.Terrain == null) { lookInit = false; return; }
             if (!ReferenceEquals(frameCore, core) || frameRoom != view.Room) { lookInit = false; frameCore = core; frameRoom = view.Room; }
             Vector3 sp = SelfRenderPos();
             Quaternion F = view.FrameRot(sp);
@@ -200,6 +233,10 @@ namespace StarStaker.P0c
         /// <summary>横版的内部关卡（ARC-R60）：镜头固定从侧面看，没有第一、第三人称。</summary>
         bool SideView { get { return core.Terrain != null && core.Terrain.Course != null && core.Terrain.Course.Side; } }
         bool CloseView { get { return viewMode != 0 && !touchUi && core.Entity >= 0 && core.Alive && !SideView; } }
+        /// <summary>箱庭的内部关卡：只有第三人称和 MOBA 两种视角，参考《双影奇境》（ARC-R193、R200：“箱庭里不要第一人称”）。</summary>
+        bool BoxView { get { return core.Terrain != null && core.Terrain.Course != null && !core.Terrain.Course.Side; } }
+        // 箱庭的镜头（占位，手感以后调，ARC-R123）：第三人称在身后多远、比眼睛高多少；MOBA 是《超级马力欧 3D 世界》那样的斜俯视（ARC-R129）
+        const float BoxChaseDist = 6f, BoxChaseLift = 1.2f, BoxChaseWallGap = 0.3f, BoxMobaPitch = 45f, BoxMobaDist = 16f;
 
         void Start()
         {
@@ -323,14 +360,30 @@ namespace StarStaker.P0c
             return key;
         }
 
-        void Connect()
+        /// <summary>
+        /// 告诉服务器“我是谁”的那一段查询串（对局连接、上传关卡都用它；服务器那边是 IdentityOf）。它按这个存装备（EQP-69）、记关卡是谁传的（ARC-R186）。
+        /// 占位：还没有登录界面，用本机记住的一串随机标识；接上账号之后只改这里，换成 "token=" + 登录拿到的令牌（ARC-R186：“留好换成账号的接口”）
+        /// </summary>
+        static string IdentityQuery() { return "player=" + PlayerKey(); }
+
+        /// <summary>服务器的网页地址（由对局地址换来：ws→http，去掉 /ws）。不是这种写法的地址返回 null。</summary>
+        string HttpBase()
+        {
+            string http = url.Replace("wss://", "https://").Replace("ws://", "http://");
+            return http.EndsWith("/ws") ? http.Substring(0, http.Length - 3) : null;
+        }
+
+        void Connect() { outerQuery = null; ConnectTo(RoomQuery(), InnerModeKey(ModeKeys[mode])); }
+
+        /// <summary>连一个房间。innerPending：是内部关卡，先观战、播完闯入的镜头再进场。</summary>
+        void ConnectTo(string query, bool innerPending)
         {
             core = new ClientCore();
             terrainSeen = -1;
             feed.Clear();
-            // 告诉服务器“我是谁”，它按这个存着我上一次对局结束时身上的装备（EQP-69）。占位：还没有登录界面，用本机记住的一串随机标识；接上登录之后换成令牌
-            string query = RoomQuery();
-            string target = url + query + (query.Length > 0 ? "&" : "?") + "player=" + PlayerKey();
+            lastQuery = query;
+            string target = url + query + (query.Length > 0 ? "&" : "?") + IdentityQuery();
+            innerJoinPending = innerPending; CineStop();
             sock.Connect(target);
             phase = Phase.Connecting;
             status = "connecting " + target;
@@ -344,6 +397,7 @@ namespace StarStaker.P0c
         {
             float dtf = Time.unscaledDeltaTime;
             clockMs += dtf * 1000.0;
+            TransitStep();   // 进出建筑的通道（ARC-R215）：连接中也要走，镜头在这里摆
             if (phase == Phase.Menu || phase == Phase.Lost) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; DrawIdle(); return; }
             if (phase == Phase.Editor) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; EditorUpdate(); return; }
             if (localMatch != null) { localMatch.Pump(clockMs); PlaytestWatch(); }   // 本机试玩：房间就开在这个进程里，按真实时间往前走
@@ -358,7 +412,7 @@ namespace StarStaker.P0c
             }
             if (st == NetSocket.State.Open && !helloSent)
             {
-                int n = core.WriteHello(sendBuf, side, tier, SystemInfo.deviceName ?? "player");
+                int n = core.WriteHello(sendBuf, innerJoinPending ? Proto.SideSpectator : side, tier, SystemInfo.deviceName ?? "player");   // 内部关卡：先观战，播完闯入的镜头再进场
                 NetSend(sendBuf, n);
                 helloSent = true;
             }
@@ -378,6 +432,7 @@ namespace StarStaker.P0c
                 core.OnMessage(recvBuf, len, clockMs);
             }
             while ((len = sock.RtcReceive(recvBuf)) > 0) core.OnMessage(recvBuf, len, clockMs);
+            { var before0 = core; EnterBuildingIfInside(); if (!ReferenceEquals(core, before0)) return; }   // 站满了入口的倒计时：换到那一栋的内部房间（ARC-R210）
             if (core.Rejected != 0 && !core.Welcomed)
             {
                 // 服务器拒绝了握手（协议版本不符、单位或阵营无效）：它不会再发别的，停下来把原因显示出来
@@ -412,6 +467,7 @@ namespace StarStaker.P0c
                 smoothOffset = Vector3.zero;
             }
 
+            InnerEntryStep();
             view.Room = core.Predicted.Room;   // 画面看的是自己所在的房间：镜头、瞄准按这个房间换算，只画这个房间里的（ARC-R146、R155）。预测不换房间，换房间只在读快照时（传送）
             ReadInput();
 
@@ -481,6 +537,7 @@ namespace StarStaker.P0c
         {
             inMove = new Vec2(0, 0); inButtons = 0; inMoveY = 0f; inAutoPitch = true; inPitch = 0f;
             UpdateFrames();
+            if (cine != null) return;   // 播镜头的时候人不动（撤离的那一段还在房间里：发的是不动的输入）
             var kb = Keyboard.current;
             var mouse = Mouse.current;
             var ts = Touchscreen.current;
@@ -522,7 +579,7 @@ namespace StarStaker.P0c
                 showScore = kb.tabKey.isPressed;
                 if (kb.vKey.wasPressedThisFrame && !touchUi)
                 {
-                    viewMode = (viewMode + 1) % 3;
+                    viewMode = (viewMode + 1) % (BoxView ? 2 : 3);   // 箱庭里没有第一人称
                     if (viewMode == 1) lookInit = false; // 从俯视切过来：朝角色面对的方向看
                 }
             }
@@ -711,6 +768,19 @@ namespace StarStaker.P0c
             return (view.ToWorld(new Vector3(a.X, ay, a.Z)) - view.ToWorld(new Vector3(b.X, by, b.Z))).sqrMagnitude > 4f;
         }
 
+        /// <summary>第三人称的镜头从眼睛往后退时碰到墙：停在墙前面一点（箱庭，ARC-R193）。坐标都是关卡坐标（平地房间）。</summary>
+        Vector3 ChaseClear(Vector3 eye, Vector3 at)
+        {
+            var from = new Vec3(eye.x, eye.y, eye.z); var dir = new Vec3(at.x - eye.x, at.y - eye.y, at.z - eye.z);
+            float len = Mathf.Sqrt(dir.X * dir.X + dir.Y * dir.Y + dir.Z * dir.Z);
+            if (len < 1e-3f || core.Terrain.Solids == null) return at;
+            float best = 1f, t;
+            foreach (var sd in core.Terrain.Solids.Items) if (sd.Ray(from, dir, best, out t) && t < best) best = t;
+            if (best >= 1f) return at;
+            float keep = Mathf.Max(0f, best - BoxChaseWallGap / len);
+            return eye + (at - eye) * keep;
+        }
+
         Vector3 SelfRenderPos()
         {
             float a = Mathf.Clamp01((float)(1.0 - (nextTickMs - clockMs) / TickMs));
@@ -743,12 +813,16 @@ namespace StarStaker.P0c
             // 镜头先在“脚下的坐标系”里摆好，再换到真实空间。俯视时屏幕朝上的方向用 northW（随移动连续地转）
             Quaternion frame = view.FrameRot(focus);
             if (core.Entity >= 0 && lookInit) frame = Quaternion.LookRotation(northW, lastUpW);
+            if (BoxView && viewMode == 2) viewMode = 1;   // 从别的玩法带着第一人称进了箱庭：换成第三人称
             if (CloseView)
             {
-                // 第三人称：越肩；第一人称：眼睛的位置
+                // 第三人称：越肩；第一人称：眼睛的位置。箱庭的第三人称在身后正中、高一点（《双影奇境》那样），并且不穿墙
                 Vector3 eye = view.ToWorld(SelfRenderPos() + Vector3.up * 1.5f);
                 var look = Quaternion.LookRotation(lookW, camUpW);
-                Vector3 at = viewMode == 2 ? eye + look * Vector3.forward * 0.1f : eye - look * Vector3.forward * 5f + look * Vector3.right * 0.7f + look * Vector3.up * 0.3f;
+                Vector3 at = viewMode == 2 ? eye + look * Vector3.forward * 0.1f
+                    : BoxView ? eye - look * Vector3.forward * BoxChaseDist + look * Vector3.up * BoxChaseLift
+                    : eye - look * Vector3.forward * 5f + look * Vector3.right * 0.7f + look * Vector3.up * 0.3f;
+                if (BoxView && core.Terrain.LevelSpace(core.Predicted.Room)) at = view.ToWorld(ChaseClear(view.ToChart(eye), view.ToChart(at)));
                 // 镜头不钻到地面（内壁）下面
                 Vector3 atC = view.ToChart(at);
                 float camFloor = GroundY(atC.x, atC.z) + 0.3f;
@@ -761,12 +835,13 @@ namespace StarStaker.P0c
             {
                 // 横版：镜头在平面的外侧，正对着平面，跟着人左右、上下移（距离与抬高是占位）
                 Vector3 want = view.ToWorld(focus) + new Vector3(0f, SideCamLift, -SideCamDist);
-                cam.transform.position = Vector3.Lerp(cam.transform.position, want, 1f - Mathf.Exp(-Time.unscaledDeltaTime * CamFollowRate));
+                cam.transform.position = CamFollow(want);
                 cam.transform.rotation = Quaternion.identity;
                 cam.fieldOfView = 50f;
             }
             else
             {
+                if (BoxView && core.Entity >= 0) { pitch = BoxMobaPitch; dist = BoxMobaDist; }
                 var rot = Quaternion.Euler(pitch, 0, 0);
                 Vector3 off = -(rot * Vector3.forward) * dist;
                 // 壳体里镜头不能退到圆筒外面
@@ -775,11 +850,12 @@ namespace StarStaker.P0c
                 // 突进时镜头先不动，人先冲出去，再跟上（CAM-01，用户 2026-12-10）；拖框选机器人的过程中也不动，否则框会偏
                 if (core.Entity >= 0 && core.Alive && core.LastResult.Lunged > 0f) camHoldUntil = Time.unscaledTime + CamLungeHoldSec;
                 bool camHeld = !shell && (Time.unscaledTime < camHoldUntil || BoxDragging);
-                if (!camHeld) cam.transform.position = shell ? want : Vector3.Lerp(cam.transform.position, want, 1f - Mathf.Exp(-Time.unscaledDeltaTime * CamFollowRate));
+                if (!camHeld) cam.transform.position = shell ? want : CamFollow(want);
                 cam.transform.rotation = frame * rot;
                 cam.fieldOfView = 50f;
             }
 
+            CineCamera();
             DrawCommandMarkers();
 
             // 多层房间：俯视里只画当前这一层（ARC-R124）。“当前这一层”按脚下的地面算（跳起来不变）；第一、第三人称和横版不受影响
@@ -799,7 +875,7 @@ namespace StarStaker.P0c
                 else view.DrawSolids(core.Terrain.Solids);
             }
             if (core.Terrain != null && core.Terrain.Movers.Length > 0) view.DrawMovers(core.Terrain.Movers);
-            if (core.Terrain != null && core.Terrain.Course != null) view.DrawCourse(core.Terrain.Course, innerCheckpoint);
+            if (core.Terrain != null && core.Terrain.Course != null) view.DrawCourse(core.Terrain.Course, core.InnerCheckpoint, InnerAlarmOn ? Time.unscaledTime - innerAlarmAt : -1f, core.InnerCoverUp);
             if (core.Terrain != null && core.Terrain.Mech != null && core.MechState != null) view.DrawMech(core.Terrain, core.MechState, core.MechKeyAt, core.Rules.Inner, core.Rules.TickHz, core.FieldNow(), core.Rules);
             if (cam != null) view.BarFacing = cam.transform.rotation;   // 头顶的条正对相机（UI-04）
             view.ViewerFaction = core.Faction;
@@ -835,7 +911,9 @@ namespace StarStaker.P0c
                     float s01 = sCharge ? Mathf.Clamp01(core.Predicted.ChargeTicks / Mathf.Max(1f, sw.ChargeMaxSec * shz)) : Mathf.Clamp01(1f - core.Predicted.WindLeft / sTotal);
                     var sPose = Animate(id, sp, sWind, true, s01, sHeavy, selfFired, selfFiredHeavy, core.Predicted.StaggerLeft > 0, core.Predicted.InvulnLeft > 0, clockMs < core.OwnBeamUntilMs, clockMs);
                     selfFired = false;
+                    view.Alpha = AwayInside(id) ? GhostAlpha : 1f;
                     view.DrawPlayer(sp, core.Predicted.Facing, e.Faction, e.Unit, e.Golden, core.Predicted.SafeLeft > 0, core.Predicted.InvulnLeft > 0, -1f, true, radius, sPose);
+                    view.Alpha = 1f;
                     if (core.Predicted.WindLeft > 0 || core.Predicted.ChargeTicks > 0) view.DrawWindup(sp, radius);
                     if (core.Predicted.StaggerLeft > 0) view.DrawStun(sp, (float)clockMs);
                     continue;
@@ -854,14 +932,17 @@ namespace StarStaker.P0c
                 if (e.Y > eg + 0.05f) view.DrawMarker(new Vector3(e.Pos.X, eg, e.Pos.Z), new Color(0.15f, 0.15f, 0.18f), radius * 1.6f);
                 if (e.Faction == core.Faction) view.DrawOccluded(new Vector3(e.Pos.X, e.Y, e.Pos.Z), e.Faction, radius); // 友军被挡住时的提示（ARN-31）
                 var ep = new Vector3(e.Pos.X, e.Y, e.Pos.Z);
+                view.Alpha = AwayInside(id) ? GhostAlpha : 1f;   // 人在建筑的内部世界里：留在外面的身体半透明（ARC-R214）
                 view.DrawPlayer(ep, e.Facing, e.Faction, e.Unit, e.Golden, e.Safe, e.Dodging, e.Shield01, false, radius,
                     Animate(id, ep, e.Windup, false, 0f, false, false, false, e.Staggered, e.Dodging, e.Beam && e.BeamTarget != -2, clockMs));
+                view.Alpha = 1f;
                 if (e.Windup) view.DrawWindup(new Vector3(e.Pos.X, e.Y, e.Pos.Z), radius); // 对手正在前摇或蓄力：看得见才有得博弈
                 if (e.Staggered) view.DrawStun(new Vector3(e.Pos.X, e.Y, e.Pos.Z), (float)clockMs);
             }
 
             view.DrawIn(view.Room);
             if (core.Pve.Seen) RenderPve();
+            else if (core.Terrain != null && core.Terrain.HasFort) RenderVisitFort();   // 闲逛（ARC-R216）：没有 PvE 对局，堡垒好好的，入口开着
             core.GetProjectiles(clockMs, projs);
             for (int i = 0; i < projs.Count; i++)
             {
@@ -957,8 +1038,11 @@ namespace StarStaker.P0c
                         if (e.A != core.Entity) break;
                         Feed((int)e.C == (int)LootRefusal.PackFull ? T("backpack is full: drop something (I, right-click)", "背包满了，捡不起来：按 I 打开背包，右键扔掉一些") : T("the ground here is full: cannot drop", "地上放满了，扔不下去"));
                         break;
-                    case MatchEventType.InnerCheckpoint: if (e.A == core.Entity) innerCheckpoint = e.B; break;   // 不给文字：检查点的柱子变绿（ARC-R67）
-                    case MatchEventType.InnerCleared: Feed(T("level cleared", "通关")); break;
+                    case MatchEventType.InnerCleared:   // 每个人第一次到终点各一条；第一个到的那一下关卡通关，之后照常玩（ARC-R188）
+                        if (e.A == core.Entity) innerMyTime = e.V;   // 自己的通关用时（服务器算的）：顶部的用时停在这里
+                        Feed(e.C == 1 ? (e.A == core.Entity ? T("you reached the goal: level cleared", "你到达终点：通关") : T(Name(e.A) + " reached the goal: level cleared", Name(e.A) + " 到达终点：通关"))
+                                      : (e.A == core.Entity ? T("you reached the goal too", "你也到达了终点") : T(Name(e.A) + " reached the goal too", Name(e.A) + " 也到达了终点")));
+                        break;
                     // 机关的变化不给文字提示（ARC-R67，用户 2026-12-12 08:20）：靠画面自己说明——连线亮起来、板开过来、门打开
                     case MatchEventType.Showdown: Feed(T("SHOWDOWN: nobody respawns now. Wipe them out.", "决战开始：不再复活，先全灭对方的一方获胜")); break;
                     case MatchEventType.MatchEnd:
@@ -1045,6 +1129,7 @@ namespace StarStaker.P0c
             var t = core.Terrain;
             if (t == null || !t.HasFort) return;
             view.DrawFort(t, pv.FortBuilding01);
+            RenderEntrances(pv.FortBuilding01, pv.FortDown);
             view.DrawMarker(new Vector3(pv.Beacon.X, GroundY(pv.Beacon.X, pv.Beacon.Z) + 0.05f, pv.Beacon.Z), ArenaView.Yellow, 1.2f);
             if (pv.Hurricane)
             {
@@ -1412,6 +1497,25 @@ namespace StarStaker.P0c
             }
         }
 
+        /// <summary>要几个人同时踩的压力板：板上方写出数字（ARC-R199）。写的是板上设的人数；这一局人少时实际按在场的人数开。</summary>
+        void PlateNumbers(float w, float h)
+        {
+            var mech = core.Terrain != null ? core.Terrain.Mech : null;
+            if (cam == null || view == null || mech == null) return;
+            float scale = Mathf.Max(1f, Screen.height / 720f);
+            ClayStyles();
+            for (int k = 0; k < mech.Length; k++)
+            {
+                if (mech[k].Kind != MechKind.Plate || mech[k].People <= 1) continue;
+                var spot = core.Terrain.Rooms.ToRoom(mech[k].Pos);
+                if (spot.Room != view.Room) continue;
+                Vector3 sp = cam.WorldToScreenPoint(view.ToWorld(spot.Room, new Vector3(spot.Pos.X, spot.Y + 0.9f, spot.Pos.Z)));
+                if (sp.z <= 0f) continue;
+                var r = new Rect(sp.x / scale - 16f, h - sp.y / scale - 14f, 32f, 28f);
+                Panel(r); GUI.Label(r, mech[k].People.ToString(), inkCentre);
+            }
+        }
+
         /// <summary>画面外的精英、首领、能源动物：屏幕边缘一个带距离的标记，指它的方向。同一类太多时只标最近的几个。</summary>
         void EdgeMarks(float w, float h)
         {
@@ -1493,6 +1597,259 @@ namespace StarStaker.P0c
         }
 
         string Name(int id) { return id == core.Entity ? "you" : ("#" + id); }
+        /// <summary>离开这一局：联网的存一下战绩、断开、回大厅；试玩的回到编辑器。右上角的 leave 和通关后的“离开关卡”都是它。</summary>
+        /// 从堡垒外面闯进来的（outerQuery 不为空）：连回外面那一局，回到入口处（ARC-R212）。
+        void LeaveMatch()
+        {
+            CineStop(); bool test = localMatch != null;
+            if (!test && outerQuery != null) { string back = outerQuery; outerQuery = null; StartTransit(false); NetClose(); ConnectTo(back, false); return; }   // 回外面：也走通道（ARC-R215）
+            if (!test) SaveStats(); NetClose(); phase = test ? localBack : Phase.Menu; status = "";
+        }
+
+        /// <summary>
+        /// 外面那一局里，自己站满了入口的倒计时、进了第 b 栋（ARC-R210）：断开外面（服务器把身体停放着），连这一栋的内部房间，按这一栋的方式播闯入镜头（ARC-R211）。
+        /// </summary>
+        /// <para>ARC-R215：先在外面那栋建筑真实的墙上播闯入镜头的前半段（摸暗门、拆墙板、贴炸药，到穿过墙为止），穿过墙的那一刻才断开外面、连里面，
+        /// 连的这段时间走通道（走廊或者爬洞），连好了从出口出来，接着播后半段、落到起点身后。</para>
+        void EnterBuildingIfInside()
+        {
+            if (outerQuery != null || localMatch != null || core.Rules == null || core.Rules.Infiltration.Mode == InfiltrationMode.None || core.Entity < 0 || core.Terrain == null || !core.Terrain.HasFort) return;
+            if (enteringBuilding >= 0)
+            {
+                // 前半段播完（或按空格、点鼠标跳过）：穿过墙了
+                float t = Time.unscaledTime - cineStart;
+                bool skip = t > CineSkipGraceSec && ((Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame) || (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame));
+                if (t < InnerCinematic.CutTime(innerEntry) && !skip) return;
+                enteringBuilding = -1;
+                CineStop();
+                outerQuery = lastQuery;
+                StartTransit(true);
+                NetClose();
+                ConnectTo("?mode=fortinner&bots=0", true);
+                return;
+            }
+            int b = -1;
+            for (int k = 0; k < core.InfEntity.Length; k++) if (core.InfEntity[k] == core.Entity) b = core.InfBuilding[k];
+            if (b < 0 || b >= core.Terrain.Fort.Units.Length) return;
+            innerEntry = core.Terrain.Fort.Units[b].InnerEntry;
+            // 前半段的锚点：墙在锚点后面 WallBack 米（InnerCinematic 的约定），这里的墙就是这栋建筑朝外的那一面；F 朝里
+            var inf = core.Rules.Infiltration;
+            var at = core.Terrain.FortEntrance(b, inf.EntranceGap); var u = core.Terrain.Fort.Units[b];
+            var outward = new Vector3(at.X - (u.Min.X + u.Max.X) * 0.5f, 0f, at.Z - (u.Min.Z + u.Max.Z) * 0.5f).normalized;
+            Vector3 wallFace = view.ToWorld(new Vector3(at.X, GroundY(at.X, at.Z), at.Z)) - outward * inf.EntranceGap;
+            cine = InnerCinematic.Entry(innerEntry, wallFace - outward * InnerCinematic.WallBack, -outward, Vector3.up);
+            cineStart = Time.unscaledTime;
+            enteringBuilding = b;
+        }
+
+        /// <summary>开始走通道（ARC-R215）。toInner：去建筑里面（否则是回外面那一局）。</summary>
+        void StartTransit(bool toInner)
+        {
+            transit = new InnerTransit(innerEntry); transitStart = Time.unscaledTime; transitToInner = toInner; transitArrived = false;
+        }
+
+        /// <summary>
+        /// 每帧：走通道。要去的那一局连好了（里面：有关卡、有第一份快照；外面：重新入场了），并且至少走了 MinSec 秒，前面就出现出口；走到出口就出来。
+        /// 连不上（回到大厅、断线）就收掉。镜头在这里摆；对局画面的镜头代码之后由 CineCamera 再摆一次（ApplyTransitCamera）。
+        /// </summary>
+        void TransitStep()
+        {
+            if (transit == null) return;
+            if (phase == Phase.Menu || phase == Phase.Lost || phase == Phase.Editor) { transit = null; cineArt.Clear(); return; }
+            float t = Time.unscaledTime - transitStart;
+            bool ready = core.Welcomed && core.ServerTick > 0 && (transitToInner ? core.Terrain != null && core.Terrain.Course != null : core.Entity >= 0);
+            if (ready && t >= InnerTransit.MinSec) transit.Open(t);
+            cineArt.Transit(transit, t);
+            ApplyTransitCamera();
+            if (transit.Done(t)) { transitArrived = transitToInner; transit = null; cineArt.Clear(); camSnap = true; }
+        }
+
+        bool camSnap;   // 下一帧镜头直接到位、不慢慢跟过去（从通道出来：镜头还在通道那边很远的地方，ARC-R215）
+
+        /// <summary>跟随镜头往 want 靠过去；刚从通道出来时直接到位。</summary>
+        Vector3 CamFollow(Vector3 want)
+        {
+            if (camSnap) { camSnap = false; return want; }
+            return Vector3.Lerp(cam.transform.position, want, 1f - Mathf.Exp(-Time.unscaledDeltaTime * CamFollowRate));
+        }
+
+        void ApplyTransitCamera()
+        {
+            if (transit == null || cam == null) return;
+            Vector3 pos; Quaternion rot; float fov;
+            transit.Camera(Time.unscaledTime - transitStart, out pos, out rot, out fov);
+            cam.transform.position = pos; cam.transform.rotation = rot; cam.fieldOfView = fov;
+        }
+
+        /// <summary>入口（ARC-R210）：每栋挂了关卡、此刻开着的建筑，按它的方式画一个占位的入口（裂缝、炸弹按钮、暗门），地上一圈表示站进来就开始倒计时。</summary>
+        /// health01、down：每栋的耐久与状态（PvE 对局的快照里带；闲逛时没有对局，建筑都好好的）。
+        void RenderEntrances(float[] health01, BuildingDown[] down)
+        {
+            var t = core.Terrain; var inf = core.Rules.Infiltration;
+            if (inf.Mode == InfiltrationMode.None || t == null || !t.HasFort || health01 == null) return;
+            for (int b = 0; b < t.Fort.Units.Length && b < health01.Length; b++)
+            {
+                if (!Simulation.EntranceOpenFor(inf.Mode, t.Fort.Units[b], health01[b] > 0f, down != null && b < down.Length ? down[b] : BuildingDown.None)) continue;
+                var at = t.FortEntrance(b, inf.EntranceGap);
+                var c = new Vec2((t.Fort.Units[b].Min.X + t.Fort.Units[b].Max.X) * 0.5f, (t.Fort.Units[b].Min.Z + t.Fort.Units[b].Max.Z) * 0.5f);
+                var outward = new Vector3(at.X - c.X, 0f, at.Z - c.Z).normalized;
+                float gy = GroundY(at.X, at.Z);
+                view.DrawMarker(new Vector3(at.X, gy, at.Z), new Color(0.95f, 0.85f, 0.4f, 1f) * 0.45f, inf.EntranceRadius * 2f);
+                view.DrawEntrance(new Vector3(at.X, gy, at.Z) - outward * (inf.EntranceGap - 0.05f), outward, t.Fort.Units[b].InnerEntry);
+            }
+        }
+
+        float[] visitHealth;
+        /// <summary>闲逛时的堡垒（ARC-R216）：没有对局的快照，每栋都是满耐久、没有停摆。</summary>
+        void RenderVisitFort()
+        {
+            var t = core.Terrain;
+            if (visitHealth == null || visitHealth.Length != t.Fort.Units.Length) { visitHealth = new float[t.Fort.Units.Length]; for (int k = 0; k < visitHealth.Length; k++) visitHealth[k] = 1f; }
+            view.DrawFort(t, visitHealth);
+            RenderEntrances(visitHealth, null);
+        }
+
+        /// <summary>入口的倒计时（ARC-R210）：站在入口旁边的人头上一个饼图（占位：一圈点，走过的亮）。</summary>
+        void DrawEntrancePies(float w, float h)
+        {
+            if (core.Rules == null || core.Rules.Infiltration.Mode == InfiltrationMode.None || cam == null) return;
+            for (int k = 0; k < core.InfEntity.Length; k++)
+            {
+                if (core.InfBuilding[k] >= 0 || core.InfProgress[k] <= 0f) continue;
+                int id = core.InfEntity[k]; Vector3 at;
+                if (id == core.Entity) at = view.ToWorld(SelfRenderPos());
+                else { RemoteEntity e; if (!core.GetRemote(id, clockMs, out e)) continue; at = view.ToWorld(new Vector3(e.Pos.X, e.Y, e.Pos.Z)); }
+                Vector3 s = cam.WorldToScreenPoint(at + Vector3.up * 2.6f);
+                if (s.z <= 0f) continue;
+                float scale = Screen.height / Mathf.Max(1f, h);   // 界面是按比例放大画的（GUI.matrix）：屏幕像素要换成界面的单位
+                float x = s.x / scale, y = h - s.y / scale, r = 15f; const int dots = 20;
+                var keep = GUI.color;
+                for (int d = 0; d < dots; d++)
+                {
+                    float a = d * Mathf.PI * 2f / dots;   // 从正上方开始顺时针走
+                    GUI.color = d < core.InfProgress[k] * dots ? new Color(1f, 0.9f, 0.35f, 1f) : new Color(0.1f, 0.1f, 0.12f, 0.7f);
+                    GUI.DrawTexture(new Rect(x + Mathf.Sin(a) * r - 3f, y - Mathf.Cos(a) * r - 3f, 6f, 6f), Texture2D.whiteTexture);
+                }
+                GUI.color = keep;
+            }
+        }
+
+        /// <summary>这个实体此刻在建筑的内部世界里（身体留在外面、半透明，ARC-R214）。</summary>
+        bool AwayInside(int id)
+        {
+            for (int k = 0; k < core.InfEntity.Length; k++) if (core.InfEntity[k] == id) return core.InfBuilding[k] >= 0;
+            return false;
+        }
+
+        /// <summary>停止按钮已经被按下（快照里带的，中途进来的人也知道）。第一次看到的时刻记下来，红光从那时起闪。</summary>
+        bool InnerAlarmOn
+        {
+            get
+            {
+                bool on = core.InnerClearedBy >= 0 && core.Terrain != null && core.Terrain.Course != null;
+                if (on && !ReferenceEquals(innerAlarmCore, core)) { innerAlarmCore = core; innerAlarmAt = Time.unscaledTime; }
+                return on;
+            }
+        }
+
+        const float GhostAlpha = 0.35f;   // 人在建筑的内部世界里时，留在外面的身体有多透明（ARC-R214，占位）
+        const float CineSkipGraceSec = 0.4f;   // 闯入的镜头开始这么久之内按键、点鼠标不算跳过（占位）
+
+        void CineStop() { if (cine != null) cineArt.Clear(); cine = null; }
+
+        /// <summary>
+        /// 闯入（ARC-R196）：连上、拿到关卡以后，从起点后面的墙外播一段（三种方式之一），播完或按空格、点鼠标跳过就进场。
+        /// 起点在星球、壳的房间里时不播（墙外是哪一边还没有定义），直接进场。
+        /// </summary>
+        void InnerEntryStep()
+        {
+            if (!innerJoinPending || core.Terrain == null || core.Terrain.Course == null || core.Rules == null || core.ServerTick == 0) return;   // 等第一份快照：要知道全队开到哪个检查点
+            if (transit != null) return;   // 还在通道里（ARC-R215）
+            var course = core.Terrain.Course;
+            // 从哪里出现：全队开到的最新检查点，还没开过就是起点（ARC-R201：中途进来的人从最新的检查点加入）
+            var spot = core.Terrain.Rooms.ToRoom(core.InnerCheckpoint >= 0 ? course.Checkpoints[core.InnerCheckpoint] : course.Start);
+            if (cine == null)
+            {
+                Vector3 chart = new Vector3(spot.Pos.X, spot.Y, spot.Pos.Z), at = view.ToWorld(spot.Room, chart);
+                if (core.Terrain.LevelSpace(spot.Room))
+                {
+                    // 横版：墙在关卡平面背后，人从背后破墙冲向镜头；箱庭：墙在出现点西边（占位，以后按建筑的哪一面墙进来定）
+                    cine = InnerCinematic.Entry(innerEntry, at, course.Side ? Vector3.back : Vector3.right, Vector3.up);
+                }
+                else
+                {
+                    // 星球、壳的房间（ARC-R202）：从一个传送装置里出现
+                    Quaternion fr = view.FrameRot(spot.Room, chart);
+                    cine = InnerCinematic.Entry(InnerEntry.Teleporter, at, fr * Vector3.forward, fr * Vector3.up);
+                }
+                cineStart = Time.unscaledTime;
+                // 从通道出来（ARC-R215）：前半段已经在外面那栋建筑的墙上播过了，从穿过墙的那一刻接着播；传送装置整段都在这边播
+                if (transitArrived) { cineStart -= InnerCinematic.CutTime(cine.Kind); transitArrived = false; }
+            }
+            // 跳过：空格或点鼠标；刚开始的一小会儿不算（2026-12-13 Unity 里看到：点“BOX TEST LEVEL”的那一下被当成了跳过）
+            bool skip = cine != null && Time.unscaledTime - cineStart > CineSkipGraceSec
+                && ((Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame) || (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame));
+            if (cine != null && Time.unscaledTime - cineStart < cine.Length && !skip) return;
+            CineStop();
+            innerJoinPending = false;
+            int n = core.WriteJoin(sendBuf, Proto.SideAuto);
+            NetSend(sendBuf, n);
+        }
+
+        /// <summary>撤离（ARC-R196）：从人站的地方破墙出去。横版破的是关卡平面背后的墙，箱庭破的是镜头朝着的那一面。</summary>
+        void ExitStart()
+        {
+            if (core.Entity < 0 || !core.Terrain.LevelSpace(core.Predicted.Room)) { LeaveMatch(); return; }
+            Vector3 at = view.ToWorld(SelfRenderPos());
+            Vector3 outward = SideView ? Vector3.forward : Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up);
+            if (outward.sqrMagnitude < 1e-4f) outward = Vector3.forward;
+            cine = InnerCinematic.Exit(at, outward, Vector3.up);
+            cineStart = Time.unscaledTime;
+        }
+
+        /// <summary>每帧：播着镜头时由它摆镜头、画占位的墙和碎块；撤离播完就离开。</summary>
+        void CineCamera()
+        {
+            cineArt.Alarm(InnerAlarmOn, Time.unscaledTime - innerAlarmAt);
+            if (transit != null) { ApplyTransitCamera(); return; }   // 通道里（ARC-R215）：镜头归通道
+            if (cine == null) return;
+            float t = Time.unscaledTime - cineStart;
+            if (cine.IsExit && t >= cine.Length) { LeaveMatch(); return; }
+            Vector3 pos; Quaternion rot; float fov;
+            cine.Camera(Mathf.Min(t, cine.Length), out pos, out rot, out fov);
+            cam.transform.position = pos; cam.transform.rotation = rot; cam.fieldOfView = fov;
+            if (cine.IsExit) cineArt.Exit(t, cine.Anchor, cine.F, cine.U, cine.R);
+            else cineArt.Entry(cine.Kind, t, cine.Anchor, cine.F, cine.U, cine.R);
+        }
+
+        /// <summary>画面上的那几层：闪白、变黑、按下停止按钮以后一明一暗的红光（ARC-R196；美术做好以后红光改成场景里的灯）。</summary>
+        void CineOverlay(float w, float h)
+        {
+            var keep = GUI.color;
+            if (InnerAlarmOn)
+            {
+                float a = 0.08f + 0.12f * (0.5f + 0.5f * Mathf.Sin((Time.unscaledTime - innerAlarmAt) * 6f));   // 每秒一明一暗约一次（占位）
+                GUI.color = new Color(1f, 0.05f, 0.05f, a); GUI.DrawTexture(new Rect(0, 0, w, h), Texture2D.whiteTexture);
+            }
+            if (cine != null)
+            {
+                float t = Time.unscaledTime - cineStart, fl = cine.Flash(t), fd = cine.Fade(t);
+                if (fl > 0f) { GUI.color = new Color(1f, 1f, 1f, fl); GUI.DrawTexture(new Rect(0, 0, w, h), Texture2D.whiteTexture); }
+                if (fd > 0f) { GUI.color = new Color(0f, 0f, 0f, fd); GUI.DrawTexture(new Rect(0, 0, w, h), Texture2D.whiteTexture); }
+                GUI.color = keep;
+                if (!cine.IsExit) GUI.Label(new Rect(w - 260f, h - 30f, 250f, 22f), T("space or click: skip", "空格或点击：跳过"), small);
+            }
+            GUI.color = keep;
+        }
+
+        /// <summary>通道快到出口时画面渐白（ARC-R215）。</summary>
+        void TransitOverlay(float w, float h)
+        {
+            float fl = transit.Flash(Time.unscaledTime - transitStart);
+            if (fl <= 0f) return;
+            var keep = GUI.color; GUI.color = new Color(1f, 1f, 1f, fl); GUI.DrawTexture(new Rect(0, 0, w, h), Texture2D.whiteTexture); GUI.color = keep;
+        }
+
         void Feed(string s) { if (feed.Count == 0) feedTimer = 3f; feed.Add(s); if (feed.Count > 5) feed.RemoveAt(0); }
 
         // ------------------------------------------------------------------ 界面
@@ -1559,7 +1916,7 @@ namespace StarStaker.P0c
             if (phase == Phase.Menu || phase == Phase.Lost) { Menu(w, h); return; }
             if (phase == Phase.Editor) { EditorGui(w, h); return; }
             TraceGui(s);
-            if (phase == Phase.Connecting) { GUI.Label(new Rect(12, 8, w - 24, 30), status, big); return; }
+            if (phase == Phase.Connecting) { if (transit != null) TransitOverlay(w, h); else GUI.Label(new Rect(12, 8, w - 24, 30), status, big); return; }   // 连接中：在通道里就不显示“connecting …”（ARC-R215）
             Hud(w, h);
         }
 
@@ -1567,7 +1924,9 @@ namespace StarStaker.P0c
         string RoomQuery()
         {
             string q = "?mode=" + ModeKeys[mode];
-            bool pveMode = ModeKeys[mode] == "pve";
+            bool pveMode = PveModeKey(ModeKeys[mode]);
+            if (ModeKeys[mode] == "level") return q + "&level=" + levelPick + "&bots=0";
+            if (ModeKeys[mode] == "visit") return q + "&landform=" + LandformKeys[pveLandform] + "&bots=0";   // 在产区里闲逛（ARC-R216）：只选地貌   // 玩家传上来的关卡（ARC-R186）：和下面一样，多一个关卡编号
             if (InnerModeKey(ModeKeys[mode])) return q + "&bots=0";   // 内部关卡：合作闯关，没有代打；成长线由规则集关着，没有别的选项
             if (ModeKeys[mode] == "solidyard") return q + "&bots=0";   // 测试场用来试走方块体：不要代打（进去就被打死，什么也试不了）
             if (ModeKeys[mode] == "squad" || ModeKeys[mode] == "dualship") return q;   // 战术小队：成长线与 15 个升级道具是这个玩法自带的，没有别的选项
@@ -1602,7 +1961,12 @@ namespace StarStaker.P0c
                 for (int k = 0; k < n; k++) { names[k] = ModeNames[row + k]; ids[k] = row + k; }
                 mode = Choice(names, ids, mode);
             }
-            if (ModeKeys[mode] == "pve")
+            if (ModeKeys[mode] == "visit")
+            {
+                GUILayout.Label("zone visit: walk around the zone; stand at a building's entrance for 5 s to enter its inner world (security test, no PvE match)", small);
+                pveLandform = Choice(LandformKeys, new[] { 0, 1, 2, 3, 4 }, pveLandform);
+            }
+            if (PveModeKey(ModeKeys[mode]))
             {
                 GUILayout.Label("PvE: landform, civilisation level, bot teammates, test case", small);
                 pveLandform = Choice(LandformKeys, new[] { 0, 1, 2, 3, 4 }, pveLandform);
@@ -1613,7 +1977,12 @@ namespace StarStaker.P0c
             }
             if (ModeKeys[mode] == "squad") GUILayout.Label("tactical squad: no robots, 15 upgrade items each (keys 1-6 spend them). Win: destroy the enemy ship, hold the flag 10 min in total, or wipe them after minute 20.", small);
             if (ModeKeys[mode] == "dualship") GUILayout.Label("dual ship: 100 robots a side from drop pods (B places the beacon), no items at the start: kill enemy robots to earn them (keys 1-6 spend them). Win: destroy the enemy ship, or wipe them after minute 20.", small);
-            if (InnerModeKey(ModeKeys[mode])) GUILayout.Label("inner world test level: A/D walk, Space jump, mouse aims in the plane of the screen. Fall and you return to the last checkpoint. Reach the gold marker to clear it.");
+            if (InnerModeKey(ModeKeys[mode]))
+            {
+                GUILayout.Label("inner world level: A/D walk, Space jump, mouse aims in the plane of the screen. Fall and you return to the last checkpoint. Press the red emergency stop to clear it.");
+                GUILayout.Label("how you break in (test switch; later the fortress decides):", small);
+                innerEntry = (InnerEntry)Choice(new[] { "hidden door", "wall panel", "blast" }, new[] { 0, 1, 2 }, (int)innerEntry);
+            }
             if (ModeKeys[mode] != "pve" && ModeKeys[mode] != "squad" && ModeKeys[mode] != "dualship" && !InnerModeKey(ModeKeys[mode]))
                 pvpGrowth = Choice(new[] { "PvP: no growth", "PvP: with growth (secondary, sets, roguelike, flask)" }, new[] { 0, 1 }, pvpGrowth ? 1 : 0) == 1;
             if (ModeKeys[mode] == "pve" || pvpGrowth)
@@ -1621,7 +1990,13 @@ namespace StarStaker.P0c
                 GUILayout.Label("starting roguelike level (test switch). Armour, necklace and sets: wear them in the match (I opens the gear screen)", small);
                 pveRogue = Choice(new[] { "level 0", "3", "5", "6" }, new[] { 0, 3, 5, 6 }, pveRogue);
             }
-            if (GUILayout.Button("JOIN  " + ModeNames[mode], GUILayout.Height(40))) Connect(); // 放在玩法选择下面：选项多的时候不会被挤出屏幕
+            if (ModeKeys[mode] == "level") LevelList();
+            if (GUILayout.Button("JOIN  " + ModeNames[mode], GUILayout.Height(40))) // 放在玩法选择下面：选项多的时候不会被挤出屏幕
+            {
+                if (ModeKeys[mode] != "level") { playingLevel = null; Connect(); }
+                else if (levelPick == null) levelMsg = "pick a level first";
+                else StartCoroutine(JoinLevel(levelPick));
+            }
             if (GUILayout.Button("LEVEL EDITOR (inner world, side-scroller; no server needed)", GUILayout.Height(30))) EditorOpen();
             if (GUILayout.Button("BOX TEST LEVEL (inner world, 3D rooms; no server needed)", GUILayout.Height(30))) StartLocal(Levels.BoxTest(), Phase.Menu);
             GUILayout.Label("You enter wearing what you wore at the end of your last match (first time: a one-handed sword). Change it inside the fortress or your safe zone: I opens the gear screen.", small);
@@ -1657,6 +2032,10 @@ namespace StarStaker.P0c
         {
             var c = core;
             if (c.Rules == null) return;
+            if (transit != null) { TransitOverlay(w, h); return; }   // 通道里不画对局的界面
+            if (enteringBuilding >= 0) { CineOverlay(w, h); return; }   // 在外面那栋建筑的墙上播闯入镜头的前半段：也不画对局的界面
+            CineOverlay(w, h);
+            DrawEntrancePies(w, h);
             int hz = c.Rules.TickHz;
             if (CloseView)
             {
@@ -1707,10 +2086,11 @@ namespace StarStaker.P0c
                 }
                 if (c.Predicted.StaggerLeft > 0) GUI.Label(new Rect(pcx - 60f, pcy + 60f, 160f, 22f), "STAGGERED", small);
             }
-            if (!touchUi && !pve) GUI.Label(new Rect(w - 250, h - 26, 240, 22), "view: " + (viewMode == 0 ? "top-down" : viewMode == 1 ? "third person" : "first person") + "  (V to switch)", small);
+            if (!touchUi && !pve) GUI.Label(new Rect(w - 250, h - 26, 240, 22), "view: " + (viewMode == 0 ? (BoxView ? "MOBA" : "top-down") : viewMode == 1 ? "third person" : "first person") + "  (V to switch)", small);
             // 顶部：回合与地形
             string top = "round " + c.RoundIndex + "   " + Clock(c.RoundTicksLeft / hz);
-            if (c.TerrainTicksLeft >= 0)
+            if (c.Terrain != null && c.Terrain.Course != null) top = InnerTop(c);   // 内部关卡没有回合：关卡名和用时（ARC-R191）
+            else if (c.TerrainTicksLeft >= 0)
             {
                 int ts = c.TerrainTicksLeft / hz;
                 top += ts <= 30 ? "      TERRAIN CHANGES IN " + ts + " s" : "      terrain " + Clock(ts);
@@ -1723,6 +2103,26 @@ namespace StarStaker.P0c
                 var tr = new Rect(w * 0.5f - 230f, 12f, 460f, 34f);
                 Panel(tr); GUI.Label(tr, top, inkCentre);
             }
+            if (Event.current.type == EventType.Repaint) PlateNumbers(w, h);
+            // 内部关卡通关以后（ARC-R188）：一直提示已通关，可以接着玩（等后面的人也到终点），想走就点这里离开
+            if (InnerAlarmOn)
+            {
+                ClayStyles();
+                var cr = new Rect(w * 0.5f - 230f, 52f, 460f, 34f);
+                Panel(cr);
+                GUI.Label(new Rect(cr.x + 10f, cr.y, cr.width - 140f, cr.height), T("LEVEL CLEARED by " + Name(c.InnerClearedBy) + ". Keep playing, or", "已通关（" + Name(c.InnerClearedBy) + "）。可以接着玩，或者"), ink);
+                // 和装备界面的格子同一种画法（黏土面板 + 字 + 透明按钮）：GUI.Button 自带的字体在网页版里没有中文，字会是空的（2026-12-13 网页版里看到）
+                var lr = new Rect(cr.xMax - 128f, cr.y + 4f, 118f, 26f);
+                Panel(lr, lr.Contains(Event.current.mousePosition) ? ClayAmber : Color.white); GUI.Label(lr, T("leave level", "离开关卡"), inkCentre);
+                if (GUI.Button(lr, GUIContent.none, GUIStyle.none) && cine == null) { ExitStart(); return; }   // 破墙离开（ARC-R196）：播完撤离的镜头再走
+                // 自己到过终点、这是大厅里选进来的玩家关卡、还没点过：可以点赞（ARC-R16a、R192）
+                if (playingLevel != null && innerMyTime >= 0f && likedLevel != playingLevel)
+                {
+                    var kr = new Rect(cr.xMax + 8f, cr.y + 4f, 80f, 26f);
+                    Panel(kr, kr.Contains(Event.current.mousePosition) ? ClayAmber : Color.white); GUI.Label(kr, T("like", "点赞"), inkCentre);
+                    if (GUI.Button(kr, GUIContent.none, GUIStyle.none)) StartCoroutine(LikeLevel(playingLevel));
+                }
+            }
 
             // 左下：自己的状态
             if (c.Entity >= 0)
@@ -1733,7 +2133,7 @@ namespace StarStaker.P0c
                 if (c.Predicted.SafeLeft > 0) GUI.Label(new Rect(14, h - 160f, 420, 24), "protected " + (c.Predicted.SafeLeft / hz + 1) + " s (cannot attack; ends when you leave)", small);
                 if (hitFlash > 0f) { var col = GUI.color; GUI.color = new Color(1, 0.2f, 0.2f, hitFlash * 1.6f); GUI.DrawTexture(new Rect(0, 0, w, h), Texture2D.whiteTexture); GUI.color = col; }
             }
-            else
+            else if (!innerJoinPending)   // 内部关卡还在播闯入的镜头：不显示“观战中”
             {
                 ClayStyles();
                 Panel(new Rect(8f, h - 78f, 520f, 74f));
@@ -1762,7 +2162,7 @@ namespace StarStaker.P0c
             float by = pve ? 100f : 136f;
             // 装备界面开着的时候不画这两个按钮：它们正好压在仓库的页签上，会把点击吃掉
             if (!gearOpen && GUI.Button(new Rect(w - 250, by, 116, 26), "save stats")) SaveStats();
-            if (!gearOpen && GUI.Button(new Rect(w - 128, by, 116, 26), "leave")) { bool test = localMatch != null; if (!test) SaveStats(); NetClose(); phase = test ? localBack : Phase.Menu; status = ""; return; }
+            if (!gearOpen && GUI.Button(new Rect(w - 128, by, 116, 26), "leave")) { LeaveMatch(); return; }
             if (lastSaved.Length > 0 && !pve) GUI.Label(new Rect(w - 250, 164, 244, 22), lastSaved, small);
 
             // 击杀信息
@@ -1858,8 +2258,8 @@ namespace StarStaker.P0c
                     System.IO.File.WriteAllText(System.IO.Path.Combine(dir, name), json);
                     lastSaved = "saved " + System.IO.Path.Combine(dir, name);
                     // 同时发给服务器，结果集中在仓库的 results/ 下
-                    string http = url.Replace("wss://", "https://").Replace("ws://", "http://");
-                    if (http.EndsWith("/ws")) StartCoroutine(Post(http.Substring(0, http.Length - 3) + "/p0c-result", json));
+                    string http = HttpBase();
+                    if (http != null) StartCoroutine(Post(http + "/p0c-result", json));
                 }
                 catch (Exception e) { lastSaved = "save failed: " + e.Message; }
             }
@@ -1873,6 +2273,131 @@ namespace StarStaker.P0c
                 req.downloadHandler = new DownloadHandlerBuffer();
                 req.SetRequestHeader("Content-Type", "application/json");
                 yield return req.SendWebRequest();
+            }
+        }
+
+        // ---- 玩家传上来的关卡（ARC-R186）：大厅里列出来，选一关和别人一起闯 ----
+        // 服务器 GET /levels 的每一行：编号、种类、mine 或 -、名字、游玩次数、通关次数、点赞数、单人最快秒数（- 为没有）
+        List<string[]> levelRows;
+        string levelPick, levelMsg = "", levelDeleteAsk;   // levelDeleteAsk：点过一次“delete”、等再点一次确认的那一关
+        int levelSort;   // 0 新传的在前（服务器的次序） 1 点赞多的在前 2 玩的人多的在前（ARC-R194）
+
+        void LevelList()
+        {
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("refresh list", GUILayout.Width(100))) StartCoroutine(LoadLevelList());
+            GUILayout.Label(levelMsg, small);
+            GUILayout.EndHorizontal();
+            if (levelRows == null) return;
+            int sort = Choice(new[] { "newest", "most liked", "most played" }, new[] { 0, 1, 2 }, levelSort);
+            if (sort != levelSort) { levelSort = sort; SortLevels(); }
+            foreach (var row in levelRows)
+            {
+                long plays = long.Parse(row[4]), clears = long.Parse(row[5]);
+                string stats = "played " + plays + ", cleared " + (plays > 0 ? (100 * clears / plays) + "%" : "-") + ", likes " + row[6] + (row[7] != "-" ? ", solo best " + row[7] + " s" : "");
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button((row[0] == levelPick ? "> " : "") + row[3] + "  (" + row[1] + (row[2] == "mine" ? ", yours" : "") + ")\n" + stats)) { levelPick = row[0]; levelDeleteAsk = null; }
+                if (row[2] == "mine" && GUILayout.Button(levelDeleteAsk == row[0] ? "sure?" : "delete", GUILayout.Width(60), GUILayout.ExpandHeight(true)))
+                {
+                    if (levelDeleteAsk == row[0]) { levelDeleteAsk = null; StartCoroutine(DeleteLevel(row[0])); }
+                    else levelDeleteAsk = row[0];   // 点两次才删：删了就没了（连同点赞和速通记录）
+                }
+                GUILayout.EndHorizontal();
+            }
+        }
+
+        void SortLevels()
+        {
+            if (levelSort == 0) return;   // 服务器给的就是新传的在前；切回来要重新取（点 refresh list）
+            int col = levelSort == 1 ? 6 : 4;
+            levelRows.Sort((a, b) => long.Parse(b[col]).CompareTo(long.Parse(a[col])));
+        }
+
+        System.Collections.IEnumerator DeleteLevel(string id)
+        {
+            string http = HttpBase();
+            if (http == null) { levelMsg = "the server address must end in /ws"; yield break; }
+            using (var req = UnityWebRequest.Delete(http + "/levels/" + id + "?" + IdentityQuery()))
+            {
+                req.downloadHandler = new DownloadHandlerBuffer();
+                yield return req.SendWebRequest();
+                levelMsg = req.result == UnityWebRequest.Result.Success ? "deleted" : "not deleted: " + req.downloadHandler.text;
+            }
+            if (levelPick == id) levelPick = null;
+            yield return LoadLevelList();
+        }
+
+        /// <summary>点赞（ARC-R16a、R192）：通关过这一关才能点，一人一次；结果写进左上角的消息。</summary>
+        System.Collections.IEnumerator LikeLevel(string id)
+        {
+            string http = HttpBase();
+            if (http == null) yield break;
+            using (var req = new UnityWebRequest(http + "/levels/" + id + "/like?" + IdentityQuery(), "POST"))
+            {
+                req.downloadHandler = new DownloadHandlerBuffer();
+                yield return req.SendWebRequest();
+                Feed(req.result == UnityWebRequest.Result.Success ? T("liked", "已点赞") : T("not liked: ", "没点上：") + req.downloadHandler.text);
+                if (req.result == UnityWebRequest.Result.Success) likedLevel = id;
+            }
+        }
+
+        System.Collections.IEnumerator LoadLevelList()
+        {
+            string http = HttpBase();
+            if (http == null) { levelMsg = "the server address must end in /ws"; yield break; }
+            levelMsg = "loading...";
+            using (var req = UnityWebRequest.Get(http + "/levels?" + IdentityQuery()))
+            {
+                yield return req.SendWebRequest();
+                if (req.result != UnityWebRequest.Result.Success) { levelMsg = "list failed: " + req.error + " " + req.downloadHandler.text; yield break; }
+                levelRows = new List<string[]>();
+                foreach (string line in req.downloadHandler.text.Split('\n'))
+                {
+                    if (line.Length == 0) continue;
+                    var f = line.Split('\t');
+                    if (f.Length != 8) { levelMsg = "the server sent a list this client cannot read (" + f.Length + " columns, wanted 8): update the client"; levelRows = null; yield break; }
+                    levelRows.Add(f);
+                }
+                SortLevels();
+                levelMsg = levelRows.Count + " level(s)";
+                if (levelPick != null && !levelRows.Exists(r => r[0] == levelPick)) levelPick = null;
+            }
+        }
+
+        /// <summary>先取蓝图、登记好（欢迎消息里的规则集名字就是它的指纹，客户端得认得），再连进房间。</summary>
+        System.Collections.IEnumerator JoinLevel(string id)
+        {
+            string http = HttpBase();
+            if (http == null) { levelMsg = "the server address must end in /ws"; yield break; }
+            levelMsg = "fetching the level...";
+            using (var req = UnityWebRequest.Get(http + "/levels/" + id))
+            {
+                yield return req.SendWebRequest();
+                if (req.result != UnityWebRequest.Result.Success) { levelMsg = "could not get the level: " + req.error + " " + req.downloadHandler.text; yield break; }
+                try { SolidLevels.Register(LevelBlueprint.Parse(req.downloadHandler.text)); }
+                catch (Exception e) { levelMsg = "the level could not be read: " + e.Message; yield break; }
+            }
+            levelMsg = "";
+            playingLevel = id;
+            Connect();
+        }
+
+        string playingLevel, likedLevel;   // 正在玩的玩家关卡（大厅里选进来的；本机试玩、内置关卡为 null）、点过赞的那一关
+
+        /// <summary>把关卡和通关录像传上服务器（ARC-R186）。结果交给 done。</summary>
+        System.Collections.IEnumerator UploadLevel(string body, Action<string> done)
+        {
+            string http = HttpBase();
+            if (http == null) { done("not uploaded: the server address must end in /ws"); yield break; }
+            using (var req = new UnityWebRequest(http + "/levels?" + IdentityQuery(), "POST"))
+            {
+                req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body));
+                req.downloadHandler = new DownloadHandlerBuffer();
+                req.SetRequestHeader("Content-Type", "text/plain; charset=utf-8");
+                yield return req.SendWebRequest();
+                string said = req.downloadHandler.text;
+                if (req.result == UnityWebRequest.Result.Success) done("uploaded: anyone can now pick it under 'player level (co-op)' (" + said + ")");
+                else done("not uploaded: " + (said.Length > 0 ? said : req.error) + (req.responseCode == 0 ? " (is the server running with --rooms?)" : ""));
             }
         }
 

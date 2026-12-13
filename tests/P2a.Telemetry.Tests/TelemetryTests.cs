@@ -357,5 +357,78 @@ namespace StarStaker.Telemetry.Tests
             byte[] file = File.ReadAllBytes(path);
             Assert.True(Encoding.UTF8.GetString(file).IndexOf("correct horse battery", StringComparison.Ordinal) < 0);
         }
+    
+        // ARC-R186：玩家传上来的关卡存在服务器上：同一份蓝图只存一次；按上传者认“自己的”；数量有上限；取得回蓝图
+        [Fact]
+        public void UploadedLevelsAreStoredOncePerBlueprintAndCountedPerOwner()
+        {
+            string file = TempFile("levels.db");
+            var now = new DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc);
+            using (var store = new LevelStore(file))
+            {
+                Assert.True(LevelStore.IdOk("0123456789abcdef")); Assert.False(LevelStore.IdOk("0123")); Assert.False(LevelStore.IdOk("0123456789ABCDEF"));
+                bool added;
+                Assert.Throws<ArgumentException>(() => store.Add("bad", "x", "side", "guest:a", "b", "p", now, out added));
+                Assert.Throws<ArgumentException>(() => store.Add("0000000000000001", "x", "side", "", "b", "p", now, out added));
+                Assert.Null(store.Add("0000000000000001", "first", "side", "guest:a", "level first", "proof 1", now, out added)); Assert.True(added);
+                Assert.Null(store.Add("0000000000000002", "second", "box", "account:7", "level second", "proof 2", now.AddMinutes(1), out added)); Assert.True(added);
+                Assert.Null(store.Add("0000000000000001", "first", "side", "guest:b", "level first", "proof 1", now.AddMinutes(2), out added)); Assert.False(added);   // 同一份蓝图：不重复存，仍是 a 的
+                var list = store.List();
+                Assert.Equal(2, list.Count);
+                Assert.Equal("0000000000000002", list[0].Id);                      // 新传的在前
+                Assert.Equal("guest:a", list[1].Owner); Assert.Equal("side", list[1].Kind); Assert.Equal("first", list[1].Name);
+                Assert.Equal("level second", store.Blueprint("0000000000000002"));
+                Assert.Null(store.Blueprint("0000000000000009")); Assert.Null(store.Blueprint("../etc"));
+            }
+            using (var store = new LevelStore(file))                                 // 服务器重启之后还在
+            {
+                Assert.Equal(2, store.List().Count);
+                bool added;
+                for (int k = 0; k < LevelStore.MaxPerOwner - 1; k++) Assert.Null(store.Add((100 + k).ToString("x16"), "n", "side", "guest:a", "b" + k, "p", now, out added));
+                Assert.Contains("already uploaded", store.Add("00000000000fffff", "one more", "side", "guest:a", "b", "p", now, out added)); Assert.False(added);   // 一个人最多 MaxPerOwner 关
+                Assert.Null(store.Add("00000000000ffffe", "someone else", "side", "guest:c", "b", "p", now, out added)); Assert.True(added);
+            }
+        }
+    
+        // ARC-R192、R16a、R195、R194：游玩、通关、点赞、单人速通、删关
+        [Fact]
+        public void LevelStatsCountPlaysClearsLikesAndTheFastestSoloRun()
+        {
+            string file = TempFile("levels.db");
+            var now = new DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc);
+            const string id = "00000000000000aa";
+            using (var store = new LevelStore(file))
+            {
+                bool added;
+                Assert.Null(store.Add(id, "speedy", "side", "guest:author", "level", "proof", now, out added));
+                store.AddPlay(id); store.AddPlay(id); store.AddPlay(id);
+                Assert.Equal("reach the goal of this level first", store.Like(id, "guest:a"));   // 没通关不能点赞
+                Assert.False(store.AddClear(id, "guest:a", 9.5, false));                         // 多人一起的：算通关，不算速通
+                Assert.True(store.AddClear(id, "guest:b", 12.0, true));                          // 单人：第一份速通记录
+                Assert.True(store.AddClear(id, "guest:c", 8.25, true));                          // 更快：刷新
+                Assert.False(store.AddClear(id, "guest:b", 10.0, true));                         // 没更快：不变
+                Assert.False(store.AddClear(id, null, 1.0, true));                               // 没带身份：只记次数
+                Assert.Null(store.Like(id, "guest:a"));
+                Assert.Equal("you already liked this level", store.Like(id, "guest:a"));
+                Assert.Null(store.Like(id, "guest:c"));
+                Assert.Equal("there is no such level", store.Like("00000000000000bb", "guest:a"));
+                store.AddPlay("00000000000000bb");                                                // 没有的关：不记
+                var e = store.List()[0];
+                Assert.Equal(3, e.Plays); Assert.Equal(5, e.Clears); Assert.Equal(2, e.Likes);
+                Assert.Equal(8.25, e.BestSec, 3); Assert.Equal("guest:c", e.BestWho);
+            }
+            using (var store = new LevelStore(file))                                             // 重启之后还在；只有上传者能删，数据一起删
+            {
+                Assert.Equal(2, store.List()[0].Likes);
+                Assert.Equal("only the player who uploaded a level can delete it", store.Delete(id, "guest:a"));
+                Assert.Null(store.Delete(id, "guest:author"));
+                Assert.Empty(store.List());
+                Assert.Equal("there is no such level", store.Delete(id, "guest:author"));
+                bool added;
+                Assert.Null(store.Add(id, "speedy", "side", "guest:author", "level", "proof", now, out added));   // 再传一次：数据从零开始
+                var e = store.List()[0];
+                Assert.Equal(0, e.Plays); Assert.Equal(0, e.Clears); Assert.Equal(0, e.Likes); Assert.True(e.BestSec < 0);
+            }
+        }
     }
 }

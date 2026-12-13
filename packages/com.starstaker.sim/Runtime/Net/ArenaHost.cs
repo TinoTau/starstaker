@@ -28,6 +28,8 @@ namespace StarStaker.Sim.Net
         public Loadout Saved;        // 这名玩家存着的那一身装备（上一次对局结束时身上的；第一次来是 Equip.FirstLoadout）：进场就穿上。Unit 是它的主武器
         public string Name = "";
         public int Unit;
+        /// <summary>这条连接是谁（服务器按登录或访客标识给的，SetSessionKey）；没有为 null。人进了建筑的内部世界、断开外面这条连接时，按它把身体停放着（ARC-R203）。</summary>
+        public string Key;
         public readonly LinkEmulator Up, Down; // 可靠通道的上行（客户端到服务器）、下行
         public readonly LinkEmulator UpD, DownD; // 不可靠通道的上行、下行
         public uint LastInSeq;       // 已收下的最新输入序号（不可靠通道上每个包带多条输入，靠它去重）
@@ -97,6 +99,7 @@ namespace StarStaker.Sim.Net
         void StartSimulation()
         {
             Sim = new Simulation(Rules);
+            parked.Clear(); returning.Clear(); innerStarted.Clear();   // 新的一局：上一局停放着的身体不再有
             if (Sim.Count > Proto.MaxEntities) throw new InvalidOperationException("rule set '" + Rules.Name + "' has " + Sim.Count + " entities; the wire format names at most " + Proto.MaxEntities);
             Sim.Events = this;
             terrainVersion = Sim.Terrain.Version; terrainVersionSent = -1; terrainBits = null;
@@ -149,6 +152,13 @@ namespace StarStaker.Sim.Net
 
         public int SessionCount { get { return sessionList.Count; } }
 
+        /// <summary>重新开一局（同一份规则、同一个种子）：建筑的内部世界里所有人都走了，内部世界就重置（ARC-R220）。只在没有连接时调。</summary>
+        public void Restart()
+        {
+            if (sessionList.Count > 0) throw new InvalidOperationException("restart only an empty room; " + sessionList.Count + " connections are still in it");
+            StartSimulation();
+        }
+
         /// <summary>接一个控制器，按 faction 阵营的视野感知。</summary>
         public void AddController(IController c, int faction) { controllers.Add(new Ctl { Brain = c, View = new WorldView(Sim, faction) }); }
 
@@ -173,7 +183,12 @@ namespace StarStaker.Sim.Net
 
         /// <summary>事件的旁听者（数据收集用，V0.27.0）：每个事件在宿主自己处理的同时也交给它。null：没有。</summary>
         public IEventSink Tap;
-        public void OnEvent(in MatchEvent e) { tickEvents.Add(e); EventCounts[(int)e.Type]++; if (Tap != null) Tap.OnEvent(in e); }
+        public void OnEvent(in MatchEvent e)
+        {
+            tickEvents.Add(e); EventCounts[(int)e.Type]++; if (Tap != null) Tap.OnEvent(in e);
+            if (e.Type == MatchEventType.InnerCleared && ReachedGoal != null)
+                for (int i = 0; i < sessionList.Count; i++) if (sessionList[i].Entity == e.A) { ReachedGoal(sessionList[i].Id, e); break; }
+        }
 
         public int Connect(IOutbox outbox)
         {
@@ -201,13 +216,107 @@ namespace StarStaker.Sim.Net
 
         /// <summary>玩家身上的装备变了（在堡垒里换装成功）：服务器接上它，把这一身按玩家存起来，下一次对局直接用。参数：连接编号、整身装备的文本。</summary>
         public Action<int, string> LoadoutChanged;
+        /// <summary>某条连接的玩家进场了（参数：连接编号）。玩家关卡记“游玩次数”用（ARC-R192）。</summary>
+        public Action<int> PlayerEntered;
+        /// <summary>某条连接的玩家第一次到了内部关卡的终点（参数：连接编号、那条 InnerCleared 事件）。玩家关卡记通关、速通用（ARC-R192、R195）。</summary>
+        public Action<int, MatchEvent> ReachedGoal;
 
         public void Disconnect(int id)
         {
             var s = GetSession(id);
             if (s == null) return;
-            if (s.Entity >= 0) Sim.LeavePlayer(s.Entity);
+            if (s.Entity >= 0)
+            {
+                // 人进了建筑的内部世界（ARC-R212）：客户端断开外面这条连接、去连里面的房间；身体留在外面原地，停放着等他回来
+                if (s.Key != null) returning.Remove(s.Key);
+                if (s.Key != null && Sim.IsAway(s.Entity) && !parked.ContainsKey(s.Key))
+                    parked[s.Key] = new Parked { Entity = s.Entity, DeadlineMs = innerStarted.Remove(s.Key) ? double.MaxValue : lastNowMs + ParkWaitInnerSec * 1000.0 };
+                else Sim.LeavePlayer(s.Entity);
+            }
             sessions.Remove(id); sessionList.Remove(s);
+        }
+
+        // ---- 人在建筑的内部世界里（ARC-R203 第 2 步）：外面这一局的身体停放着，等他从里面出来、连回来再接上 ----
+        sealed class Parked { public int Entity; public double DeadlineMs; public bool Done, Cleared; }
+        readonly Dictionary<string, Parked> parked = new Dictionary<string, Parked>();
+        /// <summary>已经连回外面、但服务器还没收到“他离开了里面的房间”的人（两条连接的先后不一定）：等那一条到了再回到入口。</summary>
+        readonly Dictionary<string, Parked> returning = new Dictionary<string, Parked>();
+        double lastNowMs;
+        /// <summary>停放之后这么久还没连进里面的房间，就当他走了（占位）。</summary>
+        public const double ParkWaitInnerSec = 30;
+        /// <summary>从里面出来之后这么久还没连回外面，就当他走了（占位；撤离的镜头约 2.4 秒）。</summary>
+        public const double ParkWaitBackSec = 15;
+
+        /// <summary>这条连接是谁（服务器在连接建立后给）。</summary>
+        public void SetSessionKey(int id, string key) { var s = GetSession(id); if (s != null) s.Key = key; }
+        /// <summary>停放着的身体有几个（房间里没有连接、但有人在内部世界里时，房间不能关）。</summary>
+        public int ParkedCount { get { return parked.Count; } }
+        /// <summary>key 这个人的身体停放在这一局、人在第几栋的内部世界里；不是返回 -1。服务器按它找到开哪一栋的内部房间。</summary>
+        /// 两条连接的先后不一定：客户端连里面的房间可能比服务器处理完“断开外面”还早——这时他外面的连接还挂着、身体已经在里面，也算。
+        public int ParkedBuilding(string key)
+        {
+            if (key == null) return -1;
+            Parked p; int e = -1;
+            if (parked.TryGetValue(key, out p)) e = p.Entity;
+            else for (int i = 0; i < sessionList.Count; i++) if (sessionList[i].Key == key && sessionList[i].Entity >= 0 && Sim.IsAway(sessionList[i].Entity)) { e = sessionList[i].Entity; break; }
+            if (e < 0) return -1;
+            int q = Sim.SlotOf[e];
+            return q >= 0 && q < Sim.InnerAway.Length ? Sim.InnerAway[q] : -1;
+        }
+        readonly HashSet<string> innerStarted = new HashSet<string>();   // 已经连进里面、外面那条连接还没断开处理到的人
+        /// <summary>key 这个人连进了里面的房间：在里面待多久都等他（外面那条连接还没断开处理到时，记下来，停放时照这个算）。</summary>
+        public void InnerStarted(string key)
+        {
+            if (key == null) return;
+            Parked p;
+            if (parked.TryGetValue(key, out p)) p.DeadlineMs = double.MaxValue;
+            else innerStarted.Add(key);
+        }
+        /// <summary>key 这个人离开了里面的房间。cleared：里面那一局按过停止按钮。等他连回外面时回到入口（Simulation.ReturnFromInner）。</summary>
+        public void InnerDone(string key, bool cleared, double nowMs)
+        {
+            Parked p;
+            if (key == null) return;
+            if (returning.TryGetValue(key, out p))
+            {
+                returning.Remove(key);
+                if (Sim.IsAway(p.Entity)) Sim.ReturnFromInner(p.Entity, cleared);
+                return;
+            }
+            if (!parked.TryGetValue(key, out p)) return;
+            p.Done = true; p.Cleared = cleared; p.DeadlineMs = nowMs + ParkWaitBackSec * 1000.0;
+        }
+
+        /// <summary>停放着的身体接回这条连接；人回到入口（ARC-R212）。没从里面正常出来（例如里面的房间没连上）就不算通关。</summary>
+        bool Resume(Session s)
+        {
+            Parked p;
+            if (s.Key == null || !parked.TryGetValue(s.Key, out p)) return false;
+            parked.Remove(s.Key);
+            s.Entity = p.Entity; s.Faction = Sim.E[p.Entity].Faction; s.Epoch++; s.LastInSeq = 0;
+            if (!Sim.IsAway(p.Entity)) return true;
+            if (p.Done) { Sim.ReturnFromInner(p.Entity, p.Cleared); return true; }
+            // 里面那条连接的断开还没处理到：等它（InnerDone）；等不到就当没通关
+            p.DeadlineMs = lastNowMs + ParkWaitBackSec * 1000.0;
+            returning[s.Key] = p;
+            return true;
+        }
+
+        /// <summary>等不到的停放：当他走了。</summary>
+        void ExpireParked(double nowMs)
+        {
+            lastNowMs = nowMs;
+            if (returning.Count > 0)
+            {
+                List<string> late = null;
+                foreach (var kv in returning) if (nowMs > kv.Value.DeadlineMs) (late ?? (late = new List<string>())).Add(kv.Key);
+                if (late != null) foreach (string k in late) { var p = returning[k]; returning.Remove(k); if (Sim.IsAway(p.Entity)) Sim.ReturnFromInner(p.Entity, false); }
+            }
+            if (parked.Count == 0) return;
+            List<string> gone = null;
+            foreach (var kv in parked) if (nowMs > kv.Value.DeadlineMs) (gone ?? (gone = new List<string>())).Add(kv.Key);
+            if (gone == null) return;
+            foreach (string k in gone) { Sim.LeavePlayer(parked[k].Entity); parked.Remove(k); }
         }
 
         /// <summary>传输层收到客户端数据时调用。先进上行模拟器，到时间才交给模拟。</summary>
@@ -274,11 +383,13 @@ namespace StarStaker.Sim.Net
                     if (s.Hello) throw new ProtocolException("second hello on one connection");
                     if (tier != Proto.TierNone && tier >= NetTier.All.Length) throw new ProtocolException("hello names network tier " + tier + "; there are " + NetTier.All.Length);
                     if (!ValidSeat(s, side, true, nowMs)) return;
-                    if (side != Proto.SideSpectator && Sim.JoinClosed) { Reject(s, Proto.RejectInProgress, nowMs); return; }
+                    bool resume = side != Proto.SideSpectator && s.Key != null && parked.ContainsKey(s.Key);   // 从建筑的内部世界回来：接回停放着的身体，不算新进场
+                    if (side != Proto.SideSpectator && !resume && Sim.JoinClosed) { Reject(s, Proto.RejectInProgress, nowMs); return; }
                     s.Name = name;
                     if (tier != Proto.TierNone) { s.Up.Configure(NetTier.All[tier]); s.Down.Configure(NetTier.All[tier]); s.UpD.Configure(NetTier.All[tier]); s.DownD.Configure(NetTier.All[tier]); }
                     s.Hello = true;
-                    if (side != Proto.SideSpectator) Join(s, side == Proto.SideAuto ? -1 : side);
+                    if (resume) Resume(s);
+                    else if (side != Proto.SideSpectator) Join(s, side == Proto.SideAuto ? -1 : side);
                     SendWelcome(s, nowMs);
                     break;
                 }
@@ -433,6 +544,7 @@ namespace StarStaker.Sim.Net
             }
             if (e < 0) { var w = new W(buf); w.U8(Proto.SFull); SendTo(s, w.N, 0); return; }
             s.Entity = e; s.Faction = Sim.E[e].Faction; s.Epoch++; s.LastInSeq = 0;
+            if (PlayerEntered != null) PlayerEntered(s.Id);
             if (Sim.GrowthOn) Sim.Wear(e, s.Saved); // 进场就穿上存着的那一身（没有成长线的规则集里只用得上它的主武器：Unit）
         }
 
@@ -554,6 +666,7 @@ namespace StarStaker.Sim.Net
         public void Tick(double nowMs)
         {
             long t0 = Stopwatch.GetTimestamp();
+            ExpireParked(nowMs);
             Pump(nowMs);
             if (Rules.RematchAfterSec > 0f && Sim.Ended)
             {

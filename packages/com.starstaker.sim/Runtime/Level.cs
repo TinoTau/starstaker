@@ -68,6 +68,13 @@ namespace StarStaker.Sim
         public string Name = ""; public int Version = 1;
         public bool Side; public float PlaneZ, FailBelowY, Size = 64f;   // Size：场地的边长（米）
         public Vec3 Start, Goal; public Vec3[] Checkpoints = new Vec3[0];
+        public bool NoStart, NoGoal;
+        /// <summary>
+        /// 终点区（ARC-R206、R207）：停止按钮附近划的一块范围。GoalZonePos 是它底面的中心（关卡里的一点），GoalZoneHalf 是半宽、半高、半深，
+        /// 写在底面中心那一片地面坐标里（平地上就是普通的长方体；星球、壳上横向按弧长、竖向按离球面的高度，和会动的方块体、水是同一个换算）。
+        /// 这块范围里有活着的守卫，按钮就罩着、碰不到；守卫被消灭或被引出去，罩子就消失。蓝图里写成一行 “goalzone x,y,z hx,hy,hz”；没有这一行就没有终点区。
+        /// </summary>
+        public bool HasGoalZone; public Vec3 GoalZonePos, GoalZoneHalf;   // 草稿可以还没放起点、终点（ARC-R187：没通关也能暂存）；Validate 把它算成问题，这样的关卡不能试玩、上传、开房间
         public BlueprintPart[] Solids = new BlueprintPart[0];
         public LevelMover[] Movers = new LevelMover[0];
         public MechPart[] Mech = new MechPart[0];
@@ -138,7 +145,7 @@ namespace StarStaker.Sim
         public const float MaxProofSec = 1800f;
 
         // ------------------------------------------------------------------ 存取
-        static string F(float v) { return v.ToString("R", CultureInfo.InvariantCulture); }
+        static string F(float v) { return FloatText.Of(v); }   // 任何运行环境写出来都一样（指纹按文字算）
         static string V(Vec3 v) { return F(v.X) + "," + F(v.Y) + "," + F(v.Z); }
         static string B(bool b) { return b ? "1" : "0"; }
 
@@ -152,13 +159,14 @@ namespace StarStaker.Sim
             var sb = new StringBuilder();
             sb.Append("level ").Append(Name).Append(' ').Append(Version.ToString(CultureInfo.InvariantCulture)).Append(' ').Append(Side ? "side" : "box").Append(' ')
               .Append(F(PlaneZ)).Append(' ').Append(F(FailBelowY)).Append(' ').Append(F(Size)).Append('\n');
-            sb.Append("start ").Append(V(Start)).Append('\n');
+            if (!NoStart) sb.Append("start ").Append(V(Start)).Append('\n');
             foreach (var c in Checkpoints) sb.Append("checkpoint ").Append(V(c)).Append('\n');
             foreach (var g in Guards) sb.Append("guard ").Append(V(g.Pos)).Append(' ').Append(GuardKinds.Names[(int)g.Kind]).Append(g.Cloaked ? " cloaked" : "").Append(g.Patrols ? " patrol " + V(g.PatrolTo) : "").Append('\n');
             foreach (var c in Cars) sb.Append("car ").Append(V(c)).Append('\n');
             foreach (int h in HiddenSolids) sb.Append("hidden ").Append(h.ToString(CultureInfo.InvariantCulture)).Append('\n');
             foreach (var rm in Rooms) sb.Append("room ").Append(V(rm.Pos)).Append(' ').Append(V(rm.Half)).Append(rm.Floor != RoomFloor.Flat ? " " + RoomFloors.Names[(int)rm.Floor] : "").Append('\n');
-            sb.Append("goal ").Append(V(Goal)).Append('\n');
+            if (!NoGoal) sb.Append("goal ").Append(V(Goal)).Append('\n');
+            if (HasGoalZone) sb.Append("goalzone ").Append(V(GoalZonePos)).Append(' ').Append(V(GoalZoneHalf)).Append('\n');
             foreach (var p in Solids) PartText(sb, "solid", p);
             foreach (var m in Movers)
             {
@@ -217,6 +225,9 @@ namespace StarStaker.Sim
                         break;
                     case "start": if (start || w.Length != 2) throw new FormatException("line " + line + ": expected exactly one 'start x,y,z'"); bp.Start = PV(w[1], line); start = true; break;
                     case "goal": if (goal || w.Length != 2) throw new FormatException("line " + line + ": expected exactly one 'goal x,y,z'"); bp.Goal = PV(w[1], line); goal = true; break;
+                    case "goalzone":
+                        if (bp.HasGoalZone || w.Length != 3) throw new FormatException("line " + line + ": expected at most one 'goalzone x,y,z hx,hy,hz'");
+                        bp.GoalZonePos = PV(w[1], line); bp.GoalZoneHalf = PV(w[2], line); bp.HasGoalZone = true; break;
                     case "guard":
                         GuardKind gk = GuardKind.Melee;
                         int gw = 3; bool gCloak = false, gPatrol = false; Vec3 gTo = new Vec3(0f, 0f, 0f);
@@ -300,7 +311,7 @@ namespace StarStaker.Sim
             }
             closeMover();
             if (!head) throw new FormatException("the text has no 'level' line");
-            if (!start || !goal) throw new FormatException("the level needs one 'start' and one 'goal'");
+            bp.NoStart = !start; bp.NoGoal = !goal;   // 草稿（ARC-R187）：读得进来，Validate 会说它还缺什么
             bp.Solids = solids.ToArray(); bp.Movers = movers.ToArray(); bp.Checkpoints = cps.ToArray(); bp.Mech = mech.ToArray(); bp.Guards = guards.ToArray(); bp.HiddenSolids = hidden.ToArray(); bp.Cars = cars.ToArray(); bp.Rooms = rooms.ToArray();
             return bp;
         }
@@ -414,11 +425,15 @@ namespace StarStaker.Sim
         public List<string> Validate()
         {
             var problems = new List<string>();
+            if (NoStart) problems.Add("the level needs a start");
+            if (NoGoal) problems.Add("the level needs a goal");
+            if (problems.Count > 0) return problems;   // 后面的检查有的要用到起点、终点
             if (Name.Length == 0 || Name.IndexOf(' ') >= 0) problems.Add("the level needs a name without spaces");
             if (Size < 16f || Size > MaxSize) problems.Add("the level size " + Size + " m is outside 16 to " + MaxSize);
             if (Solids.Length == 0) problems.Add("the level has no solids");
             if (Solids.Length > MaxSolids) problems.Add("the level has " + Solids.Length + " solids; at most " + MaxSolids);
             if (Movers.Length > MaxMovers) problems.Add("the level has " + Movers.Length + " movers; at most " + MaxMovers);
+            if (HasGoalZone && (GoalZoneHalf.X <= 0f || GoalZoneHalf.Y <= 0f || GoalZoneHalf.Z <= 0f)) problems.Add("the goal zone needs a size");
             if (Guards.Length > MaxGuards) problems.Add("the level has " + Guards.Length + " guards; at most " + MaxGuards);
             // 守卫追不到重生的地方（ARC-R106，用户 2026-12-12 13:29：“不应该追到重生点”）：起点、检查点都要在每个守卫的追踪距离之外
             if (Cars.Length > MaxCars) problems.Add("the level has " + Cars.Length + " cars; at most " + MaxCars);
@@ -612,7 +627,7 @@ namespace StarStaker.Sim
             }
             var hiddenFlags = new bool[statics.Length];
             foreach (int h in HiddenSolids) hiddenFlags[index[h]] = true;
-            var course = new InnerCourse { Side = Side, PlaneZ = PlaneZ, FailBelowY = FailBelowY, Start = Start, Goal = Goal, Checkpoints = (Vec3[])Checkpoints.Clone(), Guards = (LevelGuard[])Guards.Clone(), Rooms = (LevelRoom[])Rooms.Clone(), HiddenSolid = hiddenFlags, Cars = (Vec3[])Cars.Clone() };
+            var course = new InnerCourse { Side = Side, PlaneZ = PlaneZ, FailBelowY = FailBelowY, Start = Start, Goal = Goal, HasGoalZone = HasGoalZone, GoalZonePos = GoalZonePos, GoalZoneHalf = GoalZoneHalf, Checkpoints = (Vec3[])Checkpoints.Clone(), Guards = (LevelGuard[])Guards.Clone(), Rooms = (LevelRoom[])Rooms.Clone(), HiddenSolid = hiddenFlags, Cars = (Vec3[])Cars.Clone() };
             return new SolidLevel { Statics = new SolidSet(statics), Movers = movers, Course = course, Mech = mech.Length > 0 ? mech : null, Curved = curved.ToArray(), CurvedMovers = curvedMovers.ToArray() };
         }
 
@@ -654,6 +669,35 @@ namespace StarStaker.Sim
             }
             why = "the recording ends without reaching the goal";
             return false;
+        }
+    }
+
+    /// <summary>
+    /// 玩家把关卡传上服务器（IW-029、ARC-R72、ARC-R186）：蓝图的文本、一行分隔、通关录像的文本拼成一份。
+    /// 服务器收到后用 Check 核对——与编辑器保存（LevelEditor.TrySave）同一个 VerifyClear：用正式的模拟把录像重放一遍，走到终点才收。
+    /// </summary>
+    public static class LevelUpload
+    {
+        public const string Divider = "=== clear proof ===";
+        public const int MaxChars = 2 * 1024 * 1024;   // 一份最多这么多字符（占位：30 分钟的录像约 0.6 MB）
+
+        /// <summary>拼成一份：用 LevelEditor.TrySave 给出的两段文字（保存到本机和传上服务器走同一个核对）。</summary>
+        public static string Pack(string level, string proof) { return level + (level.EndsWith("\n", StringComparison.Ordinal) ? "" : "\n") + Divider + "\n" + proof; }
+
+        /// <summary>拆开、读懂、核对。合格返回蓝图（录像在 proof 里）；不合格返回 null，why 说明原因。</summary>
+        public static LevelBlueprint Check(string text, out LevelProof proof, out string why)
+        {
+            proof = null; why = "";
+            if (text == null || text.Length == 0) { why = "nothing was sent"; return null; }
+            if (text.Length > MaxChars) { why = "the upload is longer than " + MaxChars + " characters"; return null; }
+            text = text.Replace("\r", "");
+            int at = text.IndexOf("\n" + Divider + "\n", StringComparison.Ordinal);
+            if (at < 0) { why = "the upload has no '" + Divider + "' line between the level and its recording"; return null; }
+            LevelBlueprint bp;
+            try { bp = LevelBlueprint.Parse(text.Substring(0, at + 1)); proof = LevelProof.Parse(text.Substring(at + Divider.Length + 2)); }
+            catch (FormatException e) { why = e.Message; return null; }
+            if (!bp.VerifyClear(proof, out why)) return null;
+            return bp;
         }
     }
 

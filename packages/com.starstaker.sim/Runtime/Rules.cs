@@ -501,6 +501,8 @@ namespace StarStaker.Sim
         /// <summary>主动 PvE 对局的全部数值（PveRules.cs）。Active 为假的规则集里它不起任何作用。</summary>
         public PveRules Pve = new PveRules();
         public InnerRules Inner = new InnerRules();
+        /// <summary>能不能从外面闯进堡垒建筑的内部世界（ARC-R203、R210、R212）。默认不能。</summary>
+        public InfiltrationRules Infiltration = new InfiltrationRules();
         /// <summary>材料的名字（占位）：部位破坏、断裂时掉落的东西，事件里用序号指它。</summary>
         public string[] Materials = { "native-crest", "native-shell", "native-claw", "native-greave", "native-tail-scale", "native-tail", "native-hide", "native-core" };
         /// <summary>各种素材的稀有程度（0 到 3，地上的光柱按它分颜色，PVE-128“素材也要根据稀有程度发出不同的光柱”；占位）：小怪的皮 0，核心 1，首领的部位 2，斩下的尾巴 3。</summary>
@@ -641,7 +643,7 @@ namespace StarStaker.Sim
         // ---------- 规则集的身份：名字 + MatchParams。按名字取规则集只有这一个入口 ----------
         public static readonly string[] Names =
         {
-            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "inner-side-test", "inner-puzzle-test", "inner-box-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots",
+            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "inner-side-test", "inner-puzzle-test", "inner-box-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots", "pve-infiltration-test", "zone-visit",
         };
 
         /// <summary>按名字取规则集（各量取默认值）。不认识的名字直接报错。</summary>
@@ -667,6 +669,8 @@ namespace StarStaker.Sim
                 case "zone-4v4-400robots": return ZoneDouble();
                 case "pve-zone": return PveZone();
                 case "pve-zone-400robots": return PveZoneStress();
+                case "pve-infiltration-test": return PveInfiltrationTest();
+                case "zone-visit": return ZoneVisit();
                 default:
                     // 一份登记过的关卡蓝图的规则集（玩家搭的、试玩的）：名字里带着蓝图的名字，所以两端按名字造出来的是同一份。蓝图没登记过会报错
                     if (name.StartsWith(InnerLevelPrefix, StringComparison.Ordinal)) return InnerLevel(name, name.Substring(InnerLevelPrefix.Length));
@@ -886,6 +890,33 @@ namespace StarStaker.Sim
         }
 
         /// <summary>
+        /// 在产区里闲逛（ARC-R216，用户 2026-12-13 17:29：“玩家在自己或者其他人的产区闲逛时可以通过建筑的入口处开启渗透测试，进入内部世界，进行内部世界的闯关。而不是需要打PVE对局”）：
+        /// 产区的地形和那座堡垒，没有 PvE 对局（没有土著、没有对局时钟、没有输赢）；建筑的入口开着，进去是安保测试——通关只记数据和点赞，不停摆（ARC-R13）。
+        /// 堡垒现在是内置的那一座（建筑编辑器、玩家自己的产区还没有）。
+        /// </summary>
+        public static MatchRuleSet ZoneVisit()
+        {
+            var r = PveZone();
+            r.Name = "zone-visit";
+            r.Pve.Enabled = false;   // 没有 PvE 对局（给了文明等级就报错）；堡垒照样按 Pve.Fort 的尺寸放
+            r.Growth.Enabled = false;   // 闲逛没有局内成长（内部世界里带得进副武器、套装是内部关卡的规则集管，ARC-R104）
+            r.Infiltration.Mode = InfiltrationMode.SecurityTest;
+            return r;
+        }
+
+        /// <summary>
+        /// 测试用，不是玩法（ARC-R203 第 2 步）：主动 PvE 的那一局，加上“从外面闯进建筑的内部世界”（站在入口 5 秒、通关就渗透那一栋）。
+        /// 用来走通进去、出来、停摆这一条路。第 3 步换成正式的渗透测试场（堡垒归土著、放土著守军，ARC-R213）。
+        /// </summary>
+        public static MatchRuleSet PveInfiltrationTest()
+        {
+            var r = PveZone();
+            r.Name = "pve-infiltration-test";
+            r.Infiltration.Mode = InfiltrationMode.Infiltrate;
+            return r;
+        }
+
+        /// <summary>
         /// 压测场景，不是玩法：产区里玩家一方带 400 台机器人，开场即可全部投放。用来量 768 米地图上几百个地面单位寻路、移动的开销与带宽。
         /// </summary>
         public static MatchRuleSet PveZoneStress()
@@ -1032,7 +1063,7 @@ namespace StarStaker.Sim
             r.WallDensity = 0f;
             r.SolidLevel = level;
             r.Inner.Enabled = true;
-            r.WinEvaluator = "inner-goal";
+            r.WinEvaluator = "none";   // 到终点不结束对局：后面的人还能接着到（ARC-R188）；离开靠玩家自己点按钮
             r.PlayersRespawn = true; r.RespawnSec = r.Inner.RetrySec;
             r.Factions = new[] { new FactionSetup { Players = 4, Spawn = new Vec2(6, 32) } };
             return r;

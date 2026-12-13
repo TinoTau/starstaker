@@ -17,6 +17,19 @@ namespace StarStaker.Sim
     public enum FacilityKind { None = 0, Energy = 1, Workshop = 2 }
 
     /// <summary>
+    /// 闯进内部世界的方式（ARC-R196 的三种镜头）。挂在建筑上的关卡用哪一种由建造者给每栋选（ARC-R211）；外墙上的入口长什么样跟着它（ARC-R210：
+    /// 暗门 = HiddenDoor，炸弹按钮 = Blast，裂缝 = WallPanel——裂缝对拆卸墙板是 Claude 的读法，待确认）。
+    /// Teleporter：出现点在星球、壳的房间里时，人从一个传送装置里出现（ARC-R202）；不是建筑可选的方式。
+    /// </summary>
+    public enum InnerEntry { HiddenDoor = 0, WallPanel = 1, Blast = 2, Teleporter = 3 }
+
+    /// <summary>
+    /// 蓝图里“一栋建筑挂一张内部关卡”的一条（ARC-07、R14、R203、R211）。Part：这栋建筑里的任意一个零件的下标（建筑由定型分出来，没有自己的编号，
+    /// 用它的一个零件指它）；Entry：闯入的方式；Level：关卡的名字（内置的如 side-test，或玩家上传的关卡编号），不能有空白。
+    /// </summary>
+    public struct BuildingLevel { public int Part; public InnerEntry Entry; public string Level; }
+
+    /// <summary>
     /// 蓝图里的一个零件：一个长方体的位置（相对蓝图的原点）、半边长、三个转角（度；含义同 Solid.Turned）。
     /// 零件目录还没有审定（BLD-21），所以尺寸直接写在零件上，没有“种类编号”；目录定了之后这里换成种类加配置。
     /// Group：不小于 0 时，同一个编号的零件直接算一栋建筑（内置蓝图用）；-1 时按“连成一体”来分（玩家搭的，BLD-18）。
@@ -31,6 +44,8 @@ namespace StarStaker.Sim
     {
         public string Name = ""; public int Version = 1;
         public BlueprintPart[] Parts = new BlueprintPart[0];
+        /// <summary>哪几栋建筑挂了内部关卡（ARC-R203）。一栋最多一张。</summary>
+        public BuildingLevel[] Inner = new BuildingLevel[0];
 
         // ---- 存取（BLD-07：蓝图保存形状布局与配置）。一行一个零件，数字用不带地区格式的写法；同一份蓝图在任何机器上存出来逐字相同 ----
         public string ToText()
@@ -40,10 +55,20 @@ namespace StarStaker.Sim
             foreach (var p in Parts)
             {
                 sb.Append("part ").Append(KindWord(p)).Append(' ').Append(p.Group.ToString(CultureInfo.InvariantCulture));
-                foreach (float v in new[] { p.Pos.X, p.Pos.Y, p.Pos.Z, p.Half.X, p.Half.Y, p.Half.Z, p.Yaw, p.Pitch, p.Roll }) sb.Append(' ').Append(v.ToString("R", CultureInfo.InvariantCulture));
+                foreach (float v in new[] { p.Pos.X, p.Pos.Y, p.Pos.Z, p.Half.X, p.Half.Y, p.Half.Z, p.Yaw, p.Pitch, p.Roll }) sb.Append(' ').Append(FloatText.Of(v));
                 sb.Append('\n');
             }
+            foreach (var b in Inner)
+                sb.Append("inner ").Append(b.Part.ToString(CultureInfo.InvariantCulture)).Append(' ').Append(EntryWord(b.Entry)).Append(' ').Append(b.Level).Append('\n');
             return sb.ToString();
+        }
+
+        // 闯入方式写成一个词：door（暗门）、panel（拆墙板 / 裂缝）、blast（炸穿 / 炸弹按钮）。传送装置不是建筑能选的
+        static readonly string[] entryWords = { "door", "panel", "blast" };
+        static string EntryWord(InnerEntry e)
+        {
+            if ((int)e < 0 || (int)e >= entryWords.Length) throw new InvalidOperationException("a building's inner level cannot be entered by " + e);
+            return entryWords[(int)e];
         }
 
         // 存档里零件的种类写成一个词：wall（外墙）、facility（没有功能的设施）、energy（能源设施）、workshop（机器人车间）
@@ -61,7 +86,7 @@ namespace StarStaker.Sim
         public static Blueprint Parse(string text)
         {
             if (text == null) throw new ArgumentNullException("text");
-            var bp = new Blueprint(); var parts = new List<BlueprintPart>(); bool head = false; int line = 0;
+            var bp = new Blueprint(); var parts = new List<BlueprintPart>(); var inner = new List<BuildingLevel>(); bool head = false; int line = 0;
             foreach (string raw in text.Split('\n'))
             {
                 line++;
@@ -84,10 +109,18 @@ namespace StarStaker.Sim
                     parts.Add(new BlueprintPart { Class = w[1] == "wall" ? PartClass.Wall : PartClass.Facility, Kind = kind > 0 ? (FacilityKind)kind : FacilityKind.None, Group = int.Parse(w[2], CultureInfo.InvariantCulture),
                         Pos = new Vec3(f[0], f[1], f[2]), Half = new Vec3(f[3], f[4], f[5]), Yaw = f[6], Pitch = f[7], Roll = f[8] });
                 }
+                else if (w[0] == "inner")
+                {
+                    if (!head) throw new FormatException("line " + line + ": an inner level before the 'blueprint' line");
+                    if (w.Length != 4) throw new FormatException("line " + line + ": expected 'inner <part> <door|panel|blast> <level>', got '" + s + "'");
+                    int e = Array.IndexOf(entryWords, w[2]);
+                    if (e < 0) throw new FormatException("line " + line + ": entry '" + w[2] + "' is not door, panel or blast");
+                    inner.Add(new BuildingLevel { Part = int.Parse(w[1], CultureInfo.InvariantCulture), Entry = (InnerEntry)e, Level = w[3] });
+                }
                 else throw new FormatException("line " + line + ": unknown entry '" + w[0] + "'");
             }
             if (!head) throw new FormatException("the text has no 'blueprint' line");
-            bp.Parts = parts.ToArray();
+            bp.Parts = parts.ToArray(); bp.Inner = inner.ToArray();
             return bp;
         }
     }
@@ -101,6 +134,10 @@ namespace StarStaker.Sim
         public FacilityKind Kind;   // 功能设施是哪一种；外墙是 None
         public int[] Solids;        // 这栋建筑的方块体在 Baked.Solids 里的下标
         public Vec3 Min, Max;       // 外包范围
+        /// <summary>挂的内部关卡的名字（ARC-R203）；没挂是 null。外墙挂的是横版、功能设施挂的是箱庭（ARC-R14，`Bake.CheckInnerLevels` 查）。</summary>
+        public string InnerLevel;
+        /// <summary>闯入的方式（ARC-R211）；没挂关卡时无意义。</summary>
+        public InnerEntry InnerEntry;
     }
 
     /// <summary>一份蓝图定型的结果：全部方块体（外部是任意朝向的，ARC-R01）、分成的建筑单位、每块方块体属于哪一栋。</summary>
@@ -163,7 +200,35 @@ namespace StarStaker.Sim
                 }
                 units[u] = new BuildingUnit { Class = bp.Parts[m[0]].Class, Kind = bp.Parts[m[0]].Kind, Solids = m.ToArray(), Min = lo, Max = hi };
             }
+            // 挂的内部关卡（ARC-R203）：每条指到它那个零件所在的那一栋；一栋最多一张
+            for (int k = 0; k < bp.Inner.Length; k++)
+            {
+                var b = bp.Inner[k];
+                if (b.Part < 0 || b.Part >= n) throw new ArgumentException("blueprint '" + bp.Name + "': inner level " + k + " points at part " + b.Part + ", but there are " + n + " parts");
+                if (string.IsNullOrEmpty(b.Level) || b.Level.IndexOfAny(new[] { ' ', '\t', '\n', '\r' }) >= 0) throw new ArgumentException("blueprint '" + bp.Name + "': inner level " + k + " needs a level name without spaces, got '" + b.Level + "'");
+                if (b.Entry != InnerEntry.HiddenDoor && b.Entry != InnerEntry.WallPanel && b.Entry != InnerEntry.Blast) throw new ArgumentException("blueprint '" + bp.Name + "': a building is entered by a hidden door, a wall panel or a blast, not " + b.Entry);
+                var u = units[unitOf[b.Part]];
+                if (u.InnerLevel != null) throw new ArgumentException("blueprint '" + bp.Name + "': building " + unitOf[b.Part] + " already has inner level '" + u.InnerLevel + "' (one building, one level)");
+                u.InnerLevel = b.Level; u.InnerEntry = b.Entry;
+            }
             return new Baked { Solids = new SolidSet(solids), Units = units, UnitOfSolid = unitOf };
+        }
+
+        /// <summary>
+        /// 查挂的关卡对不对得上建筑的类别（ARC-R14）：外墙挂横版，功能设施挂箱庭。find 按名字取出关卡（内置的或登记过的）；取不到、对不上都报错，
+        /// 不悄悄放过。定型本身不查这一条，因为玩家上传的关卡只有服务器认得：开内部房间的地方（以后）与测试调它。
+        /// </summary>
+        public static void CheckInnerLevels(Baked baked, Func<string, LevelBlueprint> find)
+        {
+            for (int u = 0; u < baked.Units.Length; u++)
+            {
+                var unit = baked.Units[u];
+                if (unit.InnerLevel == null) continue;
+                var level = find(unit.InnerLevel);
+                if (level == null) throw new ArgumentException("building " + u + " has inner level '" + unit.InnerLevel + "', which is not known");
+                bool wantSide = unit.Class == PartClass.Wall;
+                if (level.Side != wantSide) throw new ArgumentException("building " + u + " is a " + (wantSide ? "wall, whose inner world is a side-scroller" : "facility, whose inner world is a box level") + ", but '" + unit.InnerLevel + "' is a " + (level.Side ? "side-scroller" : "box level") + " (ARC-R14)");
+            }
         }
 
         static int Find(int[] parent, int i) { while (parent[i] != i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; }
@@ -230,7 +295,14 @@ namespace StarStaker.Sim
             var half = new Vec3(f.FacilityHalf, f.FacilityHeight * 0.5f, f.FacilityHalf);
             parts.Add(new BlueprintPart { Class = PartClass.Facility, Kind = FacilityKind.Energy, Group = -1, Pos = new Vec3(-f.FacilityOffset, half.Y, -f.FacilityOffset), Half = half });
             parts.Add(new BlueprintPart { Class = PartClass.Facility, Kind = FacilityKind.Workshop, Group = -1, Pos = new Vec3(f.FacilityOffset, half.Y, f.FacilityOffset), Half = half });
-            return new Blueprint { Name = "pve-fort", Version = 2, Parts = parts.ToArray() };
+            // 挂的内部关卡（ARC-R203）：占位，都是内置的测试关；土著堡垒的正式关卡由用户以后自己搭（ARC-R197）。
+            // 闯入方式（ARC-R211 由建造者选）这里是 Claude 替建造者选的占位：四栋外墙依次用裂缝、暗门、炸弹按钮、裂缝，能源设施暗门，车间炸弹按钮
+            var inner = new List<BuildingLevel>();
+            var wallEntries = new[] { InnerEntry.WallPanel, InnerEntry.HiddenDoor, InnerEntry.Blast, InnerEntry.WallPanel };
+            for (int w = 0; w < 4; w++) inner.Add(new BuildingLevel { Part = 2 * w, Entry = wallEntries[w], Level = "side-test" });   // PveFort 每栋外墙是相邻的两块零件
+            inner.Add(new BuildingLevel { Part = parts.Count - 2, Entry = InnerEntry.HiddenDoor, Level = "box-test" });
+            inner.Add(new BuildingLevel { Part = parts.Count - 1, Entry = InnerEntry.Blast, Level = "box-test" });
+            return new Blueprint { Name = "pve-fort", Version = 3, Parts = parts.ToArray(), Inner = inner.ToArray() };
         }
 
         /// <summary>

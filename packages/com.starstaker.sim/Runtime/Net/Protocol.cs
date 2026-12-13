@@ -13,7 +13,7 @@ namespace StarStaker.Sim.Net
 
     public static class Proto
     {
-        public const byte Version = 64;
+        public const byte Version = 67;
         // 客户端 -> 服务器
         public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CSpawn = 13 /* 选出生点（SQD-11）：u8 己方出生点的序号 */, CDropGear = 12 /* 把背包里的一件装备扔在脚下：u16 装备清单里的序号 */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
@@ -217,6 +217,21 @@ namespace StarStaker.Sim.Net
             w.U16(sim.RoundIndex); w.U16(sim.RoundTicksLeft);
             int tt = sim.TicksUntilTerrainChange;
             w.U32(tt < 0 ? 0xFFFFFFFFu : (uint)tt); w.U8(sim.TerrainIndex);
+            // v65 内部关卡：全队开到的检查点（加 1，0 是起点）、按下停止按钮的人（加 1，0 是还没有）——中途进来的人靠它知道进度（ARC-R190、R201）
+            // v66：停止按钮的保护罩还在不在（终点区里有没有守卫，ARC-R206）
+            if (rules.Inner.Enabled) { w.U8(sim.InnerCheckpoint + 1); w.U16(sim.InnerClearedBy < 0 ? 0 : sim.InnerClearedBy + 1); w.U8(sim.InnerCoverUp ? 1 : 0); }
+            // v67 从外面闯进内部世界（ARC-R210、R212、R214）：正在入口旁边倒计时的人与此刻在里面的人，一人一行——实体编号、饼图走了几成（0 到 255）、在哪一栋里面（加 1，0 是不在）
+            if (rules.Infiltration.Mode != InfiltrationMode.None)
+            {
+                int n = 0;
+                for (int q = 0; q < sim.InnerAway.Length; q++) if (sim.InnerAway[q] >= 0 || sim.InfiltrateAt[q] >= 0) n++;
+                w.U8(n);
+                for (int q = 0; q < sim.InnerAway.Length; q++)
+                {
+                    if (sim.InnerAway[q] < 0 && sim.InfiltrateAt[q] < 0) continue;
+                    w.U16(sim.SlotEntity[q]); w.U8((int)Math.Round(255f * sim.InfiltrateProgress01(q))); w.U8(sim.InnerAway[q] + 1);
+                }
+            }
 
             bool[] vis = viewerFaction >= 0 ? sim.Vis[viewerFaction] : null;
             int eyeRoom = viewer >= 0 ? sim.E[viewer].M.Room : Terrain.MainRoom; // 远近按看的人所在的房间量；别的房间里的一律算远
@@ -579,7 +594,9 @@ namespace StarStaker.Sim.Net
             return true;
         }
 
-        public static SnapshotHeader ReadSnapshotHeader(ref R r)
+        static readonly int[] NoInfiltration = new int[0]; static readonly float[] NoProgress = new float[0];
+        /// <summary>inner：这一局是不是内部关卡；infiltration：这一局能不能从外面闯进内部世界（都是规则集说了算，写的一边按同一条件多写）。</summary>
+        public static SnapshotHeader ReadSnapshotHeader(ref R r, bool inner = false, bool infiltration = false)
         {
             var h = new SnapshotHeader();
             h.Tick = (int)r.U32(); h.Ack = r.U32(); h.AckTime = r.U32(); h.Own = r.U8() != 0;
@@ -594,6 +611,15 @@ namespace StarStaker.Sim.Net
             h.RoundIndex = r.U16(); h.RoundTicksLeft = r.U16();
             uint tt = r.U32(); h.TerrainTicksLeft = tt == 0xFFFFFFFFu ? -1 : (int)tt;
             h.TerrainIndex = r.U8();
+            h.InnerCheckpoint = -1; h.InnerClearedBy = -1; h.InnerCoverUp = false;
+            if (inner) { h.InnerCheckpoint = r.U8() - 1; h.InnerClearedBy = r.U16() - 1; h.InnerCoverUp = r.U8() != 0; }
+            h.InfEntity = NoInfiltration; h.InfProgress = NoProgress; h.InfBuilding = NoInfiltration;
+            if (infiltration)
+            {
+                int n = r.U8();
+                h.InfEntity = new int[n]; h.InfProgress = new float[n]; h.InfBuilding = new int[n];
+                for (int k = 0; k < n; k++) { h.InfEntity[k] = r.U16(); h.InfProgress[k] = r.U8() / 255f; h.InfBuilding[k] = r.U8() - 1; }
+            }
             return h;
         }
 
@@ -699,6 +725,10 @@ namespace StarStaker.Sim.Net
         public bool Own;                 // 后面带不带自己角色的状态（观战时不带）
         public MotorState Motor; public float Focus01, Shield; public bool Alive; public int RespawnTicks;
         public int RoundIndex, RoundTicksLeft, TerrainTicksLeft, TerrainIndex;
+        public int InnerCheckpoint, InnerClearedBy;   // 内部关卡（v65）：全队开到的检查点（-1 起点）、按下停止按钮的人（-1 还没有）
+        public bool InnerCoverUp;                     // v66：停止按钮的保护罩还在（终点区里有守卫，ARC-R206）
+        /// <summary>v67：正在入口旁边倒计时、或此刻在内部世界里的人（ARC-R210、R212）：实体、饼图走了几成（0 到 1）、在哪一栋里面（-1 不在）。</summary>
+        public int[] InfEntity; public float[] InfProgress; public int[] InfBuilding;
     }
 
     /// <summary>客户端眼里的 PvE 对局状态（Proto.ReadPve 填）：画对局时钟、堡垒象限、首领部位、地貌事件、能源动物的进度用。</summary>

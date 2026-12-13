@@ -172,10 +172,10 @@ namespace StarStaker.Sim
             Vec2 at = E[player].M.Pos;
             if (Rules.Inner.Enabled)
             {
-                // 内部世界（ARC-R89，用户 2026-12-12：“只在起点和检查点”）：起点，或者自己到过的检查点跟前
+                // 内部世界（ARC-R89，用户 2026-12-12：“只在起点和检查点”）：起点，或者全队开启过的检查点跟前（ARC-R190）
                 var course = Terrain.Course; float rr = Rules.Inner.SwitchRadius;
                 if (AtMark(player, course.Start, rr)) return true;
-                int reached = InnerCheckpoint[SlotOf[player]];
+                int reached = InnerCheckpoint;
                 for (int c = 0; c <= reached && c < course.Checkpoints.Length; c++) if (AtMark(player, course.Checkpoints[c], rr)) return true;
                 return false;
             }

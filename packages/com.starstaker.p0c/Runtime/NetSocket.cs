@@ -58,13 +58,19 @@ namespace StarStaker.P0c
 
         ClientWebSocket ws;
         CancellationTokenSource cts;
-        readonly ConcurrentQueue<byte[]> inbox = new ConcurrentQueue<byte[]>();
-        readonly BlockingCollection<byte[]> outbox = new BlockingCollection<byte[]>(new ConcurrentQueue<byte[]>());
+        // 每条连接各有一份收、发的队列和一个代号：断开一条马上连下一条（从堡垒外面进建筑的内部房间，ARC-R203）时，
+        // 旧连接收尾的那段后台任务不能把新连接的状态改成“已关”，也不能把旧消息塞进新连接、把新消息从旧连接发出去（2026-12-13 Unity 里遇到）
+        volatile ConcurrentQueue<byte[]> inbox = new ConcurrentQueue<byte[]>();
+        volatile BlockingCollection<byte[]> outbox = new BlockingCollection<byte[]>(new ConcurrentQueue<byte[]>());
         volatile int state = 3;
+        volatile int generation;
 
         public void Connect(string url)
         {
             Close();
+            int gen = ++generation;
+            var myIn = new ConcurrentQueue<byte[]>(); var myOut = new BlockingCollection<byte[]>(new ConcurrentQueue<byte[]>());
+            inbox = myIn; outbox = myOut;
             state = 0;
             cts = new CancellationTokenSource();
             ws = new ClientWebSocket();
@@ -74,12 +80,12 @@ namespace StarStaker.P0c
                 try
                 {
                     await sock.ConnectAsync(new Uri(url), token);
-                    state = 1;
+                    if (generation == gen) state = 1;
                     var send = Task.Run(async () =>
                     {
                         try
                         {
-                            foreach (var m in outbox.GetConsumingEnumerable(token))
+                            foreach (var m in myOut.GetConsumingEnumerable(token))
                                 await sock.SendAsync(new ArraySegment<byte>(m), WebSocketMessageType.Binary, true, token);
                         }
                         catch (OperationCanceledException) { }  // Close() 取消了这条连接
@@ -95,14 +101,14 @@ namespace StarStaker.P0c
                         if (!r.EndOfMessage) throw new ProtocolException("server message is longer than Proto.MaxMessage (" + buf.Length + " bytes)");
                         var copy = new byte[r.Count];
                         Buffer.BlockCopy(buf, 0, copy, 0, r.Count);
-                        inbox.Enqueue(copy);
+                        myIn.Enqueue(copy);
                     }
                 }
                 catch (OperationCanceledException) { }  // Close() 取消了这条连接
                 catch (ObjectDisposedException) { }     // 同上：连接已被 Close() 释放
                 catch (WebSocketException) { }          // 连不上或对方断开：由 Status 变成 Closed 表达，界面会显示
                 catch (Exception e) { UnityEngine.Debug.LogException(e); } // 其余的是程序错误（包括不合协议的消息）：写进日志
-                state = 3;
+                if (generation == gen) state = 3;   // 已经换成了下一条连接：不动它的状态
             });
         }
 
@@ -127,8 +133,10 @@ namespace StarStaker.P0c
 
         public void Close()
         {
+            generation++;
             if (cts != null) { try { cts.Cancel(); } catch { } cts = null; }
             if (ws != null) { try { ws.Dispose(); } catch { } ws = null; }
+            inbox = new ConcurrentQueue<byte[]>(); outbox = new BlockingCollection<byte[]>(new ConcurrentQueue<byte[]>());
             state = 3;
         }
 #endif

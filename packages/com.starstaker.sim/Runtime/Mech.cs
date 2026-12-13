@@ -406,6 +406,14 @@ namespace StarStaker.Sim
             return rel.LenSq <= radius * radius && Math.Abs(relY) <= Rules.Inner.PlateReach;
         }
 
+        /// <summary>这一局里在场的玩家人数（倒下等着复活的也算在场）。</summary>
+        int PlayersPresent()
+        {
+            int n = 0;
+            for (int q = 0; q < SlotEntity.Length; q++) if (E[SlotEntity[q]].Deployed) n++;
+            return n;
+        }
+
         /// <summary>有没有一个活着、在场的单位踩在这块压力板上：水平离板心不超过它的半径，脚底贴着板面。</summary>
         bool SomeoneOn(int k)
         {
@@ -420,8 +428,9 @@ namespace StarStaker.Sim
                 if (p.People <= 0) return true;
                 if (E[i].Kind == EntityKind.Player) players++;
             }
-            // 要几个人同时踩的板（ARC-R86“多人同时触发”）：只数玩家，箱子不算
-            if (p.People > 0) return players >= p.People;
+            // 要几个人同时踩的板（ARC-R86“多人同时触发”）：只数玩家，箱子不算；
+            // 要的人数不超过这一局里的玩家人数（ARC-R199、R195：一个人也能过——一个人时踩上去就开）
+            if (p.People > 0) return players >= Math.Min(p.People, PlayersPresent());
             // 箱子压在上面也算（ARC-R73）
             var parts = Terrain.Mech;
             for (int m = 0; m < parts.Length; m++)

@@ -819,7 +819,7 @@ namespace StarStaker.Sim
     /// Bounce 弹跳垫（ARC-R86）：踩在上面就被弹起来，弹到 Power 米高。Wind 气流（ARC-R86）：一个长方体的范围（Pos 是中心、Half 是半边长），
     ///   里面的人沿它的朝向（Turn）被吹着走，速度 Power 米/秒：朝上的把人托起来，横着的把人推着走。两样读了别的机关都只在通的时候起作用。
     ///   这两样改的是人的移动，所以写在移动的规则里（Terrain.ApplyZones，Motor.Step 调），服务器与客户端预测是同一段。
-    /// 压力板的 People（ARC-R86“多人同时触发”）：大于 0 时要这么多名玩家同时踩着才通，箱子不算。
+    /// 压力板的 People（ARC-R86“多人同时触发”）：大于 0 时要这么多名玩家同时踩着才通，箱子不算；这一局人不够时按在场的人数算（ARC-R199）。
     /// Shooter 定期射击的装置（ARC-R82、R85）：每隔 PeriodSec 沿自己的朝向（Turn）射出一发，飞到碰上方块体为止；打中人扣 Damage 点护盾。读了别的机关就只在通的时候射。
     /// Teleport 传送装置（ARC-R82）：踩到 Pos 处的那一头就到 Track.B 处的另一头；Return 为真时两头都能进。读了别的机关就只在通的时候能用。
     /// 尖刺（ARC-R82）就是一根不动的周期障碍（Track.A 与 Track.B 相同）。触发倒计时的压力板（ARC-R82、R83）是 HoldSec 大于 0 的压力板：踩一下通 HoldSec 秒，时间到了就断。
@@ -921,6 +921,7 @@ namespace StarStaker.Sim
         public Vec3 Start;
         public Vec3[] Checkpoints = new Vec3[0];
         public Vec3 Goal;
+        public bool HasGoalZone; public Vec3 GoalZonePos, GoalZoneHalf;   // 终点区（ARC-R206、R207）：底面中心与半边长（见 LevelBlueprint.GoalZonePos）；里面有活着的守卫，停止按钮就碰不到
         public float FailBelowY;        // 脚底低于这个高度就算掉下去了
         public LevelGuard[] Guards = new LevelGuard[0];   // 守卫（占位的巡逻单位，ARC-R105）
         public LevelRoom[] Rooms = new LevelRoom[0];      // 房间（见 LevelBlueprint.Rooms）：对局里只画自己所在的那个房间（ARC-R146）

@@ -93,6 +93,53 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(Blueprints.Fort(f).ToText(), back.ToText());
         }
 
+        // ARC-R203、R211（用户 2026-12-13）：建筑挂内部关卡，闯入方式由建造者给每栋选；ARC-R14：外墙挂横版、功能设施挂箱庭
+        [Fact]
+        public void EveryBuildingOfThePveFortHasAnInnerLevelOfTheRightKindAndItSurvivesTheText()
+        {
+            var r = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 5, DynamicJoin = true, CivLevel = 1, Party = 1 });
+            var t = new Simulation(r).Terrain;
+            for (int b = 0; b < 4; b++) Assert.Equal("side-test", t.Fort.Units[b].InnerLevel);
+            Assert.Equal("box-test", t.Fort.Units[4].InnerLevel); Assert.Equal("box-test", t.Fort.Units[5].InnerLevel);
+            Assert.Equal(InnerEntry.HiddenDoor, t.Fort.Units[4].InnerEntry); Assert.Equal(InnerEntry.Blast, t.Fort.Units[5].InnerEntry);
+            Assert.Equal(InnerEntry.WallPanel, t.Fort.Units[0].InnerEntry);
+            Bake.CheckInnerLevels(t.Fort, SolidLevels.Blueprint);   // 对得上：不报错
+            var text = Blueprints.Fort(r.Pve.Fort).ToText();
+            Assert.Contains("inner 8 door box-test", text); Assert.Contains("inner 9 blast box-test", text); Assert.Contains("inner 0 panel side-test", text);
+            var back = Blueprint.Parse(text);
+            Assert.Equal(text, back.ToText());
+            var baked = Bake.Run(back, new Vec3(0f, 0f, 0f));
+            for (int b = 0; b < 6; b++) { Assert.Equal(t.Fort.Units[b].InnerLevel, baked.Units[b].InnerLevel); Assert.Equal(t.Fort.Units[b].InnerEntry, baked.Units[b].InnerEntry); }
+        }
+
+        [Fact]
+        public void AnInnerLevelThatDoesNotFitItsBuildingIsRefused()
+        {
+            Func<BuildingLevel[], Blueprint> bp = inner => new Blueprint
+            {
+                Name = "t", Parts = new[] { Part(PartClass.Wall, 0f, 1f, 0f, 2f, 1f, 0.5f), Part(PartClass.Wall, 2.5f, 1f, 0f, 0.5f, 1f, 2f), Part(PartClass.Facility, 10f, 1f, 10f, 2f, 1f, 2f) },
+                Inner = inner,
+            };
+            // 外墙挂箱庭、设施挂横版：查的时候报错（ARC-R14）
+            Assert.Throws<ArgumentException>(() => Bake.CheckInnerLevels(Bake.Run(bp(new[] { new BuildingLevel { Part = 0, Entry = InnerEntry.HiddenDoor, Level = "box-test" } }), new Vec3(0f, 0f, 0f)), SolidLevels.Blueprint));
+            Assert.Throws<ArgumentException>(() => Bake.CheckInnerLevels(Bake.Run(bp(new[] { new BuildingLevel { Part = 2, Entry = InnerEntry.HiddenDoor, Level = "side-test" } }), new Vec3(0f, 0f, 0f)), SolidLevels.Blueprint));
+            // 不认识的关卡：报错
+            Assert.Throws<ArgumentException>(() => Bake.CheckInnerLevels(Bake.Run(bp(new[] { new BuildingLevel { Part = 2, Entry = InnerEntry.HiddenDoor, Level = "no-such-level" } }), new Vec3(0f, 0f, 0f)), SolidLevels.Blueprint));
+            // 一栋只挂一张：两块粘在一起的外墙是同一栋，两条都指它就报错
+            Assert.Throws<ArgumentException>(() => Bake.Run(bp(new[] { new BuildingLevel { Part = 0, Entry = InnerEntry.HiddenDoor, Level = "side-test" }, new BuildingLevel { Part = 1, Entry = InnerEntry.Blast, Level = "side-test" } }), new Vec3(0f, 0f, 0f)));
+            // 指到不存在的零件、关卡名带空格、用传送装置进建筑：报错
+            Assert.Throws<ArgumentException>(() => Bake.Run(bp(new[] { new BuildingLevel { Part = 3, Entry = InnerEntry.HiddenDoor, Level = "side-test" } }), new Vec3(0f, 0f, 0f)));
+            Assert.Throws<ArgumentException>(() => Bake.Run(bp(new[] { new BuildingLevel { Part = 0, Entry = InnerEntry.HiddenDoor, Level = "side test" } }), new Vec3(0f, 0f, 0f)));
+            Assert.Throws<ArgumentException>(() => Bake.Run(bp(new[] { new BuildingLevel { Part = 0, Entry = InnerEntry.Teleporter, Level = "side-test" } }), new Vec3(0f, 0f, 0f)));
+            Assert.Throws<FormatException>(() => Blueprint.Parse("blueprint t 1\npart wall -1 0 1 0 2 1 0.5 0 0 0\ninner 0 hammer side-test\n"));
+            // 对的那几种：两栋外墙之一挂横版、设施挂箱庭，不报错；没挂的那栋是 null
+            var ok = Bake.Run(bp(new[] { new BuildingLevel { Part = 1, Entry = InnerEntry.WallPanel, Level = "side-test" }, new BuildingLevel { Part = 2, Entry = InnerEntry.Blast, Level = "box-test" } }), new Vec3(0f, 0f, 0f));
+            Bake.CheckInnerLevels(ok, SolidLevels.Blueprint);
+            Assert.Equal(2, ok.Units.Length); Assert.Equal("side-test", ok.Units[0].InnerLevel);
+            var none = Bake.Run(bp(new BuildingLevel[0]), new Vec3(0f, 0f, 0f));
+            Assert.Null(none.Units[0].InnerLevel);
+        }
+
         // ARC-R39（用户 2026-12-12 00:22）：“围墙只要连在一起就算一栋”——PvE 堡垒的围墙被四个门断成四个拐角，所以是四栋外墙。
         // 围墙现在就是这份蓝图定型出来的方块体（原来写在格子里的那条路已经删掉）：墙占的地方按 FortRules 的尺寸逐点核对
         [Fact]

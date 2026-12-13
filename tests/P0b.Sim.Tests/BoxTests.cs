@@ -85,12 +85,12 @@ namespace StarStaker.Sim.Tests
             int q = s.SlotOf[p];
             Put(s, p, 28f, 2f, 31f);
             float lastZ = 0f; int stuck = 0;
-            for (int t = 0; t < 30 * 10 && s.InnerCheckpoint[q] < 0; t++)
+            for (int t = 0; t < 30 * 10 && s.InnerCheckpoint < 0; t++)
             {
                 stuck = Math.Abs(s.E[p].M.Pos.Z - lastZ) < 0.01f ? stuck + 1 : 0; lastZ = s.E[p].M.Pos.Z;
                 Step(s, p, 0f, -1f, stuck > 2);
             }
-            Assert.Equal(0, s.InnerCheckpoint[q]);
+            Assert.Equal(0, s.InnerCheckpoint);
             Assert.Equal(5f, s.E[p].M.Y, 1);
             // 掉出关卡（放到地面外面）：回到楼梯顶上
             Put(s, p, 2f, 1f, 2f);

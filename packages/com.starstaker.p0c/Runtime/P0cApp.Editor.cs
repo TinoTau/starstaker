@@ -31,6 +31,12 @@ namespace StarStaker.P0c
         LevelProof edProof;                 // 最近一次试玩通关的录像（对的是哪一份由它自己的指纹说明）
         List<string> edProblems = new List<string>();
         const float EdPaletteW = 190f, EdPanelW = 230f, EdTopH = 34f;
+        /// <summary>右边面板上面几行文字占的行数（ARC-R208，占位）：名字最长的一件（终点区）要三行；大小那一行留两行。</summary>
+        const int EdTitleLines = 3, EdSizeLines = 2;
+        /// <summary>顶上一排两个会换字的按钮的固定宽度（ARC-R209，占位）。</summary>
+        const float EdWireW = 200f, EdUploadW = 150f;
+        /// <summary>n 行字的高度（按那一种字的样式量）。</summary>
+        static float EdLinesH(GUIStyle st, int n) { string t = "Ag"; for (int k = 1; k < n; k++) t += "\nAg"; return st.CalcHeight(new GUIContent(t), 1000f); }
 
         void EdSay(string t) { edMsg = t; edMsgUntil = Time.unscaledTime + 5f; }
         static string LevelDir { get { return Path.Combine(Application.persistentDataPath, "levels"); } }
@@ -235,27 +241,26 @@ namespace StarStaker.P0c
         int EdRoomIndex(EditItem room) { int n = 0; foreach (var o in ed.Items) { if (o == room) return n; if (o.Kind == EditKind.Room) n++; } return -1; }
 
         const float EdBarH = 40f;
-        /// <summary>场地下边的一排按钮：转视角、远近、工作高度、转件、删除。按钮上写着对应的键（ARC-R141：“把转视角的快捷键显示在编辑界面里，要考虑到移动端的操作”）。</summary>
+        /// <summary>
+        /// 场地下边的一排按钮：转视角、远近、工作高度。按钮上写着对应的键（ARC-R141：“把转视角的快捷键显示在编辑界面里，要考虑到移动端的操作”）。
+        /// 横版和箱庭是同一排、同样的位置（ARC-R209）：横版里用不上的（转视角、工作高度）灰着留在原处。对选中那件的操作（转、转 90 度、删除）在右边面板。
+        /// </summary>
         void EditorViewBar(float w, float h)
         {
             GUILayout.BeginArea(new Rect(EdPaletteW + 12f, h - EdBarH - 4f, w - EdPaletteW - EdPanelW - 24f, EdBarH), boxStyle);
             GUILayout.BeginHorizontal();
-            if (!ed.Side)
-            {
-                if (GUILayout.Button("<< view [Z]", GUILayout.Height(28))) EdTurnView(-1);
-                if (GUILayout.Button("view >> [C]", GUILayout.Height(28))) EdTurnView(1);
-            }
+            bool box = !ed.Side;
+            GUI.enabled = box;
+            if (GUILayout.Button("<< view [Z]", GUILayout.Height(28))) EdTurnView(-1);
+            if (GUILayout.Button("view >> [C]", GUILayout.Height(28))) EdTurnView(1);
+            GUI.enabled = true;
             if (GUILayout.Button("zoom +", GUILayout.Height(28))) EdZoom(-4f);
             if (GUILayout.Button("zoom -", GUILayout.Height(28))) EdZoom(4f);
-            if (!ed.Side)
-            {
-                if (GUILayout.Button("lower [Q]", GUILayout.Height(28))) EdLayer(-1, false);
-                GUILayout.Label(edLayerY.ToString("0.0") + " m", GUILayout.Width(44));
-                if (GUILayout.Button("raise [E]", GUILayout.Height(28))) EdLayer(1, false);
-                GUI.enabled = edSelected >= 0;
-                if (GUILayout.Button("turn piece [T]", GUILayout.Height(28))) EdTurnPiece();
-                GUI.enabled = true;
-            }
+            GUI.enabled = box;
+            if (GUILayout.Button("lower [Q]", GUILayout.Height(28))) EdLayer(-1, false);
+            GUILayout.Label(box ? edLayerY.ToString("0.0") + " m" : "", GUILayout.Width(44));
+            if (GUILayout.Button("raise [E]", GUILayout.Height(28))) EdLayer(1, false);
+            GUI.enabled = true;
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
         }
@@ -272,7 +277,8 @@ namespace StarStaker.P0c
         void StartLocal(LevelBlueprint level, Phase back)
         {
             core = new ClientCore(); terrainSeen = -1; feed.Clear();
-            localMatch = new LocalMatch(level); localBack = back;
+            localMatch = new LocalMatch(level); localBack = back; playingLevel = null;
+            innerJoinPending = true; CineStop();   // 试玩也先播闯入的镜头（和玩家看到的一样；空格跳过）
             phase = Phase.Connecting; status = "starting the test room"; helloSent = false; rtcPhase = 0;
         }
 
@@ -282,20 +288,33 @@ namespace StarStaker.P0c
             if (localMatch.Cleared && (edProof == null || edProof.LevelHash != localMatch.Level.Hash() || !ReferenceEquals(edProofFrom, localMatch))) { edProof = localMatch.Proof(); edProofFrom = localMatch; }
         }
         LocalMatch edProofFrom;
+        string edDeleteAsk;   // 本机关卡列表里点过一次“delete”、等再点一次确认的那个文件
         Vector3 edGrab, edPanFrom; bool edPanning;
         bool edWireMode;
 
         bool EdCleared { get { return edProof != null && edProblems.Count == 0 && edProof.LevelHash == edHash; } }
 
+        /// <summary>存在本机（ARC-R187）：什么时候都能存。通关过这一份的，录像一起存（以后打开就能直接上传）；没通关的是草稿，旧的录像删掉（它对的是旧版本）。</summary>
         void EditorSave()
         {
-            string level, proofText, why;
-            if (!ed.TrySave(edProof, out level, out proofText, out why)) { EdSay("not saved: " + why); return; }
+            string proofText, why;
+            string level = ed.SaveDraft(edProof, out proofText, out why);
+            if (level == null) { EdSay("not saved: " + why); return; }
             string file = SafeName(ed.Name);
             Directory.CreateDirectory(LevelDir);
             File.WriteAllText(Path.Combine(LevelDir, file + ".level.txt"), level);
-            File.WriteAllText(Path.Combine(LevelDir, file + ".proof.txt"), proofText);
-            EdSay("saved " + file + " to " + LevelDir);
+            string proofFile = Path.Combine(LevelDir, file + ".proof.txt");
+            if (proofText != null) File.WriteAllText(proofFile, proofText); else if (File.Exists(proofFile)) File.Delete(proofFile);
+            EdSay((proofText != null ? "saved (cleared: can be uploaded) " : "saved as a draft (clear it to upload) ") + file + " to " + LevelDir);
+        }
+
+        /// <summary>传上服务器（ARC-R186）：和保存同一个核对（TrySave），两段文字拼成一份发过去，服务器再核对一遍。</summary>
+        void EditorUpload()
+        {
+            string level, proofText, why;
+            if (!ed.TrySave(edProof, out level, out proofText, out why)) { EdSay("not uploaded: " + why); return; }
+            EdSay("uploading...");
+            StartCoroutine(UploadLevel(LevelUpload.Pack(level, proofText), EdSay));
         }
 
         static string SafeName(string name)
@@ -399,11 +418,14 @@ namespace StarStaker.P0c
             if (GUILayout.Button("new side", GUILayout.Width(70))) EditorNew(true);
             if (GUILayout.Button("new 3D", GUILayout.Width(60))) EditorNew(false);
             if (GUILayout.Button("open...", GUILayout.Width(64))) edOpenList = !edOpenList;
-            edWireMode = GUILayout.Toggle(edWireMode, edWireMode ? "WIRING: drag trigger -> target" : "wire", GUI.skin.button, GUILayout.Width(edWireMode ? 200 : 50));
+            // 顶上一排每个按钮的宽度固定（ARC-R209）：字变了（连线开关、存过没有、通关没有）后面的按钮也不挪
+            edWireMode = GUILayout.Toggle(edWireMode, edWireMode ? "WIRING: drag trigger -> target" : "wire (drag trigger -> target)", GUI.skin.button, GUILayout.Width(EdWireW));
             GUI.enabled = edProblems.Count == 0;
             if (GUILayout.Button("TEST PLAY", GUILayout.Width(96))) EditorTestPlay();
+            GUI.enabled = true;
+            if (GUILayout.Button(EdCleared ? "SAVE (cleared)" : "SAVE draft", GUILayout.Width(110))) EditorSave();   // ARC-R187：草稿什么时候都能存
             GUI.enabled = EdCleared;
-            if (GUILayout.Button(EdCleared ? "SAVE (cleared)" : "save (clear it first)", GUILayout.Width(150))) EditorSave();
+            if (GUILayout.Button(EdCleared ? "UPLOAD" : "upload (clear it first)", GUILayout.Width(EdUploadW))) EditorUpload();
             GUI.enabled = true;
             GUILayout.FlexibleSpace();
             if (Time.unscaledTime < edMsgUntil) GUILayout.Label(edMsg);
@@ -429,16 +451,29 @@ namespace StarStaker.P0c
             if (edOpenList) EditorOpenList();
             else if (it != null)
             {
-                GUILayout.Label((it.Piece >= 0 ? LevelEditor.Catalogue[it.Piece].Name : it.Kind + " (custom size)"), big);
-                GUILayout.Label("at " + it.Pos.X.ToString("0.00") + ", " + it.Pos.Y.ToString("0.00"), small);
+                // 上面几行文字占固定的高度（ARC-R208）：名字、大小这些字变长变短、换行多少，下面的按钮都不挪位置
+                GUILayout.Label((it.Piece >= 0 ? LevelEditor.Catalogue[it.Piece].Name : it.Kind + " (custom size)"), big, GUILayout.Height(EdLinesH(big, EdTitleLines)));
+                GUILayout.Label("at " + it.Pos.X.ToString("0.00") + ", " + it.Pos.Y.ToString("0.00") + (ed.Side ? "" : ", " + it.Pos.Z.ToString("0.00")), small, GUILayout.Height(EdLinesH(small, 1)));
+                // 对选中那件的操作：每一件、横版和箱庭都在这同一排、同样的位置（ARC-R209）；这件用不上的灰着
+                GUILayout.BeginHorizontal();
+                GUI.enabled = LevelEditor.Turns(it.Kind) && !(!ed.Side && it.Kind == EditKind.Wind);
+                if (GUILayout.Button("turn [R]")) { ed.Rotate(it.Id); EditorChanged(); }
+                GUI.enabled = !ed.Side;
+                if (GUILayout.Button("90° [T]")) EdTurnPiece();
+                GUI.enabled = true;
+                bool deleted = GUILayout.Button("delete [X]");
+                GUILayout.EndHorizontal();
+
                 bool ch = false;
                 if (it.Kind == EditKind.Block || it.Kind == EditKind.Emitter || it.Kind == EditKind.Mirror || it.Kind == EditKind.Shooter || it.Kind == EditKind.Wind) GUILayout.Label("angle " + it.Roll + (it.Kind == EditKind.Mirror ? "   when on " + it.RollOn : "") + "   (R, Shift+R)", small);
-                if (it.Kind == EditKind.Room)
+                if (LevelEditor.IsArea(it.Kind))
                 {
-                    // 房间：大小可以自己放大、缩小（ARC-R145）
-                    GUILayout.Label(LevelEditor.RoomName(ed.RoomOf(it) < 0 ? EdRoomIndex(it) : -1) + "   " + (it.HalfX * 2f).ToString("0") + " x " + (it.HalfY * 2f).ToString("0") + (ed.Side ? "" : " x " + (it.HalfZ * 2f).ToString("0")) + " m", small);
-                    if (!ed.Side && GUILayout.Button("floor: " + RoomFloors.Names[(int)it.Floor] + "  (click to change)")) { ed.NextFloor(it.Id); ch = true; }
-                    if (it.Floor != RoomFloor.Flat) GUILayout.Label("planet / shell: walkable; things snap onto the sphere\nand move along it. Not yet: tilted or hidden blocks,\nturning platforms", small);
+                    // 房间、终点区：大小可以自己放大、缩小（ARC-R145、R206）
+                    string named = it.Kind == EditKind.Room ? LevelEditor.RoomName(ed.RoomOf(it) < 0 ? EdRoomIndex(it) : -1) : "guards inside keep the stop button covered";
+                    GUILayout.Label(named + "   " + (it.HalfX * 2f).ToString("0") + " x " + (it.HalfY * 2f).ToString("0") + (ed.Side ? "" : " x " + (it.HalfZ * 2f).ToString("0")) + " m", small, GUILayout.Height(EdLinesH(small, EdSizeLines)));
+                    if (it.Kind == EditKind.Room && !ed.Side && GUILayout.Button("floor: " + RoomFloors.Names[(int)it.Floor] + "  (click to change)")) { ed.NextFloor(it.Id); ch = true; }
+                    // 换地板时这块说明的位置一直留着（ARC-R208）：平地时空着，下面的按钮不跟着上下跳
+                    if (it.Kind == EditKind.Room && !ed.Side) GUILayout.Label(it.Floor != RoomFloor.Flat ? "planet / shell: walkable; things snap onto the sphere\nand move along it. Not yet: tilted or hidden blocks,\nturning platforms" : "", small, GUILayout.Height(EdLinesH(small, 3)));
                     string[] axes = ed.Side ? new[] { "width", "height" } : new[] { "width", "height", "depth" };
                     for (int a = 0; a < axes.Length; a++)
                     {
@@ -457,16 +492,20 @@ namespace StarStaker.P0c
                     if (it.Kind == EditKind.Mirror) { float y2 = GUILayout.HorizontalSlider(it.YawOn, -180f, 180f); if (y2 != it.YawOn) { ed.SetYaw(it.Id, y2, true); ch = true; } }
                 }
                 if (it.Kind == EditKind.Plate) { bool v = GUILayout.Toggle(it.Latch, "stays on once pressed"); ch |= v != it.Latch; it.Latch = v; }
-                if (it.Kind == EditKind.Platform && it.Inputs.Count > 0) { bool v = GUILayout.Toggle(it.Return, "comes back when released"); ch |= v != it.Return; it.Return = v; }
-                if (it.Inputs.Count > 1) { bool v = GUILayout.Toggle(it.All, "needs ALL its inputs"); ch |= v != it.All; it.All = v; }
+                // 这几行跟着连线多少出现（ARC-R209）：连上了就一起出现，“全部都要”只连一根时灰着
+                if (it.Kind == EditKind.Platform) { GUI.enabled = it.Inputs.Count > 0; bool v = GUILayout.Toggle(it.Return, "comes back when released"); ch |= v != it.Return; it.Return = v; GUI.enabled = true; }
+                if (it.Inputs.Count > 0) { GUI.enabled = it.Inputs.Count > 1; bool v = GUILayout.Toggle(it.All, "needs ALL its inputs"); ch |= v != it.All; it.All = v; GUI.enabled = true; }
                 if (it.Inputs.Count > 0) { bool v = GUILayout.Toggle(it.Invert, "inverted"); ch |= v != it.Invert; it.Invert = v; }
-                if (it.Kind == EditKind.Plate && !it.Latch && it.Sec <= 0f || it.Kind == EditKind.Plate && it.People > 0)
+                if (it.Kind == EditKind.Plate)
                 {
+                    // 压力板：这一行一直在（ARC-R209），用不上的时候（踩一下就一直开、定时的）灰着
+                    GUI.enabled = !it.Latch && it.Sec <= 0f || it.People > 0;
                     GUILayout.BeginHorizontal();
                     GUILayout.Label(it.People <= 0 ? "anyone (crates too)" : "needs " + it.People + " player(s)");
                     if (GUILayout.Button("-", GUILayout.Width(26)) && it.People > 0) { it.People--; ch = true; }
                     if (GUILayout.Button("+", GUILayout.Width(26)) && it.People < 4) { it.People++; ch = true; }
                     GUILayout.EndHorizontal();
+                    GUI.enabled = true;
                 }
                 if (it.Kind == EditKind.Door && it.Latch) GUILayout.Label("breaks open when an explosion reaches it", small);
                 if (it.Kind == EditKind.Swing)
@@ -508,17 +547,17 @@ namespace StarStaker.P0c
                     var src = ed.Find(it.Inputs[k]);
                     if (GUILayout.Button("x  " + (src != null ? (src.Piece >= 0 ? LevelEditor.Catalogue[src.Piece].Name : src.Kind.ToString()) : "?"))) { ed.Disconnect(it.Inputs[k], it.Id); ch = true; }
                 }
-                if (GUILayout.Button("delete (X)")) { ed.Remove(it.Id); edSelected = -1; ch = true; }
+                if (deleted) { ed.Remove(it.Id); edSelected = -1; ch = false; EditorChanged(); }
                 if (ch) { if (it.Water) ed.SyncWater(it.Id); EditorChanged(); }   // 连在一起的水：改了秒数、回位方式，整片都照它（ARC-R178）
             }
-            else GUILayout.Label("left: pick a piece, click to place; drag to move.\nright-drag from a trigger to what it controls to link.\nR turns, X deletes, WASD moves the view." + (ed.Side ? "" : "\ndrag empty ground to move the view; the buttons below turn and zoom it."), small);
+            else GUILayout.Label("left: pick a piece, click to place; drag to move.\nright-drag from a trigger to what it controls to link.\nR turns, X deletes, WASD moves the view.\n3D: drag empty ground to move the view; the buttons below turn and zoom it.", small);   // 横版和箱庭同一段说明（ARC-R209）
             GUILayout.FlexibleSpace();
             if (edProblems.Count > 0)
             {
                 GUILayout.Label("to fix before test play:", small);
                 for (int k = 0; k < edProblems.Count && k < 8; k++) GUILayout.Label("- " + edProblems[k], small);
             }
-            else GUILayout.Label(EdCleared ? "cleared by you: can be saved" : "ready to test play. Clear it yourself, then you can save it.", small);
+            else GUILayout.Label(EdCleared ? "cleared by you: can be uploaded" : "ready to test play. You can save a draft any time; clear it yourself, then you can upload it.", small);
             GUILayout.EndArea();
             EditorViewBar(w, h);
             EditorEvents(w, h, guiScale);
@@ -540,11 +579,27 @@ namespace StarStaker.P0c
             GUILayout.Label("saved on this device", small);
             if (Directory.Exists(LevelDir))
                 foreach (string f in Directory.GetFiles(LevelDir, "*.level.txt"))
+                {
+                    string proofFile = f.Substring(0, f.Length - ".level.txt".Length) + ".proof.txt";
+                    GUILayout.BeginHorizontal();
                     if (GUILayout.Button(Path.GetFileName(f).Replace(".level.txt", "")))
                     {
-                        try { EditorLoad(LevelBlueprint.Parse(File.ReadAllText(f))); }
+                        try
+                        {
+                            EditorLoad(LevelBlueprint.Parse(File.ReadAllText(f)));
+                            // 存的时候通关过：录像带回来，不用再通关一遍就能上传（对不对得上由 EdCleared 和上传时的核对说）
+                            if (File.Exists(proofFile)) edProof = LevelProof.Parse(File.ReadAllText(proofFile));
+                        }
                         catch (FormatException e) { EdSay("cannot open: " + e.Message); }
                     }
+                    // 删本机存的关卡（ARC-R194；读不进来的旧关卡也从这里清，ARC-R184）：点两次才删
+                    if (GUILayout.Button(edDeleteAsk == f ? "sure?" : "delete", GUILayout.Width(60)))
+                    {
+                        if (edDeleteAsk == f) { File.Delete(f); if (File.Exists(proofFile)) File.Delete(proofFile); edDeleteAsk = null; EdSay("deleted " + Path.GetFileName(f)); }
+                        else edDeleteAsk = f;
+                    }
+                    GUILayout.EndHorizontal();
+                }
             GUILayout.EndScrollView();
         }
     }

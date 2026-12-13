@@ -98,6 +98,22 @@ namespace StarStaker.Sim
             Version++;
         }
 
+        /// <summary>
+        /// 第 b 栋的入口（ARC-R210）：从堡垒中心朝这栋的中心看过去，在这栋外包范围的那一面外面 gap 米（占位，建筑编辑器做好以后由建造者摆）。
+        /// 外墙的入口在墙外；墙里面的功能设施的入口在它朝外的那一面，也就是院子里。服务器（Simulation.FortEntrance）与客户端（画入口）都用它。
+        /// </summary>
+        public Vec2 FortEntrance(int b, float gap)
+        {
+            var u = Fort.Units[b];
+            Vec2 c = new Vec2((u.Min.X + u.Max.X) * 0.5f, (u.Min.Z + u.Max.Z) * 0.5f);
+            Vec2 d = c - FortCentre;
+            float len = (float)Math.Sqrt(d.X * d.X + d.Z * d.Z);
+            d = len > 1e-4f ? new Vec2(d.X / len, d.Z / len) : new Vec2(0f, 1f);
+            float hx = (u.Max.X - u.Min.X) * 0.5f, hz = (u.Max.Z - u.Min.Z) * 0.5f;
+            float t = Math.Min(Math.Abs(d.X) > 1e-4f ? hx / Math.Abs(d.X) : float.MaxValue, Math.Abs(d.Z) > 1e-4f ? hz / Math.Abs(d.Z) : float.MaxValue);
+            return c + d * (t + gap);
+        }
+
         /// <summary>第 wall 栋外墙的位置：它的外包范围离堡垒中心最远的那一角，再往外 outside 米（画面、“最薄弱的一栋”的进攻点用）。</summary>
         public Vec2 FortBuildingCorner(int wall, float outside)
         {

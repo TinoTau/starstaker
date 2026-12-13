@@ -71,7 +71,7 @@ namespace StarStaker.Sim.Tests
             int hz = s.Rules.TickHz; float r = s.Rules.Units[s.E[p].Unit].Radius;
             for (int t = 0; t < limitSec * hz; t++)
             {
-                if (s.Ended || (s.E[p].Alive && s.E[p].M.Pos.X >= untilX)) return t / (double)hz;
+                if (s.InnerClearedTick >= 0 || (s.E[p].Alive && s.E[p].M.Pos.X >= untilX)) return t / (double)hz;
                 if (!s.E[p].Alive) { Step(s, p, 0f, 0f, false); continue; }
                 var m = s.E[p].M;
                 bool grounded = m.Y <= s.Terrain.Ground(0, m.Pos.X, m.Pos.Z, r, m.Y) + 0.05f;
@@ -162,7 +162,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(r.Units[s.E[p].Unit].MaxShield, s.E[p].Shield);
             // 走到第一个检查点
             Assert.True(RunRight(s, p, c.Checkpoints[0].X, 30) >= 0);
-            Assert.Equal(0, s.InnerCheckpoint[0]);
+            Assert.Equal(0, s.InnerCheckpoint);
             var hit = log.Of(MatchEventType.InnerCheckpoint);
             Assert.Single(hit); Assert.Equal(p, hit[0].A); Assert.Equal(0, hit[0].B);
             // 从这里走进大缺口（不等板）：掉下去三次，每次都回到这个检查点
@@ -174,9 +174,9 @@ namespace StarStaker.Sim.Tests
                 for (int t = 0; t < (int)(r.Inner.RetrySec * r.TickHz) + 2; t++) Step(s, p, 0f, 0f, false);
                 Assert.True(s.E[p].Alive); Assert.Equal(c.Checkpoints[0].X, s.E[p].M.Pos.X, 2); Assert.Equal(c.Checkpoints[0].Y, s.E[p].M.Y, 2);
             }
-            Assert.Equal(4, s.InnerFails[0]); Assert.False(s.Ended);
+            Assert.Equal(4, s.InnerFails[0]); Assert.True(s.InnerClearedTick < 0);
             // 往回走碰到起点不会把检查点记回去
-            Assert.Equal(0, s.InnerCheckpoint[0]);
+            Assert.Equal(0, s.InnerCheckpoint);
         }
 
         // 整关能用标准数值从头走到尾：跳过缺口、跳上台阶、等会动的板、翻过矮墙、走上坡道，碰到终点就通关
@@ -190,18 +190,18 @@ namespace StarStaker.Sim.Tests
             var c = s.Terrain.Course;
             double took = RunRight(s, p, c.Goal.X + 5f, 120);
             Assert.True(took >= 0, "did not finish: stopped at x=" + s.E[p].M.Pos.X + " y=" + s.E[p].M.Y + " after " + s.InnerFails[0] + " falls");
-            Assert.True(s.Ended); Assert.Equal(0, s.Winner);
+            Assert.True(s.InnerClearedTick >= 0); Assert.False(s.Ended);   // ARC-R188：通关不结束对局（原来断言 Ended 与 Winner）
             Assert.True(s.InnerClearedTick > 0);
-            Assert.Equal(1, s.InnerCheckpoint[0]);                           // 两个检查点都碰到了
+            Assert.Equal(1, s.InnerCheckpoint);                           // 两个检查点都碰到了
             Assert.Equal(0, s.InnerFails[0]);                                // 这个闯关者一次都没掉下去
             var done = log.Of(MatchEventType.InnerCleared);
-            Assert.Single(done); Assert.Equal(p, done[0].A); Assert.Equal(0, done[0].B);
-            Assert.Single(log.Of(MatchEventType.MatchEnd));
+            Assert.Single(done); Assert.Equal(p, done[0].A); Assert.Equal(0, done[0].B); Assert.Equal(1, (int)done[0].C);   // 第一个到的
+            Assert.Empty(log.Of(MatchEventType.MatchEnd));                    // ARC-R188：通关不结束对局（原来断言有一次 MatchEnd）
             Assert.InRange(took, 8.0, 60.0);
         }
 
         [Fact]
-        public void TwoPlayersShareTheLevelAndEachKeepsTheirOwnCheckpoint()
+        public void TwoPlayersShareTheLevelAndTheFirstToTouchACheckpointOpensItForBoth()
         {
             MatchRuleSet r; Log log; int a;
             var s = Start(out r, out log, out a);
@@ -211,10 +211,14 @@ namespace StarStaker.Sim.Tests
             // 甲走到第一个检查点；乙留在起点
             int hz = r.TickHz; float rad = r.Units[s.E[a].Unit].Radius;
             Assert.True(RunRight(s, a, c.Checkpoints[0].X, 30) >= 0);
-            int qa = s.SlotOf[a], qb = s.SlotOf[b];
-            Assert.Equal(0, s.InnerCheckpoint[qa]); Assert.Equal(-1, s.InnerCheckpoint[qb]);
+            // ARC-R190：检查点全队共享，甲碰到就为两个人都开了（原来断言乙还是 -1，按新裁定改写）
+            Assert.Equal(0, s.InnerCheckpoint);
             Assert.Equal(c.Start.X, s.E[b].M.Pos.X, 1);
             Assert.True(rad > 0f && hz > 0);
+            // 乙掉下去：从甲开的检查点重生，不是起点
+            Put(s, b, c.Start.X, c.FailBelowY - 1f);
+            for (int t = 0; t < (int)((r.Inner.RetrySec + 0.5f) * hz); t++) Step(s, a, 0f, 0f, false);
+            Assert.True(s.E[b].Alive); Assert.Equal(c.Checkpoints[0].X, s.E[b].M.Pos.X, 2);
         }
 
         // ------------------------------------------------------------------ 机关（统一架构 A4 第二步；IW-020、IW-037；ARC-R65、R66）
@@ -290,7 +294,7 @@ namespace StarStaker.Sim.Tests
             Assert.True(t.Solids.BlocksBody(doorX, t.Course.PlaneZ, rad, deck + 0.05f, r.BodyHeight));
             Put(s, p, door.Min.X - rad - 0.3f, deck);
             for (int k = 0; k < 2 * r.TickHz; k++) Step(s, p, 1f, 0f, k % 15 == 0);       // 顶着门走、跳：过不去
-            Assert.True(s.E[p].M.Pos.X < door.Min.X); Assert.False(s.Ended);
+            Assert.True(s.E[p].M.Pos.X < door.Min.X); Assert.True(s.InnerClearedTick < 0);
             // 站到压力板旁边（不在板上）：不通；踩上去：通，门开
             Put(s, p, plate.Pos.X - plate.Radius - 0.5f, plate.Pos.Y); Idle(s, p, 0.5);
             Assert.Equal(0, s.MechState[PlateK]);
@@ -303,8 +307,8 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(1, s.MechState[PlateK]); Assert.Equal(1, s.MechState[DoorK]);
             // 现在走得过门，碰到终点
             Put(s, p, door.Min.X - rad - 0.3f, deck);
-            for (int k = 0; k < 4 * r.TickHz && !s.Ended; k++) Step(s, p, 1f, 0f, false);
-            Assert.True(s.Ended); Assert.Equal(0, s.Winner);
+            for (int k = 0; k < 4 * r.TickHz && s.InnerClearedTick < 0; k++) Step(s, p, 1f, 0f, false);
+            Assert.True(s.InnerClearedTick >= 0); Assert.False(s.Ended);   // ARC-R188：通关不结束对局（原来断言 Ended 与 Winner）
         }
 
         // ARC-R66（用户）：门要关上时门框里有人——“等人走开再关”。这里把测试关的压力板改成“踩着才通”的那一种来试
@@ -598,6 +602,138 @@ namespace StarStaker.Sim.Tests
             Assert.Throws<ArgumentException>(() => SolidLevels.Register(bad));
         }
 
+        // ARC-R186（用户 2026-12-13 11:03）：“留好换成账号的接口就行，开始做4吧”——玩家关卡传上服务器：蓝图和通关录像拼成一份，服务器用与保存同一个核对收下
+        [Fact]
+        public void AnUploadCarriesTheLevelAndItsRecordingAndIsCheckedLikeSaving()
+        {
+            var bp = LevelBlueprint.Parse(Levels.SideTest().ToText());
+            MatchRuleSet r; int p;
+            var s = Play(bp, out r, out p, MatchRuleSet.UnitSword);
+            record = new List<InputCmd>();
+            Assert.True(RunRight(s, p, bp.Goal.X + 5f, 120) >= 0 && s.InnerClearedTick >= 0);
+            var proof = new LevelProof { LevelHash = bp.Hash(), Unit = MatchRuleSet.UnitSword, TickHz = r.TickHz, Inputs = record.ToArray() };
+            record = null;
+            string text = LevelUpload.Pack(bp.ToText(), proof.ToText()), why;
+            LevelProof got;
+            var back = LevelUpload.Check(text, out got, out why);
+            Assert.True(back != null, why);
+            Assert.Equal(bp.ToText(), back.ToText()); Assert.Equal(proof.ToText(), got.ToText());
+            Assert.NotNull(LevelUpload.Check(text.Replace("\n", "\r\n"), out got, out why));                     // Windows 的换行也认
+            // 录像没走到终点、只有蓝图、乱写的、太长的：都不收，并说出原因
+            var cut = new LevelProof { LevelHash = proof.LevelHash, Unit = proof.Unit, TickHz = proof.TickHz, Inputs = new InputCmd[proof.Inputs.Length - 2 * r.TickHz] };
+            Array.Copy(proof.Inputs, cut.Inputs, cut.Inputs.Length);
+            Assert.Null(LevelUpload.Check(LevelUpload.Pack(bp.ToText(), cut.ToText()), out got, out why)); Assert.Contains("without reaching the goal", why);
+            Assert.Null(LevelUpload.Check(bp.ToText(), out got, out why)); Assert.Contains(LevelUpload.Divider, why);
+            Assert.Null(LevelUpload.Check("level\n" + LevelUpload.Divider + "\nproof\n", out got, out why)); Assert.NotEqual("", why);
+            Assert.Null(LevelUpload.Check(new string('x', LevelUpload.MaxChars + 1), out got, out why)); Assert.Contains("longer than", why);
+        }
+
+        // ARC-R188（用户 2026-12-13 12:00）：“由于存在多人模式，且只要一个玩家抵达终点就算通关，所以应给后面的玩家继续抵达终点的机会，
+        // 这里就在通关以给出提示，玩家可以继续游玩，然后给出手动退出关卡的按钮即可”
+        // 原来通关那一刻对局就结束了、关卡规则全停：走出地板不算掉下去，站在看不见的地面上一直走（Unity 里联网试玩时看到的）
+        [Fact]
+        public void ReachingTheGoalClearsTheLevelButPlayGoesOnForEveryoneElse()
+        {
+            var bp = LevelBlueprint.Parse("level my-leveldraft-test 1 side 32 0.5 64\nstart 6.153579,0.70146275,32\ngoal 12.844302,0.70146275,32\nsolid 9.294302,-0.29853725,32 4,1,1.5 0 0 0\n");
+            MatchRuleSet r; int p;
+            var s = Play(bp, out r, out p);
+            var log = new Log(); s.Events = log;
+            int q = s.JoinPlayer(0, MatchRuleSet.UnitSword);
+            Assert.True(q >= 0);
+            for (int t = 0; t < 5 * r.TickHz && s.InnerClearedTick < 0; t++) Step(s, p, 1f, 0f, false);
+            Assert.True(s.InnerClearedTick >= 0); Assert.False(s.Ended);
+            var reached = log.Of(MatchEventType.InnerCleared);
+            Assert.Single(reached); Assert.Equal(p, reached[0].A); Assert.Equal(1, (int)reached[0].C);   // 第一个到的：关卡通关
+            Assert.Equal(s.InnerClearedTick / (float)r.TickHz, reached[0].V, 3);   // 用时从进来那一刻算（ARC-R191）：甲在第 0 个 tick 进来
+            Assert.Equal(0, reached[0].D);   // 乙在房间里：不是单人闯关（ARC-R195）
+            // 接着往右走出地板：照样算掉下去一次，回到起点（关卡规则没停）
+            int fails = s.InnerFails[s.SlotOf[p]];
+            for (int t = 0; t < 6 * r.TickHz && s.InnerFails[s.SlotOf[p]] == fails; t++) Step(s, p, 1f, 0f, false);
+            Assert.Equal(fails + 1, s.InnerFails[s.SlotOf[p]]);
+            Idle(s, p, r.Inner.RetrySec + 0.2);
+            Assert.True(s.E[p].Alive); Assert.Equal(bp.Start.X, s.E[p].M.Pos.X, 2);
+            // 再走到终点：同一个人不再报
+            for (int t = 0; t < 5 * r.TickHz && s.E[p].M.Pos.X < bp.Goal.X; t++) Step(s, p, 1f, 0f, false);
+            Idle(s, p, 0.5);
+            Assert.Single(log.Of(MatchEventType.InnerCleared));
+            // 后面的人到终点：报一次（不是第一个）
+            Put(s, q, bp.Goal.X, bp.Goal.Y); Idle(s, p, 0.2);
+            reached = log.Of(MatchEventType.InnerCleared);
+            Assert.Equal(2, reached.Count); Assert.Equal(q, reached[1].A); Assert.Equal(0, (int)reached[1].C);
+            Assert.Equal((reached[1].Tick - 0) / (float)r.TickHz, reached[1].V, 3);   // 乙也是第 0 个 tick 进来的
+            Assert.False(s.Ended);
+            // 他离开、又有人进来坐同一个位置：新来的人到了也报
+            s.LeavePlayer(q); int q2 = s.JoinPlayer(0, MatchRuleSet.UnitSword);
+            Put(s, q2, bp.Goal.X, bp.Goal.Y); Idle(s, p, 0.2);
+            Assert.Equal(3, log.Of(MatchEventType.InnerCleared).Count);
+        }
+
+        // 2026-12-13 在 Unity 里上传时发现：Unity（Mono）和服务器（.NET 8）把同一个 float 写成不同的文字，关卡指纹对不上，服务器说录像对的是别的版本。
+        // 现在由 FloatText 自己写：最短、读得回同一个数、排版和 .NET 8 的 "R" 一样（Mono 上另外对过 40 万个数，逐字相同）
+        [Fact]
+        public void NumbersInLevelTextAreWrittenTheSameEverywhereAndReadBackExactly()
+        {
+            Assert.Equal("0.1", FloatText.Of(0.1f)); Assert.Equal("-0", FloatText.Of(-0f)); Assert.Equal("0", FloatText.Of(0f));
+            Assert.Equal("1E+09", FloatText.Of(1e9f)); Assert.Equal("100000000", FloatText.Of(1e8f));
+            Assert.Equal("0.0001", FloatText.Of(0.0001f)); Assert.Equal("1E-05", FloatText.Of(1e-5f));
+            Assert.Equal("-0.053256635", FloatText.Of(-0.053256635f));   // Mono 的 "R" 写成 -0.0532566346
+            Assert.Equal("1E-45", FloatText.Of(float.Epsilon)); Assert.Equal("3.4028235E+38", FloatText.Of(float.MaxValue));
+            var r = new Random(7); var b = new byte[4];
+            for (int i = 0; i < 20000; i++)
+            {
+                r.NextBytes(b); float v = BitConverter.ToSingle(b, 0);
+                if (float.IsNaN(v) || float.IsInfinity(v)) continue;
+                string t = FloatText.Of(v);
+                Assert.Equal(v, float.Parse(t, System.Globalization.CultureInfo.InvariantCulture));
+                Assert.Equal(v.ToString("R", System.Globalization.CultureInfo.InvariantCulture), t);   // 测试跑在 .NET 8 上：和它的 "R" 一样，已有的关卡文字不变
+            }
+        }
+
+        // ARC-R187（用户 2026-12-13 11:15）：“应该允许用户建造内部世界以后不提交，暂存草稿，只是自己未通关时不能上传”
+        [Fact]
+        public void ADraftCanBeKeptAtAnyTimeButOnlyAClearedLevelGoesUp()
+        {
+            // 搭了一半：没有起点、没有终点，也能存，读回来还是这一份；但它不能试玩、上传、开房间
+            var ed = new LevelEditor { Name = "half-done" };
+            ed.Place(Piece("floor 8x2"), 10f, 3f);
+            var d = ed.Place(Piece("door"), 12f, 5.75f); var pl = ed.Place(Piece("plate (stays)"), 9f, 4.07f);
+            Assert.Null(ed.Connect(pl.Id, d.Id));
+            string proofText, why;
+            string text = ed.SaveDraft(null, out proofText, out why);
+            Assert.NotNull(text); Assert.Null(proofText); Assert.Contains("needs a start", why);
+            var bp = LevelBlueprint.Parse(text);
+            Assert.True(bp.NoStart && bp.NoGoal);
+            Assert.Equal(new[] { "the level needs a start", "the level needs a goal" }, bp.Validate().ToArray());
+            var back = LevelEditor.FromBlueprint(bp);
+            Assert.Equal(text, back.ToBlueprint().ToText());
+            Assert.Equal(ed.Problems(), back.Problems());
+            Assert.Throws<ArgumentException>(() => SolidLevels.Register(bp));
+            string level; LevelProof got;
+            Assert.False(back.TrySave(null, out level, out proofText, out why));
+            Assert.Null(LevelUpload.Check(LevelUpload.Pack(text, "proof 0 0 0\n"), out got, out why));
+            // 放上起点、终点之后照样读得回来；名字不能有空格（第一行就是名字），这时什么也不存
+            back.Place(Piece("START"), 7f, 5f); back.Place(Piece("GOAL"), 13f, 5f);
+            string text2 = back.SaveDraft(null, out proofText, out why);
+            Assert.False(LevelBlueprint.Parse(text2).NoStart); Assert.Null(proofText);
+            back.Name = "has space";
+            Assert.Null(back.SaveDraft(null, out proofText, out why)); Assert.Contains("without spaces", why);
+
+            // 通关过的：存的时候录像一起给出（之后可以上传）；改了一下再存，录像就不给了（要再通关一遍才能上传）
+            var side = LevelEditor.FromBlueprint(LevelBlueprint.Parse(Levels.SideTest().ToText()));
+            var sbp = side.ToBlueprint();
+            MatchRuleSet r; int p;
+            var sim = Play(sbp, out r, out p, MatchRuleSet.UnitSword);
+            record = new List<InputCmd>();
+            Assert.True(RunRight(sim, p, sbp.Goal.X + 5f, 120) >= 0 && sim.InnerClearedTick >= 0);
+            var proof = new LevelProof { LevelHash = sbp.Hash(), Unit = MatchRuleSet.UnitSword, TickHz = r.TickHz, Inputs = record.ToArray() };
+            record = null;
+            Assert.Equal(sbp.ToText(), side.SaveDraft(proof, out proofText, out why));
+            Assert.Equal(proof.ToText(), proofText);
+            side.Place(Piece("floor 8x2"), 60f, 20f);
+            Assert.NotNull(side.SaveDraft(proof, out proofText, out why));
+            Assert.Null(proofText); Assert.Contains("different version", why);
+        }
+
         // ARC-R71（用户 2026-12-12 08:58）：“必须让玩家搭建完以后自己通关一遍才能保存为蓝图进行使用或分享”；IWA-08：通关验证存成一份输入录像，重放确认
         [Fact]
         public void ARecordingOfTheAuthorClearingTheLevelProvesItAndNothingElseDoes()
@@ -606,7 +742,7 @@ namespace StarStaker.Sim.Tests
             MatchRuleSet r; int p;
             var s = Play(bp, out r, out p, MatchRuleSet.UnitSword);
             record = new List<InputCmd>();
-            Assert.True(RunRight(s, p, bp.Goal.X + 5f, 120) >= 0 && s.Ended);
+            Assert.True(RunRight(s, p, bp.Goal.X + 5f, 120) >= 0 && s.InnerClearedTick >= 0);
             var proof = new LevelProof { LevelHash = bp.Hash(), Unit = MatchRuleSet.UnitSword, TickHz = r.TickHz, Inputs = record.ToArray() };
             record = null;
             string why;
@@ -900,7 +1036,7 @@ namespace StarStaker.Sim.Tests
             float rad = s.Rules.Units[s.E[p].Unit].Radius;
             int ck = Array.FindIndex(s.Terrain.Mech, m => m.Kind == MechKind.Crate);   // 从编辑器里出来的那一份机关次序不同：按种类找
             for (int t = 0; t < 20 * hz && CrateAt(s, ck).X < bp.Mech[1].Pos.X - 0.1f; t++) Step(s, p, 1f, 0f, false);
-            return RunRight(s, p, bp.Goal.X + 5f, limitSec) >= 0 && s.Ended;
+            return RunRight(s, p, bp.Goal.X + 5f, limitSec) >= 0 && s.InnerClearedTick >= 0;
         }
 
         // 测试关本身：能通关；通关录像能验证（ARC-R71）；存成文本读回来一样（镜子的两个角度也在里面）
@@ -1437,6 +1573,89 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(0, s.MechState[0]);
         }
 
+        sealed class LatePipe : StarStaker.Sim.Net.IOutbox
+        {
+            public StarStaker.Sim.Net.ClientCore Core = new StarStaker.Sim.Net.ClientCore(); public double Now;
+            public void Send(byte[] data, int len) { Core.OnMessage(data, len, Now); }
+        }
+
+        // ARC-R201：“中途进来的人从最新的检查点开始加入闯关”——全队开到的检查点和有没有按下停止按钮都在快照里，观战时就知道；进场就在那个检查点
+        [Fact]
+        public void ALateJoinerSeesTheTeamsProgressAndStartsAtTheLatestCheckpoint()
+        {
+            var rules = MatchRuleSet.Create("inner-side-test", new MatchParams { Seed = 3, DynamicJoin = true, LagCompMaxMs = 350f });
+            var host = new StarStaker.Sim.Net.ArenaHost(rules, 0);
+            var buf = new byte[4096]; double now = 0;
+            var pa = new LatePipe(); int ida = host.Connect(pa);
+            host.Receive(ida, buf, pa.Core.WriteHello(buf, StarStaker.Sim.Net.Proto.SideAuto, StarStaker.Sim.Net.Proto.TierNone, "a"), 0);
+            Action<int> run = ticks => { for (int k = 0; k < ticks; k++) { now += 1000.0 / rules.TickHz; pa.Now = now; host.Tick(now); } };
+            run(10);
+            int a = pa.Core.Entity; Assert.True(a >= 0);
+            var c = host.Sim.Terrain.Course;
+            Put(host.Sim, a, c.Checkpoints[0].X, c.Checkpoints[0].Y); run(5);
+            Assert.Equal(0, host.Sim.InnerCheckpoint);
+            Put(host.Sim, a, c.Goal.X, c.Goal.Y); run(5);
+            Assert.Equal(a, host.Sim.InnerClearedBy);
+            // 乙这时才来：先观战（客户端播闯入的镜头），快照里已经有进度
+            var pb = new LatePipe(); int idb = host.Connect(pb);
+            host.Receive(idb, buf, pb.Core.WriteHello(buf, StarStaker.Sim.Net.Proto.SideSpectator, StarStaker.Sim.Net.Proto.TierNone, "b"), now);
+            for (int k = 0; k < 10; k++) { now += 1000.0 / rules.TickHz; pa.Now = now; pb.Now = now; host.Tick(now); }
+            Assert.True(pb.Core.Entity < 0);
+            Assert.Equal(0, pb.Core.InnerCheckpoint); Assert.Equal(a, pb.Core.InnerClearedBy);
+            // 进场：出现在全队开到的检查点
+            host.Receive(idb, buf, pb.Core.WriteJoin(buf, StarStaker.Sim.Net.Proto.SideAuto), now);
+            for (int k = 0; k < 5; k++) { now += 1000.0 / rules.TickHz; pa.Now = now; pb.Now = now; host.Tick(now); }
+            int b = pb.Core.Entity; Assert.True(b >= 0 && b != a);
+            Assert.Equal(c.Checkpoints[0].X, host.Sim.E[b].M.Pos.X, 2);
+        }
+
+        // ARC-R195：“一人才有挑战速通，获得奖励”——一路上房间里只有自己才算单人；中途有人进来就不算了
+        [Fact]
+        public void OnlyARunWithNobodyElseInTheRoomCountsAsSolo()
+        {
+            var bp = LevelBlueprint.Parse("level solo 1 side 32 0.5 64\nstart 6.153579,0.70146275,32\ngoal 12.844302,0.70146275,32\nsolid 9.294302,-0.29853725,32 4,1,1.5 0 0 0\n");
+            MatchRuleSet r; int p;
+            var s = Play(bp, out r, out p);
+            var log = new Log(); s.Events = log;
+            for (int t = 0; t < 5 * r.TickHz && s.InnerClearedTick < 0; t++) Step(s, p, 1f, 0f, false);
+            var reached = log.Of(MatchEventType.InnerCleared);
+            Assert.Single(reached); Assert.Equal(1, reached[0].D);   // 一个人从头到尾
+            // 另一局：甲走到一半，乙进来，甲再到终点就不算单人；乙进来时房间里已经有人，也不算
+            s = Play(bp, out r, out p); log = new Log(); s.Events = log;
+            Idle(s, p, 0.3);
+            int q = s.JoinPlayer(0, MatchRuleSet.UnitSword);
+            for (int t = 0; t < 5 * r.TickHz && s.InnerClearedTick < 0; t++) Step(s, p, 1f, 0f, false);
+            Put(s, q, bp.Goal.X, bp.Goal.Y); Idle(s, p, 0.2);
+            reached = log.Of(MatchEventType.InnerCleared);
+            Assert.Equal(2, reached.Count); Assert.Equal(0, reached[0].D); Assert.Equal(0, reached[1].D);
+        }
+
+        // ARC-R199（用户 2026-12-13）：“压力板显示数字……但数字不能超过在房间里的最大人数”；ARC-R195：一个人也能过
+        [Fact]
+        public void APlateAsksForAtMostAsManyPlayersAsAreInTheRoom()
+        {
+            var plate = new MechPart { Kind = MechKind.Plate, Pos = new Vec3(12f, 2f, 32f), Radius = 1.2f, People = 3 };
+            MatchRuleSet r; int a;
+            var s = Play(Flat(new[] { plate, new MechPart { Kind = MechKind.Door, Solid = 1, Inputs = new[] { 0 } } }, 30f), out r, out a);
+            // 只有一个人：踩上去就开
+            Put(s, a, 12f, 2f); Idle(s, a, 0.3);
+            Assert.Equal(1, s.MechState[0]);
+            Put(s, a, 6f, 2f); Idle(s, a, 0.3);
+            Assert.Equal(0, s.MechState[0]);
+            // 两个人在场：一个人踩不开，两个人都踩上才开（板上写的是 3）
+            int b = s.JoinPlayer(0, MatchRuleSet.UnitSword);
+            Put(s, b, 6f, 2f); Put(s, a, 12f, 2f); Idle(s, a, 0.3);
+            Assert.Equal(0, s.MechState[0]);
+            Put(s, b, 12.9f, 2f); Idle(s, a, 0.3);
+            Assert.Equal(1, s.MechState[0]);
+            // 第三个人进来了：两个人又不够了
+            int c = s.JoinPlayer(0, MatchRuleSet.UnitSword);
+            Put(s, c, 6f, 2f); Idle(s, a, 0.3);
+            Assert.Equal(0, s.MechState[0]);
+            Put(s, c, 11.2f, 2f); Idle(s, a, 0.3);
+            Assert.Equal(1, s.MechState[0]);
+        }
+
         // 客户端预测弹跳垫与气流用的是同一段规则：被弹起来、被托起来的一路上不被校正
         [Fact]
         public void TheClientPredictsBouncePadsAndWind()
@@ -1791,11 +2010,11 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(MatchRuleSet.UnitSword, s.E[p].Unit);                        // 没换成
             // 还没碰过的检查点：把人直接放到它旁边一点（没碰到），不能换
             Put(s, p, 30f + r.Inner.SwitchRadius - 0.2f, 2f);
-            Assert.Equal(-1, s.InnerCheckpoint[s.SlotOf[p]]);
+            Assert.Equal(-1, s.InnerCheckpoint);
             Assert.False(s.CanSwitchHere(p));
             // 碰到了：能换
             Put(s, p, 30f, 2f); Idle(s, p, 0.2);
-            Assert.Equal(0, s.InnerCheckpoint[s.SlotOf[p]]);
+            Assert.Equal(0, s.InnerCheckpoint);
             Assert.Equal(WearResult.Ok, s.TryWear(p, mine, out why));
             Assert.Equal(MatchRuleSet.UnitRifle, s.E[p].Unit);
         }
@@ -2397,6 +2616,52 @@ namespace StarStaker.Sim.Tests
             float after = s.E[p].Shield; Idle(s, p, 2); Assert.True(s.E[p].Shield >= after);
         }
 
+        // ARC-R205（用户 2026-12-13 14:11）：“击败守卫以后按钮的保护罩消失，玩家才能碰到按钮。所有通关按钮只要身体接触就可以了，不需要单独按键”
+        // ARC-R206（用户 2026-12-13 14:32）：“在放置终点按钮的附近划一个区域……只要这个区域里有守卫，终点按钮就无法被触发，
+        // 玩家把这个区域的守卫消灭，或者把守卫引出区域，都可以触发终点按钮”（取代 R205 后做的“守卫全被击败过一次罩子才消失、之后一直开着”，那个测试改写成这一个）
+        [Fact]
+        public void TheStopButtonIsCoveredWhileAGuardIsInsideItsZone()
+        {
+            var bp = Flat(new MechPart[0]); bp.Name = "goalzone";
+            bp.HasGoalZone = true; bp.GoalZonePos = new Vec3(52f, 2f, 32f); bp.GoalZoneHalf = new Vec3(8f, 2f, 1.5f);   // 底面中心在地面上（ARC-R207 起写的是底面）
+            bp.Guards = new[] { new LevelGuard { Pos = new Vec3(30f, 2f, 32f) }, new LevelGuard { Pos = new Vec3(50f, 2f, 32f) } };   // 一个在区外，一个在区里（按 x 排，编辑器也这么排）
+            Assert.Empty(bp.Validate());
+            string text = bp.ToText();
+            Assert.Contains("goalzone 52,2,32 8,2,1.5", text);
+            Assert.Equal(text, LevelBlueprint.Parse(text).ToText());
+            var ed = LevelEditor.FromBlueprint(LevelBlueprint.Parse(text));
+            Assert.Single(ed.Items.FindAll(x => x.Kind == EditKind.GoalZone));
+            Assert.Equal(text, ed.ToBlueprint().ToText());   // 编辑器里也带着
+            MatchRuleSet r; int p;
+            var s = PlayLevel(bp, out r, out p);
+            int inside = GuardOf(s, 1), outside = GuardOf(s, 0);   // 守卫按 x 排：30 的在前
+            Assert.Equal(50f, s.E[inside].M.Pos.X, 1);
+            Idle(s, p, 0.1);
+            Assert.True(s.InnerCoverUp);
+            // 区里有守卫：身体碰到按钮也不算
+            Put(s, p, bp.Goal.X, bp.Goal.Y); Idle(s, p, 0.3);
+            Assert.True(s.InnerClearedTick < 0);
+            // 把区里的守卫引出去（这里直接挪到区外）：罩子没了，站在按钮上的人当场算按下（不用按键）
+            Put(s, inside, 40f, 2f); s.Step();
+            Assert.False(s.InnerCoverUp);
+            Assert.True(s.InnerClearedTick >= 0);
+            // 另一局：消灭区里的守卫也行；区外的守卫活着不碍事
+            s = PlayLevel(bp, out r, out p); inside = GuardOf(s, 1);
+            Put(s, p, bp.Goal.X, bp.Goal.Y); Idle(s, p, 0.2);
+            Assert.True(s.InnerCoverUp && s.InnerClearedTick < 0);
+            var w = r.Weapons[r.Units[s.E[p].Unit].Weapon];
+            for (int k = 0; k < 200 && s.E[inside].Alive; k++) s.Damage(p, 0, inside, w);   // 一下伤害有上限：多打几下
+            Assert.False(s.E[inside].Alive);
+            s.Step();
+            Assert.False(s.InnerCoverUp); Assert.True(s.InnerClearedTick >= 0);
+            // 守卫走回区里（或者复活回来）又会罩上：这里把区外那个守卫挪进去
+            int other = GuardOf(s, 0);
+            Put(s, other, 54f, 2f); s.Step();
+            Assert.True(s.InnerCoverUp);
+            // 没有终点区的关卡：从来不罩
+            Assert.DoesNotContain("goalzone", Levels.SideTest().ToText());
+        }
+
         // 归位的守卫从玩家身上穿过去（2026-12-12 发现：路上站着人，它被挡住、回不了岗位）
         [Fact]
         public void AHomingGuardRunsThroughAPlayerStandingInItsWay()
@@ -2895,15 +3160,15 @@ namespace StarStaker.Sim.Tests
             MatchRuleSet r; int p;
             var s = PlayLevel(Levels.Showcase(), out r, out p, MatchRuleSet.UnitSword);
             int q = s.SlotOf[p]; float lastX = s.E[p].M.Pos.X, best = lastX; int stuck = 0; string where = "";
-            for (int t = 0; t < 30 * 240 && s.InnerCheckpoint[q] < 3; t++)
+            for (int t = 0; t < 30 * 240 && s.InnerCheckpoint < 3; t++)
             {
                 float x = s.E[p].M.Pos.X;
                 stuck = Math.Abs(x - lastX) < 0.01f ? stuck + 1 : 0; lastX = x;
                 if (x > best) best = x;
                 Step(s, p, 1f, 0f, stuck > 3 && (t / 10) % 2 == 0);                 // 走不动了：隔一会儿跳一下
-                if (t % 900 == 0) where += " t" + (t / 30) + "s:x" + x.ToString("0") + "/cp" + s.InnerCheckpoint[q] + "/fails" + s.InnerFails[q];
+                if (t % 900 == 0) where += " t" + (t / 30) + "s:x" + x.ToString("0") + "/cp" + s.InnerCheckpoint + "/fails" + s.InnerFails[q];
             }
-            Assert.True(s.InnerCheckpoint[q] >= 3, "got no further than x=" + best + " (checkpoint " + s.InnerCheckpoint[q] + ", fails " + s.InnerFails[q] + "):" + where);
+            Assert.True(s.InnerCheckpoint >= 3, "got no further than x=" + best + " (checkpoint " + s.InnerCheckpoint + ", fails " + s.InnerFails[q] + "):" + where);
         }
 
         static int Piece(string name) { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new ArgumentException(name); }
@@ -2985,7 +3250,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(Levels.SideTest().Solids.Length, bp.Solids.Length); Assert.Equal(Levels.SideTest().Mech.Length, bp.Mech.Length); Assert.Equal(Levels.SideTest().Movers.Length, bp.Movers.Length);
             MatchRuleSet r; int p;
             var s = Play(bp, out r, out p, MatchRuleSet.UnitSword);
-            Assert.True(RunRight(s, p, bp.Goal.X + 5f, 120) >= 0 && s.Ended, "side test from the editor not cleared; at x=" + s.E[p].M.Pos.X);
+            Assert.True(RunRight(s, p, bp.Goal.X + 5f, 120) >= 0 && s.InnerClearedTick >= 0, "side test from the editor not cleared; at x=" + s.E[p].M.Pos.X);
             var puzzle = LevelEditor.FromBlueprint(Levels.PuzzleTest());
             Assert.Empty(puzzle.Problems());
             var pb = puzzle.ToBlueprint();

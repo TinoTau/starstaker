@@ -294,11 +294,11 @@ namespace StarStaker.Sim.Tests
             PutAt(s, p, new Spot(3, cp.Pos, cp.Y));
             Idle(s, p, 0.2);
             Assert.True(s.E[p].Alive);
-            Assert.Equal(-1, s.InnerCheckpoint[q]);
+            Assert.Equal(-1, s.InnerCheckpoint);
             // 在星球上走到检查点跟前：记下
             PutAt(s, p, cp);
             Idle(s, p, 0.2);
-            Assert.Equal(0, s.InnerCheckpoint[q]);
+            Assert.Equal(0, s.InnerCheckpoint);
             Assert.Equal(2, s.InnerMark(p).Room);
             // 倒下：回到星球上的那个检查点
             s.Damage(-1, -1, 0, p, s.Rules.Weapons[MatchRuleSet.WeaponEnvironment], 1e6f, 0, 0, -1);
@@ -496,6 +496,42 @@ namespace StarStaker.Sim.Tests
         }
 
         static Spot OnBigPlanet(Simulation s, float dx, float dy, float dz) { return s.Terrain.Rooms.ToRoom(new Vec3(60f + dx, 24f + dy, 60f + dz)); }
+
+        // ARC-R207（用户 2026-12-13 14:41）：“迷你星球和壳也能作为终点房间，所以终点区域需要能够画在曲面上”
+        [Fact]
+        public void AGoalZoneOnThePlanetFollowsTheSphereAndCoversTheButtonWhileAGuardIsInIt()
+        {
+            var ed = LevelEditor.FromBlueprint(BigPlanet(null));
+            int zp = -1, gp = -1;
+            for (int k = 0; k < LevelEditor.Catalogue.Length; k++) { if (LevelEditor.Catalogue[k].Kind == EditKind.GoalZone) zp = k; if (LevelEditor.Catalogue[k].Name == "guard (melee)") gp = k; }
+            var zone = ed.Place(zp, 60f, 24f, 41f);                  // 终点在星球 -Z 一侧：区也划在那里，编辑器把它的底贴到球面上
+            ed.Place(gp, 63f, 24f, 41.5f);                           // 区里一个守卫（贴着球面）
+            var bp = ed.ToBlueprint();
+            Assert.True(bp.Validate().Count == 0, string.Join(" | ", bp.Validate()));
+            Assert.True(bp.HasGoalZone);
+            Assert.Equal(bp.ToText(), LevelEditor.FromBlueprint(LevelBlueprint.Parse(bp.ToText())).ToBlueprint().ToText());
+            int p; var s = Open(bp, out p);
+            var rooms = s.Terrain.Rooms;
+            Assert.Equal(2, rooms.RoomOfPoint(bp.GoalZonePos));
+            Assert.InRange(rooms.ToRoom(bp.GoalZonePos).Y, -0.05f, 0.05f);   // 底面贴着球面
+            int g = -1; for (int i = 0; i < s.Count; i++) if (s.E[i].Posted) g = i;
+            Idle(s, p, 0.2);
+            Assert.True(s.InnerCoverUp);                                    // 区里有守卫：按钮罩着
+            // 人站到终点上：罩着就不算
+            var goal = rooms.ToRoom(bp.Goal);
+            PutAt(s, p, goal); Idle(s, p, 0.2);
+            Assert.True(s.InnerClearedTick < 0);
+            // 把守卫挪到星球另一边（沿球面离区很远）：罩子没了，站着的人当场算按下
+            PutAt(s, g, OnBigPlanet(s, 0f, 0f, 19.5f)); s.SubmitInput(p, InputCmd.From(new Vec2(0f, 0f), 0f, 0), seq++, 0, -1f); s.Step();
+            Assert.False(s.InnerCoverUp);
+            Assert.True(s.InnerClearedTick >= 0);
+            // 区的范围按球面量：沿球面在区边上一点点里面的守卫算在区里，一点点外面的不算
+            var anchorOff = new Vec3(zone.HalfX - 0.3f, 0f, 0f);
+            PutAt(s, g, rooms.ToRoom(rooms.FromAnchor(bp.GoalZonePos, anchorOff))); s.Step();
+            Assert.True(s.InnerCoverUp);
+            PutAt(s, g, rooms.ToRoom(rooms.FromAnchor(bp.GoalZonePos, new Vec3(zone.HalfX + 0.3f, 0f, 0f)))); s.Step();
+            Assert.False(s.InnerCoverUp);
+        }
 
         [Fact]
         public void AGuardOnThePlanetChasesYouAroundItAndAttacks()

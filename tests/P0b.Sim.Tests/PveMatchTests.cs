@@ -2268,5 +2268,246 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(0, Built(s));
             Assert.False(TurretFires(s, s.Terrain.FortBuildingAt(true, false)));
         }
+
+        // ------------------------------------------------------------------ 从外面闯进内部世界（ARC-R203 第 2 步的模拟那一半；ARC-R03、R12、R13、R210、R212、R214）
+
+        static Simulation InfiltrationSim(InfiltrationMode mode, out Log log, out int me)
+        {
+            var r = Quiet(MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Plain, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, LagCompMaxMs = 350f }));
+            r.Infiltration.Mode = mode;
+            var s = Start(r, out log);
+            me = s.SlotEntity[0];
+            Run(s, 0.2);
+            return s;
+        }
+
+        static void StandAt(Simulation s, int e, Vec2 p) { Put(s, e, p.X, p.Z); }
+
+        // ARC-R210（用户 2026-12-13 15:46）：“外墙上会给一个入口……玩家走到附近时头上会出现一个饼图进行倒计时，等待5秒以后进入内部世界”
+        [Fact]
+        public void StandingFiveSecondsAtAnEntranceTakesYouIntoThatBuildingsInnerWorld()
+        {
+            Log log; int me;
+            var s = InfiltrationSim(InfiltrationMode.Infiltrate, out log, out me);
+            int n = s.Terrain.FortBuildings;
+            Assert.Equal(6, s.FortEntrance.Length);
+            // 每栋都挂了关卡、都开着；外墙的入口在围墙外面，两座设施的入口在院子里、在设施外面
+            for (int b = 0; b < n; b++)
+            {
+                Assert.True(s.EntranceOpen(b));
+                var u = s.Terrain.Fort.Units[b]; var e = s.FortEntrance[b];
+                Assert.False(e.X >= u.Min.X && e.X <= u.Max.X && e.Z >= u.Min.Z && e.Z <= u.Max.Z);
+                float far = Math.Max(Math.Abs(e.X - s.Terrain.FortCentre.X), Math.Abs(e.Z - s.Terrain.FortCentre.Z));
+                if (u.Class == PartClass.Wall) Assert.True(far > s.Rules.Pve.Fort.HalfSize); else Assert.True(far < s.Rules.Pve.Fort.HalfSize - s.Rules.Pve.Fort.WallThickness);
+            }
+            int b0 = 4;   // 能源设施
+            StandAt(s, me, s.FortEntrance[b0]);
+            Run(s, 2.5);
+            Assert.False(s.IsAway(me));
+            Assert.InRange(s.InfiltrateProgress01(0), 0.45f, 0.55f);   // 饼图走了一半
+            // 走开：清零；回来重新数
+            StandAt(s, me, s.FortEntrance[b0] + new Vec2(s.Rules.Infiltration.EntranceRadius + 1f, 0f));
+            Run(s, 0.1);
+            Assert.Equal(0f, s.InfiltrateProgress01(0));
+            StandAt(s, me, s.FortEntrance[b0]);
+            Run(s, 4.9);
+            Assert.False(s.IsAway(me)); Assert.Equal(0, log.Count(MatchEventType.InnerEnter));
+            Run(s, 0.2);
+            Assert.True(s.IsAway(me)); Assert.Equal(b0, s.InnerAway[0]);
+            var ev = log.Of(MatchEventType.InnerEnter);
+            Assert.Single(ev); Assert.Equal(me, ev[0].A); Assert.Equal(b0, ev[0].B);
+        }
+
+        // ARC-R212：“玩家进入内部世界后身体留在原地，但不能攻击”；ARC-R214（15:58）：“玩家就在外部的身体变成半透明，无法被攻击”
+        [Fact]
+        public void TheBodyLeftOutsideStaysPutCannotAttackAndCannotBeHurtOrTargeted()
+        {
+            Log log; int me;
+            var s = InfiltrationSim(InfiltrationMode.Infiltrate, out log, out me);
+            StandAt(s, me, s.FortEntrance[0]);
+            Run(s, 5.2);
+            Assert.True(s.IsAway(me));
+            var at = s.E[me].M.Pos; float shield = s.E[me].Shield;
+            // 按着往前走、按着攻击：不动，也打不出去
+            for (int k = 0; k < 30; k++) { s.SubmitInput(me, InputCmd.From(new Vec2(1f, 0f), 0f, 1), seq++, 0, -1f); s.Step(); }
+            Assert.True(Vec2.DistSq(at, s.E[me].M.Pos) < 1e-4f);
+            Assert.Equal(0, log.Count(MatchEventType.Hit));
+            // 什么伤害都不算；土著那一方看不见他（不会把他当目标），自己一方看得见
+            s.Damage(-1, s.Rules.WildFaction, 0, me, W(s, MatchRuleSet.WeaponEnvironment), 1e6f, 0, 0, -1);
+            Assert.True(s.E[me].Alive); Assert.Equal(shield, s.E[me].Shield);
+            Run(s, 0.2);
+            Assert.False(s.Vis[s.Rules.WildFaction][me]);
+            Assert.True(s.Vis[s.E[me].Faction][me]);
+        }
+
+        // ARC-R212：“出来时回到入口处”；ARC-R07、R12：PvE 剧情模式里通关就渗透那一栋，一次性，被渗透过的不能再进
+        [Fact]
+        public void ComingOutAfterTheStopButtonInfiltratesTheBuildingOnceAndClosesItsEntrance()
+        {
+            Log log; int me;
+            var s = InfiltrationSim(InfiltrationMode.Infiltrate, out log, out me);
+            int b = s.Terrain.FortBuildingAt(true, false);
+            StandAt(s, me, s.FortEntrance[b]);
+            Run(s, 5.2);
+            Assert.True(s.IsAway(me));
+            s.E[me].M.Pos = s.FortEntrance[b] + new Vec2(1f, 1f);   // 外面的身体就算被挪了一点，出来也回到入口
+            s.ReturnFromInner(me, true);
+            Assert.False(s.IsAway(me));
+            Assert.True(Vec2.DistSq(s.FortEntrance[b], s.E[me].M.Pos) < 1e-6f);
+            Assert.True((s.FortDown[b] & BuildingDown.Infiltrated) != 0);
+            Assert.False(s.EntranceOpen(b));
+            var ret = log.Of(MatchEventType.InnerReturn);
+            Assert.Single(ret); Assert.Equal(b, ret[0].B); Assert.Equal(1, ret[0].C);
+            // 站在已经被渗透的那栋入口旁边：不再倒计时
+            Run(s, 6);
+            Assert.False(s.IsAway(me)); Assert.Equal(1, log.Count(MatchEventType.InnerEnter));
+            // 另一栋：进去了但没通关就出来（右上角离开），不渗透，入口还开着；不在里面的人调它是错
+            int b2 = s.Terrain.FortBuildingAt(false, true);
+            StandAt(s, me, s.FortEntrance[b2]);
+            Run(s, 5.2);
+            s.ReturnFromInner(me, false);
+            Assert.Equal(BuildingDown.None, s.FortDown[b2] & BuildingDown.Infiltrated);
+            Assert.True(s.EntranceOpen(b2));
+            // 出来就站在入口上：不马上又被送回去（2026-12-13 Unity 里遇到），要先走出那一圈再回来才重新倒计时
+            Run(s, 6);
+            Assert.False(s.IsAway(me)); Assert.Equal(0f, s.InfiltrateProgress01(0));
+            StandAt(s, me, s.FortEntrance[b2] + new Vec2(s.Rules.Infiltration.EntranceRadius + 1f, 0f));
+            Run(s, 0.1);
+            StandAt(s, me, s.FortEntrance[b2]);
+            Run(s, 5.2);
+            Assert.True(s.IsAway(me));
+            s.ReturnFromInner(me, false);
+            Assert.Throws<InvalidOperationException>(() => s.ReturnFromInner(me, true));
+        }
+
+        // ARC-R13：游历里的安保测试不造成停摆；ARC-R03：建筑被打成废墟以后内部世界不再允许进入
+        [Fact]
+        public void ASecurityTestNeverShutsABuildingDownAndARuinHasNoEntrance()
+        {
+            Log log; int me;
+            var s = InfiltrationSim(InfiltrationMode.SecurityTest, out log, out me);
+            StandAt(s, me, s.FortEntrance[5]);
+            Run(s, 5.2);
+            s.ReturnFromInner(me, true);
+            Assert.Equal(BuildingDown.None, s.FortDown[5] & BuildingDown.Infiltrated);
+            Assert.True(s.EntranceOpen(5));
+            Assert.Equal(0, log.Of(MatchEventType.InnerReturn)[0].C);
+            int w = s.Terrain.FortBuildingAt(true, true);
+            Raze(s, w);
+            Assert.False(s.EntranceOpen(w));
+            StandAt(s, me, s.FortEntrance[w]);
+            Run(s, 6);
+            Assert.False(s.IsAway(me));
+        }
+
+        // ARC-R212：现有的守堡垒 PvE（以及 PvP）不开放入口；规则集不开就没有入口、没有饼图，快照也不多写
+        [Fact]
+        public void WithoutInfiltrationThereAreNoEntrancesAndTheSnapshotCarriesNothingExtra()
+        {
+            Log log; int me;
+            var s = InfiltrationSim(InfiltrationMode.None, out log, out me);
+            Assert.Empty(s.FortEntrance); Assert.False(s.EntranceOpen(0)); Assert.False(s.IsAway(me));
+            Assert.Equal(InfiltrationMode.None, MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, CivLevel = 1, Party = 1, DynamicJoin = true }).Infiltration.Mode);
+            Assert.Equal(InfiltrationMode.None, MatchRuleSet.PublicArena().Infiltration.Mode);
+            // 开着的时候：快照多一段，一人一行（饼图几成、在哪一栋里面），读回来对得上
+            var s2 = InfiltrationSim(InfiltrationMode.Infiltrate, out log, out me);
+            StandAt(s2, me, s2.FortEntrance[1]);
+            Run(s2, 2.5);
+            var w = new W(new byte[Proto.MaxMessage]);
+            Proto.WriteSnapshot(ref w, s2, me, s2.E[me].Faction, null);
+            var rd = new R(w.B, 0, w.N); rd.U8();
+            var h = Proto.ReadSnapshotHeader(ref rd, false, true);
+            Assert.Single(h.InfEntity); Assert.Equal(me, h.InfEntity[0]); Assert.Equal(-1, h.InfBuilding[0]); Assert.InRange(h.InfProgress[0], 0.45f, 0.55f);
+            Run(s2, 2.7);
+            w = new W(new byte[Proto.MaxMessage]);
+            Proto.WriteSnapshot(ref w, s2, me, s2.E[me].Faction, null);
+            rd = new R(w.B, 0, w.N); rd.U8();
+            h = Proto.ReadSnapshotHeader(ref rd, false, true);
+            Assert.Equal(1, h.InfBuilding[0]); Assert.Equal(0f, h.InfProgress[0]);
+        }
+
+        // ARC-R212：人进了建筑的内部世界，外面的身体留在原地；客户端断开外面这条连接去连里面的房间，出来以后连回外面、回到入口。
+        // 两条连接的先后不一定：连回外面可能比“离开了里面的房间”先到，这时等那一条到了再算通没通关
+        [Fact]
+        public void TheOuterRoomKeepsTheBodyWhileThePlayerIsInsideAndPutsItBackAtTheEntrance()
+        {
+            var rules = MatchRuleSet.Create("pve-infiltration-test", new MatchParams { Seed = 1, Landform = Landform.Plain, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, LagCompMaxMs = 350f });
+            Assert.Equal(InfiltrationMode.Infiltrate, rules.Infiltration.Mode);
+            var host = new ArenaHost(rules, 0);
+            var buf = new byte[4096]; double now = 0;
+            Action<double> run = sec => { int n = (int)Math.Round(sec * rules.TickHz); for (int k = 0; k < n; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); } };
+            Func<string, InnerTests.NetPipe> connect = key =>
+            {
+                var pipe = new InnerTests.NetPipe { Now = now };
+                int id = host.Connect(pipe); host.SetSessionKey(id, key);
+                host.Receive(id, buf, pipe.Core.WriteHello(buf, rules.Pve.Defenders, Proto.TierNone, "p"), now);
+                lastId = id;
+                return pipe;
+            };
+            var a = connect("guest:aaaaaaaa"); int ida = lastId;
+            var c = connect("guest:cccccccc"); int idc = lastId;   // 主动 PvE 开打以后不能再进：两个人一开始就进
+            run(0.2);
+            int e = a.Core.Entity; Assert.True(e >= 0);
+            int b = host.Sim.Terrain.FortBuildingAt(true, false);
+            Put(host.Sim, e, host.Sim.FortEntrance[b].X, host.Sim.FortEntrance[b].Z);
+            run(5.2);
+            Assert.True(host.Sim.IsAway(e));
+            // 客户端连里面的房间可能比服务器处理完“断开外面”还早（2026-12-13 Unity 里遇到：里面的房间被拒绝）：这时也认得出他在第 b 栋里面
+            Assert.Equal(b, host.ParkedBuilding("guest:aaaaaaaa"));
+            host.InnerStarted("guest:aaaaaaaa");
+            // 断开外面：身体停放着（还在场、还在里面），房间不能关
+            host.Disconnect(ida);
+            Assert.Equal(1, host.ParkedCount); Assert.Equal(b, host.ParkedBuilding("guest:aaaaaaaa"));
+            Assert.True(host.Sim.E[e].Deployed); Assert.True(host.Sim.IsAway(e));
+            // 已经连进了里面：在里面待多久都等
+            run(40);
+            Assert.Equal(1, host.ParkedCount); Assert.True(host.Sim.E[e].Deployed);
+            // 先连回外面（接回同一个身体，不算新进场；开打以后新进场会被拒绝，接回不会），后到“离开了里面、按过停止按钮”：这时才回到入口、渗透那一栋
+            var a2 = connect("guest:aaaaaaaa");
+            run(0.2);
+            Assert.Equal(e, a2.Core.Entity); Assert.Equal(0, host.ParkedCount);
+            Assert.True(host.Sim.IsAway(e));
+            host.InnerDone("guest:aaaaaaaa", true, now);
+            Assert.False(host.Sim.IsAway(e));
+            Assert.True((host.Sim.FortDown[b] & BuildingDown.Infiltrated) != 0);
+            Assert.True(Vec2.DistSq(host.Sim.FortEntrance[b], host.Sim.E[e].M.Pos) < 1e-4f);
+            // 另一个人：进去以后出来了（没通关）但一直没连回外面——过一阵就当他走了
+            int ec = c.Core.Entity; Assert.True(ec >= 0); int b2 = host.Sim.Terrain.FortBuildingAt(false, true);
+            Put(host.Sim, ec, host.Sim.FortEntrance[b2].X, host.Sim.FortEntrance[b2].Z);
+            run(5.2);
+            host.Disconnect(idc);
+            host.InnerStarted("guest:cccccccc");
+            host.InnerDone("guest:cccccccc", false, now);
+            Assert.Equal(1, host.ParkedCount);
+            run(ArenaHost.ParkWaitBackSec + 1);
+            Assert.Equal(0, host.ParkedCount); Assert.False(host.Sim.E[ec].Deployed);
+            Assert.Equal(BuildingDown.None, host.Sim.FortDown[b2] & BuildingDown.Infiltrated);
+        }
+        static int lastId;
+
+        // ARC-R216（用户 2026-12-13 17:29）：“玩家在自己或者其他人的产区闲逛时可以通过建筑的入口处开启渗透测试，进入内部世界，进行内部世界的闯关。而不是需要打PVE对局”
+        [Fact]
+        public void WanderingTheZoneWithoutAPveMatchStillLetsYouIntoTheBuildingsAsASecurityTest()
+        {
+            var r = MatchRuleSet.Create("zone-visit", new MatchParams { Seed = 1, Landform = Landform.Plain, TerrainSeed = 1, DynamicJoin = true, LagCompMaxMs = 350f });
+            Assert.False(r.Pve.Active); Assert.Equal(InfiltrationMode.SecurityTest, r.Infiltration.Mode);
+            Assert.Throws<ArgumentException>(() => MatchRuleSet.Create("zone-visit", new MatchParams { Seed = 1, CivLevel = 1, Party = 1, DynamicJoin = true }));   // 闲逛没有对局
+            Log log;
+            var s = Start(r, out log);
+            int me = s.SlotEntity[0];
+            // 没有对局：没有土著、没有对局时钟；堡垒照样在（同一座内置堡垒、六栋、都挂了关卡），入口都开着
+            Assert.Equal(PvePhase.None, s.Phase);
+            Assert.True(s.Terrain.HasFort); Assert.Equal(6, s.Terrain.FortBuildings);
+            for (int b = 0; b < 6; b++) Assert.True(s.EntranceOpen(b));
+            Run(s, 0.2);
+            StandAt(s, me, s.FortEntrance[4]);
+            Run(s, 5.2);
+            Assert.True(s.IsAway(me));
+            s.ReturnFromInner(me, true);
+            // 安保测试：通关了也不停摆（ARC-R13）
+            Assert.Equal(BuildingDown.None, s.FortDown[4]); Assert.True(s.EntranceOpen(4));
+            Run(s, 60);
+            Assert.False(s.Ended);
+        }
     }
 }

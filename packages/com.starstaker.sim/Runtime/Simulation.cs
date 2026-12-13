@@ -268,6 +268,7 @@ namespace StarStaker.Sim
             InitRobotEnhance();
             if (rules.Growth.Enabled) InitGrowth();
             if (rules.Inner.Enabled) InitInner();
+            if (InfiltrationOn) InitInfiltration();   // 要在堡垒（InitPve）之后：入口按定型出来的建筑算
             if (Terrain.Mech != null) InitMech();
 
             float ms = 0, reach = 0;
@@ -637,6 +638,7 @@ namespace StarStaker.Sim
             UpdateArenaClock();
             if (Rules.Pve.Active) StepPve();
             if (Rules.Inner.Enabled) StepInner();
+            if (InfiltrationOn) StepInfiltration();
             UpdateRespawns();
             RebuildSpatial();
             if (Rules.VisibilityEveryTicks <= 1 || Tick % Rules.VisibilityEveryTicks == 0) UpdateVisibility();
@@ -853,6 +855,10 @@ namespace StarStaker.Sim
                 }
             }
             if (RogMain != null) { EyeVisibility(); StatusVisibility(); }
+            // 人在内部世界里（ARC-R214）：敌方看不见外面的身体，不会把它当目标；自己一方照样看得见（半透明，告诉队友他在里面）
+            if (InnerAway.Length > 0)
+                for (int t = 0; t < Count; t++)
+                    if (IsAway(t)) for (int f = 0; f < Vis.Length; f++) if (Rules.IsHostile(f, E[t].Faction)) Vis[f][t] = false;
         }
 
         /// <summary>f 一方有没有人看得见 room 号房间里 (p, py) 处的东西：只有同一个房间里的人看得见（ARC-R155）。</summary>
@@ -1187,7 +1193,8 @@ namespace StarStaker.Sim
                 {
                     Dequeue(q);
                     // 对局分出胜负之后玩家不能再操作人物（SQD-12）：输入照常确认，但只留朝向
-                    StepPlayer(i, MatchOver ? LastInput[q].Idle() : LastInput[q], LastSeq[q], lastView[q]);
+                    // 人在内部世界里（ARC-R212）：外面的身体不动、不能攻击，输入照常确认、只留朝向
+                    StepPlayer(i, MatchOver || IsAway(i) ? LastInput[q].Idle() : LastInput[q], LastSeq[q], lastView[q]);
                 }
             }
         }
@@ -1733,7 +1740,8 @@ namespace StarStaker.Sim
         }
 
         /// <summary>活着、在场、有身体的实体：瞄准、近战、横扫、爆炸只对它们判定。建筑没有身体（它的墙在地形里），打它走 Terrain.FortBuildingHit、NearestSiegeBuilding。</summary>
-        bool Body(int j) { return E[j].Alive && E[j].Deployed && E[j].Kind != EntityKind.Structure; }
+        /// 人在内部世界里时留在外面的身体不算（ARC-R214：半透明，无法被攻击）。
+        bool Body(int j) { return E[j].Alive && E[j].Deployed && E[j].Kind != EntityKind.Structure && !IsAway(j); }
 
         /// <summary>范围攻击与机器人、怪物的近战记到目标的哪个部位（HitGeometry.NearestPart）；目标没有部位返回 -1。</summary>
         int PartNear(int target, Vec2 p, float y)
@@ -1820,6 +1828,7 @@ namespace StarStaker.Sim
         {
             lastDamageHit = false;
             if (!E[target].Alive) return;
+            if (IsAway(target)) return;   // 人在内部世界里：外面的身体无法被攻击（ARC-R214），什么伤害都不算
             if (MatchOver) return;   // 分出胜负之后不再有伤害（SQD-12）：结算画面出来以后场上不再死人
             var c = new DamageCtx { Source = source, SourceFaction = sourceFaction, SourceBand = sourceBand, Target = target, Amount = amount, Class = w.Class, Flags = w.Flags, Part = part };
             for (int s = 0; s < DamageStages.Length; s++)

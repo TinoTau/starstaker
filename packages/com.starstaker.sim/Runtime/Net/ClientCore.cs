@@ -79,6 +79,11 @@ namespace StarStaker.Sim.Net
         public Vec3[] MechKeyAt;
         public int TerrainIndex, TerrainVersionSeen;
         public int ServerTick, RoundIndex, RoundTicksLeft, TerrainTicksLeft;
+        /// <summary>内部关卡（快照里带的，ARC-R190、R201）：全队开到的检查点（-1 起点）、按下停止按钮的人（-1 还没有）。中途进来的人也一样知道。</summary>
+        public int InnerCheckpoint = -1, InnerClearedBy = -1;
+        public bool InnerCoverUp;   // 停止按钮的保护罩还在（终点区里有守卫，ARC-R206）
+        /// <summary>从外面闯进内部世界（ARC-R210、R212、R214）：正在入口旁边倒计时、或此刻在里面的人——实体、饼图几成、在哪一栋里面（-1 不在）。画饼图和半透明的身体用。</summary>
+        public int[] InfEntity = new int[0]; public float[] InfProgress = new float[0]; public int[] InfBuilding = new int[0];
         RoomTable rooms = RoomTable.Single(ArenaShape.Flat); // 房间表：握手时由规则集造出（MatchRuleSet.MakeRooms，与服务器同一个函数），地形到了交给 Terrain.SetRooms
         /// <summary>自己所在房间的形状（ARC-R155：客户端按自己所在的房间取）。观战的人在 0 号房间。</summary>
         public ArenaShape OwnShape { get { return rooms.Shape(Predicted.Room); } }
@@ -431,7 +436,7 @@ namespace StarStaker.Sim.Net
 
         void ReadSnapshot(ref R r, double nowMs)
         {
-            var h = Proto.ReadSnapshotHeader(ref r);
+            var h = Proto.ReadSnapshotHeader(ref r, Rules != null && Rules.Inner.Enabled, Rules != null && Rules.Infiltration.Mode != InfiltrationMode.None);
             int tick = h.Tick;
             if (M.Snapshots > 0 && tick <= ServerTick) return; // 不可靠传输下可能乱序：旧快照丢弃
             M.Snapshots++;
@@ -452,6 +457,8 @@ namespace StarStaker.Sim.Net
             RoundIndex = h.RoundIndex; RoundTicksLeft = h.RoundTicksLeft;
             TerrainTicksLeft = h.TerrainTicksLeft;
             TerrainIndex = h.TerrainIndex;
+            InnerCheckpoint = h.InnerCheckpoint; InnerClearedBy = h.InnerClearedBy; InnerCoverUp = h.InnerCoverUp;
+            InfEntity = h.InfEntity; InfProgress = h.InfProgress; InfBuilding = h.InfBuilding;
 
             for (int kind = 0; kind < Proto.KindCount; kind++)
             {

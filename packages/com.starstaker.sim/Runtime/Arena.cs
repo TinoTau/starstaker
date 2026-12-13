@@ -108,7 +108,13 @@ namespace StarStaker.Sim
                 E[i].Golden = false; prevRoundGolden[i] = false;
                 ResetPlayerCombatState(i);
                 { int room; Vec2 at = SpawnPoint(i, out room); E[i].M = OnGround(E[i].M, room, at); }
-                if (Rules.Inner.Enabled) InnerPlace(i);
+                if (Rules.Inner.Enabled)
+                {
+                    InnerReached[q] = false; InnerJoinTick[q] = Tick; InnerPlace(i);   // 新进来的人还没到过终点：到了也报一次（ARC-R188）；用时从现在算（ARC-R191）
+                    // 单人闯关（ARC-R195）：进来时房间里只有他才算；他一进来，已经在里面的人也都不再是一个人了
+                    for (int o = 0; o < SlotEntity.Length; o++) InnerSolo[o] = false;
+                    InnerSolo[q] = PlayersPresent() == 1;
+                }
                 if (RogMain != null) E[i].M.FlaskCharges = (byte)Rules.Growth.Flask.Charges; // 血瓶：入场时满的（EQP-33）
                 inCount[q] = 0; LastInput[q] = default(InputCmd); LastSeq[q] = 0; LastClientTime[q] = 0;
                 Emit(MatchEventType.Joined, i, faction, E[i].M.Pos);
@@ -123,6 +129,7 @@ namespace StarStaker.Sim
         {
             if ((uint)i >= (uint)Count || SlotOf[i] < 0 || !E[i].Deployed) return;
             E[i].Deployed = false; E[i].Alive = false;
+            ForgetAway(SlotOf[i]);   // 在内部世界里的人走了：外面这边当他出来了，不算通关
             E[i].Kills = E[i].Deaths = E[i].RoundKills = E[i].RoundDeaths = 0;
             E[i].Golden = false; prevRoundGolden[i] = false;
             inCount[SlotOf[i]] = 0;

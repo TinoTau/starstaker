@@ -236,12 +236,13 @@ namespace StarStaker.Sim
         static float RoundTo(float v, float step) { return (float)Math.Floor(v / step + 0.5f) * step; }
 
         /// <summary>
-        /// 按规则集造出产区的地形：地貌生成的高度场，开了 PvE 对局的再在出生点放一座堡垒。模拟与客户端都只调这一个函数，所以两边逐位相同。
+        /// 按规则集造出产区的地形：地貌生成的高度场；开了 PvE 对局的，或者能从外面闯进建筑的内部世界的（在产区里闲逛做安保测试，ARC-R216），
+        /// 再在出生点放一座堡垒。模拟与客户端都只调这一个函数，所以两边逐位相同。
         /// </summary>
         public void LoadZone(MatchRuleSet rules)
         {
             LoadLandform(rules.Landform, rules.TerrainSeed, rules.Land);
-            if (rules.Pve.Active) PlaceFortress(Spawn, rules.Pve.Fort);
+            if (rules.Pve.Active || rules.Infiltration.Mode != InfiltrationMode.None) PlaceFortress(Spawn, rules.Pve.Fort);
             if (rules.Squad.Active) LoadSquadGround(rules);
         }
 

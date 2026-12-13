@@ -11,7 +11,9 @@ namespace StarStaker.P0c
     {
         Mesh box, cyl, disc;
         Mesh walls, rim, floor;
-        Material lit, unlit, fx, occluded;
+        Material lit, unlit, fx, occluded, ghost;
+        /// <summary>接下来画的东西有多不透明（1 是照常）。小于 1 时用半透明的材质（人在建筑的内部世界里时留在外面的身体，ARC-R214）。画完要设回 1。</summary>
+        public float Alpha = 1f;
         /// <summary>这个画面看的是哪个房间（自己所在的房间；P0cApp 每帧写）。镜头、瞄准按这个房间换算。</summary>
         public int Room;
         /// <summary>
@@ -86,6 +88,12 @@ namespace StarStaker.P0c
                 occluded.SetInt("_Cull", (int)CullMode.Back);
                 occluded.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
                 occluded.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+                ghost = new Material(osh);
+                ghost.SetInt("_ZTest", (int)CompareFunction.LessEqual);
+                ghost.SetInt("_ZWrite", 0);
+                ghost.SetInt("_Cull", (int)CullMode.Back);
+                ghost.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+                ghost.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
             }
             mpb = new MaterialPropertyBlock();
             box = MakeBox(); cyl = MakeCylinder(14); disc = MakeDisc(24);
@@ -477,6 +485,7 @@ namespace StarStaker.P0c
         void DrawRaw(Mesh m, Material mat, Matrix4x4 trs, Color c)
         {
             if (m == null || mat == null) return;
+            if (Alpha < 1f && ghost != null) { mat = ghost; c.a *= Alpha; }
             mpb.SetColor(BaseColor, c); mpb.SetColor(ColorId, c);
             Graphics.DrawMesh(m, trs, mat, 0, null, 0, mpb, ShadowCastingMode.Off, false);
         }
@@ -661,16 +670,36 @@ namespace StarStaker.P0c
         }
 
         /// <summary>会动的方块体：每一组按它此刻的位置与朝向画（占位画法，蓝色，便于辨认）。</summary>
-        /// <summary>内部关卡的路线标记（占位的画法）：检查点是一根细柱，碰到过的是绿色、没碰到的是白色；终点是金色的粗柱。</summary>
-        public void DrawCourse(InnerCourse c, int reached)
+        /// <summary>
+        /// 内部关卡的路线标记（占位的画法）：检查点是一根细柱，开启过的是绿色、没开启的是白色；
+        /// 终点是紧急停止按钮（ARC-R196）：灰色的底座上一个红色的大按钮，按下以后按钮沉下去、一明一暗地闪（alarmSec：按下了多久，没按下为负）。
+        /// </summary>
+        public void DrawCourse(InnerCourse c, int reached, float alarmSec, bool coverUp)
         {
+            // 终点区（ARC-R206、R207）：在区的底面描一圈细边（占位）；区里有守卫时是红的，没有时是灰的。星球、壳上贴着球面描
+            if (c.HasGoalZone && !OtherRoom(c.GoalZonePos) && !AboveFloor(c.GoalZonePos.Y))
+                ZoneOutline(terrain != null ? terrain.Rooms : null, c.GoalZonePos, c.GoalZoneHalf, true, 0.08f, coverUp ? new Color(1f, 0.3f, 0.25f) : new Color(0.6f, 0.6f, 0.6f), LevelToWorld);
             for (int k = 0; k < c.Checkpoints.Length; k++)
             {
                 var p = c.Checkpoints[k];
                 if (AboveFloor(p.Y) || OtherRoom(p)) continue;
                 DrawUpright(box, lit, p, Matrix4x4.TRS(new Vector3(0f, 1.5f, 1.2f), Quaternion.identity, new Vector3(0.15f, 3f, 0.15f)), k <= reached ? new Color(0.25f, 0.8f, 0.35f) : new Color(0.9f, 0.9f, 0.9f));
             }
-            if (!AboveFloor(c.Goal.Y) && !OtherRoom(c.Goal)) DrawUpright(box, lit, c.Goal, Matrix4x4.TRS(new Vector3(0f, 2f, 1.2f), Quaternion.identity, new Vector3(0.4f, 4f, 0.4f)), new Color(0.95f, 0.78f, 0.2f));
+            if (!AboveFloor(c.Goal.Y) && !OtherRoom(c.Goal))
+            {
+                bool pressed = alarmSec >= 0f;
+                DrawUpright(box, lit, c.Goal, Matrix4x4.TRS(new Vector3(0f, 0.5f, 1.2f), Quaternion.identity, new Vector3(0.7f, 1f, 0.7f)), new Color(0.55f, 0.55f, 0.58f));
+                float glow = pressed ? 0.5f + 0.5f * Mathf.Sin(alarmSec * 6f) : 1f;
+                DrawUpright(box, lit, c.Goal, Matrix4x4.TRS(new Vector3(0f, pressed ? 1.04f : 1.12f, 1.2f), Quaternion.identity, new Vector3(0.55f, pressed ? 0.08f : 0.24f, 0.55f)), Color.Lerp(new Color(0.45f, 0.05f, 0.05f), new Color(1f, 0.12f, 0.1f), glow));
+                // 保护罩（ARC-R205、R206）：终点区里有守卫时，按钮外面罩着一个浅蓝的框（占位：四根立柱加一块顶板）
+                if (coverUp)
+                {
+                    var cc = new Color(0.55f, 0.85f, 1f);
+                    for (int k = 0; k < 4; k++)
+                        DrawUpright(box, lit, c.Goal, Matrix4x4.TRS(new Vector3((k & 1) == 0 ? -0.45f : 0.45f, 0.75f, 1.2f + ((k & 2) == 0 ? -0.45f : 0.45f)), Quaternion.identity, new Vector3(0.08f, 1.5f, 0.08f)), cc);
+                    DrawUpright(box, lit, c.Goal, Matrix4x4.TRS(new Vector3(0f, 1.5f, 1.2f), Quaternion.identity, new Vector3(1.0f, 0.08f, 1.0f)), cc);
+                }
+            }
         }
 
         // 每件触发器一种颜色；它控制的门、平台带同一种颜色的标记，中间有一条同色的连线。
@@ -965,7 +994,49 @@ namespace StarStaker.P0c
             new Color(0.8f, 0.65f, 0.4f),   // Seesaw
             new Color(0.95f, 0.75f, 0.2f),  // Car
             new Color(0.9f, 0.55f, 0.95f),  // Room
+            new Color(1f, 0.35f, 0.3f),     // GoalZone
         };
+
+        /// <summary>
+        /// 终点区的十二条边（ARC-R206、R207）：从底面中心 bottom 起，高 0 到 2·half.Y。编辑器和对局画的是同一个形状。onlyFloor：只描底面四条边（对局里）。
+        /// </summary>
+        void ZoneOutline(RoomTable table, Vec3 bottom, Vec3 half, bool onlyFloor, float thick, Color c, System.Func<Vec3, Vector3> toWorld)
+        {
+            GroundBox(table, bottom, half.X, onlyFloor ? 0.03f : 0f, 2f * half.Y, half.Z, 0f, onlyFloor, thick, c, toWorld);
+        }
+
+        /// <summary>
+        /// 一个方块形状的十二条边，跟着地面的形状画（ARC-R207、R208）：锚点 anchor 那一片地面坐标里，左右 ±hx、前后 ±hz、高 y0 到 y1，
+        /// 每条边分几段，每一点都走 RoomTable.FromAnchor（平地上就是加一下，星球、壳上贴着弧走），再换成画面里的位置（toWorld）。
+        /// yaw：在那一片地面里转的角度（与 Solid.Turned 的 yaw 同一个方向）。onlyFloor：只描 y0 那一圈。终点区和编辑器里的选中框都用它。
+        /// </summary>
+        void GroundBox(RoomTable table, Vec3 anchor, float hx, float y0, float y1, float hz, float yaw, bool onlyFloor, float thick, Color c, System.Func<Vec3, Vector3> toWorld)
+        {
+            float cy = Mathf.Cos(yaw * Mathf.Deg2Rad), sy = Mathf.Sin(yaw * Mathf.Deg2Rad);
+            System.Func<float, float, float, Vector3> at = (x, y, z) =>
+            {
+                var off = new Vec3(cy * x + sy * z, y, -sy * x + cy * z);
+                return toWorld(table != null ? table.FromAnchor(anchor, off) : anchor + off);
+            };
+            const int Steps = 8;
+            foreach (float y in onlyFloor ? new[] { y0 } : new[] { y0, y1 })
+                for (int k = 0; k < Steps; k++)
+                {
+                    float u0 = -1f + 2f * k / Steps, u1 = -1f + 2f * (k + 1) / Steps;
+                    EditLine(at(u0 * hx, y, -hz), at(u1 * hx, y, -hz), thick, c); EditLine(at(u0 * hx, y, hz), at(u1 * hx, y, hz), thick, c);
+                    EditLine(at(-hx, y, u0 * hz), at(-hx, y, u1 * hz), thick, c); EditLine(at(hx, y, u0 * hz), at(hx, y, u1 * hz), thick, c);
+                }
+            if (!onlyFloor)
+                foreach (var cx in new[] { -hx, hx }) foreach (var cz in new[] { -hz, hz }) EditLine(at(cx, y0, cz), at(cx, y1, cz), thick, c);
+        }
+
+        /// <summary>关卡里的一点在画面里的位置（星球、壳的房间按它的形状换）。</summary>
+        Vector3 LevelToWorld(Vec3 p)
+        {
+            if (terrain == null) return V3v(p);
+            var spot = terrain.Rooms.ToRoom(p);
+            return ToWorld(spot.Room, new Vector3(spot.Pos.X, spot.Y, spot.Pos.Z));
+        }
 
         void EditLine(Vector3 a, Vector3 b, float thick, Color c)
         {
@@ -1047,7 +1118,7 @@ namespace StarStaker.P0c
                 Color c = it.Water ? new Color(0.15f, 0.45f, 0.8f) : it.Hidden ? new Color(0.35f, 0.85f, 0.9f) * 0.6f : it.Cloaked ? new Color(0.45f, 0.2f, 0.45f) : EditColors[(int)it.Kind];
                 var at = new Vector3(it.Pos.X, it.CentreY, z);
                 Quaternion upRot = Quaternion.identity;
-                if (curved != null && it.Kind != EditKind.Room)
+                if (curved != null && !LevelEditor.IsArea(it.Kind))
                 {
                     var spot = curved.ToRoom(it.Pos);
                     if (!curved.LevelSpace(spot.Room))
@@ -1061,7 +1132,12 @@ namespace StarStaker.P0c
                 bool solid = it.Kind == EditKind.Block || it.Kind == EditKind.Door || it.Kind == EditKind.Platform || it.Kind == EditKind.Crate || it.Kind == EditKind.Hazard || it.Kind == EditKind.Spikes;
                 var size = new Vector3(it.HalfX * 2f, it.HalfY * 2f, solid ? depth : 0.3f);
                 if (it.Kind == EditKind.Sensor) size.z = 0.05f;
-                if (it.Kind == EditKind.Room)
+                if (it.Kind == EditKind.GoalZone)
+                {
+                    // 终点区：十二条边，贴着球面的就跟着弯（ARC-R207）；编辑器里关卡坐标就是画面坐标
+                    ZoneOutline(curved, it.Pos, new Vec3(it.HalfX, it.HalfY, depth * 0.5f), false, 0.07f, c, V3v);
+                }
+                else if (it.Kind == EditKind.Room)
                 {
                     // 房间：只描十二条边（一块范围，不挡路）
                     float rx = it.HalfX, ry = it.HalfY, rz = depth * 0.5f;
@@ -1072,8 +1148,8 @@ namespace StarStaker.P0c
                             EditLine(at + new Vector3(sa * rx, -ry, sb * rz), at + new Vector3(sa * rx, ry, sb * rz), 0.07f, c);
                             EditLine(at + new Vector3(sa * rx, sb * ry, -rz), at + new Vector3(sa * rx, sb * ry, rz), 0.07f, c);
                         }
-                    roomNo++;
-                    if (it.Floor != RoomFloor.Flat && curved != null)
+                    if (it.Kind == EditKind.Room) roomNo++;   // 终点区不是房间：不算房间的编号
+                    if (it.Kind == EditKind.Room && it.Floor != RoomFloor.Flat && curved != null)
                     {
                         // 星球、壳：画出那个球（三个互相垂直的圈），大小就是对局里的那个球（房间表里的形状）；占位的画法
                         float rad = curved.Shape(roomNo).Radius;
@@ -1138,7 +1214,19 @@ namespace StarStaker.P0c
                     }
                     DrawRaw(box, lit, Matrix4x4.TRS(b, upB, new Vector3(size.x, size.y, 0.2f)), c * 0.45f);     // 另一头：暗一点的影子，可以拖
                 }
-                if (it.Id == selected)
+                if (it.Id == selected && it.Kind == EditKind.GoalZone)
+                {
+                    // 选中的终点区：白框就是它那个形状外面一圈（平地上是盒子，星球、壳上跟着弯）（ARC-R208）
+                    const float m = 0.08f;
+                    GroundBox(curved, it.Pos, it.HalfX + m, -m, 2f * it.HalfY + m, depth * 0.5f + m, 0f, false, 0.06f, Color.white, V3v);
+                }
+                else if (it.Id == selected && it.Kind != EditKind.Room && curved != null && !curved.LevelSpace(curved.RoomOfPoint(LevelEditor.BodyCentre(it, curved))))
+                {
+                    // 选中的、放在星球或壳上的那件：白框跟着那里地面的形状弯（ARC-R208）；中心是它身体的中心，沿那里的“上”上下各一半
+                    const float m = 0.08f; float hz = size.z * 0.5f + m;
+                    GroundBox(curved, LevelEditor.BodyCentre(it, curved), it.HalfX + m, -it.HalfY - m, it.HalfY + m, hz, solid ? 0f : it.Yaw, false, 0.06f, Color.white, V3v);
+                }
+                else if (it.Id == selected)
                 {
                     // 选中的那件：描出整个长方体的十二条边（3D 视角里从哪边看都看得出选中的是哪一件）
                     float hx = it.HalfX + 0.08f, hy = it.HalfY + 0.08f, hz = size.z * 0.5f + 0.08f; var q = upRot * EditRot(it.Yaw, it.Roll);
@@ -1427,6 +1515,31 @@ namespace StarStaker.P0c
             Color c = FactionColor(faction); c = Color.Lerp(c, Color.white, 0.35f); c.a = 0.55f;
             float d = radius * 2f * 1.12f;
             Draw(cyl, occluded, Trs(p + Vector3.up * 0.9f, 0, new Vector3(d, 1.9f, d)), c);
+        }
+
+        /// <summary>
+        /// 建筑的入口（ARC-R210，占位的方块，黏土美术以后做）：p 在墙脚、贴着墙面，outward 是朝外的方向。
+        /// 裂缝（WallPanel）：墙上一道竖着的黑缝；炸弹按钮（Blast）：一根矮柱子顶着一个红按钮；暗门（HiddenDoor）：墙上一块颜色稍浅的门板。
+        /// </summary>
+        public void DrawEntrance(Vector3 p, Vector3 outward, InnerEntry kind)
+        {
+            float yaw = Mathf.Atan2(outward.x, outward.z) * Mathf.Rad2Deg;
+            var rot = Quaternion.Euler(0f, yaw, 0f);
+            switch (kind)
+            {
+                case InnerEntry.WallPanel:
+                    Draw(box, lit, Matrix4x4.TRS(p + Vector3.up * 1.1f, rot * Quaternion.Euler(0f, 0f, 8f), new Vector3(0.25f, 2.2f, 0.12f)), new Color(0.08f, 0.07f, 0.07f));
+                    Draw(box, lit, Matrix4x4.TRS(p + Vector3.up * 1.9f + rot * Vector3.right * 0.12f, rot * Quaternion.Euler(0f, 0f, -25f), new Vector3(0.12f, 0.7f, 0.12f)), new Color(0.08f, 0.07f, 0.07f));
+                    break;
+                case InnerEntry.Blast:
+                    Draw(box, lit, Matrix4x4.TRS(p + outward * 0.5f + Vector3.up * 0.5f, rot, new Vector3(0.3f, 1f, 0.3f)), new Color(0.3f, 0.3f, 0.33f));
+                    Draw(cyl, lit, Matrix4x4.TRS(p + outward * 0.5f + Vector3.up * 1.05f, rot, new Vector3(0.36f, 0.1f, 0.36f)), new Color(0.9f, 0.15f, 0.12f));
+                    break;
+                default:
+                    Draw(box, lit, Matrix4x4.TRS(p + Vector3.up * 1.1f, rot, new Vector3(1.2f, 2.2f, 0.1f)), Color.Lerp(WallCol, Color.white, 0.25f));
+                    Draw(box, lit, Matrix4x4.TRS(p + Vector3.up * 1.1f + rot * Vector3.right * 0.45f + outward * 0.06f, rot, new Vector3(0.08f, 0.08f, 0.06f)), new Color(0.25f, 0.22f, 0.18f));
+                    break;
+            }
         }
 
         public void DrawMarker(Vector3 p, Color c, float size)

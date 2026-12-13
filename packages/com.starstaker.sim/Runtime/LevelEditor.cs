@@ -7,7 +7,7 @@ using System.Collections.Generic;
 
 namespace StarStaker.Sim
 {
-    public enum EditKind { Block, Door, Platform, Plate, Switch, Key, Hazard, Sensor, Relay, Timer, Crate, Emitter, Mirror, Receiver, Start, Goal, Checkpoint, Spikes, Shooter, Teleporter, Bounce, Wind, LowGravity, Rail, Swing, Guard, GuardPatrol, Magnet, MagnetSwitch, Seesaw, Car, Room }
+    public enum EditKind { Block, Door, Platform, Plate, Switch, Key, Hazard, Sensor, Relay, Timer, Crate, Emitter, Mirror, Receiver, Start, Goal, Checkpoint, Spikes, Shooter, Teleporter, Bounce, Wind, LowGravity, Rail, Swing, Guard, GuardPatrol, Magnet, MagnetSwitch, Seesaw, Car, Room, GoalZone }
 
     /// <summary>目录里的一种预制件（ARC-R79）。Half：它在侧视平面里的半宽、半高（纵深由关卡定）。Bottom：它的位置指的是底边中点（踩在地上的东西）；否则是中心。</summary>
     public sealed class EditPiece
@@ -104,7 +104,9 @@ namespace StarStaker.Sim
             new EditPiece { Name = "low gravity", Kind = EditKind.LowGravity, HalfX = 3f, HalfY = 3f, Power = 0.3f },
             new EditPiece { Name = "gravity (upside down)", Kind = EditKind.LowGravity, HalfX = 3f, HalfY = 3f, Power = -1f },
             new EditPiece { Name = "car (placeholder)", Kind = EditKind.Car, HalfX = 0.9f, HalfY = 0.5f, Bottom = true },
-            new EditPiece { Name = "room 24x10", Kind = EditKind.Room, HalfX = 12f, HalfY = 5f },   // 房间：一块范围（占位的大小），不挡路；放在里面的东西算这个房间的
+            new EditPiece { Name = "room 24x10", Kind = EditKind.Room, HalfX = 12f, HalfY = 5f },
+            // 终点区（ARC-R206）：一块范围，和房间一样能放大缩小；里面有活着的守卫，停止按钮就罩着。一关最多一块
+            new EditPiece { Name = "goal zone (guards inside keep the stop button covered)", Kind = EditKind.GoalZone, HalfX = 5f, HalfY = 3f, Bottom = true },   // 底面贴地：星球、壳上贴着球面（ARC-R207）   // 房间：一块范围（占位的大小），不挡路；放在里面的东西算这个房间的
             new EditPiece { Name = "seesaw", Kind = EditKind.Seesaw, HalfX = 1.5f, HalfY = 0.2f, Sec = 3f, Power = 2.5f },   // 两块板；Power 是板心离中点多远；每块板从中间上下各走 SeesawTravel
             new EditPiece { Name = "magnet strip", Kind = EditKind.Magnet, HalfX = 0.4f, HalfY = 0.15f },
             new EditPiece { Name = "magnet switch", Kind = EditKind.MagnetSwitch, HalfX = 1.2f, HalfY = 1.2f },
@@ -148,7 +150,7 @@ namespace StarStaker.Sim
         static bool IsSource(EditKind k) { return k == EditKind.Plate || k == EditKind.Switch || k == EditKind.Key || k == EditKind.Sensor || k == EditKind.Relay || k == EditKind.Timer || k == EditKind.Receiver || k == EditKind.MagnetSwitch; }
         static bool TakesInputs(EditKind k) { return k == EditKind.Door || k == EditKind.Platform || k == EditKind.Relay || k == EditKind.Timer || k == EditKind.Emitter || k == EditKind.Mirror || k == EditKind.Hazard || k == EditKind.Spikes || k == EditKind.Shooter || k == EditKind.Teleporter || k == EditKind.Bounce || k == EditKind.Wind || k == EditKind.LowGravity || k == EditKind.Rail || k == EditKind.Swing || k == EditKind.Magnet; }
         static bool IsSolid(EditKind k) { return k == EditKind.Block || k == EditKind.Door; }
-        static bool Turns(EditKind k) { return k == EditKind.Block || k == EditKind.Emitter || k == EditKind.Mirror || k == EditKind.Shooter || k == EditKind.Wind; }
+        public static bool Turns(EditKind k) { return k == EditKind.Block || k == EditKind.Emitter || k == EditKind.Mirror || k == EditKind.Shooter || k == EditKind.Wind; }
         /// <summary>转的时候外形跟着转的（方块体、镜子）；发射器、射击装置、气流转的只是朝向。</summary>
         static bool BoxTurns(EditKind k) { return k == EditKind.Block || k == EditKind.Mirror; }
         /// <summary>有两头的东西（另一头可以单独拖）：平台、周期障碍的轨迹两端，传送装置的两头。</summary>
@@ -167,7 +169,7 @@ namespace StarStaker.Sim
             if (piece < 0 || piece >= Catalogue.Length) throw new ArgumentException("piece " + piece + " is not in the catalogue (0 to " + (Catalogue.Length - 1) + ")");
             var d = Catalogue[piece];
             EditItem it = null;
-            if (d.Kind == EditKind.Start || d.Kind == EditKind.Goal) foreach (var o in Items) if (o.Kind == d.Kind) it = o;
+            if (d.Kind == EditKind.Start || d.Kind == EditKind.Goal || d.Kind == EditKind.GoalZone) foreach (var o in Items) if (o.Kind == d.Kind) it = o;   // 一关只有一个：再放就是挪过去
             if (it == null)
             {
                 it = new EditItem { Id = nextId++, Piece = piece, Kind = d.Kind, HalfX = d.HalfX, HalfY = d.HalfY, HalfZ = BoxDepth(d), Bottom = d.Bottom, Latch = d.Latch, Sec = d.Sec, Who = d.Who, Power = d.Power, People = d.People, Water = d.Water, Guard = d.Guard, Hidden = d.Hidden, Cloaked = d.Cloaked, Weapon = d.Weapon };
@@ -199,7 +201,7 @@ namespace StarStaker.Sim
             if (it == null) return;
             if (Side) z = PlaneZ;
             // 星球、壳房间里（ARC-R165，第 5 步）：贴着球面摆——从球心看过去的方向不变，落到球面上（底放在球面上；起点、检查点这些是脚踩在球面上）
-            var table = it.Kind == EditKind.Room ? null : CurvedTable();
+            var table = it.Kind == EditKind.Room ? null : CurvedTable();   // 终点区贴着球面摆（ARC-R207），房间不贴
             if (table != null)
             {
                 var spot = table.ToRoom(new Vec3(x, y, z));
@@ -253,7 +255,7 @@ namespace StarStaker.Sim
         public void Raise(int id, float step, bool both)
         {
             var it = Find(id); if (it == null) return;
-            var table = it.Kind == EditKind.Room ? null : CurvedTable();
+            var table = it.Kind == EditKind.Room ? null : CurvedTable();   // 终点区贴着球面摆（ARC-R207），房间不贴
             Func<Vec3, float, Vec3> up = (p, add) =>
             {
                 if (table != null) { var sp = table.ToRoom(p); if (!table.LevelSpace(sp.Room)) return table.ToLevel(new Spot(sp.Room, sp.Pos, sp.Y + add)); }
@@ -345,7 +347,7 @@ namespace StarStaker.Sim
             for (int pass = 0; pass < 2 && hit == null; pass++)   // 房间是一大块范围：先找里面的东西，什么都没碰到才算碰的是房间
             foreach (var it in Items)
             {
-                if ((it.Kind == EditKind.Room) != (pass == 1)) continue;
+                if (IsArea(it.Kind) != (pass == 1)) continue;
                 float[] h = Halves(it);
                 for (int a = 0; a < 3; a++) h[a] = Math.Max(h[a], 0.3f);
                 float t;
@@ -400,7 +402,7 @@ namespace StarStaker.Sim
             for (int k = Items.Count - 1; k >= 0; k--)
             {
                 var it = Items[k];
-                if ((it.Kind == EditKind.Room) != (pass == 1)) continue;
+                if (IsArea(it.Kind) != (pass == 1)) continue;
                 float r = Math.Max(it.HalfX, 0.3f), ry = Math.Max(it.HalfY, 0.3f);
                 bool flip = BoxTurns(it.Kind) && Math.Abs(it.Roll % 180f) == 90f; if (flip) { float t = r; r = ry; ry = t; }
                 if (Math.Abs(x - it.Pos.X) <= r && Math.Abs(y - it.CentreY) <= ry) return it;
@@ -434,13 +436,16 @@ namespace StarStaker.Sim
         /// </summary>
         public const float RoomStep = 1f, RoomMinHalf = 2f;   // 占位：房间一次放大、缩小多少（半宽），最小多大
 
+        /// <summary>一块范围（房间、终点区）：不挡路，大小可以放大缩小，不贴球面，点选时排在最后（先选里面的东西）。</summary>
+        public static bool IsArea(EditKind k) { return k == EditKind.Room || k == EditKind.GoalZone; }
+
         /// <summary>
-        /// 把房间放大或缩小一档（ARC-R145：“房间尺寸不固定大小，允许用户自行扩大，但地图尺寸不应该超过外部世界的最大尺寸”）。
+        /// 把房间、终点区放大或缩小一档（ARC-R145：“房间尺寸不固定大小，允许用户自行扩大，但地图尺寸不应该超过外部世界的最大尺寸”）。
         /// axis：0 左右、1 上下、2 前后（横版里没有前后）。两边一起长，中心不动。上限是关卡的大小：伸到关卡外面的由关卡检查拦住。
         /// </summary>
         public void ResizeRoom(int id, int axis, int steps)
         {
-            var it = Find(id); if (it == null || it.Kind != EditKind.Room) return;
+            var it = Find(id); if (it == null || !IsArea(it.Kind)) return;
             float max = Size * 0.5f, d = steps * RoomStep;
             if (axis == 0) it.HalfX = Math.Min(max, Math.Max(RoomMinHalf, it.HalfX + d));
             else if (axis == 1) it.HalfY = Math.Min(max, Math.Max(RoomMinHalf, it.HalfY + d));
@@ -593,13 +598,7 @@ namespace StarStaker.Sim
         /// <summary>这份关卡此刻哪里还不行：编辑器自己的（缺起点终点）加上蓝图的全部检查。空表才能试玩。</summary>
         public List<string> Problems()
         {
-            var problems = new List<string>();
-            int starts = 0, goals = 0;
-            foreach (var it in Items) { if (it.Kind == EditKind.Start) starts++; if (it.Kind == EditKind.Goal) goals++; }
-            if (starts != 1) problems.Add("the level needs a start");
-            if (goals != 1) problems.Add("the level needs a goal");
-            if (problems.Count > 0) return problems;
-            return ToBlueprint().Validate();
+            return ToBlueprint().Validate();   // 缺起点、终点也由蓝图自己的检查说（ARC-R187：草稿就是缺东西的蓝图）
         }
 
         /// <summary>
@@ -619,7 +618,7 @@ namespace StarStaker.Sim
         public LevelBlueprint ToBlueprint()
         {
             var table = CurvedTable();
-            var bp = new LevelBlueprint { Name = Name, Version = 1, Side = Side, PlaneZ = PlaneZ, FailBelowY = FailBelowY, Size = Size };
+            var bp = new LevelBlueprint { Name = Name, Version = 1, Side = Side, PlaneZ = PlaneZ, FailBelowY = FailBelowY, Size = Size, NoStart = true, NoGoal = true };
             var solids = new List<BlueprintPart>(); var movers = new List<LevelMover>(); var cps = new List<Vec3>(); var guardList = new List<LevelGuard>(); var carList = new List<Vec3>();
             var solidOf = new Dictionary<int, int>(); var moverOf = new Dictionary<int, int>(); var hiddenList = new List<int>();
             // 连在一起的水：一片是一组会动的方块体（几块），用最先放的那一块的另一头、秒数、回位方式（ARC-R178）
@@ -654,8 +653,9 @@ namespace StarStaker.Sim
                         movers.Add(new LevelMover { Parts = new[] { new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = new Vec3(0f, -it.HalfY, 0f), Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)) } },
                             A = new Vec3(it.Pos.X + side * it.Power, it.Pos.Y + it.HalfY + SeesawTravel, it.Pos.Z), B = new Vec3(it.Pos.X + side * it.Power, it.Pos.Y + it.HalfY - SeesawTravel, it.Pos.Z), PeriodSec = it.Sec * 2f });
                 }
-                else if (it.Kind == EditKind.Start) bp.Start = it.Pos;
-                else if (it.Kind == EditKind.Goal) bp.Goal = it.Pos;
+                else if (it.Kind == EditKind.Start) { bp.Start = it.Pos; bp.NoStart = false; }
+                else if (it.Kind == EditKind.Goal) { bp.Goal = it.Pos; bp.NoGoal = false; }
+                else if (it.Kind == EditKind.GoalZone) { bp.HasGoalZone = true; bp.GoalZonePos = it.Pos; bp.GoalZoneHalf = new Vec3(it.HalfX, it.HalfY, DepthOf(it)); }   // 底面中心
                 else if (it.Kind == EditKind.Checkpoint) cps.Add(it.Pos);
                 else if (it.Kind == EditKind.Guard) guardList.Add(new LevelGuard { Pos = it.Pos, Kind = it.Guard, Cloaked = it.Cloaked });
                 else if (it.Kind == EditKind.Car) carList.Add(it.Pos);
@@ -734,7 +734,7 @@ namespace StarStaker.Sim
             List<EditItem> g;
             if (it.Water && waterOf.TryGetValue(it.Id, out g) && g.Count > 1) return g[0] == it && InputsOf(it, waterOf).Count > 0;   // 一片水只写一件机关：最先放的那一块
 
-            if (it.Kind == EditKind.Block || it.Kind == EditKind.Start || it.Kind == EditKind.Goal || it.Kind == EditKind.Checkpoint || it.Kind == EditKind.Guard || it.Kind == EditKind.GuardPatrol || it.Kind == EditKind.Car || it.Kind == EditKind.Room) return false;
+            if (it.Kind == EditKind.Block || it.Kind == EditKind.Start || it.Kind == EditKind.Goal || it.Kind == EditKind.Checkpoint || it.Kind == EditKind.Guard || it.Kind == EditKind.GuardPatrol || it.Kind == EditKind.Car || IsArea(it.Kind)) return false;
             if (it.Kind == EditKind.Platform) return it.Inputs.Count > 0;
             return true;
         }
@@ -838,8 +838,9 @@ namespace StarStaker.Sim
                 owner.All = p.All; owner.Invert = p.Invert;
             }
             for (int k = 0; k < bp.Mech.Length; k++) foreach (int src in bp.Mech[k].Inputs) ed.Find(idOfMech[k]).Inputs.Add(idOfMech[src]);
-            var st = add(EditKind.Start, 0.45f, 0.9f, true); st.Pos = bp.Start;
-            var go = add(EditKind.Goal, 0.45f, 0.9f, true); go.Pos = bp.Goal;
+            if (!bp.NoStart) { var st = add(EditKind.Start, 0.45f, 0.9f, true); st.Pos = bp.Start; }   // 草稿可能还没放（ARC-R187）
+            if (!bp.NoGoal) { var go = add(EditKind.Goal, 0.45f, 0.9f, true); go.Pos = bp.Goal; }
+            if (bp.HasGoalZone) { var gz = add(EditKind.GoalZone, bp.GoalZoneHalf.X, bp.GoalZoneHalf.Y, true); gz.Pos = bp.GoalZonePos; gz.HalfZ = bp.GoalZoneHalf.Z; }
             foreach (var rm in bp.Rooms) { var ri = add(EditKind.Room, rm.Half.X, rm.Half.Y, false); ri.Pos = rm.Pos; ri.HalfZ = rm.Half.Z; ri.Floor = rm.Floor; }
             foreach (var cr in bp.Cars) { var ci = add(EditKind.Car, 0.9f, 0.5f, true); ci.Pos = cr; }
             foreach (var gd in bp.Guards) { var gi = add(gd.Patrols ? EditKind.GuardPatrol : EditKind.Guard, 0.45f, 0.9f, true); gi.Pos = gd.Pos; gi.PosB = gd.PatrolTo; gi.Guard = gd.Kind; gi.Cloaked = gd.Cloaked; }
@@ -854,6 +855,20 @@ namespace StarStaker.Sim
         /// 拿一份通关录像来保存：录像必须是在“此刻这一份”上通关的（改过一点就不算），重放确认过才给出要存的两段文本。
         /// 不行的时候 level、proofText 为 null，why 说原因。
         /// </summary>
+        /// <summary>
+        /// 存在本机（ARC-R187：“允许用户建造内部世界以后不提交，暂存草稿，只是自己未通关时不能上传”）：什么时候都能存，缺东西也行。
+        /// 通关录像对得上这一份（TrySave 的核对）才一起给出 proofText，否则 proofText 是 null、why 说明为什么还不能上传。
+        /// 只有名字不能乱写（第一行就是名字）：名字是空的或有空格时返回 null，什么也不存。
+        /// </summary>
+        public string SaveDraft(LevelProof proof, out string proofText, out string why)
+        {
+            string level;
+            if (TrySave(proof, out level, out proofText, out why)) return level;
+            proofText = null;
+            if (Name.Length == 0 || Name.IndexOf(' ') >= 0) { why = "the level needs a name without spaces"; return null; }   // 名字写在第一行：有空格就读不回来了
+            return ToBlueprint().ToText();
+        }
+
         public bool TrySave(LevelProof proof, out string level, out string proofText, out string why)
         {
             level = null; proofText = null;
