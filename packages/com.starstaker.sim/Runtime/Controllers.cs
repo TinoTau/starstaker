@@ -292,8 +292,11 @@ namespace StarStaker.Sim
                 }
             }
             // 在指挥室里（刚出生、刚复活，ARC-R350）：先从大门走出去，别的都放下
-            int indoors = v.Terrain.FortRoomAt(room, me.M.Pos);   // 在哪一间设施的室内：先从它的大门走出去
+            int indoors = v.Terrain.FortRoomAt(room, me.M.Pos, me.M.Y);   // 在哪一间设施的室内：先从它的大门走出去
             if (indoors >= 0) { move = (v.Terrain.FortRooms[indoors].DoorOut - me.M.Pos).Normalized; buttons = 0; lunge = 0f; vert = 0f; ownPitch = false; }
+            // 站在浮着的己方堡垒上（出生、复活都在上面的指挥室里）：走到边上会被拦住（ARC-R422），所以去最近一处光柱上面那一头站着，下到地面再说（ARC-R400）
+            Vec2 wayDown;
+            if (indoors < 0 && v.WayDownFromAirFort(entity, out wayDown)) { Vec2 d = wayDown - me.M.Pos; move = d.LenSq > 0.04f ? d.Normalized : new Vec2(0f, 0f); lunge = 0f; vert = 0f; buttons = (byte)(buttons & ~(InputCmd.Jump | InputCmd.Dodge)); }
             var cmd = InputCmd.From(move, aim, buttons, lunge);
             if (ownPitch) cmd = cmd.WithVertical(0f, pitch, false);
             else if (vert != 0f) cmd = cmd.WithVertical(vert, 0f, true);

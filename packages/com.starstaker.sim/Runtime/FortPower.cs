@@ -54,6 +54,7 @@ namespace StarStaker.Sim
         void InitFortPower()
         {
             FortDown = new BuildingDown[Terrain.FortBuildings];
+            InitFortFloat();
             StepFortPower();
         }
 
@@ -80,12 +81,31 @@ namespace StarStaker.Sim
             {
                 var p = fort.Parts[k];
                 if (p.Class == PartClass.Door) arms += rules.Pve.Fort.DoorPower;   // 门也是会动的机关（ARC-R305、R273）
+                else if (Bake.IsFloat(p)) continue;                               // 浮空组件的电另算，排“悬浮”那一级（FloatPower）
                 else if (Bake.IsAttachment(p)) arms += rules.Vehicles.Power[(int)p.Vehicle];
             }
-            cls = PowerClass.Other;
             if (u.Class == PartClass.Wall) { cls = PowerClass.WallWeapon; return arms; }
-            if (u.Kind == FacilityKind.Workshop) { cls = PowerClass.Workshop; return rules.Pve.Fort.WorkshopPower + arms; }
-            return arms;
+            cls = Facilities.Of(u.Kind).Power;   // 设施排在哪一级按种类查表；自己耗多少电见 FortRules.FacilityPower
+            return rules.Pve.Fort.FacilityPower(u.Kind) + arms;
+        }
+
+        /// <summary>
+        /// 粘在第 b 栋上的浮空组件要用多少电（ARC-R405；与载具的浮空器同一张 VehicleRules.Power）。排在“悬浮”那一级（ARC-R54），比这一栋别的用电先保；
+        /// 这一级给不上，这一栋就断电（ARC-R403 断电就坠落）。
+        /// </summary>
+        public static float FloatPower(Baked fort, int b, MatchRuleSet rules)
+        {
+            float want = 0f;
+            foreach (int k in fort.Units[b].Solids) if (Bake.IsFloat(fort.Parts[k])) want += rules.Vehicles.Power[(int)VehicleKind.Hover];
+            return want;
+        }
+
+        /// <summary>同上，对局里此刻的：被单独打掉的浮空组件不再耗电。</summary>
+        float FloatPowerNow(int b)
+        {
+            float want = 0f;
+            foreach (int k in Terrain.Fort.Units[b].Solids) if (Bake.IsFloat(Terrain.Fort.Parts[k]) && !Terrain.FortFloatGone(k)) want += Rules.Vehicles.Power[(int)VehicleKind.Hover];
+            return want;
         }
 
         /// <summary>每个 tick 一次（有建筑被毁、被渗透时也立刻算一次）：重算每栋建筑的状态、供电与耗电。</summary>
@@ -106,6 +126,7 @@ namespace StarStaker.Sim
                 for (int b = 0; b < n; b++)
                 {
                     PowerClass cls; float want = PowerWanted(b, out cls);
+                    if (c == (int)PowerClass.Hover) { want = (FortDown[b] & BuildingDown.Destroyed) != 0 ? 0f : FloatPowerNow(b); cls = PowerClass.Hover; }
                     if (want <= 0f || (int)cls != c) continue;
                     demand += want;
                     if (!cut && want <= left) { left -= want; continue; }

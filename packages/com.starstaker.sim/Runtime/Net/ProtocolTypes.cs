@@ -16,7 +16,11 @@ namespace StarStaker.Sim.Net
         public bool InnerCoverUp;                     // v66：停止按钮的保护罩还在（终点区里有守卫，ARC-R206）
         /// <summary>v67：正在入口旁边倒计时、或此刻在内部世界里的人（ARC-R210、R212）：实体、饼图走了几成（0 到 1）、在哪一栋里面（-1 不在）。</summary>
         public int[] InfEntity; public float[] InfProgress; public int[] InfBuilding;
+        /// <summary>正在光柱里站着的人（ARC-R417）：实体编号、站了几成、第几处光柱、站的是不是上面那一头。没有堡垒的局是 null。</summary>
+        public int[] ColEntity; public float[] ColProgress; public int[] ColAt; public bool[] ColFromTop; public bool[] ColAsk;   // ColAsk：正等着他选（ARC-R425）
         public int FortDoors;   // 开着的门（ARC-R305）；没有堡垒的局为 0
+        public float[] FortFloat01;   // 每件浮空组件剩几成耐久（按 Terrain.FortFloatPart 的序号，ARC-R416）
+        public float[] FortLift; public int FortFloatsGone;   // 空中堡垒：每个浮空组抬了多高、被打掉的浮空组件（ARC-R403、R409）；没有堡垒的局为 null、0
     }
 
     /// <summary>客户端眼里的 PvE 对局状态（Proto.ReadPve 填）：画对局时钟、堡垒象限、首领部位、地貌事件、能源动物的进度用。</summary>

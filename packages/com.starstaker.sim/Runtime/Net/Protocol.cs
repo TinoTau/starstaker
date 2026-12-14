@@ -13,9 +13,9 @@ namespace StarStaker.Sim.Net
 
     public static partial class Proto
     {
-        public const byte Version = 90;   // v90 运动状态多一位 CommandSmall（出了指挥室、身体还没变回原样大小）。v89 指挥室的储物箱与传送门：交互键 CInteract，快照里多了自己存进储物箱的素材、能用的传送门（ARC-R363、R375、R30）；v88 指挥室是敞着大门的屋子：在里面人变小、只能走路、打不到，运动状态的开关字节里多了“已经走出过大门”（ARC-R370 至 R373），长度不变；v87 指挥室的第一版（另一个房间，已改掉）；v86 设施种类 command（指挥室，ARC-R352），内置堡垒多了一座指挥室（两边的堡垒要一样）；v85 地上多了一种掉落：一堆钱（带数额），快照里多了自己这一局捡到的货币（ARC-R345）；v84 PvE 快照里多了正在修的建筑的位掩码（头上画维修标志，ARC-R328）；v83 快照头里多了开着的门的位掩码（有堡垒的局，ARC-R305）；堡垒蓝图多了门零件；v82 PvE 画面里每栋多一个字节：攻击组件展开了几成（ARC-R300）；v81 堡垒墙上换成载具的攻击组件、去掉占位炮台（武器编号往前挪了一位，堡垒蓝图多了攻击组件，ARC-R298）；v68 运动状态的开关字节里多了降落伞（ARC-R245），长度不变；v69 对局里造载具（CBuildVehicle、SVehicleDef，ARC-R250）；v70 变形键与 VehicleTransform 事件（ARC-R270）；v80 去掉 v79 那个字节（ARC-R294 取消了火箭跳以后一段时间不摔），火箭跳在空中被挡就不再算火箭跳；v79 运动状态多一个字节：火箭跳以后不摔的剩余 tick（ARC-R290）；v78 实体标志里多了降落伞、火箭跳、火箭冲刺、断电四位（别人的车也看得见，ARC-R289），长度不变；v77 零件种类 swing（来回摆的机构，ARC-R260）；v76 变形后锯齿强化、伸缩杆伸开后的形态不再判成散架（ARC-R285，两边定型要一致）；v75 浮空载具的火箭是空中冲刺（ARC-R284，预测要一致）；v74 火箭跳（运动状态的开关字节里多了一位，ARC-R283），火箭冲刺按支数、朝推的方向（ARC-R281、R282）；v73 零件种类 rocket、fan（火箭冲刺、风扇，ARC-R266、R267）；v72 载具耗电（运动状态的开关字节里多了断电，长度不变，ARC-R274）；v71 载具的攻击组件（零件种类 cannon、laser、saw、cage，VehicleFire、VehicleCage 事件，ARC-R269）
+        public const byte Version = 100;   // v100 蓝图里多了设施屋里的家具（furn 行，ARC-R446；两边都要读得出）；v99 浮空组件可以定高度（蓝图里浮空组件多一个数，ARC-R436；两边定型要一致），演示场景的平台降到 6 米；v98 多了一个规则集和一座内置堡垒 air-fort-test（空中堡垒的演示场景，ARC-R434；两边都要认得）；v97 游历时站在光柱图案里选“进堡垒内部”还是“渗透”：新消息 CColumnChoice，快照头的光柱名单里多一位“正等着选”（ARC-R425）；光柱地面那一头可以在房顶上（ARC-R426）；v96 光柱里站了几成随快照头下发（画人原地升起，ARC-R417）；运动状态多一位 FromFort（从自己的空中堡垒掉下来不摔伤，ARC-R422）；每件浮空组件一处光柱（ARC-R420）；v95 空中堡垒第三步：升降光柱（服务器送人上下）、浮着的屋子按高度分里外（预测要一致，ARC-R400、R398）；v94 快照头里多了每件浮空组件剩几成耐久（ARC-R416）；v93 空中堡垒第二步：快照头里多了每个浮空组的高度和被打掉的浮空组件（坠落与升回、浮空组件自己的耐久，ARC-R403、R405、R409）；v92 空中堡垒第一步：堡垒蓝图里可以有浮空组件，和它粘成一串的零件开局浮在固定高度（ARC-R398、R399、R405；两边定型要一致）；堡垒目录多了三种墙板；v91 设施种类多了载具车间、港口、七种娱乐设施；内置堡垒多了一座载具车间，载具只在载具车间造（ARC-R383 至 R387，两边的堡垒要一样）；v90 运动状态多一位 CommandSmall（出了指挥室、身体还没变回原样大小）。v89 指挥室的储物箱与传送门：交互键 CInteract，快照里多了自己存进储物箱的素材、能用的传送门（ARC-R363、R375、R30）；v88 指挥室是敞着大门的屋子：在里面人变小、只能走路、打不到，运动状态的开关字节里多了“已经走出过大门”（ARC-R370 至 R373），长度不变；v87 指挥室的第一版（另一个房间，已改掉）；v86 设施种类 command（指挥室，ARC-R352），内置堡垒多了一座指挥室（两边的堡垒要一样）；v85 地上多了一种掉落：一堆钱（带数额），快照里多了自己这一局捡到的货币（ARC-R345）；v84 PvE 快照里多了正在修的建筑的位掩码（头上画维修标志，ARC-R328）；v83 快照头里多了开着的门的位掩码（有堡垒的局，ARC-R305）；堡垒蓝图多了门零件；v82 PvE 画面里每栋多一个字节：攻击组件展开了几成（ARC-R300）；v81 堡垒墙上换成载具的攻击组件、去掉占位炮台（武器编号往前挪了一位，堡垒蓝图多了攻击组件，ARC-R298）；v68 运动状态的开关字节里多了降落伞（ARC-R245），长度不变；v69 对局里造载具（CBuildVehicle、SVehicleDef，ARC-R250）；v70 变形键与 VehicleTransform 事件（ARC-R270）；v80 去掉 v79 那个字节（ARC-R294 取消了火箭跳以后一段时间不摔），火箭跳在空中被挡就不再算火箭跳；v79 运动状态多一个字节：火箭跳以后不摔的剩余 tick（ARC-R290）；v78 实体标志里多了降落伞、火箭跳、火箭冲刺、断电四位（别人的车也看得见，ARC-R289），长度不变；v77 零件种类 swing（来回摆的机构，ARC-R260）；v76 变形后锯齿强化、伸缩杆伸开后的形态不再判成散架（ARC-R285，两边定型要一致）；v75 浮空载具的火箭是空中冲刺（ARC-R284，预测要一致）；v74 火箭跳（运动状态的开关字节里多了一位，ARC-R283），火箭冲刺按支数、朝推的方向（ARC-R281、R282）；v73 零件种类 rocket、fan（火箭冲刺、风扇，ARC-R266、R267）；v72 载具耗电（运动状态的开关字节里多了断电，长度不变，ARC-R274）；v71 载具的攻击组件（零件种类 cannon、laser、saw、cage，VehicleFire、VehicleCage 事件，ARC-R269）
         // 客户端 -> 服务器
-        public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CSpawn = 13 /* 选出生点（SQD-11）：u8 己方出生点的序号 */, CDropGear = 12 /* 把背包里的一件装备扔在脚下：u16 装备清单里的序号 */, CInteract = 15 /* 交互键（ARC-R375）：没有内容 */, CBuildVehicle = 14 /* 造一辆自己存过的载具（ARC-R250）：Text 载具的编号（16 位十六进制） */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
+        public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CSpawn = 13 /* 选出生点（SQD-11）：u8 己方出生点的序号 */, CDropGear = 12 /* 把背包里的一件装备扔在脚下：u16 装备清单里的序号 */, CInteract = 15 /* 交互键（ARC-R375）：没有内容 */, CColumnChoice = 16 /* 游历时在光柱图案里选一样（ARC-R425）：u8 1 进堡垒内部、2 渗透 */, CBuildVehicle = 14 /* 造一辆自己存过的载具（ARC-R250）：Text 载具的编号（16 位十六进制） */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
         public const byte CRtcOffer = 6, SRtcAnswer = 8;
         // 服务器 -> 客户端
@@ -58,7 +58,7 @@ namespace StarStaker.Sim.Net
             w.U8(m.StallLeft); w.U16(m.LungeCd); w.F32(m.DashSpeed); w.U8(m.Ammo);
             w.F32(m.Y); w.F32(m.VelY); w.F32(m.PeakY); w.U8(m.Flight); w.U8(m.HangLeft); w.U8((m.DashFloat ? 1 : 0) | (m.Hover ? 2 : 0) | (m.FlipInvert ? 4 : 0) | ((m.Warps & MotorState.WarpMask) << 3)); w.F32(m.DashVelY);
             w.U8(m.StaggerLeft); w.U8(m.PendStagger); w.U32(m.PendStaggerSeq); w.U8(m.ChargeTicks);
-            w.U8((m.Momentum & 3) | (m.LastAct << 2)); w.U8(Math.Min(255, m.ChainLeft));
+            w.U8((m.Momentum & 3) | ((m.LastAct & 3) << 2) | (m.FromFort ? 16 : 0)); w.U8(Math.Min(255, m.ChainLeft));
             w.U8(m.WindLeft); w.U8((m.WindHeavy ? 1 : 0) | (m.WindLungeTarget ? 2 : 0) | (m.Bursting ? 4 : 0) | (m.Chute ? 8 : 0) | (m.NoPower ? 16 : 0) | (m.RocketJump ? 32 : 0) | (m.CommandOut ? 64 : 0) | (m.CommandSmall ? 128 : 0)); w.U8(m.WindLunge); w.F32(m.WindLungePitch); w.U8(m.BurstLeft); w.U8(m.GlideLeft);
             w.U8(m.RogSpeed); w.U8(m.AttrSpeed); w.U8(m.FlaskLeft); w.U8(m.FlaskCharges); w.U8(m.SpinLeft); w.U8(m.Slow);
         }
@@ -74,7 +74,7 @@ namespace StarStaker.Sim.Net
             int fl = r.U8(); m.DashFloat = (fl & 1) != 0; m.Hover = (fl & 2) != 0; m.FlipInvert = (fl & 4) != 0; m.Warps = (byte)((fl >> 3) & MotorState.WarpMask);
             m.DashVelY = r.F32();
             m.StaggerLeft = r.U8(); m.PendStagger = r.U8(); m.PendStaggerSeq = r.U32(); m.ChargeTicks = r.U8();
-            int mo = r.U8(); m.Momentum = (byte)(mo & 3); m.LastAct = (byte)(mo >> 2);
+            int mo = r.U8(); m.Momentum = (byte)(mo & 3); m.LastAct = (byte)((mo >> 2) & 3); m.FromFort = (mo & 16) != 0;
             m.ChainLeft = r.U8();
             m.WindLeft = r.U8();
             int wf = r.U8(); m.WindHeavy = (wf & 1) != 0; m.WindLungeTarget = (wf & 2) != 0; m.Bursting = (wf & 4) != 0; m.Chute = (wf & 8) != 0; m.NoPower = (wf & 16) != 0; m.RocketJump = (wf & 32) != 0; m.CommandSmall = (wf & 128) != 0; m.CommandOut = (wf & 64) != 0;
@@ -224,6 +224,15 @@ namespace StarStaker.Sim.Net
             if (rules.Inner.Enabled) { w.U8(sim.InnerCheckpoint + 1); w.U16(sim.InnerClearedBy < 0 ? 0 : sim.InnerClearedBy + 1); w.U8(sim.InnerCoverUp ? 1 : 0); }
             // v83 堡垒的门（ARC-R305）：开着的门的位掩码。有堡垒的局才有；客户端按它开关门，预测走同一份方块体
             if (rules.HasFortress) w.U32((uint)sim.Terrain.FortDoorOpen);
+            // v93 空中堡垒（ARC-R403、R409）：每个浮空组此刻抬了多高（厘米）、被打掉的浮空组件的位掩码。客户端按它重摆方块体，预测走同一份
+            if (rules.HasFortress) { w.U8(sim.Terrain.FortLift.Length); foreach (float v in sim.Terrain.FortLift) w.U16((int)Math.Round(v * 100f)); w.U32((uint)sim.Terrain.FortFloatsGone);
+                // v94 每件浮空组件剩几成耐久（ARC-R416“浮空组件的耐久应该能被看到”）
+                w.U8(sim.FloatHealth.Length); foreach (float v in sim.FloatHealth) w.U8(Math.Min(255, (int)Math.Ceiling(255f * v / sim.FloatHealthFull)));
+                // v96 正在光柱里站着的人（ARC-R417 原地升起的动画）：实体编号、站了几成（0 到 255）、第几处光柱（低 5 位；64：正等着他选进堡垒内部还是渗透，ARC-R425；128：站的是上面那一头）
+                int riders = 0;
+                for (int q = 0; q < sim.SlotEntity.Length; q++) if (sim.ColumnOf(q) >= 0) riders++;
+                w.U8(riders);
+                for (int q = 0; q < sim.SlotEntity.Length; q++) if (sim.ColumnOf(q) >= 0) { w.U16(sim.SlotEntity[q]); w.U8((int)Math.Round(255f * sim.ColumnProgress01(q))); w.U8(sim.ColumnOf(q) | (sim.ColumnAsks(q) ? 64 : 0) | (sim.ColumnFromTop(q) ? 128 : 0)); } }
             // v67 从外面闯进内部世界（ARC-R210、R212、R214）：正在入口旁边倒计时的人与此刻在里面的人，一人一行——实体编号、饼图走了几成（0 到 255）、在哪一栋里面（加 1，0 是不在）
             if (rules.Infiltration.Mode != InfiltrationMode.None)
             {

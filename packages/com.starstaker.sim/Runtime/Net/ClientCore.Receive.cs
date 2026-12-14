@@ -129,9 +129,14 @@ namespace StarStaker.Sim.Net
             tickOffsetMs = double.MaxValue;
         }
 
+        /// <summary>每件浮空组件剩几成耐久（最近一份快照里的；没有堡垒、对局没有供电这回事时是 null 或空的）。画面在它头上画耐久条（ARC-R416）。</summary>
+        public float[] FortFloat01;
+
         void ReadSnapshot(ref R r, double nowMs)
         {
             var h = Proto.ReadSnapshotHeader(ref r, Rules != null && Rules.Inner.Enabled, Rules != null && Rules.Infiltration.Mode != InfiltrationMode.None, Rules != null && Rules.HasFortress);
+            if (Terrain != null && Terrain.HasFort && h.FortLift != null && h.FortLift.Length == Terrain.FortLift.Length) Terrain.SetFortFloat(h.FortLift, h.FortFloatsGone);   // 空中堡垒的高度（ARC-R403）
+            FortFloat01 = h.FortFloat01;
             if (Terrain != null && Terrain.HasFort) Terrain.SetFortDoors(h.FortDoors);   // 门开着就不挡自己的预测（ARC-R305）
             int tick = h.Tick;
             if (M.Snapshots > 0 && tick <= ServerTick) return; // 不可靠传输下可能乱序：旧快照丢弃
@@ -155,6 +160,7 @@ namespace StarStaker.Sim.Net
             TerrainIndex = h.TerrainIndex;
             InnerCheckpoint = h.InnerCheckpoint; InnerClearedBy = h.InnerClearedBy; InnerCoverUp = h.InnerCoverUp;
             InfEntity = h.InfEntity; InfProgress = h.InfProgress; InfBuilding = h.InfBuilding;
+            if (h.ColEntity != null) { ColEntity = h.ColEntity; ColProgress = h.ColProgress; ColAt = h.ColAt; ColFromTop = h.ColFromTop; ColAsk = h.ColAsk; }
 
             for (int kind = 0; kind < Proto.KindCount; kind++)
             {

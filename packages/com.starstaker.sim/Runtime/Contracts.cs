@@ -90,6 +90,8 @@ namespace StarStaker.Sim
         void SubmitDropMaterial(int entity, int material);
         /// <summary>交互键（ARC-R375）：在指挥室里，站在储物箱旁是存素材，站在传送门上是传送。</summary>
         void SubmitInteract(int entity);
+        /// <summary>游历时站在空中堡垒的光柱图案里选一样（ARC-R425）：choice 是 Simulation.ColumnEnter（进堡垒内部）或 ColumnInfiltrate（渗透）。</summary>
+        void SubmitColumnChoice(int entity, int choice);
         /// <summary>选出生点（战术小队、双船，SQD-11）：point 是己方出生点的序号，下一次出生时生效。</summary>
         void SubmitSpawnChoice(int entity, int point);
     }

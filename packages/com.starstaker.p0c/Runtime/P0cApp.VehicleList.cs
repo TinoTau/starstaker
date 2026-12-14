@@ -78,7 +78,7 @@ namespace StarStaker.P0c
             if (!vehPanel) return;
             var r = new Rect(w * 0.5f - 230f, 90f, 460f, Mathf.Min(420f, h - 180f));
             GUILayout.BeginArea(r, boxStyle);
-            GUILayout.Label("build a vehicle (it is assembled at your workshop door, " + core.Rules.Vehicles.BuildSec.ToString("0") + " s)", big);
+            GUILayout.Label("build a vehicle (it is assembled at your vehicle workshop door, " + core.Rules.Vehicles.BuildSec.ToString("0") + " s)", big);
             if (vehMsg.Length > 0) GUILayout.Label(vehMsg, small);
             vehScroll = GUILayout.BeginScrollView(vehScroll);
             foreach (var f in vehList)

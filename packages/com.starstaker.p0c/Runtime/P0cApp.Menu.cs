@@ -88,6 +88,7 @@ namespace StarStaker.P0c
             bool pveMode = PveModeKey(ModeKeys[mode]);
             if (ModeKeys[mode] == "level") return q + "&level=" + levelPick + "&bots=0";
             if (ModeKeys[mode] == "visit") return q + (pveZone ? "&zone=mine" : "&landform=" + LandformKeys[pveLandform]) + "&bots=0" + (pveFort != null ? "&fort=" + pveFort : "");   // 也能逛自己搭的堡垒、闯它挂的内部关卡（安保测试）   // 在产区里闲逛（ARC-R216）：只选地貌   // 玩家传上来的关卡（ARC-R186）：和下面一样，多一个关卡编号
+            if (ModeKeys[mode] == "airfort") return q + "&landform=plain&civ=1&bots=0";   // 空中堡垒的演示场景（ARC-R434）：平原、1 级文明、没有代打
             if (InnerModeKey(ModeKeys[mode])) return q + "&bots=0";   // 内部关卡：合作闯关，没有代打；成长线由规则集关着，没有别的选项
             if (ModeKeys[mode] == "solidyard" || ModeKeys[mode] == "vehicleyard") return q + "&bots=0";   // 载具试验场（ARC-R229、R230）：一样不要代打   // 测试场用来试走方块体：不要代打（进去就被打死，什么也试不了）
             if (ModeKeys[mode] == "squad" || ModeKeys[mode] == "dualship") return q;   // 战术小队：成长线与 15 个升级道具是这个玩法自带的，没有别的选项
@@ -206,6 +207,7 @@ namespace StarStaker.P0c
             if (enteringBuilding >= 0) { CineOverlay(w, h); return; }   // 在外面那栋建筑的墙上播闯入镜头的前半段：也不画对局的界面
             CineOverlay(w, h);
             DrawEntrancePies(w, h);
+            DrawColumnChoice(w, h);   // 游历时站在光柱图案里：选进堡垒内部还是渗透（ARC-R425）
             int hz = c.Rules.TickHz;
             if (CloseView)
             {

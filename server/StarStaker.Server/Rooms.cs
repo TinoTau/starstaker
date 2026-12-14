@@ -85,7 +85,7 @@ static partial class Program
         if (roomOptions == 0) return rooms[0];
         if (!roomsEnabled) throw new ArgumentException("this server was started without --rooms; connect to /ws without a query");
         string mode = q["mode"].ToString();
-        if (mode != "octagon" && mode != "shell" && mode != "planet" && mode != "pve" && mode != "squad" && mode != "dualship" && mode != "solidyard" && mode != "vehicleyard" && mode != "innerside" && mode != "innerpuzzle" && mode != "innerbox" && mode != "level" && mode != "infiltration" && mode != "visit" && mode != "fortinner") throw new ArgumentException("mode must be octagon, shell, planet, pve, squad, dualship, solidyard, vehicleyard, innerside, innerpuzzle, innerbox, level, infiltration, visit or fortinner, got '" + mode + "'");
+        if (mode != "octagon" && mode != "shell" && mode != "planet" && mode != "pve" && mode != "squad" && mode != "dualship" && mode != "solidyard" && mode != "vehicleyard" && mode != "innerside" && mode != "innerpuzzle" && mode != "innerbox" && mode != "level" && mode != "infiltration" && mode != "visit" && mode != "fortinner" && mode != "airfort") throw new ArgumentException("mode must be octagon, shell, planet, pve, squad, dualship, solidyard, vehicleyard, innerside, innerpuzzle, innerbox, level, infiltration, visit, fortinner or airfort, got '" + mode + "'");
         if (mode == "fortinner") return FortInnerRoom(q);
         // 玩家传上来的关卡（ARC-R186）：按编号取出蓝图、登记成规则集（与客户端同一个 SolidLevels.Register），开一个合作闯关的房间
         string levelRules = null;
@@ -160,7 +160,7 @@ static partial class Program
         string key = mode + "|" + (levelRules ?? yardRules ?? "") + "|" + landform + "|" + zoneSeed + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
         foreach (var r in rooms) if (r.Key == key) return r;
         if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
-        var h = MakeHost(levelRules != null ? levelRules : yardRules != null ? yardRules : mode == "pve" ? "pve-zone" : mode == "infiltration" ? "pve-infiltration-test" : mode == "visit" ? "zone-visit" : mode == "squad" ? "squad-4v4" : mode == "dualship" ? "dualship-4v4" : mode == "solidyard" ? "solid-yard" : mode == "vehicleyard" ? "vehicle-yard" : mode == "innerside" ? "inner-side-test" : mode == "innerpuzzle" ? "inner-puzzle-test" : mode == "innerbox" ? "inner-box-test" : mode, landform, zoneSeed, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
+        var h = MakeHost(levelRules != null ? levelRules : yardRules != null ? yardRules : mode == "pve" ? "pve-zone" : mode == "infiltration" ? "pve-infiltration-test" : mode == "visit" ? "zone-visit" : mode == "airfort" ? AirFortScene.RuleSet /* 空中堡垒的演示场景（ARC-R434） */ : mode == "squad" ? "squad-4v4" : mode == "dualship" ? "dualship-4v4" : mode == "solidyard" ? "solid-yard" : mode == "vehicleyard" ? "vehicle-yard" : mode == "innerside" ? "inner-side-test" : mode == "innerpuzzle" ? "inner-puzzle-test" : mode == "innerbox" ? "inner-box-test" : mode, landform, zoneSeed, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
         if (h.Rules.TickHz != rooms[0].Host.Rules.TickHz) throw new ArgumentException("rule set '" + h.Rules.Name + "' ticks at " + h.Rules.TickHz + " Hz, the server loop at " + rooms[0].Host.Rules.TickHz);
         Console.WriteLine("room opened: " + key);
         var room = AddRoom(key, h);

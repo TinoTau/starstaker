@@ -69,6 +69,27 @@ namespace StarStaker.Sim
         }
 
         /// <summary>
+        /// 空中堡垒的演示场景，不是玩法（ARC-R434；堡垒见 AirFortScene）：主动 PvE 的那一局换上那座空中堡垒；土著只有远程的，在堡垒周围登场，
+        /// 不出飞行的、精英、首领、能源生物、飓风；刷怪不随时间变多；没有局内成长。
+        /// </summary>
+        public static MatchRuleSet AirFortTest()
+        {
+            var r = PveZone();
+            r.Name = AirFortScene.RuleSet;
+            r.Growth.Enabled = false;
+            var p = r.Pve;
+            p.Fort.Layout = AirFortScene.Layout;
+            p.NativeGrunt = p.NativeShooter;            // 地面小怪全是投射的那一种（够得着空中的底，ARC-R401、R414）
+            foreach (var land in p.Lands) land.FlyerShare = 0f;
+            p.SpawnBasePerSec = AirFortScene.SpawnPerSec; p.SpawnRampPerMin = 0f;
+            p.SwarmEntryDist = AirFortScene.EntryDist;  // 在堡垒周围登场：十几秒就走到平台底下
+            p.EliteEverySec = 1e6f; p.BossLastSec = 0f; p.Animals.FirstSec = 1e6f; p.HurricaneEverySec = 1e6f;
+            p.HasLandlord = false;
+            r.ApplyFortHealth();                        // 换了堡垒：每栋的耐久按这一座的建筑数重算（ARC-R44）
+            return r;
+        }
+
+        /// <summary>
         /// 压测场景，不是玩法：产区里玩家一方带 400 台机器人，开场即可全部投放。用来量 768 米地图上几百个地面单位寻路、移动的开销与带宽。
         /// </summary>
         public static MatchRuleSet PveZoneStress()

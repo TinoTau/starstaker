@@ -21,7 +21,7 @@ namespace StarStaker.Sim
     /// 零件目录还没有审定（BLD-21）：这里只有已经有玩法的两种，目录定了再加。
     /// </summary>
     // Command：指挥室（ARC-R350、R352、R355：每座堡垒必须有，复活点、储物箱、传送门在它的室内）
-    public enum FacilityKind { None = 0, Energy = 1, Workshop = 2, Command = 3 }
+    // FacilityKind 与每种设施的存档词、名字、颜色在 Facilities.cs（ARC-R383 至 R387）
 
     /// <summary>
     /// 闯进内部世界的方式（ARC-R196 的三种镜头）。挂在建筑上的关卡用哪一种由建造者给每栋选（ARC-R211）；外墙上的入口长什么样跟着它（ARC-R210：
@@ -55,6 +55,8 @@ namespace StarStaker.Sim
         public BlueprintPart[] Parts = new BlueprintPart[0];
         /// <summary>哪几栋建筑挂了内部关卡（ARC-R203）。一栋最多一张。</summary>
         public BuildingLevel[] Inner = new BuildingLevel[0];
+        /// <summary>设施屋里摆的家具（ARC-R445、R446：玩家在蓝图编辑时自己设计；只是画面，Furniture.cs）。</summary>
+        public Furnishing[] Furniture = new Furnishing[0];
 
         /// <summary>
         /// 这份蓝图的编号：由它的文本算出来（16 位十六进制小写）。同一份内容同一个编号；服务器存的、房间里用的都是它
@@ -77,11 +79,12 @@ namespace StarStaker.Sim
             {
                 sb.Append("part ").Append(KindWord(p)).Append(' ').Append(p.Group.ToString(CultureInfo.InvariantCulture));
                 foreach (float v in new[] { p.Pos.X, p.Pos.Y, p.Pos.Z, p.Half.X, p.Half.Y, p.Half.Z, p.Yaw, p.Pitch, p.Roll }) sb.Append(' ').Append(FloatText.Of(v));
-                if (IsMechanism(p)) sb.Append(' ').Append(FloatText.Of(p.Travel));   // 运动机构多一个数：开着时转、伸多少（别的零件的写法不变）
+                if (IsMechanism(p) || (p.Class == PartClass.Vehicle && p.Vehicle == VehicleKind.Hover && p.Travel != 0f)) sb.Append(' ').Append(FloatText.Of(p.Travel));   // 浮空组件定了高度的也多这一个数（ARC-R436；没定的写法不变）   // 运动机构多一个数：开着时转、伸多少（别的零件的写法不变）
                 sb.Append('\n');
             }
             foreach (var b in Inner)
                 sb.Append("inner ").Append(b.Part.ToString(CultureInfo.InvariantCulture)).Append(' ').Append(EntryWord(b.Entry)).Append(' ').Append(b.Level).Append('\n');
+            Furnishings.Write(sb, Furniture);
             return sb.ToString();
         }
 
@@ -93,8 +96,7 @@ namespace StarStaker.Sim
             return entryWords[(int)e];
         }
 
-        // 存档里零件的种类写成一个词：wall（外墙）、facility（没有功能的设施）、energy（能源设施）、workshop（机器人车间）、command（指挥室）；下标就是 FacilityKind
-        static readonly string[] kindWords = { "facility", "energy", "workshop", "command" };
+        // 存档里零件的种类写成一个词：wall（外墙）、door（门）；功能设施的词按种类写在 Facilities.All（facility 是没有功能的设施）
         // 载具的零件写成：body（车身）、seat（驾驶座）、wheel、leg、track、hover
         static readonly string[] vehicleWords = { "body", "seat", "wheel", "leg", "track", "hover", "hinge", "slider", "cannon", "laser", "saw", "cage", "rocket", "fan", "swing" };
         static bool IsMechanism(BlueprintPart p) { return p.Class == PartClass.Vehicle && (p.Vehicle == VehicleKind.Hinge || p.Vehicle == VehicleKind.Slider || p.Vehicle == VehicleKind.Swing); }
@@ -110,13 +112,13 @@ namespace StarStaker.Sim
                 if (p.Kind != FacilityKind.None) throw new InvalidOperationException("a " + (p.Class == PartClass.Door ? "door" : "wall") + " part cannot be a " + p.Kind + " facility");
                 return p.Class == PartClass.Door ? "door" : "wall";
             }
-            return kindWords[(int)p.Kind];
+            return Facilities.Of(p.Kind).Word;
         }
 
         public static Blueprint Parse(string text)
         {
             if (text == null) throw new ArgumentNullException("text");
-            var bp = new Blueprint(); var parts = new List<BlueprintPart>(); var inner = new List<BuildingLevel>(); bool head = false; int line = 0;
+            var bp = new Blueprint(); var parts = new List<BlueprintPart>(); var inner = new List<BuildingLevel>(); var furn = new List<Furnishing>(); bool head = false; int line = 0;
             foreach (string raw in text.Split('\n'))
             {
                 line++;
@@ -131,14 +133,15 @@ namespace StarStaker.Sim
                 else if (w[0] == "part")
                 {
                     if (!head) throw new FormatException("line " + line + ": a part before the 'blueprint' line");
-                    int kind = Array.IndexOf(kindWords, w[1]), veh = Array.IndexOf(vehicleWords, w[1]);
-                    if (w[1] != "wall" && w[1] != "door" && kind < 0 && veh < 0) throw new FormatException("line " + line + ": part class '" + w[1] + "' is not wall, door, facility, energy, workshop, command, body, seat, wheel, leg, track, hover, hinge, slider, cannon, laser, saw, cage, rocket, fan or swing");
+                    int kind = Facilities.IndexOfWord(w[1]), veh = Array.IndexOf(vehicleWords, w[1]);
+                    if (w[1] != "wall" && w[1] != "door" && kind < 0 && veh < 0) throw new FormatException("line " + line + ": part class '" + w[1] + "' is not wall, door, " + Facilities.Words() + ", " + string.Join(", ", vehicleWords));
                     bool mech = veh == (int)VehicleKind.Hinge || veh == (int)VehicleKind.Slider || veh == (int)VehicleKind.Swing;
-                    if (w.Length != (mech ? 13 : 12)) throw new FormatException("line " + line + ": a " + w[1] + " part needs class, group and " + (mech ? "10 numbers (the last is its travel)" : "9 numbers") + ", got " + (w.Length - 1) + " fields");
+                    bool lifted = veh == (int)VehicleKind.Hover && w.Length == 13;   // 浮空组件：多出来的那个数是它浮多高（米，ARC-R436）；没有就是默认的高度
+                    if (w.Length != (mech || lifted ? 13 : 12)) throw new FormatException("line " + line + ": a " + w[1] + " part needs class, group and " + (mech ? "10 numbers (the last is its travel)" : "9 numbers") + ", got " + (w.Length - 1) + " fields");
                     var f = new float[9];
                     for (int k = 0; k < 9; k++) f[k] = FloatText.Parse(w[3 + k], "blueprint part");
                     parts.Add(new BlueprintPart { Class = veh >= 0 ? PartClass.Vehicle : w[1] == "wall" ? PartClass.Wall : w[1] == "door" ? PartClass.Door : PartClass.Facility, Kind = kind > 0 ? (FacilityKind)kind : FacilityKind.None, Vehicle = veh >= 0 ? (VehicleKind)veh : VehicleKind.Body, Group = int.Parse(w[2], CultureInfo.InvariantCulture),
-                        Pos = new Vec3(f[0], f[1], f[2]), Half = new Vec3(f[3], f[4], f[5]), Yaw = f[6], Pitch = f[7], Roll = f[8], Travel = mech ? FloatText.Parse(w[12], "blueprint part") : 0f });
+                        Pos = new Vec3(f[0], f[1], f[2]), Half = new Vec3(f[3], f[4], f[5]), Yaw = f[6], Pitch = f[7], Roll = f[8], Travel = mech || lifted ? FloatText.Parse(w[12], "blueprint part") : 0f });
                 }
                 else if (w[0] == "inner")
                 {
@@ -148,10 +151,11 @@ namespace StarStaker.Sim
                     if (e < 0) throw new FormatException("line " + line + ": entry '" + w[2] + "' is not door, panel or blast");
                     inner.Add(new BuildingLevel { Part = int.Parse(w[1], CultureInfo.InvariantCulture), Entry = (InnerEntry)e, Level = w[3] });
                 }
+                else if (w[0] == "furn") furn.Add(Furnishings.ParseLine(w, line, s));
                 else throw new FormatException("line " + line + ": unknown entry '" + w[0] + "'");
             }
             if (!head) throw new FormatException("the text has no 'blueprint' line");
-            bp.Parts = parts.ToArray(); bp.Inner = inner.ToArray();
+            bp.Parts = parts.ToArray(); bp.Inner = inner.ToArray(); bp.Furniture = furn.ToArray();
             return bp;
         }
     }
@@ -177,6 +181,15 @@ namespace StarStaker.Sim
         public SolidSet Solids; public BuildingUnit[] Units; public int[] UnitOfSolid;
         /// <summary>蓝图的零件（与 Solids 一一对应，位置相对蓝图原点）和放在哪（原点）：堡垒上的攻击组件按它找自己是哪一种、在哪（ARC-R298）。</summary>
         public BlueprintPart[] Parts; public Vec3 Origin;
+        /// <summary>蓝图里摆的家具（原样带过来；Part 是零件的序号，与 Solids 一一对应）。</summary>
+        public Furnishing[] Furniture = new Furnishing[0];
+        /// <summary>
+        /// 空中堡垒（ARC-R398、R405）：LiftGroup[i] 是第 i 块属于第几个浮空组（和粘着浮空组件的外墙粘成一串的全部零件），不浮空是 -1；LiftGroups 是组数。
+        /// Rest、RestMin、RestMax 是落在地面上时的方块体与每栋的外包范围；Solids、Units 的 Min/Max 是此刻的（Bake.Lift 按每组抬多高算出来）。没有浮空组件的蓝图 LiftGroups 为 0，两份相同。
+        /// </summary>
+        public int[] LiftGroup; public int LiftGroups; public Solid[] Rest; public Vec3[] RestMin, RestMax;
+        /// <summary>每个浮空组的玩家定的浮空高度（米，ARC-R436）：组里各件浮空组件定的高度里最高的那一个；都没定是 0（用规则集里默认的高度）。</summary>
+        public float[] LiftHeight = new float[0];
     }
 
     public static class Bake
@@ -189,7 +202,9 @@ namespace StarStaker.Sim
         /// 外墙与设施粘在一起也分属不同的建筑（ARC-R15）；零件指定了 Group 的按 Group 分。服务器与客户端用同一段代码，结果逐位相同。蓝图不合规矩（没有零件、尺寸不是正数）直接报错。
         /// </summary>
         /// <summary>堡垒蓝图里的攻击组件（火炮、激光炮、锯齿、铁笼这几种载具零件，ARC-R298）：粘在建筑上，算那一栋的。</summary>
-        public static bool IsAttachment(BlueprintPart p) { return p.Class == PartClass.Door || p.Class == PartClass.Vehicle && (VehicleSpec.IsArm(p.Vehicle) || VehicleRig.IsJoint(p.Vehicle)); }   // 攻击组件（ARC-R298）与门和机关（运动机构，ARC-R301）：在堡垒上都挂在它粘着的那一栋上
+        public static bool IsAttachment(BlueprintPart p) { return p.Class == PartClass.Door || p.Class == PartClass.Vehicle && (VehicleSpec.IsArm(p.Vehicle) || VehicleRig.IsJoint(p.Vehicle) || p.Vehicle == VehicleKind.Hover); }
+        /// <summary>堡垒的浮空组件（ARC-R405、R409）：载具的浮空器这一种零件粘在堡垒外墙上（堡垒和载具同一套零件）。</summary>
+        public static bool IsFloat(BlueprintPart p) { return p.Class == PartClass.Vehicle && p.Vehicle == VehicleKind.Hover; }   // 攻击组件（ARC-R298）与门和机关（运动机构，ARC-R301）：在堡垒上都挂在它粘着的那一栋上
 
         public static Baked Run(Blueprint bp, Vec3 origin)
         {
@@ -226,8 +241,9 @@ namespace StarStaker.Sim
                 for (int i = 0; i < n; i++)
                 {
                     if (!IsAttachment(bp.Parts[i])) continue;
-                    int on = -1;
-                    for (int j = 0; j < n && on < 0; j++) if ((bp.Parts[j].Class == PartClass.Wall || bp.Parts[j].Class == PartClass.Facility) && solids[i].Touches(solids[j], GlueTolerance)) on = j;
+                    int on = -1; bool floats = IsFloat(bp.Parts[i]);   // 浮空组件只能粘在外墙上（ARC-R405“粘附在堡垒外墙上”）
+                    for (int j = 0; j < n && on < 0; j++) if ((bp.Parts[j].Class == PartClass.Wall || bp.Parts[j].Class == PartClass.Facility && !floats) && solids[i].Touches(solids[j], GlueTolerance)) on = j;
+                    if (on < 0 && floats) throw new ArgumentException("blueprint '" + bp.Name + "': part " + i + " (float component) is not attached to a wall");
                     if (on < 0) throw new ArgumentException("blueprint '" + bp.Name + "': part " + i + " (" + (bp.Parts[i].Class == PartClass.Door ? "door" : bp.Parts[i].Vehicle.ToString().ToLowerInvariant()) + ") is not attached to a wall or a facility");
                     parent[Find(parent, i)] = Find(parent, on);
                 }
@@ -264,7 +280,64 @@ namespace StarStaker.Sim
                 if (u.InnerLevel != null) throw new ArgumentException("blueprint '" + bp.Name + "': building " + unitOf[b.Part] + " already has inner level '" + u.InnerLevel + "' (one building, one level)");
                 u.InnerLevel = b.Level; u.InnerEntry = b.Entry;
             }
-            return new Baked { Solids = new SolidSet(solids), Units = units, UnitOfSolid = unitOf, Parts = bp.Parts, Origin = origin };
+            var baked = new Baked { Solids = new SolidSet(solids), Units = units, UnitOfSolid = unitOf, Parts = bp.Parts, Origin = origin };
+            FindLiftGroups(baked, buildings);
+            baked.Furniture = bp.Furniture;
+            return baked;
+        }
+
+        /// <summary>
+        /// 浮空组（ARC-R398“只托粘在它上面的”）：凡是粘在一起的零件连成一串（不管分属几栋建筑），里面有浮空组件的那几串各是一个浮空组，按它里面最靠前的零件排号。
+        /// 这里只分组、记下落在地面时的样子；抬多高由 Lift 定（定型出来的都在地面上）。
+        /// </summary>
+        static void FindLiftGroups(Baked baked, bool buildings)
+        {
+            var solids = baked.Solids.Items; int n = solids.Length;
+            baked.Rest = (Solid[])solids.Clone(); baked.LiftGroup = new int[n];
+            baked.RestMin = new Vec3[baked.Units.Length]; baked.RestMax = new Vec3[baked.Units.Length];
+            for (int u = 0; u < baked.Units.Length; u++) { baked.RestMin[u] = baked.Units[u].Min; baked.RestMax[u] = baked.Units[u].Max; }
+            for (int i = 0; i < n; i++) baked.LiftGroup[i] = -1;
+            bool any = false;
+            for (int i = 0; i < n && buildings; i++) if (IsFloat(baked.Parts[i])) any = true;
+            if (!any) return;
+            var parent = new int[n];
+            for (int i = 0; i < n; i++) parent[i] = i;
+            for (int i = 0; i < n; i++)
+                for (int j = i + 1; j < n; j++)
+                    if (solids[i].Touches(solids[j], GlueTolerance)) parent[Find(parent, i)] = Find(parent, j);
+            var groupOfRoot = new Dictionary<int, int>();
+            for (int i = 0; i < n; i++) if (IsFloat(baked.Parts[i])) groupOfRoot[Find(parent, i)] = -1;
+            for (int i = 0; i < n; i++)
+            {
+                int root = Find(parent, i), g;
+                if (!groupOfRoot.TryGetValue(root, out g)) continue;
+                if (g < 0) { g = baked.LiftGroups++; groupOfRoot[root] = g; }
+                baked.LiftGroup[i] = g;
+            }
+            baked.LiftHeight = new float[baked.LiftGroups];
+            for (int i = 0; i < n; i++) if (IsFloat(baked.Parts[i])) baked.LiftHeight[baked.LiftGroup[i]] = Math.Max(baked.LiftHeight[baked.LiftGroup[i]], baked.Parts[i].Travel);
+        }
+
+        /// <summary>
+        /// 每个浮空组抬高 height[g] 米（0 是落在地面上）：重算此刻的方块体和每栋的外包范围。服务器与客户端同一段。
+        /// 一栋建筑的零件都在同一串里（同一栋的零件本来就粘在一起），所以整栋一起抬。
+        /// </summary>
+        public static void Lift(Baked baked, float[] height)
+        {
+            if (height.Length != baked.LiftGroups) throw new ArgumentException("the fortress has " + baked.LiftGroups + " floating groups, got " + height.Length + " heights");
+            var now = new Solid[baked.Rest.Length];
+            for (int i = 0; i < now.Length; i++)
+            {
+                int g = baked.LiftGroup[i]; var p = baked.Parts[i]; var r = baked.Rest[i];
+                now[i] = g < 0 || height[g] == 0f ? r : Solid.Turned(new Vec3(r.Centre.X, r.Centre.Y + height[g], r.Centre.Z), p.Half, p.Yaw, p.Pitch, p.Roll);
+            }
+            baked.Solids = new SolidSet(now);
+            for (int u = 0; u < baked.Units.Length; u++)
+            {
+                int g = baked.LiftGroup[baked.Units[u].Solids[0]]; float h = g < 0 ? 0f : height[g];
+                baked.Units[u].Min = new Vec3(baked.RestMin[u].X, baked.RestMin[u].Y + h, baked.RestMin[u].Z);
+                baked.Units[u].Max = new Vec3(baked.RestMax[u].X, baked.RestMax[u].Y + h, baked.RestMax[u].Z);
+            }
         }
 
         /// <summary>
@@ -334,13 +407,14 @@ namespace StarStaker.Sim
                 case "pve-fort": return PveFortWithEnergyAndWorkshop(f);
                 case "walls": return PveFort(f);
                 case "walls-with-test-facilities": return PveFortWithTestFacilities(f);
-                default: throw new ArgumentException("fortress layout '" + f.Layout + "' is not a built-in blueprint (pve-fort, walls, walls-with-test-facilities) nor a registered one (" + Forts.RegisteredPrefix + "...)");
+                case AirFortScene.Layout: return AirFortScene.Fort();
+                default: throw new ArgumentException("fortress layout '" + f.Layout + "' is not a built-in blueprint (pve-fort, walls, walls-with-test-facilities, air-fort-test) nor a registered one (" + Forts.RegisteredPrefix + "...)");
             }
         }
 
         /// <summary>
-        /// 现有 PvE 玩法的堡垒（用户 2026-12-12 06:57）：那圈方墙，里面一座能源设施、一座机器人车间。
-        /// 位置与尺寸是占位：两座都是 6 米见方、4 米高，放在对角线上（西南是能源设施，东北是车间），不挡四个门到正中的直路。
+        /// 现有 PvE 玩法的堡垒（用户 2026-12-12 06:57）：那圈方墙，里面一座能源设施、一座机器人车间；后来加了指挥室（ARC-R352）、载具车间（ARC-R385）。
+        /// 位置与尺寸是占位：都是 6 米见方、4 米高，各占一个角（西南能源设施，东北机器人车间，西北指挥室，东南载具车间），不挡四个门到正中的直路。
         /// </summary>
         public static Blueprint PveFortWithEnergyAndWorkshop(FortRules f)
         {
@@ -352,6 +426,9 @@ namespace StarStaker.Sim
             int energyPart = parts.Count - 2, workshopPart = parts.Count - 1;
             // 指挥室（ARC-R352 堡垒必须有、R355 只要一座）：西北角，与另两座一样大（占位）。不挂内部关卡：它不是内部世界，敌人进不去也渗透不了（ARC-R354）
             parts.Add(new BlueprintPart { Class = PartClass.Facility, Kind = FacilityKind.Command, Group = -1, Pos = new Vec3(-f.FacilityOffset, half.Y, f.FacilityOffset), Half = half });
+            // 载具车间（ARC-R385：载具只在载具车间造）：东南角，与另几座一样大（占位）。放在最后，前面零件与建筑的序号不变
+            parts.Add(new BlueprintPart { Class = PartClass.Facility, Kind = FacilityKind.VehicleWorkshop, Group = -1, Pos = new Vec3(f.FacilityOffset, half.Y, -f.FacilityOffset), Half = half });
+            int vehicleWorkshopPart = parts.Count - 1;
             // 挂的内部关卡（ARC-R203）：占位，都是内置的测试关；土著堡垒的正式关卡由用户以后自己搭（ARC-R197）。
             // 闯入方式（ARC-R211 由建造者选）这里是 Claude 替建造者选的占位：四栋外墙依次用裂缝、暗门、炸弹按钮、裂缝，能源设施暗门，车间炸弹按钮
             var inner = new List<BuildingLevel>();
@@ -359,7 +436,8 @@ namespace StarStaker.Sim
             for (int w = 0; w < 4; w++) inner.Add(new BuildingLevel { Part = 2 * w, Entry = wallEntries[w], Level = "side-test" });   // PveFort 每栋外墙是相邻的两块零件
             inner.Add(new BuildingLevel { Part = energyPart, Entry = InnerEntry.HiddenDoor, Level = "box-test" });
             inner.Add(new BuildingLevel { Part = workshopPart, Entry = InnerEntry.Blast, Level = "box-test" });
-            return new Blueprint { Name = "pve-fort", Version = 3, Parts = parts.ToArray(), Inner = inner.ToArray() };
+            inner.Add(new BuildingLevel { Part = vehicleWorkshopPart, Entry = InnerEntry.HiddenDoor, Level = "box-test" });   // 载具车间：暗门（占位，同上）
+            return new Blueprint { Name = "pve-fort", Version = 4, Parts = parts.ToArray(), Inner = inner.ToArray() };
         }
 
         /// <summary>

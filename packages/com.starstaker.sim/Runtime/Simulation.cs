@@ -131,7 +131,7 @@ namespace StarStaker.Sim
         public int NavFieldBuilds; // 开局以来重算过多少张寻路场（压测与测试读）
 
         // 指令队列
-        enum CmdKind : byte { RobotOrder, DeployPod, UseElement, DropElement, DropGear, DropMaterial, BuildVehicle, Interact }
+        enum CmdKind : byte { RobotOrder, DeployPod, UseElement, DropElement, DropGear, DropMaterial, BuildVehicle, Interact, ColumnChoice }
         struct Cmd
         {
             public CmdKind Kind;

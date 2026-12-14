@@ -47,6 +47,11 @@ namespace StarStaker.Sim
         public float InX, InZ;          // 室内净空的半长、半宽（墙里面）
         public float DoorHalf, Porch;   // 大门的半宽；大门外沿往外多远以内算“大门口”
         public Vec2 Door, DoorOut;      // 大门正中（墙厚的中间）、门外一步远
+        /// <summary>屋里画的摆设（只是画面）：玩家给这座设施摆了家具就是那些（ARC-R445、R446），没摆的是种类表里固定的那几件（ARC-R382）。</summary>
+        public FacilityProp[] Props = new FacilityProp[0];
+        /// <summary>这间屋此刻浮在空中（ARC-R398）；浮着的屋子按高度分里外：脚底在地板以下的（从底下走过的人）不算在这间屋里。落在地面上的屋子不看高度（原样）。</summary>
+        public bool Aloft; public float FloorY, TopY;
+        public bool Level(float y) { return !Aloft || (y > FloorY - 0.6f && y < TopY); }
 
         /// <summary>这间屋自己的坐标里的一点（x 朝大门、z 朝左右）换成地面坐标。</summary>
         public Vec2 Point(float lx, float lz) { return new Vec2(Box.Centre.X + Box.AxisX.X * lx + Box.AxisZ.X * lz, Box.Centre.Z + Box.AxisX.Z * lx + Box.AxisZ.Z * lz); }
@@ -105,6 +110,12 @@ namespace StarStaker.Sim
                 if (part.Kind == FacilityKind.Command && CommandRoom < 0) { CommandRoom = rooms.Count - 1; CommandPart = i; CommandBuilding = Fort.UnitOfSolid[i]; }
             }
             FortRooms = rooms.ToArray();
+            foreach (var room in FortRooms)
+            {
+                var own = new System.Collections.Generic.List<FacilityProp>();
+                foreach (var f in Fort.Furniture) if (f.Part == room.Part) own.Add(Furnishings.Prop(f));
+                room.Props = own.Count > 0 ? own.ToArray() : Facilities.Of(room.Kind).Props;
+            }
             if (CommandRoom < 0) return;
             var cr = FortRooms[CommandRoom];
             CommandShell = cr.Shell; CommandDoor = cr.Door; CommandDoorOut = cr.DoorOut;
@@ -121,7 +132,8 @@ namespace StarStaker.Sim
             Func<float, float, float, float, float, float, Sim.Solid> piece = (lx, ly, lz, px, py, pz) =>
                 Sim.Solid.Turned(new Vec3(b.Centre.X + b.AxisX.X * lx + b.AxisY.X * ly + b.AxisZ.X * lz, b.Centre.Y + b.AxisX.Y * lx + b.AxisY.Y * ly + b.AxisZ.Y * lz, b.Centre.Z + b.AxisX.Z * lx + b.AxisY.Z * ly + b.AxisZ.Z * lz),
                     new Vec3(px, py, pz), p.Yaw, p.Pitch, p.Roll);
-            var room = new FacilityRoom { Part = i, Building = Fort.UnitOfSolid[i], Kind = p.Kind, Box = b, InX = hx - t, InZ = hz - t, DoorHalf = dw, Porch = c.DoorPorch };
+            var room = new FacilityRoom { Part = i, Building = Fort.UnitOfSolid[i], Kind = p.Kind, Box = b, InX = hx - t, InZ = hz - t, DoorHalf = dw, Porch = c.DoorPorch,
+                Aloft = Fort.LiftGroup[i] >= 0 && FortLift[Fort.LiftGroup[i]] > 0f, FloorY = b.Centre.Y - hy, TopY = b.Centre.Y + hy };
             room.Shell = new[]
             {
                 piece(-hx + t * 0.5f, 0f, 0f, t * 0.5f, hy, hz),                     // 背面的墙（-x）
@@ -132,27 +144,39 @@ namespace StarStaker.Sim
                 piece(hx - t * 0.5f, 0f, -dw - side, t * 0.5f, hy, side),
                 piece(0f, hy - c.RoofThick * 0.5f, 0f, hx, c.RoofThick * 0.5f, hz),  // 屋顶
             };
+            // 浮在空中的设施屋里要有地板（落在地面上时踩的是地面）：垫在屋子底下、顶面与屋底齐平，进门不用迈台阶。屋顶仍是最后一块
+            if (Fort.LiftGroup[i] >= 0)
+            {
+                var withFloor = new Sim.Solid[room.Shell.Length + 1];
+                Array.Copy(room.Shell, withFloor, room.Shell.Length - 1);
+                withFloor[room.Shell.Length - 1] = piece(0f, -hy - c.RoofThick * 0.5f, 0f, hx, c.RoofThick * 0.5f, hz);
+                withFloor[room.Shell.Length] = room.Shell[room.Shell.Length - 1];
+                room.Shell = withFloor;
+            }
             room.Door = room.Point(hx - t * 0.5f, 0f);
             room.DoorOut = room.Point(hx + 1.5f, 0f);
             return room;
         }
 
         /// <summary>这一点在哪一间设施的室内（FortRooms 里的编号）；不在任何一间、那间已经被毁，是 -1。</summary>
-        public int FortRoomAt(int room, Vec2 p)
+        public int FortRoomAt(int room, Vec2 p) { return FortRoomAt(room, p, FieldHeight(p.X, p.Z)); }   // 站在地面上的这一点（不带高度的写法）
+        public int FortRoomAt(int room, Vec2 p, float y)
         {
             if (room != MainRoom) return -1;
-            for (int k = 0; k < FortRooms.Length; k++) if (FortBuildingAlive(FortRooms[k].Building) && FortRooms[k].Holds(p)) return k;
+            for (int k = 0; k < FortRooms.Length; k++) if (FortBuildingAlive(FortRooms[k].Building) && FortRooms[k].Level(y) && FortRooms[k].Holds(p)) return k;
             return -1;
         }
 
         /// <summary>这一点在不在指挥室里面（墙里面的净空；门洞不算）。指挥室被毁以后没有“里面”。</summary>
-        public bool InCommandRoom(int room, Vec2 p) { return CommandRoom >= 0 && FortRoomAt(room, p) == CommandRoom; }
+        public bool InCommandRoom(int room, Vec2 p) { return InCommandRoom(room, p, FieldHeight(p.X, p.Z)); }
+        public bool InCommandRoom(int room, Vec2 p, float y) { return CommandRoom >= 0 && FortRoomAt(room, p, y) == CommandRoom; }
 
         /// <summary>半径 r 的身体站在 p 会不会碰到哪一间设施占的那块地（不许进的单位用它挡在外面，ARC-R354）。</summary>
-        public bool FortRoomKeepsOut(int room, Vec2 p, float r)
+        public bool FortRoomKeepsOut(int room, Vec2 p, float r) { return FortRoomKeepsOut(room, p, r, FieldHeight(p.X, p.Z)); }
+        public bool FortRoomKeepsOut(int room, Vec2 p, float r, float y)
         {
             if (room != MainRoom) return false;
-            for (int k = 0; k < FortRooms.Length; k++) if (FortBuildingAlive(FortRooms[k].Building) && FortRooms[k].Touches(p, r)) return true;
+            for (int k = 0; k < FortRooms.Length; k++) if (FortBuildingAlive(FortRooms[k].Building) && FortRooms[k].Level(y) && FortRooms[k].Touches(p, r)) return true;
             return false;
         }
 
@@ -160,10 +184,10 @@ namespace StarStaker.Sim
         /// 这一点在不在哪一间设施的大门口。在这里人已经是屋里的小个子（PlayerMotor 的 CommandSmall），但还不算躲在屋里。
         /// 原样大小的人只有对得很正才挤得进门洞；到门口先变小，整个门洞的宽度都走得进去（2026-12-14 用户：“门口容易卡住”）。
         /// </summary>
-        public bool AtFortRoomDoor(int room, Vec2 p)
+        public bool AtFortRoomDoor(int room, Vec2 p, float y)
         {
             if (room != MainRoom) return false;
-            for (int k = 0; k < FortRooms.Length; k++) if (FortBuildingAlive(FortRooms[k].Building) && FortRooms[k].AtDoor(p)) return true;
+            for (int k = 0; k < FortRooms.Length; k++) if (FortBuildingAlive(FortRooms[k].Building) && FortRooms[k].Level(y) && FortRooms[k].AtDoor(p)) return true;
             return false;
         }
 
@@ -171,10 +195,10 @@ namespace StarStaker.Sim
         /// ARC-R356 的“指挥室里和指挥室附近”：在屋里，或者离大门不超过 SafeRadius。走出大门得到的无敌离开这里就没了（与安全区同一条，PlayerMotor.InsideOwnSafeZone）。
         /// 只有守方会在这里得到无敌，所以不用再分阵营。
         /// </summary>
-        public bool NearCommandRoom(int room, Vec2 p)
+        public bool NearCommandRoom(int room, Vec2 p, float y)
         {
-            if (CommandPart < 0 || room != MainRoom) return false;
-            return InCommandRoom(room, p) || Vec2.DistSq(p, CommandDoor) <= commandRules.SafeRadius * commandRules.SafeRadius;
+            if (CommandPart < 0 || room != MainRoom || !FortRooms[CommandRoom].Level(y)) return false;
+            return InCommandRoom(room, p, y) || Vec2.DistSq(p, CommandDoor) <= commandRules.SafeRadius * commandRules.SafeRadius;
         }
     }
 
@@ -186,7 +210,7 @@ namespace StarStaker.Sim
         public bool Sheltered(int e)
         {
             return Terrain.FortRooms.Length > 0 && (uint)e < (uint)Count && E[e].Kind == EntityKind.Player && E[e].Faction == Rules.Pve.Defenders
-                && E[e].Alive && E[e].Deployed && Terrain.FortRoomAt(E[e].M.Room, E[e].M.Pos) >= 0;
+                && E[e].Alive && E[e].Deployed && Terrain.FortRoomAt(E[e].M.Room, E[e].M.Pos, E[e].M.Y) >= 0;
         }
 
         /// <summary>打不到、看不到的身体：人在内部世界里（ARC-R214），或者躲在指挥室里（ARC-R372）。</summary>
@@ -198,8 +222,8 @@ namespace StarStaker.Sim
         /// </summary>
         void StepFortRooms(int i, Vec2 from, int wasIn)
         {
-            if (IsDriving(i) && Terrain.FortRoomKeepsOut(E[i].M.Room, E[i].M.Pos, Rules.Units[E[i].Unit].Radius)) { E[i].M.Pos = from; E[i].M.Vel = new Vec2(0f, 0f); return; }
-            int now = Terrain.FortRoomAt(E[i].M.Room, E[i].M.Pos);
+            if (IsDriving(i) && Terrain.FortRoomKeepsOut(E[i].M.Room, E[i].M.Pos, Rules.Units[E[i].Unit].Radius, E[i].M.Y)) { E[i].M.Pos = from; E[i].M.Vel = new Vec2(0f, 0f); return; }
+            int now = Terrain.FortRoomAt(E[i].M.Room, E[i].M.Pos, E[i].M.Y);
             if (now != wasIn) Emit(MatchEventType.CommandRoomDoor, i, now >= 0 ? 1 : 0, E[i].M.Pos);   // 进出哪一间设施都发（B：1 进、0 出）
         }
 

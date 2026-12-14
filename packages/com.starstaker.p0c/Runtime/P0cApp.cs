@@ -38,7 +38,7 @@ namespace StarStaker.P0c
         /// <summary>稀有程度（0 到 3）的颜色：地上的光柱与背包里的格子用同一份。</summary>
         public static Color LootColor(int rarity) { return LootColors[Mathf.Clamp(rarity, 0, LootColors.Length - 1)]; }
         // 六种玩法，两排各三个。原来还有一项“server default”（不带玩法、进服务器默认的那个房间）：服务器入口只剩一个之后它就是八角笼，留着只是多一个选项（2026-12-11 清掉）
-        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "inner world: side test", "inner world: puzzle test", "inner world: box test", "player level (co-op)", "zone visit (security test)", "vehicle yard" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship", "solidyard", "innerside", "innerpuzzle", "innerbox", "level", "visit", "vehicleyard" };
+        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "inner world: side test", "inner world: puzzle test", "inner world: box test", "player level (co-op)", "zone visit (security test)", "vehicle yard", "air fortress falls (demo)" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship", "solidyard", "innerside", "innerpuzzle", "innerbox", "level", "visit", "vehicleyard", "airfort" };
         /// <summary>主动 PvE 的那几种（大厅里给地貌、文明等级这些选项）。</summary>
         static bool PveModeKey(string k) { return k == "pve"; }
         static bool InnerModeKey(string k) { return k == "innerside" || k == "innerpuzzle" || k == "innerbox" || k == "level"; }

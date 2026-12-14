@@ -6,7 +6,7 @@ using System.Collections.Generic;
 namespace StarStaker.Sim
 {
 
-    public static class PlayerMotor
+    public static partial class PlayerMotor
     {
         /// <summary>秒换算成 tick：唯一的换算处（Simulation.Ticks 也调它）。</summary>
         public static int Ticks(float seconds, int hz) { return (int)Math.Ceiling(seconds * hz - 1e-4f); }
@@ -40,11 +40,12 @@ namespace StarStaker.Sim
         }
 
         /// <summary>room 号房间里的位置 p 在不在 faction 一方自己的安全区里。</summary>
-        public static bool InsideOwnSafeZone(int room, Vec2 p, List<ZoneVolume> zones, int faction, Terrain t)
+        public static bool InsideOwnSafeZone(int room, Vec2 p, List<ZoneVolume> zones, int faction, Terrain t) { return InsideOwnSafeZone(room, p, t.FieldHeight(p.X, p.Z), zones, faction, t); }
+        public static bool InsideOwnSafeZone(int room, Vec2 p, float y, List<ZoneVolume> zones, int faction, Terrain t)
         {
             for (int i = 0; i < zones.Count; i++)
                 if ((zones[i].Flags & ZoneFlags.SafeZone) != 0 && zones[i].Owner == faction && zones[i].Contains(room, p, t)) return true;
-            return t.NearCommandRoom(room, p);   // 指挥室里和它的门口附近：从里面出来得到的无敌离开这里就没了（ARC-R356）
+            return t.NearCommandRoom(room, p, y);   // 指挥室里和它的门口附近：从里面出来得到的无敌离开这里就没了（ARC-R356）
         }
 
         /// <summary>从 from 走到 (x,z) 会不会被挡住：地形（掩体、陡坡、深水，Terrain.MoveBlocked），或对方的安全区（ARE-26：敌方玩家本人不能进入对方安全区）。</summary>
@@ -98,10 +99,10 @@ namespace StarStaker.Sim
             if (side) { c.MoveZ = 0; s.Pos = new Vec2(s.Pos.X, course.PlaneZ); s.Vel = new Vec2(s.Vel.X, 0f); }
             Vec2 startPos = s.Pos;
             // 在指挥室里（ARC-R370 至 R373）：人变小（半径、速度按 CommandScale），只能走路——不能攻击、闪避、跳、用副武器（屋里完全安全，也不能从屋里往外打）
-            int indoors = terrain.FortRoomAt(s.Room, s.Pos);   // 在哪一间设施的室内（ARC-R358：别的设施与指挥室一样进得去）
+            int indoors = terrain.FortRoomAt(s.Room, s.Pos, s.Y);   // 在哪一间设施的室内（ARC-R358：别的设施与指挥室一样进得去）
             bool sheltered = indoors >= 0;
             // 到了大门口就已经是小个子（整个门洞的宽度都走得进去）；出了屋要等原样大小的身体放得下才变回去（挨着墙、门边时放不下：碰撞只会挡住不会推开，在那里变大就卡死了。2026-12-14 用户在 Unity 里“门口容易卡住”）
-            s.CommandSmall = sheltered || terrain.AtFortRoomDoor(s.Room, s.Pos) || (s.CommandSmall && Blocked(s.Room, s.Pos, s.Pos.X, s.Pos.Z, def.Radius, terrain, rules.Zones, faction, s.Y));
+            s.CommandSmall = sheltered || terrain.AtFortRoomDoor(s.Room, s.Pos, s.Y) || (s.CommandSmall && Blocked(s.Room, s.Pos, s.Pos.X, s.Pos.Z, def.Radius, terrain, rules.Zones, faction, s.Y));
             float scale = s.CommandSmall ? terrain.CommandScale : 1f;
             if (sheltered) { c.Buttons = (byte)(c.Buttons & ~(InputCmd.Light | InputCmd.Heavy | InputCmd.Secondary | InputCmd.Dodge | InputCmd.Jump | InputCmd.LungeTarget)); c.Lunge = 0; }
             var res = new MotorResult();
@@ -120,6 +121,7 @@ namespace StarStaker.Sim
             bool onCover = around != null && around.Count > 0 && s.Y <= around.TopUnder(s.Room, s.Pos, s.Y) + GroundEps; // 站在物理掩体的顶面上
             bool grounded = onCover || s.Y <= terrain.Ground(s.Room, s.Pos.X, s.Pos.Z, def.Radius, s.Y) + GroundEps;
             bool onField = grounded && s.Y <= terrain.FieldHeight(s.Pos.X, s.Pos.Z) + GroundEps; // 站在地面（高度场）上，而不是掩体或顶棚上
+            bool onFort = grounded && OnOwnAirFort(terrain, rules, faction, s.Room, s.Pos, s.Y);   // 站在自己一方浮着的堡垒上：走到边上停住（ARC-R422，FortEdge.cs）
             bool staggered = s.StaggerLeft > 0;
             if (staggered) { s.StaggerLeft--; s.ChargeTicks = 0; }
             if (s.SpinLeft == 0 && s.ChainLeft > 0 && --s.ChainLeft == 0) { s.Momentum = 0; s.LastAct = 0; } // 大风车转着的时候连招不计时：转完才接得上下一下
@@ -342,6 +344,7 @@ namespace StarStaker.Sim
                 Vec2 n2 = shape.Step(s.Pos, s.Y, new Vec2(0f, s.Vel.Z * dt));
                 if (!Blocked(s.Room, s.Pos, n2.X, n2.Z, r, terrain, rules.Zones, faction, walkY)) s.Pos = n2;
             }
+            if (onFort && s.VelY <= 0f) s.Pos = terrain.StopAtFortEdge(s.Room, prePos, s.Pos, r, s.Y, rules.Pve.Fort.EdgeStep);
 
             // 火箭跳在空中被挡了一下（撞到外墙之类，这一步横着走成的不到想走的六成）：火箭跳自己的“落地不摔”到此为止，落地照常按最高点算摔落（ARC-R294，
             // 用户 2026-12-13 23:41：“火箭跳本身没伤害，如果被外墙挡了一下就应该解除火箭跳本身的无摔落伤害”）。也就不再算火箭跳落地砸人
@@ -443,10 +446,11 @@ namespace StarStaker.Sim
                 {
                     if (!steep)
                     {
-                        if (s.PeakY > ground && !s.RocketJump) res.Fell = s.PeakY - ground;   // 火箭跳落地不摔伤（ARC-R283）；半空中被挡过的照常摔（ARC-R294）
+                        if (s.PeakY > ground && !s.RocketJump && !s.FromFort) res.Fell = s.PeakY - ground;   // 火箭跳落地不摔伤（ARC-R283）；半空中被挡过的照常摔（ARC-R294）；从自己的空中堡垒上掉下来的不摔伤（ARC-R422）
                         s.PeakY = ground;
                     }
                     ny = ground; s.Hover = false; s.Chute = false;
+                    s.FromFort = OnOwnAirFort(terrain, rules, faction, s.Room, s.Pos, ground);
                     if (s.RocketJump) { s.RocketJump = false; res.RocketLanded = true; }
                     if (s.VelY < 0f) s.VelY = 0f;
                 }
@@ -465,9 +469,9 @@ namespace StarStaker.Sim
             if (around != null && around.Count > 0) around.Apply(ref s, startPos, terrain, rules, def, faction);
 
             // 从指挥室的大门走出来（ARC-R356、R369、R373）：出生、复活后第一次出来得到 SafeSec 的无敌，之后再进再出不再给
-            if (indoors >= 0 && indoors == terrain.CommandRoom && !s.CommandOut && !terrain.InCommandRoom(s.Room, s.Pos)) { s.SafeLeft = Ticks(terrain.CommandSafeSec, hz); s.CommandOut = true; }
+            if (indoors >= 0 && indoors == terrain.CommandRoom && !s.CommandOut && !terrain.InCommandRoom(s.Room, s.Pos, s.Y)) { s.SafeLeft = Ticks(terrain.CommandSafeSec, hz); s.CommandOut = true; }
             // 离开安全区即失去无敌，回来也不再获得（ARE-19）
-            if (s.SafeLeft > 0 && !InsideOwnSafeZone(s.Room, s.Pos, rules.Zones, faction, terrain)) s.SafeLeft = 0;
+            if (s.SafeLeft > 0 && !InsideOwnSafeZone(s.Room, s.Pos, s.Y, rules.Zones, faction, terrain)) s.SafeLeft = 0;
 
             if (side) { s.Pos = new Vec2(s.Pos.X, course.PlaneZ); s.Vel = new Vec2(s.Vel.X, 0f); }
             return res;

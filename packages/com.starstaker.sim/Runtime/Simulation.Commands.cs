@@ -109,6 +109,9 @@ namespace StarStaker.Sim
                     case CmdKind.Interact:
                         Interact(c.Robot);
                         break;
+                    case CmdKind.ColumnChoice:
+                        ChooseAtColumn(c.Robot, c.Target);
+                        break;
                     case CmdKind.BuildVehicle:
                         BuildVehicle(c.Robot, c.Target);
                         break;
@@ -228,6 +231,7 @@ namespace StarStaker.Sim
                     podOf[i] = 0;
                     Vec2 at = FindFree(Terrain.MainRoom, dr.Pos, Rules.Pods.LandingSpread);
                     Spawn(i, EntityKind.Robot, dr.Faction, E[i].Unit, Terrain.MainRoom, at, true); // 整个实体重新开始：被打掉的机器人让出的编号上不留旧状态
+                    if (Terrain.FortLift.Length > 0) { E[i].M.Y = Terrain.FieldHeight(at.X, at.Z); E[i].M.PeakY = E[i].M.Y; }   // 空中堡垒底下：机器人落在地面上，不落进头顶浮着的屋子里（它们进不了屋、也用不了光柱，ARC-R410；r320）
                     E[i].OrderPos = Pods[dr.Faction].RallySet ? Rally[dr.Faction] : at; // 没下过集合点就在落点待命（GDD-06-R053）
                 }
                 Emit(MatchEventType.PodLanded, dr.Faction, dr.N, dr.Pos);

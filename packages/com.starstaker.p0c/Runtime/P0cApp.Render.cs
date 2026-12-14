@@ -43,7 +43,7 @@ namespace StarStaker.P0c
                 return view.ToChart(Vector3.Lerp(wa, wb, a));
             }
             Vec2 p = prevPos + (currPos - prevPos) * a;
-            return new Vector3(p.X, prevY + (currY - prevY) * a, p.Z) + smoothOffset;
+            return OnColumn(core.Entity, new Vector3(p.X, prevY + (currY - prevY) * a, p.Z) + smoothOffset);   // 站在光柱里：原地升起（ARC-R417）
         }
 
         /// <summary>(x,z) 处的地面高度（产区的高度场；八角笼、壳体为 0）。影子、镜头都以它为地面。</summary>
@@ -105,6 +105,8 @@ namespace StarStaker.P0c
             else
             {
                 if (BoxView && core.Entity >= 0) { pitch = BoxMobaPitch; dist = BoxMobaDist; }
+                // 人在地面上、头顶附近有浮着的堡垒（r322）：镜头退远一些、看的点抬高一些，让头顶的堡垒也在画面里（原来它在画面上沿以外，只看得见地上的圈）
+                if (core.Entity >= 0) { float up = AirFortOverhead(focus); dist += up * AirCamBack; focus.y += up * AirCamLift; }
                 // 在指挥室里（ARC-R370、R371）：镜头拉近（人变小了多少就拉近多少，再略远一点好看全屋）；出来时放回去。CamFollow 是平滑跟的，所以进出有一个拉近、拉远的过程
                 if (commandZoom > 0f) dist = Mathf.Lerp(dist, dist * core.Terrain.CommandScale * CommandCamSlack, Mathf.SmoothStep(0f, 1f, commandZoom));
                 var rot = Quaternion.Euler(pitch, 0, 0);
@@ -159,11 +161,12 @@ namespace StarStaker.P0c
             {
                 RemoteEntity e;
                 if (!core.GetRemote(id, clockMs, out e)) continue;
+                if (id != core.Entity) OnColumn(id, ref e);   // 站在光柱里的人：原地升起（ARC-R417）
                 // 躲在指挥室里的人变小（ARC-R371）：占的圈和整个人形都按这个比例
                 // 自己按预测的运动状态（出了屋、身体还没放得下时仍是小的，MotorState.CommandSmall）；别人的快照里没有这一位，按位置
-                view.BodySize = id == core.Entity ? (core.Predicted.CommandSmall ? core.Terrain.CommandScale : 1f) : CommandScaleOf(e.Kind, e.Faction, e.Room, e.Pos);
+                view.BodySize = id == core.Entity ? (core.Predicted.CommandSmall ? core.Terrain.CommandScale : 1f) : CommandScaleOf(e.Kind, e.Faction, e.Room, e.Pos, e.Y);
                 // 透镜按人本身在哪间屋里（或屋外）算，不按身上每一块的位置
-                view.LensRoom = id == core.Entity ? core.Terrain.FortRoomAt(core.Predicted.Room, core.Predicted.Pos) : core.Terrain.FortRoomAt(e.Room, e.Pos);
+                view.LensRoom = id == core.Entity ? core.Terrain.FortRoomAt(core.Predicted.Room, core.Predicted.Pos, core.Predicted.Y) : core.Terrain.FortRoomAt(e.Room, e.Pos, e.Y);
                 view.LensSide = view.BodySize < 1f && view.LensRoom >= 0 ? ArenaView.LensInside : ArenaView.LensOutside;
                 float radius = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Radius * (e.Size > 0f ? e.Size : 1f) * view.BodySize; // 被缩小的画小一号
                 if (id != core.Entity && (view.AboveFloor(e.Y) || view.OtherRoom(e.Room))) continue;   // 上面一层的人和守卫：俯视里不画（ARC-R124）

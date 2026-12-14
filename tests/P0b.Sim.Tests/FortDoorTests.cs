@@ -17,7 +17,7 @@ namespace StarStaker.Sim.Tests
         static VehicleEditor DoorFort(bool workshop = false)
         {
             var e = new VehicleEditor(true) { Name = workshop ? "door fort with workshop" : "door fort" };
-            if (workshop) e.PlaceOnGround(Piece("robot workshop"), 14f, 6f, 0f, 0f, 0f);   // 车间（造车用）放在最前面：门仍是唯一一扇
+            if (workshop) e.PlaceOnGround(Piece("vehicle workshop"), 14f, 6f, 0f, 0f, 0f);   // 载具车间（造车用，ARC-R385）放在最前面：门仍是唯一一扇
             e.PlaceOnGround(Piece("energy facility"), 0f, 0f, 0f, 0f, 0f);
             int a = e.PlaceOnGround(Piece("wall 8 m"), -5f, -10f, 0f, 0f, 0f);
             Vec3 hit, n;

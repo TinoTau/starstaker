@@ -20,6 +20,8 @@ namespace StarStaker.Sim
             if (!CanSee(e)) { copy = default(Entity); return false; }
             copy = s.E[e]; return true;
         }
+        /// <summary>己方玩家单位 e 站在浮着的己方堡垒上时该往哪走才下得去（最近一处光柱上面那一头，Simulation.WayDownFromAirFort）。</summary>
+        public bool WayDownFromAirFort(int e, out Vec2 to) { return s.WayDownFromAirFort(e, out to); }
         /// <summary>room 号房间里离 p 最近、看得见的敌人。</summary>
         public int NearestVisibleHostile(int room, Vec2 p, float range) { return s.NearestHostile(room, p, range, Faction, Faction); }
         /// <summary>room 号房间里从 from 看 to 是不是被烟挡着。</summary>

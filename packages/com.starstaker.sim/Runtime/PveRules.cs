@@ -65,17 +65,37 @@ namespace StarStaker.Sim
         public float DoorOpenReach = 3f;        // 占位：己方单位离门多近就开
         public float DoorEnemyReach = 10f;      // 占位：看得见的敌人离门多近就关
         public float DoorPower = 2f;            // 占位：一扇门耗多少电（会动的机关都耗电，ARC-R273）；断电、被渗透时门停在原样
+        public float FloatRiseSpeed = 2f;       // 占位：来电以后升回去每秒这么多米（ARC-R403、R410）；坠落按 MatchRuleSet.Gravity
+        public float FloatHealthShare = 0.25f;  // 占位：一件浮空组件自己的耐久是一栋建筑耐久的这么多（ARC-R409、R410）
+        public float FloatNavClear = 3f;        // 浮空组抬过这么高，寻路就把它底下当空地（比人高，几何上的间隙）
+        // 升降光柱（ARC-R400、R410）：数值都是占位
+        public float ColumnSpeed = 6f;          // 每秒升降这么多米：在圈里站满 FloatHeight ÷ ColumnSpeed 秒就到另一头
+        public float ColumnRadius = 1.5f;       // 圈的半径
+        public float ColumnClear = 0.5f;        // 上面那一头要空出这么大的地方（比人的半径大一点；8 米的板上放了 6 米的设施，剩下 1 米宽的边正好站得下）
+        public float ColumnReachY = 1.5f;       // 人的脚离那一头的高度差在这以内才算站在圈里（从底下走过、飞过去不算）
+        public float EdgeStep = 1f;             // 守方站在浮着的堡垒上走到边上停住（ARC-R422）：下一步脚下比现在低了超过这么多（或没有地板了）就不让走。占位
+        public float FloatHeight = 12f;         // 占位：浮空组件没定高度时浮在这么高，也是能定的最高（ARC-R436 高度由玩家在蓝图里定，R438 范围 3 到 12 米；原来的 ARC-R399“固定一个高度”被替换）
+        public float FloatHeightMin = 3f, FloatHeightStep = 1f;   // 能定的最低高度、每一档多少米（ARC-R438“3 到 12 米，每档 1 米”）
+        public float MechHoldSec = 1f;          // 占位：对局外堡垒上的机关自己来回动（ARC-R389），走到头停这么久再往回走
         public float ArmDeploySec = 0.6f;       // 占位：堡垒上的攻击组件从收着到展开要多久（ARC-R300“要有收起和展开”）；收起一样快
         public float ArmRetractDelaySec = 3f;   // 占位：附近没有敌人多久以后收起来
         public bool WeaponsFire = true;     // 堡垒上的攻击组件开不开火（测试用的开关：各看一件事的测试把它关掉）
         public float WorkshopPower = 40f;   // 每座机器人车间耗电
+        public float EntertainmentPower = 30f;   // 每座娱乐设施耗电（NPC-09“娱乐设施耗电较高”；占位）。能源设施、指挥室、载具车间、港口、没有功能的设施自己不耗电
+        /// <summary>一座设施自己耗多少电（粘在它上面的攻击组件、门另算；指挥室的传送门另算，FortPower.PowerWanted）。</summary>
+        public float FacilityPower(FacilityKind kind)
+        {
+            if (kind == FacilityKind.Workshop) return WorkshopPower;
+            return Facilities.Of(kind).Entertainment ? EntertainmentPower : 0f;
+        }
         // ---- 把堡垒落到产区（ARC-R314 至 R318，用户 2026-12-14）：试验场与编辑器里不花，落到产区才从地主的仓库扣素材（BLD-17、20） ----
         // 每个零件花哪种素材、几份（ARC-R315“照载具的做法”：每种零件一种素材一个数量；素材是 MatchRuleSet.Materials 的序号；数字全是占位）。
         // 攻击组件与机关（载具类的零件）用 VehicleRules.CostMaterial/CostCount，与造车同一张表，不另记一份
         public int CostWallMaterial = 6, CostWallCount = 1;              // 外墙段（不分长短：每段一样，占位）
         public int CostDoorMaterial = 1, CostDoorCount = 1;              // 门
-        public int[] CostFacilityMaterial = { 6, 7, 2, 6 };              // 功能设施，下标按 FacilityKind：没有功能的、能源设施、机器人车间、指挥室
-        public int[] CostFacilityCount = { 2, 2, 2, 2 };
+        // 功能设施，下标按 FacilityKind（Facilities.All 的次序）：没有功能的、能源设施、机器人车间、指挥室、载具车间、港口、酒吧、赌场、健身房、影院、庭院、神龛、黑市
+        public int[] CostFacilityMaterial = { 6, 7, 2, 6, 2, 6, 6, 6, 6, 6, 6, 6, 6 };
+        public int[] CostFacilityCount = { 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 };
         // 产区里不能建设的那片进攻方落点（WLD-52：沼泽或森林，贴着产区边缘，是 WLD-45“建造范围是整个产区”的例外）。
         // 地形里还没有这片沼泽、森林：先只是一块长方形（占位）——贴着离出生点最远的那条边，正对出生点，沿边 LandingWidth 米、往里 LandingDepth 米
         public float LandingWidth = 96f, LandingDepth = 48f;
@@ -132,6 +152,8 @@ namespace StarStaker.Sim
         public float MatchSec = 900f;          // 一局 15 分钟
         public float EliteEverySec = 180f;     // 精英每 3 分钟一只
         public float BossLastSec = 180f;       // 最后 3 分钟出首领
+        public float AloftRangeMargin = 0.9f;  // 远程土著打空中的建筑：走到“直线距离不超过射程的这么多”才开火（留一点余量，子弹到头之前打得到）。占位
+        public float SwarmEntryDist = 0f;      // 地面小怪登场的地方：0 是地图边界（正式玩法）；大于 0 是离堡垒中心这么远的一圈上（只有演示场景用，不用等它们走过整张图）
         public float SpawnBasePerSec = 1.5f;   // 开局每秒刷这么多只
         public float SpawnRampPerMin = 1.2f;   // 每过一分钟，每秒多刷这么多只
         // 小怪的刷新速度随地主小队的人数变（PVE-84，占位）：上面两个数是 4 人时的；人少时乘这个比例。此前不随人数变，单人对局面对的是 4 人份的怪

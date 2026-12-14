@@ -129,26 +129,35 @@ namespace StarStaker.P0c
             for (int b = 0; b < t.Fort.Units.Length && b < health01.Length; b++)
             {
                 if (!Simulation.EntranceOpenFor(inf.Mode, t.Fort.Units[b], health01[b] > 0f, down != null && b < down.Length ? down[b] : BuildingDown.None)) continue;
-                var at = t.FortEntrance(b, inf.EntranceGap);
+                if (!t.FortEntranceReachable(b)) continue;   // 浮着的建筑里只有粘着浮空组件的外墙能从地面进（ARC-R419）
                 var c = new Vec2((t.Fort.Units[b].Min.X + t.Fort.Units[b].Max.X) * 0.5f, (t.Fort.Units[b].Min.Z + t.Fort.Units[b].Max.Z) * 0.5f);
-                var outward = new Vector3(at.X - c.X, 0f, at.Z - c.Z).normalized;
-                float gy = GroundY(at.X, at.Z);
-                view.DrawMarker(new Vector3(at.X, gy, at.Z), new Color(0.95f, 0.85f, 0.4f, 1f) * 0.45f, inf.EntranceRadius * 2f);
-                view.DrawEntrance(new Vector3(at.X, gy, at.Z) - outward * (inf.EntranceGap - 0.05f), outward, t.Fort.Units[b].InnerEntry);
+                int g; bool aloft = t.FortLift.Length > 0 && t.FortBuildingAloft(b, out g);
+                // 浮空的外墙：它的每件浮空组件底下都是入口（ARC-R420），各画一处；别的建筑就一处
+                for (int k = aloft ? 0 : -1; k < (aloft ? t.FortColumns : 0); k++)
+                {
+                    if (k >= 0 && (t.Fort.UnitOfSolid[t.FortFloatPart[k]] != b || (t.FortFloatsGone & (1 << k)) != 0)) continue;
+                    var at = k >= 0 ? t.FortColumnBase(k) : t.FortEntrance(b, inf.EntranceGap);
+                    var outward = new Vector3(at.X - c.X, 0f, at.Z - c.Z).normalized;
+                    float gy = k >= 0 ? t.FortColumnBaseY(k) : GroundY(at.X, at.Z);   // 光柱处的入口可以在房顶上（ARC-R426）
+                    view.DrawMarker(new Vector3(at.X, gy, at.Z), new Color(0.95f, 0.85f, 0.4f, 1f) * 0.45f, inf.EntranceRadius * 2f);
+                    view.DrawEntrance(new Vector3(at.X, gy, at.Z) - outward * (inf.EntranceGap - 0.05f), outward, t.Fort.Units[b].InnerEntry);
+                }
             }
         }
 
         /// <summary>自己此刻在指挥室里（ARC-R370、R371）：人变小，镜头拉近，屋顶不画；屋外照样看得见。</summary>
         /// <summary>自己在哪一间设施的室内（Terrain.FortRooms 里的编号）；不在是 -1。指挥室是其中一间（InCommandRoom）。</summary>
-        int IndoorRoom { get { return core.Entity >= 0 && core.Alive && core.Terrain != null ? core.Terrain.FortRoomAt(core.Predicted.Room, core.Predicted.Pos) : -1; } }
-        bool InCommandRoom { get { return core.Entity >= 0 && core.Alive && core.Terrain != null && core.Terrain.InCommandRoom(core.Predicted.Room, core.Predicted.Pos); } }
+        int IndoorRoom { get { return core.Entity >= 0 && core.Alive && core.Terrain != null ? core.Terrain.FortRoomAt(core.Predicted.Room, core.Predicted.Pos, core.Predicted.Y) : -1; } }
+        bool InCommandRoom { get { return core.Entity >= 0 && core.Alive && core.Terrain != null && core.Terrain.InCommandRoom(core.Predicted.Room, core.Predicted.Pos, core.Predicted.Y); } }
 
         /// <summary>指挥室还在时，画它里面的东西（复活点、储物箱、门槛）。</summary>
         void RenderCommandInside()
         {
             var t = core.Terrain;
+            view.DrawFacilityProps(t, t.CommandScale);   // 各设施室内摆的样子（ARC-R382）
             if (!t.CommandRoomOpen) return;
-            view.DrawCommandInside(t, core.Rules.Pve.Fort.Command, GroundY(t.CommandRespawn.X, t.CommandRespawn.Z), Simulation.VehicleSlotCount(core.Rules), core.Pve.Seen ? core.Pve.Portals : 0);
+            view.DrawCommandInside(t, core.Rules.Pve.Fort.Command, t.Fort.LiftGroups > 0 ? t.StandHeight(StarStaker.Sim.Terrain.MainRoom, t.CommandRespawn.X, t.CommandRespawn.Z) : GroundY(t.CommandRespawn.X, t.CommandRespawn.Z),   // 指挥室浮在空中时画在它的地板上（ARC-R398）
+                Simulation.VehicleSlotCount(core.Rules), core.Pve.Seen ? core.Pve.Portals : 0);
         }
 
         /// <summary>在指挥室里站在储物箱旁、传送门上时的提示（交互键 G，ARC-R375）；别处是 null。与模拟里 AtCommandBox、PortalUnder 同一个判断。</summary>
@@ -165,20 +174,24 @@ namespace StarStaker.P0c
         }
 
         /// <summary>这个单位画多大：躲在指挥室里的守方玩家变小（ARC-R371，与模拟里的 Simulation.Sheltered 同一个判断）。</summary>
-        float CommandScaleOf(EntityKind kind, int faction, int room, Vec2 pos)
+        float CommandScaleOf(EntityKind kind, int faction, int room, Vec2 pos, float y)
         {
             var t = core.Terrain;
-            return t != null && t.FortRooms.Length > 0 && kind == EntityKind.Player && faction == core.Rules.Pve.Defenders && t.FortRoomAt(room, pos) >= 0 ? t.CommandScale : 1f;
+            return t != null && t.FortRooms.Length > 0 && kind == EntityKind.Player && faction == core.Rules.Pve.Defenders && t.FortRoomAt(room, pos, y) >= 0 ? t.CommandScale : 1f;
         }
 
         float[] visitHealth;
+        Baked visitRigOf; VehicleRig visitRig; readonly VehicleRig.PoseBuffer visitPose = new VehicleRig.PoseBuffer();
         /// <summary>闲逛时的堡垒（ARC-R216）：没有对局的快照，每栋都是满耐久、没有停摆。</summary>
         void RenderVisitFort()
         {
             var t = core.Terrain;
             if (visitHealth == null || visitHealth.Length != t.Fort.Units.Length) { visitHealth = new float[t.Fort.Units.Length]; for (int k = 0; k < visitHealth.Length; k++) visitHealth[k] = 1f; }
             view.InsideRoom = CloseView ? -1 : IndoorRoom;
-            view.DrawFort(t, visitHealth);
+            // 闲逛时堡垒上的机关自己来回动（ARC-R389）：只是画面，按 tick 摆，看同一个产区的人看到的一样
+            if (visitRigOf != t.Fort) { visitRigOf = t.Fort; visitRig = FortMechanisms.Rig(t.Fort); }
+            view.DrawFort(t, visitHealth, null, FortMechanisms.Pose(visitRig, core.RenderTick(clockMs), core.Rules, visitPose));
+            view.DrawLightColumns(t, core.Rules.Pve.Fort.ColumnRadius);   // 升降光柱在地上的图案；闲逛时浮空的外墙的入口也在这里（ARC-R411、R419）
             RenderCommandInside();
             RenderEntrances(visitHealth, null);
         }

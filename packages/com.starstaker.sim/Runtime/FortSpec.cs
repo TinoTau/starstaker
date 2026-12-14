@@ -11,7 +11,13 @@ namespace StarStaker.Sim
     {
         public bool Valid;
         public readonly List<string> Problems = new List<string>();
-        public int Buildings, Walls, Facilities, Energy, Workshops, Commands, WithLevels, Doors;   // WithLevels：挂了内部关卡的建筑（ARC-R203）
+        public int Buildings, Walls, Facilities, Energy, Workshops, VehicleWorkshops, Commands, WithLevels, Doors;
+        /// <summary>空中堡垒（ARC-R398、R405）：浮空组件几件、浮空组几个、会浮在空中的零件几件。</summary>
+        public int Floats, FloatGroups, FloatingParts;   // WithLevels：挂了内部关卡的建筑（ARC-R203）
+        /// <summary>每件零件属于第几个浮空组（不浮空是 -1）；蓝图有问题、没定型成时是 null。编辑器用它画“升起来的样子”（VehicleEditor.Lifted）。</summary>
+        public int[] LiftGroup;
+        /// <summary>每个浮空组浮多高（米）：玩家定的（ARC-R436），没定的是默认的高度。蓝图没定型成时是 null。</summary>
+        public float[] LiftHeight;
         public float Supply, Demand;   // 全部完好时的发电与耗电
 
         /// <summary>
@@ -57,7 +63,20 @@ namespace StarStaker.Sim
                 if (b.Min.X < -half - 1e-3f || b.Max.X > half + 1e-3f || b.Min.Z < -half - 1e-3f || b.Max.Z > half + 1e-3f) { s.Problems.Add("part " + i + " is outside the fortress plot (" + (half * 2f).ToString("0") + " m square around the centre)"); break; }
                 if (b.Min.Y < -1e-3f) { s.Problems.Add("part " + i + " goes below the ground"); break; }
             }
+            Furnishings.Check(bp, f.Command.WallThick, f.Command.Scale, s.Problems);   // 设施屋里的家具（ARC-R446）
             s.Buildings = baked.Units.Length;
+            s.FloatGroups = baked.LiftGroups; s.LiftGroup = baked.LiftGroup;
+            s.LiftHeight = new float[baked.LiftGroups];
+            for (int g = 0; g < baked.LiftGroups; g++) s.LiftHeight[g] = baked.LiftHeight[g] > 0f ? baked.LiftHeight[g] : f.FloatHeight;
+            // 浮空组件定的高度（ARC-R436、R438）：没定（0），或者 FloatHeightMin 到 FloatHeight 之间、落在 FloatHeightStep 的档上
+            for (int i = 0; i < bp.Parts.Length; i++)
+            {
+                float h = bp.Parts[i].Travel;
+                if (!Bake.IsFloat(bp.Parts[i]) || h == 0f) continue;
+                if (h < f.FloatHeightMin - 1e-3f || h > f.FloatHeight + 1e-3f || Math.Abs(h / f.FloatHeightStep - (float)Math.Round(h / f.FloatHeightStep)) > 1e-3f)
+                { s.Problems.Add("part " + i + " (float component) is set to float at " + h.ToString("0.##") + " m; the height goes from " + f.FloatHeightMin.ToString("0") + " to " + f.FloatHeight.ToString("0") + " m in steps of " + f.FloatHeightStep.ToString("0.##") + " m"); break; }
+            }
+            for (int i = 0; i < baked.LiftGroup.Length; i++) { if (baked.LiftGroup[i] >= 0) s.FloatingParts++; if (Bake.IsFloat(bp.Parts[i])) s.Floats++; }
             foreach (var p in bp.Parts) if (p.Class == PartClass.Door) s.Doors++;
             if (s.Doors > Terrain.MaxFortDoors) s.Problems.Add(s.Doors + " doors; a fortress holds at most " + Terrain.MaxFortDoors);
             if (s.Buildings > Terrain.MaxFortBuildings) s.Problems.Add(s.Buildings + " buildings; a fortress holds at most " + Terrain.MaxFortBuildings);
@@ -67,12 +86,13 @@ namespace StarStaker.Sim
                 if (u.Class == PartClass.Wall) s.Walls++; else s.Facilities++;
                 if (u.Class == PartClass.Facility && u.Kind == FacilityKind.Energy) { s.Energy++; s.Supply += f.EnergyOutput; }
                 if (u.Class == PartClass.Facility && u.Kind == FacilityKind.Workshop) s.Workshops++;
+                if (u.Class == PartClass.Facility && u.Kind == FacilityKind.VehicleWorkshop) s.VehicleWorkshops++;
                 if (u.Class == PartClass.Facility && u.Kind == FacilityKind.Command)
                 {
                     s.Commands++;
                     if (u.InnerLevel != null) s.Problems.Add("a command room cannot carry an inner world (it is a room of its own; enemies cannot enter or infiltrate it)");   // ARC-R354
                 }
-                PowerClass cls; s.Demand += Simulation.BuildingPower(baked, b, rules, out cls);
+                PowerClass cls; s.Demand += Simulation.BuildingPower(baked, b, rules, out cls) + Simulation.FloatPower(baked, b, rules);
             }
             if (s.Energy == 0) s.Problems.Add("a fortress needs an energy facility");
             if (s.Commands == 0) s.Problems.Add(NeedsCommandRoom);   // ARC-R352 堡垒必须有指挥室；旧的没有指挥室的堡垒补建以后才能开局（ARC-R360）

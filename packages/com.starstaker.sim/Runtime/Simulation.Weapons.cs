@@ -201,6 +201,8 @@ namespace StarStaker.Sim
             if (blockerCount > 0) BlastObjects(room, faction, w, amount, radius, at, y);
             // 爆炸也炸敌方的墙（EQP-70，用户 2026-12-11：“榴弹炮爆炸也应该能炸敌方的墙，按固定伤害来算”）：碰到的每个象限各吃一次，
             // 数值与炸到单位的同一个（固定伤害；三角雷这类按比例的对建筑是 3%，SQD-08）
+            // 爆炸按位置也伤到浮空组件（ARC-R410：流弹和范围伤害按位置照样伤到）
+            for (int floats = Terrain.FortFloatsInBlast(at, y, radius), k = 0; floats != 0; k++, floats >>= 1) if ((floats & 1) != 0) DamageFloat(k, faction, amount);
             int walls = Terrain.FortBuildingsInBlast(at, y, radius);
             for (int k = 0; walls != 0; k++, walls >>= 1)
             {

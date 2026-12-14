@@ -27,6 +27,8 @@ namespace StarStaker.Sim
         public const int MaxFortDoors = 32;     // “开着的门”是一个 32 位的位掩码
         public int[] FortDoorPart = new int[0];
         public int FortDoorOpen;                // 开着的门：第 k 位对应第 k 扇
+        /// <summary>每个浮空组此刻抬了多高（米；没有浮空组是空的）。</summary>
+        public float[] FortLift = new float[0];
         public bool FortDoorIsOpen(int k) { return (FortDoorOpen & (1 << k)) != 0; }
         /// <summary>寻路用的方块体：不算门（门开着、关着寻路都当能走：己方单位走到门口门就开；敌人走到门口门是关的，就去打墙）。没有堡垒时为 null，寻路用 Solids。</summary>
         public SolidSet NavSolids;
@@ -43,6 +45,8 @@ namespace StarStaker.Sim
         bool FortSolidStands(int i, bool forNav)
         {
             if (!FortBuildingAlive(Fort.UnitOfSolid[i])) return false;
+            if (FortFloatGone(i)) return false;                       // 被单独打掉的浮空组件（ARC-R409）
+            if (forNav && !FortSolidOnTheGround(i)) return false;     // 浮在空中的那一组底下是空地（ARC-R398）
             if (Fort.Parts == null || Fort.Parts[i].Class != PartClass.Door) return true;
             if (forNav) return false;
             int k = Array.IndexOf(FortDoorPart, i);
@@ -144,6 +148,7 @@ namespace StarStaker.Sim
         void AdoptFort(Baked baked, FortRules f)
         {
             Fort = baked;
+            InitFortFloat(f);   // 空中堡垒（ARC-R398、R399）：浮空组开局浮在固定的高度；之后的坠落与升回在 FortFloat.cs
             PlaceFortRooms(f.Command);   // 每座功能设施的壳，指挥室室内几处的位置（ARC-R370、R358）：下面重建方块体时用
             if (Fort.Units.Length > MaxFortBuildings) throw new InvalidOperationException("the fortress has " + Fort.Units.Length + " buildings; the 'buildings still standing' mask holds " + MaxFortBuildings);
             FortWallBits = 0;
@@ -188,6 +193,9 @@ namespace StarStaker.Sim
         /// </summary>
         public Vec2 FortEntrance(int b, float gap)
         {
+            int aloft;
+            if (FortBuildingAloft(b, out aloft))   // 浮在空中的、粘着浮空组件的外墙：入口在它的光柱地面那一头（ARC-R411、R419；有几件就有几处，这里给第一处）
+                for (int k = 0; k < FortFloatPart.Length; k++) if (Fort.UnitOfSolid[FortFloatPart[k]] == b && (FortFloatsGone & (1 << k)) == 0) return FortColumnBase(k);
             var u = Fort.Units[b];
             Vec2 c = new Vec2((u.Min.X + u.Max.X) * 0.5f, (u.Min.Z + u.Max.Z) * 0.5f);
             Vec2 d = c - FortCentre;
@@ -251,18 +259,7 @@ namespace StarStaker.Sim
         public float FortBuildingAimHeight(int b) { return (Fort.Units[b].Min.Y + Fort.Units[b].Max.Y) * 0.5f; }
 
         /// <summary>一小段弹道（a 到 b）撞上了哪一栋外墙；没有撞上返回 -1。</summary>
-        public int FortBuildingHit(Vec2 a, float ay, Vec2 b, float by)
-        {
-            if (!HasFort || FortBuildingMask == 0) return -1;
-            int hit = -1; float best = 1f;
-            Vec3 from = new Vec3(a.X, ay, a.Z), dir = new Vec3(b.X - a.X, by - ay, b.Z - a.Z);
-            for (int i = 0; i < Fort.Solids.Items.Length; i++)
-            {
-                float t;
-                if (FortBuildingAlive(Fort.UnitOfSolid[i]) && Fort.Solids.Items[i].Ray(from, dir, best, out t) && (hit < 0 || t < best)) { best = t; hit = Fort.UnitOfSolid[i]; }
-            }
-            return hit;
-        }
+        public int FortBuildingHit(Vec2 a, float ay, Vec2 b, float by) { int i = FortSolidHit(a, ay, b, by); return i < 0 ? -1 : Fort.UnitOfSolid[i]; }
 
         /// <summary>在 p、高度 y 炸开、半径 radius 的一次爆炸碰到了哪几栋外墙（EQP-70）：返回位掩码。爆炸中心到墙体最近的一点不超过 radius 就算碰到。</summary>
         public int FortBuildingsInBlast(Vec2 p, float y, float radius)

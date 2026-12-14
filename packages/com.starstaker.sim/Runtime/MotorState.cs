@@ -24,6 +24,7 @@ namespace StarStaker.Sim
         public bool Hover;             // 正在飞行：停在空中不下落，直到落地
         public bool Chute;             // 开着降落伞（ARC-R245：在半空中下浮空车）：下落最快 ChuteFallSpeed，落地不摔伤，落地就收起
         public bool RocketJump;        // 火箭跳在空中（ARC-R283）：落地那一下砸到身边的敌人（MotorResult.RocketLanded），落地不摔伤；半空中被挡了一下（撞到外墙）就不算了，照常摔（ARC-R294）
+        public bool FromFort;          // 上一次踩的是浮着的己方堡垒（ARC-R422）：从上面掉下来落地不摔伤；落在别处那一下清掉
         public bool CommandSmall;      // 身体是指挥室里的小个子（ARC-R371）：在屋里时是；出了屋，等原样大小放得下的那一步才变回去
         public bool CommandOut;        // 这一次出生、复活以后已经从指挥室的大门走出来过（拿过那 30 秒无敌，ARC-R369）：再进再出不再给。出生、复活时整个运动状态换新，自然清掉
         public bool NoPower;           // 开着的载具断了电（ARC-R274、R277：堡垒的电先给堡垒，剩下的才给载具）：开不动，浮空的慢慢落地（同降落伞的下落，不摔伤）。服务器每 tick 定，跟着运动状态发给客户端
@@ -66,7 +67,7 @@ namespace StarStaker.Sim
                 && a.StallLeft == b.StallLeft && a.LungeCd == b.LungeCd
                 && a.DashDir.X == b.DashDir.X && a.DashDir.Z == b.DashDir.Z && a.DashSpeed == b.DashSpeed
                 && a.Heat == b.Heat && a.Ammo == b.Ammo && a.CommandOut == b.CommandOut && a.CommandSmall == b.CommandSmall
-                && a.VelY == b.VelY && a.PeakY == b.PeakY && a.Flight == b.Flight && a.Hover == b.Hover && a.Chute == b.Chute && a.NoPower == b.NoPower && a.RocketJump == b.RocketJump && a.DashVelY == b.DashVelY
+                && a.VelY == b.VelY && a.PeakY == b.PeakY && a.Flight == b.Flight && a.Hover == b.Hover && a.Chute == b.Chute && a.NoPower == b.NoPower && a.RocketJump == b.RocketJump && a.FromFort == b.FromFort && a.DashVelY == b.DashVelY
                 && a.StaggerLeft == b.StaggerLeft && a.PendStagger == b.PendStagger && a.PendStaggerSeq == b.PendStaggerSeq
                 && a.GlideLeft == b.GlideLeft
                 && a.WindLeft == b.WindLeft && a.WindHeavy == b.WindHeavy

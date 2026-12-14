@@ -21,12 +21,12 @@ namespace StarStaker.P0c
         }
 
         // 占位颜色，按 VehicleKind：车身、驾驶座、轮子、步足、履带、浮空器、转动关节、伸缩
-        /// <summary>零件的占位颜色（编辑器与对局里的堡垒同一份）：外墙蓝灰、能源设施黄、车间橙、没有功能的设施灰；载具零件、堡垒上的攻击组件和机构按种类。</summary>
+        /// <summary>零件的占位颜色（编辑器与对局里的堡垒同一份）：外墙蓝灰、门木色、功能设施按种类（Facilities.All）；载具零件、堡垒上的攻击组件和机构按种类。</summary>
         static Color PartColor(BlueprintPart p)
         {
             if (p.Class == PartClass.Wall) return new Color(0.55f, 0.62f, 0.68f);
             if (p.Class == PartClass.Door) return new Color(0.45f, 0.35f, 0.25f);   // 门：深一点的木色（占位）
-            if (p.Class == PartClass.Facility) return p.Kind == FacilityKind.Energy ? new Color(0.85f, 0.75f, 0.30f) : p.Kind == FacilityKind.Workshop ? new Color(0.80f, 0.52f, 0.28f) : p.Kind == FacilityKind.Command ? new Color(0.35f, 0.62f, 0.85f) : new Color(0.60f, 0.60f, 0.60f);
+            if (p.Class == PartClass.Facility) { var f = Facilities.Of(p.Kind); return new Color(f.R, f.G, f.B); }
             return VehiclePartCol[Mathf.Clamp((int)p.Vehicle, 0, VehiclePartCol.Length - 1)];
         }
 
@@ -64,7 +64,8 @@ namespace StarStaker.P0c
         /// 被摧毁的画成贴在地上的一层深色废墟，不挡路。**占位画法**：真正的“露出内部世界的贴图”“地基废墟”需要美术定。
         /// </summary>
         /// <param name="arm01">每栋上的攻击组件展开了几成（ARC-R300）；null（闲逛、没有对局）当作收着。收着的画成沉进它下面的墙里（占位画法，没有展开的动画）。</param>
-        public void DrawFort(StarStaker.Sim.Terrain t, float[] wall01, float[] arm01 = null)
+        /// <param name="posed">机关此刻摆成的样子（FortMechanisms.Pose，ARC-R389 闲逛时自己来回动）；null 是都收着。只是画面：被机关带着的零件画在摆到的地方，挡人的还是原处。</param>
+        public void DrawFort(StarStaker.Sim.Terrain t, float[] wall01, float[] arm01 = null, Blueprint posed = null, Matrix4x4[] tilt = null, Matrix4x4[] tumble = null)
         {
             if (wall01 == null || t.Fort == null) return;
             var baked = t.Fort;
@@ -72,9 +73,19 @@ namespace StarStaker.P0c
             {
                 int w = baked.UnitOfSolid[i];
                 if (w >= wall01.Length) continue;
+                if (t.FortFloatGone(i)) continue;   // 被单独打掉的浮空组件（ARC-R409）
                 var s = baked.Solids.Items[i];
+                if (posed != null && !ReferenceEquals(posed.Parts, baked.Parts))
+                {
+                    var p0 = baked.Parts[i]; var p1 = posed.Parts[i];
+                    if (p1.Pos.X != p0.Pos.X || p1.Pos.Y != p0.Pos.Y || p1.Pos.Z != p0.Pos.Z || p1.Yaw != p0.Yaw || p1.Pitch != p0.Pitch || p1.Roll != p0.Roll)
+                        s = StarStaker.Sim.Solid.Turned(new Vec3(s.Centre.X + p1.Pos.X - p0.Pos.X, s.Centre.Y + p1.Pos.Y - p0.Pos.Y, s.Centre.Z + p1.Pos.Z - p0.Pos.Z), p1.Half, p1.Yaw, p1.Pitch, p1.Roll);
+                }
                 var rot = Quaternion.LookRotation(new Vector3(s.AxisZ.X, s.AxisZ.Y, s.AxisZ.Z), new Vector3(s.AxisY.X, s.AxisY.Y, s.AxisY.Z));
                 int stage = BuildingHealth.Stage(wall01[w]);
+                // 浮空组坠落的半路上歪着晃（只是画面，ARC-R48）：整组绕同一个中心转
+                int lg = tilt != null ? baked.LiftGroup[i] : -1; var lean = lg >= 0 && lg < tilt.Length ? tilt[lg] : Matrix4x4.identity;
+                if (tumble != null && i < tumble.Length && !tumble[i].isIdentity) lean = tumble[i];   // 正在滚落的设施（ARC-R434）：走它自己的那一路，不跟着整组晃
                 bool arm = baked.Parts != null && i < baked.Parts.Length && Bake.IsAttachment(baked.Parts[i]);   // 攻击组件、门和机关：那一栋被毁时一起没了
                 bool deploys = arm && VehicleSpec.IsArm(baked.Parts[i].Vehicle);   // 只有攻击组件收起、展开（ARC-R300）；门和机关对局里收着不动（R296）
                 if (arm && stage == 4) continue;   // 墙上的攻击组件（ARC-R298）跟着那一栋一起没了，不留废墟
@@ -107,13 +118,13 @@ namespace StarStaker.P0c
                         // 看的人在屋里：墙只画下面一截（人变小了多少就画多高），不然靠近镜头的墙把屋里挡住（2026-12-14 Unity 里看到）。挡人的还是整面墙
                         float hgt = q.Half.Y * 2f, cy = q.Centre.Y;
                         if (cut) { hgt *= t.CommandScale; cy = q.Centre.Y - q.Half.Y + hgt * 0.5f; }
-                        DrawRoomShell(fr, Matrix4x4.TRS(new Vector3(q.Centre.X, cy, q.Centre.Z), rot, new Vector3(q.Half.X * 2f, hgt, q.Half.Z * 2f)), k == shell.Length - 1 ? col * 0.85f : col);
+                        DrawRoomShell(fr, lean * Matrix4x4.TRS(new Vector3(q.Centre.X, cy, q.Centre.Z), rot, new Vector3(q.Half.X * 2f, hgt, q.Half.Z * 2f)), k == shell.Length - 1 ? col * 0.85f : col);
                     }
                     // 大门的门槛（占位画法：一个绿色的圆）
                     DrawMarker(new Vector3(t.FortRooms[fr].Door.X, shell[0].Centre.Y - shell[0].Half.Y, t.FortRooms[fr].Door.Z), new Color(0.35f, 0.9f, 0.45f), t.FortRooms[fr].DoorHalf * 1.6f);
                     continue;
                 }
-                Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y - sink, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), col);
+                Draw(box, lit, lean * Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y - sink, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), col);
             }
         }
 
@@ -230,6 +241,83 @@ namespace StarStaker.P0c
             DrawMarker(new Vector3(t.CommandRespawn.X, y, t.CommandRespawn.Z), new Color(0.45f, 0.75f, 1f, 1f) * 0.6f, c.RespawnSpread * 2f + 0.5f);   // 复活点
             float k = c.Scale;
             Draw(box, lit, Trs(new Vector3(t.CommandBox.X, y + 0.5f * k, t.CommandBox.Z), 0, new Vector3(1.6f * k, 1f * k, 1f * k)), new Color(0.62f, 0.45f, 0.25f));   // 储物箱（第三步才有用）
+        }
+
+        /// <summary>
+        /// 各设施室内摆的样子（ARC-R382“先只摆样子”；摆什么在 Facilities.All）：只是画面，不挡人、不能用。
+        /// 按屋里人的大小画（ARC-R371：scale），立在这间屋的地板上、跟着屋子转。被毁的那间不画。
+        /// </summary>
+        public void DrawFacilityProps(StarStaker.Sim.Terrain t, float scale)
+        {
+            for (int r = 0; r < t.FortRooms.Length; r++)
+            {
+                var room = t.FortRooms[r];
+                var props = room.Props;   // 玩家摆的家具，没摆的是种类表里固定的那几件（ARC-R445、R382）
+                if (props.Length == 0 || !t.FortBuildingAlive(room.Building)) continue;
+                var b = room.Box;
+                var rot = Quaternion.LookRotation(new Vector3(b.AxisZ.X, b.AxisZ.Y, b.AxisZ.Z), new Vector3(b.AxisY.X, b.AxisY.Y, b.AxisY.Z));
+                foreach (var q in props)
+                {
+                    Vec2 at = room.Point(q.X, q.Z);
+                    float h = q.HalfY * scale;
+                    Draw(box, lit, Matrix4x4.TRS(new Vector3(at.X, b.Centre.Y - b.Half.Y + h, at.Z), rot, new Vector3(q.HalfX * 2f * scale, h * 2f, q.HalfZ * 2f * scale)), new Color(q.R, q.G, q.B));
+                }
+            }
+        }
+
+        /// <summary>
+        /// 编辑器里画一件家具（ARC-R446）：room 是那座设施的外形，位置是它自己的坐标；与对局里画摆设是同一种画法（半边长乘屋里的比例）。
+        /// mark：0 平常，1 选中的（亮一些），2 拿在手上还没摆下的（偏绿）。
+        /// </summary>
+        public void DrawFurnishing(StarStaker.Sim.Solid room, Furnishing f, float scale, int mark)
+        {
+            var q = Furnishings.Prop(f);
+            var rot = Quaternion.LookRotation(new Vector3(room.AxisZ.X, room.AxisZ.Y, room.AxisZ.Z), new Vector3(room.AxisY.X, room.AxisY.Y, room.AxisY.Z));
+            float px = room.Centre.X + room.AxisX.X * q.X + room.AxisZ.X * q.Z, pz = room.Centre.Z + room.AxisX.Z * q.X + room.AxisZ.Z * q.Z, h = q.HalfY * scale;
+            var c = new Color(q.R, q.G, q.B);
+            if (mark == 1) c = Color.Lerp(c, Color.white, 0.45f); else if (mark == 2) c = Color.Lerp(c, new Color(0.4f, 1f, 0.5f), 0.5f);
+            DrawRaw(box, lit, Matrix4x4.TRS(new Vector3(px, room.Centre.Y - room.Half.Y + 0.06f + h, pz), rot, new Vector3(q.HalfX * 2f * scale, h * 2f, q.HalfZ * 2f * scale)), c);
+        }
+
+        /// <summary>
+        /// 每件还在的浮空组件头上一条耐久条（ARC-R416“浮空组件的耐久应该能被看到”；与单位头顶的护盾条同一个画法，己方绿、敌方红）。
+        /// float01 是快照里带的每件剩几成；没有（闲逛、没有对局）不画。
+        /// </summary>
+        public void DrawFloatBars(StarStaker.Sim.Terrain t, float[] float01, int fortFaction)
+        {
+            if (float01 == null || float01.Length != t.FortFloatPart.Length) return;
+            for (int k = 0; k < float01.Length; k++)
+            {
+                int i = t.FortFloatPart[k];
+                if (t.FortFloatGone(i) || !t.FortBuildingAlive(t.Fort.UnitOfSolid[i])) continue;
+                var s = t.Fort.Solids.Items[i];
+                DrawBar(new Vector3(s.Centre.X, s.Max.Y + 0.6f, s.Centre.Z), 2.4f, float01[k], fortFaction);
+            }
+        }
+
+        /// <summary>
+        /// 空中堡垒的升降光柱（ARC-R400、R410；占位画法）：每件还在的浮空组件正下方的地面上一个图案，上面那一头的板上也一个；不真的打一束光
+        /// （ARC-R420：“在地面给出光柱图案即可，不需要真的打一束光”）。位置与模拟里用的是同一份（Terrain.FortColumnBase、FortColumnTop）。
+        /// </summary>
+        public void DrawLightColumns(StarStaker.Sim.Terrain t, float radius)
+        {
+            for (int k = 0; k < t.FortColumns; k++)
+            {
+                Vec2 up; float upY;
+                if (!t.FortColumnOn(k) || !t.FortColumnTop(k, out up, out upY)) continue;
+                Vec2 b = t.FortColumnBase(k);
+                DrawColumnPattern(new Vector3(b.X, t.FortColumnBaseY(k), b.Z), radius, k);   // 正下方有地面上的建筑时在它的房顶上（ARC-R426）
+                DrawColumnPattern(new Vector3(up.X, upY, up.Z), radius, k);
+            }
+        }
+
+        /// <summary>光柱的图案：一个暗的圈、里面一个一胀一缩的亮圆、中间一个亮点。</summary>
+        void DrawColumnPattern(Vector3 p, float radius, int k)
+        {
+            float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 3f + k);
+            DrawMarker(p, new Color(0.12f, 0.32f, 0.38f), radius * 2f);
+            DrawMarker(p + Vector3.up * 0.02f, new Color(0.35f, 0.8f, 0.9f), radius * (1.0f + 0.6f * pulse));
+            DrawMarker(p + Vector3.up * 0.04f, new Color(0.85f, 1f, 1f), radius * 0.4f);
         }
 
         public void DrawMarker(Vector3 p, Color c, float size)

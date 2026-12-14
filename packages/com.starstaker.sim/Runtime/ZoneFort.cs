@@ -102,7 +102,7 @@ namespace StarStaker.Sim
             if (snap > 0f) { x = (float)Math.Round(x / snap) * snap; z = (float)Math.Round(z / snap) * snap; }
             int q = ((quarterTurns % 4) + 4) % 4;
             float cy = q == 0 ? 1f : q == 2 ? -1f : 0f, sy = q == 1 ? 1f : q == 3 ? -1f : 0f;
-            var o = new Blueprint { Name = bp.Name, Version = bp.Version, Parts = new BlueprintPart[bp.Parts.Length], Inner = (BuildingLevel[])bp.Inner.Clone() };
+            var o = new Blueprint { Name = bp.Name, Version = bp.Version, Parts = new BlueprintPart[bp.Parts.Length], Inner = (BuildingLevel[])bp.Inner.Clone(), Furniture = (Furnishing[])bp.Furniture.Clone() };
             for (int i = 0; i < bp.Parts.Length; i++)
             {
                 var p = bp.Parts[i];
@@ -144,6 +144,32 @@ namespace StarStaker.Sim
             catch (ArgumentException e) { r.Problems.Add(e.Message); return r; }
             var lift = new float[fresh.Units.Length];
             for (int u = 0; u < lift.Length; u++) lift[u] = LowestGround(ground, fresh.Units[u].Min.X, fresh.Units[u].Min.Z, fresh.Units[u].Max.X, fresh.Units[u].Max.Z);
+            // 摞在别的建筑上面的（设施立在板上、墙立在墙上）：跟着它脚下的那一栋放，不各量各的地面——不然地不平时上面的会陷进去或悬着（r320）
+            var order = new int[lift.Length];
+            for (int u = 0; u < order.Length; u++) order[u] = u;
+            Array.Sort(order, (a, b) => fresh.Units[a].Min.Y != fresh.Units[b].Min.Y ? fresh.Units[a].Min.Y.CompareTo(fresh.Units[b].Min.Y) : a.CompareTo(b));
+            foreach (int u in order)
+            {
+                float on = float.MinValue;
+                for (int i = 0; i < moved.Parts.Length; i++)
+                {
+                    if (fresh.UnitOfSolid[i] != u) continue;
+                    for (int j = 0; j < moved.Parts.Length; j++)
+                    {
+                        int v = fresh.UnitOfSolid[j];
+                        if (v == u || fresh.Solids.Items[i].Min.Y < fresh.Solids.Items[j].Max.Y - Bake.GlueTolerance || !fresh.Solids.Items[i].Touches(fresh.Solids.Items[j], Bake.GlueTolerance)) continue;
+                        on = Math.Max(on, lift[v]);   // 脚下有几栋、高低不一样时取高的：宁可悬一点，不陷进去
+                    }
+                }
+                if (on > float.MinValue) lift[u] = on;
+            }
+            // 浮空组（ARC-R398）是粘成一串一起浮的：整组按同一个高度放——组里各栋脚下最低的那一处。各放各的话，摞在板上的设施会和板脱开，就不是一组了
+            for (int g = 0; g < fresh.LiftGroups; g++)
+            {
+                float low = float.MaxValue;
+                for (int i = 0; i < moved.Parts.Length; i++) if (fresh.LiftGroup[i] == g) low = Math.Min(low, lift[fresh.UnitOfSolid[i]]);
+                for (int i = 0; i < moved.Parts.Length; i++) if (fresh.LiftGroup[i] == g) lift[fresh.UnitOfSolid[i]] = low;
+            }
             for (int i = 0; i < moved.Parts.Length; i++) moved.Parts[i].Pos.Y += lift[fresh.UnitOfSolid[i]];
             var newSolids = new Solid[moved.Parts.Length];
             for (int i = 0; i < newSolids.Length; i++) { var p = moved.Parts[i]; newSolids[i] = Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll); }
@@ -206,6 +232,11 @@ namespace StarStaker.Sim
                 }
             }
             result.Inner = inner.ToArray();
+            // 家具跟着它的设施走（ARC-R446）：留下来的旧设施带着旧的，新落的带着蓝图里的
+            var furn = new List<Furnishing>();
+            if (current != null) foreach (var f in current.Furniture) if (f.Part < keptIndex.Length && keptIndex[f.Part] >= 0) { var c = f; c.Part = keptIndex[f.Part]; furn.Add(c); }
+            foreach (var f in moved.Furniture) { var c = f; c.Part = f.Part + newFrom; furn.Add(c); }
+            result.Furniture = furn.ToArray();
             r.Result = result;
             r.Spec = FortSpec.Of(result, rules, null, true);
             r.Problems.AddRange(r.Spec.Problems);

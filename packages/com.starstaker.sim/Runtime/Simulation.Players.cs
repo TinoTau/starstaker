@@ -54,7 +54,7 @@ namespace StarStaker.Sim
         {
             var def = Rules.Units[E[i].Unit];
             Vec2 prePos = E[i].M.Pos; float preY = E[i].M.Y;
-            int wasIndoors = Terrain.FortRoomAt(E[i].M.Room, prePos);
+            int wasIndoors = Terrain.FortRoomAt(E[i].M.Room, prePos, E[i].M.Y);
             bool growth = RogMain != null;
             if (growth) { E[i].M.RogSpeed = (byte)MainLevel(i, Rog.Speed); E[i].M.Slow = (byte)Math.Round(100f * (1f - StatusSpeedMul(i))); }
             E[i].M.AttrSpeed = AttrOf(i, Attr.Speed);

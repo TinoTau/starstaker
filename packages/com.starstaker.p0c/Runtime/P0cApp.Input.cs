@@ -71,7 +71,8 @@ namespace StarStaker.P0c
             // 指挥机器人（PVE-113）：指挥模式里鼠标、触摸归指挥用，不出手
             bool commanding = ReadCommandInput(kb, mouse, ts);
             bool close = CloseView && mouse != null && kb != null;
-            bool wantLock = close && !showScore;
+            bool choosing = ColumnAsksMe();   // 站在光柱图案里等着点图示（ARC-R425、R427）：放开鼠标让他点，这时不出手
+            bool wantLock = close && !showScore && !choosing;
             Cursor.lockState = wantLock ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = !wantLock;
             if (close)
@@ -184,7 +185,7 @@ namespace StarStaker.P0c
                 }
                 bool arcWeapon = core.Rules.Weapons[core.Rules.Units[Mathf.Clamp(core.Unit, 0, core.Rules.Units.Length - 1)].Weapon].ArcGravity > 0f;
                 // 装备界面开着的时候，鼠标是在点界面，不出手
-                if (mouse.leftButton.isPressed && GUIUtility.hotControl == 0 && !gearOpen && !commanding) inButtons |= InputCmd.Light;
+                if (mouse.leftButton.isPressed && GUIUtility.hotControl == 0 && !gearOpen && !commanding && !choosing) inButtons |= InputCmd.Light;
                 if (mouse.rightButton.isPressed && !arcWeapon && !gearOpen && !commanding) inButtons |= InputCmd.Heavy; // 榴弹炮没有重击
 #if UNITY_EDITOR
                 // 测试键（只在编辑器里有）：J 等于按住左键，K 等于按住右键。远程操作电脑做测试时按不住鼠标右键，蓄力重击只能这样测

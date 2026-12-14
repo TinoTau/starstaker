@@ -23,9 +23,14 @@ namespace StarStaker.Sim
         /// <summary>有来回摆的机构（ARC-R260）。</summary>
         public readonly bool HasSwing;
 
-        public VehicleRig(Blueprint bp)
+        /// <summary>堡垒上的机关（ARC-R389）：没有驾驶座，哪一边不动按“大的那一边”定（见构造里的说明）；摆姿势时不把最低点挪到地面（堡垒立在哪就在哪）。</summary>
+        public readonly bool Fortress;
+
+        public VehicleRig(Blueprint bp) : this(bp, false) { }
+
+        public VehicleRig(Blueprint bp, bool fortress)
         {
-            Base = bp;
+            Base = bp; Fortress = fortress;
             int n = bp.Parts.Length;
             var joints = new List<int>();
             for (int i = 0; i < n; i++) if (IsJoint(bp.Parts[i].Vehicle)) joints.Add(i);
@@ -44,9 +49,11 @@ namespace StarStaker.Sim
             for (int k = 0; k < joints.Count; k++)
             {
                 mv[k] = new bool[n];
-                if (seat < 0 || seat == joints[k]) continue;
-                var seen = new bool[n]; seen[joints[k]] = true; seen[seat] = true;
-                var q = new Queue<int>(); q.Enqueue(seat);
+                // 底座从哪一件算起：载具是驾驶座；堡垒没有驾驶座，是挨着这个机构的几串零件里体积最大的那一串（一样大取零件序号小的）——墙带着门板动，不是门板带着墙动
+                int root = fortress ? BiggestSide(joints[k], touch, bp) : seat;
+                if (root < 0 || root == joints[k]) continue;
+                var seen = new bool[n]; seen[joints[k]] = true; seen[root] = true;
+                var q = new Queue<int>(); q.Enqueue(root);
                 while (q.Count > 0) { int a = q.Dequeue(); foreach (int b in touch[a]) if (!seen[b]) { seen[b] = true; q.Enqueue(b); } }
                 // 机构自己的另一边：挨着机构、底座那一边走不到的
                 var far = new Queue<int>();
@@ -63,6 +70,26 @@ namespace StarStaker.Sim
             foreach (int j in Joints) { if (bp.Parts[j].Vehicle == VehicleKind.Swing) HasSwing = true; else HasForms = true; }
             swung = new bool[n];
             for (int k = 0; k < Joints.Length; k++) if (bp.Parts[Joints[k]].Vehicle == VehicleKind.Swing) for (int i = 0; i < n; i++) if (moves[k][i]) swung[i] = true;
+        }
+
+        /// <summary>去掉机构 joint 以后，挨着它的几串零件里体积最大的那一串的一件（挨着 joint 的那一件）；它什么都不挨着返回 -1。</summary>
+        static int BiggestSide(int joint, List<int>[] touch, Blueprint bp)
+        {
+            int n = bp.Parts.Length, best = -1; float bestVol = -1f;
+            var seen = new bool[n]; seen[joint] = true;
+            foreach (int start in touch[joint])
+            {
+                if (seen[start]) continue;   // 已经算在前面某一串里
+                float vol = 0f; seen[start] = true;
+                var q = new Queue<int>(); q.Enqueue(start);
+                while (q.Count > 0)
+                {
+                    int a = q.Dequeue(); var h = bp.Parts[a].Half; vol += h.X * h.Y * h.Z;
+                    foreach (int b in touch[a]) if (!seen[b]) { seen[b] = true; q.Enqueue(b); }
+                }
+                if (vol > bestVol) { bestVol = vol; best = start; }   // touch[joint] 按零件序号从小到大，一样大的留下先遇到的
+            }
+            return best;
         }
 
         public static bool IsJoint(VehicleKind k) { return k == VehicleKind.Hinge || k == VehicleKind.Slider || k == VehicleKind.Swing; }
@@ -150,7 +177,7 @@ namespace StarStaker.Sim
                 parts[i] = p;
                 if (!swung[i]) low = Math.Min(low, c[i].Y - (Math.Abs(ax[i].Y) * p.Half.X + Math.Abs(ay[i].Y) * p.Half.Y + Math.Abs(az[i].Y) * p.Half.Z));
             }
-            for (int i = 0; i < n; i++) parts[i].Pos = new Vec3(parts[i].Pos.X, parts[i].Pos.Y - low, parts[i].Pos.Z);
+            if (!Fortress) for (int i = 0; i < n; i++) parts[i].Pos = new Vec3(parts[i].Pos.X, parts[i].Pos.Y - low, parts[i].Pos.Z);
             return buf.Out;
         }
 

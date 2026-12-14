@@ -350,6 +350,8 @@ static partial class Program
             else if (a == "--label") { label = v; i++; }
             else if (a == "--set") { sets.Add(v); i++; }
             else if (a == "--tuning-file") { sets.AddRange(MatchRuleSet.ParseTuning(File.ReadAllText(v))); i++; }
+            // 用一份堡垒蓝图（编辑器存的那种文本）代替内置的堡垒跑（空中堡垒第五步：自动对局里跑数据）。和 --compare 一起用就是“内置的”对“这一份”
+            else if (a == "--fort-file") { sets.Add("Pve.Fort.Layout=" + Forts.Register(Blueprint.Parse(File.ReadAllText(v)), MatchRuleSet.Create("pve-zone"))); i++; }
             else if (a == "--compare") compare = true;
             else if (a == "--bots") { bots = v; i++; }
             else if (a == "--loadout") throw new ArgumentException("--loadout was removed (EQP-60): give each player real equipment with --wear \"<loadout>|<loadout>\" (format at the top of Loadout.cs)");

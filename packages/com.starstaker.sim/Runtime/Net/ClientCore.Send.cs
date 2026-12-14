@@ -94,6 +94,13 @@ namespace StarStaker.Sim.Net
             return w.N;
         }
 
+        /// <summary>游历时站在空中堡垒的光柱图案里选一样（ARC-R425）：1 进堡垒内部，2 渗透。</summary>
+        public int WriteColumnChoice(byte[] dst, int choice)
+        {
+            var w = new W(dst); w.U8(Proto.CColumnChoice); w.U8(choice);
+            return w.N;
+        }
+
         /// <summary>把背包里的一种素材整堆扔在脚下。</summary>
         public int WriteDropMaterial(byte[] dst, int material)
         {

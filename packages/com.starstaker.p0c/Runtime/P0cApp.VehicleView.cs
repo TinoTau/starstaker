@@ -16,7 +16,7 @@ namespace StarStaker.P0c
         void VehicleBuiltEvent(ClientEvent e)
         {
             assembleAt[e.A] = clockMs; assembleSec[e.A] = e.C / (float)core.Rules.TickHz;
-            if (core.Entity >= 0 && Vector2.Distance(new Vector2(core.Predicted.Pos.X, core.Predicted.Pos.Z), new Vector2(e.X, e.Z)) < 400f) Feed("a vehicle is being assembled at the workshop door");
+            if (core.Entity >= 0 && Vector2.Distance(new Vector2(core.Predicted.Pos.X, core.Predicted.Pos.Z), new Vector2(e.X, e.Z)) < 400f) Feed("a vehicle is being assembled at the vehicle workshop door");
         }
 
         void VehicleRefusedEvent(ClientEvent e)
@@ -24,7 +24,7 @@ namespace StarStaker.P0c
             if (e.A != core.Entity) return;
             var why = (VehicleRefusal)e.B;
             Feed(why == VehicleRefusal.NoMaterials ? "not enough materials for that vehicle" : why == VehicleRefusal.NoRoom ? "too many vehicles in this match" : why == VehicleRefusal.NotAVehicle ? "that vehicle is not on the server"
-                : why == VehicleRefusal.NoWorkshop ? "no working workshop in your fortress" : "you cannot build vehicles here (only at your own fortress)");
+                : why == VehicleRefusal.NoWorkshop ? "no working vehicle workshop in your fortress" : "you cannot build vehicles here (only at your own fortress)");
         }
 
         /// <summary>这辆组装到几成了（0 到 1）；不是在组装的（或者没看到开始）是 1。</summary>

@@ -119,7 +119,7 @@ namespace StarStaker.Sim.Tests
             s.Damage(-1, -1, 0, s.FortBuildingEntity(oct | 2), W(s, MatchRuleSet.WeaponEnvironment), WallFull * 2f, 0, 0, -1);
             Put(s, far, corner.X + dir.X * 3f, corner.Z + dir.Z * 3f);
             float d0 = float.MaxValue;
-            for (int k = 0; k < s.Terrain.FortBuildings; k++) if (s.E[s.FortBuildingEntity(k)].Alive) d0 = Math.Min(d0, (t.FortBuildingCorner(k, 0f) - s.E[far].M.Pos).Len);
+            for (int k = 0; k < s.Terrain.FortBuildings; k++) if (s.E[s.FortBuildingEntity(k)].Alive && t.FortBuildingIsWall(k)) d0 = Math.Min(d0, (t.FortBuildingCorner(k, 0f) - s.E[far].M.Pos).Len);
             Assert.True(d0 > tw.Range, "another corner is still in range: " + d0);
             Run(s, 2);
             Assert.Equal(farFull, s.E[far].Shield);

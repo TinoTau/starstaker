@@ -44,7 +44,7 @@ namespace StarStaker.Sim
                     if ((!edged || (n2.Z > r && n2.Z < max - r)) && !Terrain.MoveBlocked(room, at1.X, at1.Z, n2.X, n2.Z, r, y)) E[i].M.Pos = n2;
                 }
                 if (solidCount > 0) SolidBlocksMove(i, from);
-                if (Terrain.FortRooms.Length > 0 && Terrain.FortRoomKeepsOut(room, E[i].M.Pos, r) && !Terrain.FortRoomKeepsOut(room, from, r)) E[i].M.Pos = from;   // 指挥室只有己方玩家本人进得去（ARC-R354）：土著、机器人挡在门外
+                if (Terrain.FortRooms.Length > 0 && Terrain.FortRoomKeepsOut(room, E[i].M.Pos, r, E[i].M.Y) && !Terrain.FortRoomKeepsOut(room, from, r, E[i].M.Y)) E[i].M.Pos = from;   // 指挥室只有己方玩家本人进得去（ARC-R354）：土著、机器人挡在门外
                 // 高度：会飞的保持在地面或水面以上 FlyHeight（不超过天花板）；地面单位站在地面上，走下可行走的坡时贴着地面，落差更大则按重力坠落
                 Vec2 at = E[i].M.Pos;
                 if (flying)
@@ -231,7 +231,9 @@ namespace StarStaker.Sim
                 else if (!arc && Terrain.HasFort)
                 {
                     // 直射弹道撞上了堡垒的墙：伤害记到那个象限上（同一条伤害管线；自己人的子弹过不了阵营那一关）
-                    int octant = Terrain.FortBuildingHit(a, pya, b, pyb);
+                    int solidHit = Terrain.FortSolidHit(a, pya, b, pyb), octant = solidHit < 0 ? -1 : Terrain.Fort.UnitOfSolid[solidHit];
+                    // 打中的是浮空组件：扣它自己的耐久（ARC-R405、R409），不算在那栋外墙上
+                    if (solidHit >= 0 && Bake.IsFloat(Terrain.Fort.Parts[solidHit])) { DamageFloat(Array.IndexOf(Terrain.FortFloatPart, solidHit), Proj[p].Faction, Proj[p].Damage); octant = -1; }
                     if (octant >= 0) Damage(Proj[p].Owner, Proj[p].Faction, Proj[p].Band, octFirst + octant, Rules.Weapons[Proj[p].Weapon], Proj[p].Damage, Proj[p].ShotSeq, Proj[p].Id, -1);
                 }
                 if (dead)
@@ -319,6 +321,9 @@ namespace StarStaker.Sim
             for (int b = 0; b < FortDown.Length; b++) h = (h ^ (uint)FortDown[b]) * 1099511628211UL;
             for (int b = 0; b < fortDeploy.Length; b++) h = (h ^ (uint)fortDeploy[b] ^ ((uint)fortNearTick[b] << 8)) * 1099511628211UL;   // 堡垒攻击组件展开到几成（ARC-R300）
             h = (h ^ (uint)Terrain.FortDoorOpen) * 1099511628211UL;   // 开着的门（ARC-R305）
+            h = (h ^ (uint)Terrain.FortFloatsGone) * 1099511628211UL; // 空中堡垒：被打掉的浮空组件、每组的高度、每件的耐久
+            foreach (float v in Terrain.FortLift) h = (h ^ (uint)BitConverter.SingleToInt32Bits(v)) * 1099511628211UL;
+            foreach (float v in FloatHealth) h = (h ^ (uint)BitConverter.SingleToInt32Bits(v)) * 1099511628211UL;
             h = (h ^ (uint)FortRepairMask) * 1099511628211UL;         // 正在修的建筑（ARC-R328）
             foreach (float v in RepairSpent) h = (h ^ (uint)BitConverter.SingleToInt32Bits(v)) * 1099511628211UL;
             for (int k = 0; k < MechState.Length; k++) h = (h ^ MechState[k]) * 1099511628211UL;

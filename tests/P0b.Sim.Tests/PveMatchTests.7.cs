@@ -79,10 +79,10 @@ namespace StarStaker.Sim.Tests
             Log log;
             var s = Start(r, out log);
             int me = s.SlotEntity[0];
-            // 没有对局：没有土著、没有对局时钟；堡垒照样在（同一座内置堡垒、七栋、除指挥室以外都挂了关卡），入口都开着
+            // 没有对局：没有土著、没有对局时钟；堡垒照样在（同一座内置堡垒、八栋、除指挥室以外都挂了关卡），入口都开着
             Assert.Equal(PvePhase.None, s.Phase);
-            Assert.True(s.Terrain.HasFort); Assert.Equal(7, s.Terrain.FortBuildings);
-            for (int b = 0; b < 6; b++) Assert.True(s.EntranceOpen(b));
+            Assert.True(s.Terrain.HasFort); Assert.Equal(8, s.Terrain.FortBuildings);
+            for (int b = 0; b < 8; b++) if (b != 6) Assert.True(s.EntranceOpen(b));
             Assert.Equal(FacilityKind.Command, s.Terrain.Fort.Units[6].Kind); Assert.False(s.EntranceOpen(6));   // 指挥室不是内部世界，没有渗透用的入口（ARC-R354）
             Run(s, 0.2);
             StandAt(s, me, s.FortEntrance[4]);

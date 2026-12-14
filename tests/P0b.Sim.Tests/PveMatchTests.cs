@@ -187,7 +187,8 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(8 * 20 * 20f * claw.Damage / claw.CooldownSec, r.Pve.FortHealth);
             // 用户 2026-12-12 06:57：现有 PvE 堡垒里放一座能源设施、一座机器人车间，所以是六栋建筑，每栋是总耐久的六分之一（ARC-R44）；ARC-R352（2026-12-14）堡垒必须有指挥室，内置的加了一座，七栋、每栋七分之一
             Assert.Equal("pve-fort", r.Pve.Fort.Layout);
-            Assert.Equal(r.Units[MatchRuleSet.UnitFortBuilding].MaxShield, r.Pve.FortHealth / 7f);
+            // ARC-R385（2026-12-14）载具只在载具车间造，内置的加了一座载具车间：八栋、每栋八分之一
+            Assert.Equal(r.Units[MatchRuleSet.UnitFortBuilding].MaxShield, r.Pve.FortHealth / 8f);
             // 供电的占位数值（统一架构 A3）：四栋外墙的炮台各 15、车间 40，合计 100；一座能源设施原来 100，ARC-R279 改成 200（留 100 给开着的载具，ARC-R274）
             Assert.Equal(200f, r.Pve.Fort.EnergyOutput); Assert.Equal(40f, r.Pve.Fort.WorkshopPower);
             // 每栋外墙上的攻击组件合起来耗电 15（ARC-R298 取代占位炮台时取的：和原来一座炮台的耗电一样）
@@ -414,14 +415,14 @@ namespace StarStaker.Sim.Tests
             int p = s.SlotEntity[0];
             for (int t = 0; t < 120 * r.TickHz && !s.Ended; t++) { s.E[p].Shield = 300f; s.Step(); }
             Assert.True(s.Ended); Assert.Equal(PvePhase.Lost, s.Phase); Assert.Equal(r.WildFaction, s.Winner);
-            // 七栋：四栋外墙，然后是里面的能源设施、车间与指挥室（ARC-R43：外墙拆完才打设施；ARC-R46：全部建筑被毁才输；ARC-R352 指挥室）
-            Assert.Equal(7, s.FortBuildingsLost); Assert.Equal(0, s.Terrain.FortBuildingMask); Assert.Equal(0f, FortTotal(s));
+            // 八栋：四栋外墙，然后是里面的能源设施、机器人车间、指挥室与载具车间（ARC-R43：外墙拆完才打设施；ARC-R46：全部建筑被毁才输；ARC-R352 指挥室；ARC-R385 载具车间）
+            Assert.Equal(8, s.FortBuildingsLost); Assert.Equal(0, s.Terrain.FortBuildingMask); Assert.Equal(0f, FortTotal(s));
             var down = log.Of(MatchEventType.FortBuildingDestroyed);
-            Assert.Equal(7, down.Count);
+            Assert.Equal(8, down.Count);
             var which = new HashSet<int>(); foreach (var e in down) which.Add(e.B);
-            Assert.Equal(7, which.Count);
+            Assert.Equal(8, which.Count);
             for (int k = 0; k < 4; k++) Assert.True(s.Terrain.FortBuildingIsWall(down[k].B));   // 先倒的四栋都是外墙
-            for (int k = 4; k < 7; k++) Assert.False(s.Terrain.FortBuildingIsWall(down[k].B));
+            for (int k = 4; k < 8; k++) Assert.False(s.Terrain.FortBuildingIsWall(down[k].B));
             var end = log.Of(MatchEventType.MatchEnd);
             Assert.Single(end); Assert.Equal(r.WildFaction, end[0].A); Assert.Equal((int)PvePhase.Lost, end[0].B);
         }

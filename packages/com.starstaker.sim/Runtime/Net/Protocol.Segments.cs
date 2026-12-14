@@ -330,6 +330,9 @@ namespace StarStaker.Sim.Net
             h.InnerCheckpoint = -1; h.InnerClearedBy = -1; h.InnerCoverUp = false;
             if (inner) { h.InnerCheckpoint = r.U8() - 1; h.InnerClearedBy = r.U16() - 1; h.InnerCoverUp = r.U8() != 0; }
             if (fortress) h.FortDoors = (int)r.U32();
+            if (fortress) { int groups = r.U8(); h.FortLift = new float[groups]; for (int g = 0; g < groups; g++) h.FortLift[g] = r.U16() / 100f; h.FortFloatsGone = (int)r.U32(); int floats = r.U8(); h.FortFloat01 = new float[floats]; for (int k = 0; k < floats; k++) h.FortFloat01[k] = r.U8() / 255f;
+                int riders = r.U8(); h.ColEntity = new int[riders]; h.ColProgress = new float[riders]; h.ColAt = new int[riders]; h.ColFromTop = new bool[riders]; h.ColAsk = new bool[riders];
+                for (int k = 0; k < riders; k++) { h.ColEntity[k] = r.U16(); h.ColProgress[k] = r.U8() / 255f; int c = r.U8(); h.ColAt[k] = c & 31; h.ColAsk[k] = (c & 64) != 0; h.ColFromTop[k] = (c & 128) != 0; } }
             h.InfEntity = NoInfiltration; h.InfProgress = NoProgress; h.InfBuilding = NoInfiltration;
             if (infiltration)
             {

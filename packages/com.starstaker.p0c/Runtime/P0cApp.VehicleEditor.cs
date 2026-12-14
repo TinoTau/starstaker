@@ -37,6 +37,12 @@ namespace StarStaker.P0c
         bool vedHasGhost; BlueprintPart vedGhost; int vedGhostTarget = -1; Vec3 vedGhostNormal, vedGhostHit;
         float vedGhostYaw, vedGhostPitch, vedGhostRoll;   // 拿在手上的那一件的角度（拿着的时候也能按 R、T、F 先转好）
         bool driveBack;                       // 从编辑器去试开的：离开试验场回编辑器
+        bool vedFortMech; float vedFortMoveSec;   // 堡垒模式：有没有机关、机关走一趟要几秒（最慢的那个）；零件变了重算（VehicleChanged）
+        int vedPressPart = -1; float vedPressY; bool vedHeightByWall;   // 直接按住浮空组里的一件纵向拖（ARC-R437“粘上了浮空组件的外墙可以被纵向拖动”，r322）：按在哪一件上、按下时鼠标的高度、这一次的拖动是不是这样开始的
+        const float WallDragStartPx = 10f;   // 按住以后纵向挪过这么多才算拖（免得点选时手一抖就改了高度）
+        bool vedHeightDrag, vedHeightHeld; float vedHeightFromY, vedHeightFrom;   // 堡垒模式：纵向拖动定浮空高度（ARC-R436、R437）——开着这个按钮时，按住往上、往下拖，选中的那一组跟着升降
+        const float HeightDragPx = 16f;   // 纵向拖动：拖这么多（界面的单位）升降一档
+        bool vedLiftOn; float vedLiftF;       // 堡垒模式：看浮空组升起来的样子（对局里开局就浮着，ARC-R399）；开着时不能改零件
         bool vedMechOn; float vedMechF;       // 编辑器里的机构开关（ARC-R270）：开着时零件走到全开的位置看看；这时不能改零件
         Vector3 vedFocus = new Vector3(0f, 0.5f, 0f);
 
@@ -57,6 +63,8 @@ namespace StarStaker.P0c
             vedSpec = ved.Spec(core != null && core.Rules != null ? core.Rules.Vehicles : new VehicleRules());
             vedFort = ved.Fortress ? ved.FortSpec(FortRules) : null;   // 玩家上传的关卡只有服务器认得：这里不查关卡，存的时候服务器查（编辑器里只列出种类对得上的关卡）
             vedUnitOf = null; vedUnits = null;
+            vedFortMech = false; vedFortMoveSec = 0f;
+            if (ved.Fortress && ved.Parts.Count > 0) { var rig = new VehicleRig(new Blueprint { Name = "f", Version = 1, Parts = ved.Parts.ToArray() }, true); vedFortMech = rig.HasJoints; vedFortMoveSec = rig.TransformSec(FortRules.Vehicles); }
             if (ved.Fortress && ved.Parts.Count > 0)
                 try { var baked = Bake.Run(ved.ToBlueprint(), new Vec3(0f, 0f, 0f)); vedUnitOf = baked.UnitOfSolid; vedUnits = baked.Units; }
                 catch (ArgumentException) { }
@@ -84,7 +92,23 @@ namespace StarStaker.P0c
             float sec = vedSpec != null && vedSpec.TransformSec > 0f ? vedSpec.TransformSec : 1f;
             vedMechF = Mathf.MoveTowards(vedMechF, vedMechOn ? 1f : 0f, Time.unscaledDeltaTime / sec);
             float plot = ved.Fortress ? FortRules.Pve.Fort.HalfSize : 0f;
-            if (vedMechF > 0f && !ved.Fortress) view.DrawVehicleEditor(new List<BlueprintPart>(ved.Preview(vedMechF).Parts), vedSel, false, vedGhost);
+            if (furnOn && (furnPart < 0 || furnPart >= ved.Parts.Count || !ved.CanFurnish(furnPart))) FurnishToggle(false, -1);   // 换了一份蓝图、那座设施没了：退出来
+            if (furnOn) { FurnishDraw(plot); return; }   // 给设施屋里摆家具（ARC-R446，P0cApp.Furniture.cs）
+            // 升起来的样子：浮空组按升回去的速度升到各自定的高度（ARC-R436、R403）。纵向拖动定高度时也是看着这个样子拖
+            bool canLift = ved.Fortress && vedFort != null && vedFort.LiftGroup != null && vedFort.FloatGroups > 0;
+            if (!canLift) vedLiftOn = false;
+            if (!canLift || vedSel < 0 || vedSel >= vedFort.LiftGroup.Length || vedFort.LiftGroup[vedSel] < 0) { vedHeightDrag = false; vedHeightHeld = false; }
+            vedLiftF = canLift ? Mathf.MoveTowards(vedLiftF, vedLiftOn || vedHeightDrag ? 1f : 0f, Time.unscaledDeltaTime * FortRules.Pve.Fort.FloatRiseSpeed / FortRules.Pve.Fort.FloatHeight) : 0f;
+            if (vedLiftF > 0f) { view.DrawVehicleEditor(ved.Lifted(vedFort.LiftGroup, vedFort.LiftHeight, vedLiftF), vedSel, false, vedGhost, plot); return; }
+            if (ved.Fortress && vedMechOn)
+            {
+                // 堡垒的机关开着：照闲逛时那样自己来回动（ARC-R389；与 FortMechanisms.Pose 同一个节拍）
+                var fr = FortRules; float move = Mathf.Max(0.001f, vedFortMoveSec);
+                float f = FortMechanisms.Phase(Time.unscaledTimeAsDouble, move, fr.Pve.Fort.MechHoldSec);
+                float swing = VehicleRig.SwingAt(Time.unscaledTimeAsDouble * fr.TickHz, fr.TickHz, fr.Vehicles.SwingPeriodSec);
+                view.DrawVehicleEditor(new List<BlueprintPart>(ved.Preview(f, swing).Parts), vedSel, false, vedGhost, plot);
+            }
+            else if (vedMechF > 0f && !ved.Fortress) view.DrawVehicleEditor(new List<BlueprintPart>(ved.Preview(vedMechF).Parts), vedSel, false, vedGhost);
             else view.DrawVehicleEditor(ved.Parts, vedSel, vedHasGhost, vedGhost, plot);
         }
 
@@ -109,7 +133,23 @@ namespace StarStaker.P0c
             var m = e.mousePosition;
             bool overUi = m.x < EdPaletteW + 8f || m.x > w - EdPanelW - 8f || m.y < EdTopH + 8f || m.y > h - EdBarH - 8f;
             int target = -1; Vec3 hit = new Vec3(0f, 0f, 0f), normal = new Vec3(0f, 1f, 0f);
-            if (vedMechOn || vedMechF > 0f) { vedHasGhost = false; return; }   // 机构开着（预览全开的样子）：不能改零件，先关上
+            if (furnOn) { vedHasGhost = false; FurnishEvents(e, m, overUi, scale); return; }
+            if (vedHeightDrag)
+            {
+                // 纵向拖动定浮空高度（ARC-R437：鼠标或者触屏拖动）：按住往上拖变高、往下拖变低，每 HeightDragPx 一档（1 米）；松开就定下了
+                vedHasGhost = false;
+                if (e.type == EventType.MouseDown && e.button == 0 && !overUi) { vedHeightHeld = true; vedHeightFromY = m.y; vedHeightFrom = vedFort.LiftHeight[vedFort.LiftGroup[vedSel]]; e.Use(); }
+                else if (e.type == EventType.MouseDrag && vedHeightHeld)
+                {
+                    float want = vedHeightFrom + (vedHeightFromY - m.y) / HeightDragPx * FortRules.Pve.Fort.FloatHeightStep;
+                    float now = vedFort.LiftHeight[vedFort.LiftGroup[vedSel]];
+                    if (ved.SetFloatHeight(vedFort.LiftGroup, vedSel, want, FortRules.Pve.Fort) != now) VehicleChanged();
+                    e.Use();
+                }
+                else if (e.type == EventType.MouseUp) { vedHeightHeld = false; if (vedHeightByWall) { vedHeightByWall = false; vedHeightDrag = false; } }   // 直接拖外墙开始的：松手就回到平常的搭建
+                return;
+            }
+            if (vedMechOn || vedMechF > 0f || vedLiftOn || vedLiftF > 0f) { vedHasGhost = false; return; }   // 机构开着（预览全开的样子）：不能改零件，先关上
             bool has = !overUi && VedAim(new Vector2(m.x * scale, Screen.height - m.y * scale), out target, out hit, out normal);
             // 拿在手上的那一件会落在哪
             vedHasGhost = false;
@@ -132,8 +172,23 @@ namespace StarStaker.P0c
                         if (!e.shift) vedHolding = -1;   // 按着 Shift 放：手上还拿着同一件，接着放
                         VehicleChanged();
                     }
-                    else if (e.button == 0) vedSel = target;
+                    else if (e.button == 0)
+                    {
+                        vedSel = target;
+                        // 按在浮空组里的一件上：记下来，接着纵向拖就是定这一组的浮空高度
+                        bool floats = ved.Fortress && target >= 0 && vedFort != null && vedFort.LiftGroup != null && target < vedFort.LiftGroup.Length && vedFort.LiftGroup[target] >= 0;
+                        vedPressPart = floats ? target : -1; vedPressY = m.y;
+                    }
                     e.Use();
+                    break;
+                case EventType.MouseDrag:
+                    if (vedPressPart < 0 || vedPressPart != vedSel || Mathf.Abs(m.y - vedPressY) < WallDragStartPx) break;
+                    vedHeightDrag = true; vedHeightByWall = true; vedHeightHeld = true; vedHeightFromY = vedPressY; vedHeightFrom = vedFort.LiftHeight[vedFort.LiftGroup[vedSel]];
+                    vedPressPart = -1;
+                    e.Use();
+                    break;
+                case EventType.MouseUp:
+                    vedPressPart = -1;
                     break;
                 case EventType.ScrollWheel:
                     if (!overUi) { vedDist = Mathf.Clamp(vedDist + e.delta.y * (ved.Fortress ? 3f : 0.8f), 4f, VedMaxDist); e.Use(); }
@@ -206,7 +261,7 @@ namespace StarStaker.P0c
             {
                 bool sel = vedSel >= 0 && vedSel < ved.Parts.Count;
                 var p = sel ? ved.Parts[vedSel] : default(BlueprintPart);
-                string title = vedHolding >= 0 ? "in hand: " + ved.Pieces[vedHolding].Name : sel ? PartTitle(p) : "nothing selected";
+                string title = vedHolding >= 0 ? "in hand: " + ved.Pieces[vedHolding].Name : sel ? (ved.Fortress && Bake.IsFloat(p) ? "float component" : PartTitle(p)) : "nothing selected";   // 堡垒上的浮空器叫浮空组件（ARC-R405）
                 GUILayout.Label(title, big, GUILayout.Height(EdLinesH(big, EdTitleLines)));
                 float yaw = vedHolding >= 0 ? vedGhostYaw : p.Yaw, pitch = vedHolding >= 0 ? vedGhostPitch : p.Pitch, roll = vedHolding >= 0 ? vedGhostRoll : p.Roll;
                 GUILayout.Label(sel || vedHolding >= 0 ? "yaw " + yaw.ToString("0") + "  pitch " + pitch.ToString("0") + "  roll " + roll.ToString("0") : "", small, GUILayout.Height(EdLinesH(small, EdSizeLines)));
@@ -217,7 +272,7 @@ namespace StarStaker.P0c
                 if (GUILayout.Button("pitch [T]")) VedTurn(1, false, false);
                 if (GUILayout.Button("roll [F]")) VedTurn(2, false, false);
                 GUILayout.EndHorizontal();
-                GUI.enabled = sel;
+                GUI.enabled = sel && !vedMechOn && !vedLiftOn && !vedHeightDrag && !furnOn;   // 机构开着、看升起来的样子、摆家具的时候不能删零件（那时点画面也不改零件）
                 if (GUILayout.Button("delete [X]")) VedDelete();
                 // 机构：开着时转多少、伸多少（ARC-R270）。不是机构的灰着，位置不变（ARC-R209）
                 bool mech = sel && VehicleRig.IsJoint(p.Vehicle);
@@ -227,8 +282,16 @@ namespace StarStaker.P0c
                 GUILayout.Label(mech ? (p.Vehicle == VehicleKind.Hinge ? p.Travel.ToString("0") + " deg" : p.Vehicle == VehicleKind.Swing ? "+/-" + p.Travel.ToString("0") + " deg" : p.Travel.ToString("0.00") + " m") : "", small, GUILayout.Width(60));
                 if (GUILayout.Button("travel +")) { ved.ChangeTravel(vedSel, 1); VehicleChanged(); }
                 GUILayout.EndHorizontal();
+                // 浮空高度（ARC-R436、R437）：选中的这一件在浮空组里时，按下这个按钮，再在画面上按住纵向拖动，这一组跟着升降
+                if (ved.Fortress)
+                {
+                    int lg = sel && vedSel >= 0 && vedFort != null && vedFort.LiftGroup != null && vedSel < vedFort.LiftGroup.Length ? vedFort.LiftGroup[vedSel] : -1;   // 这一趟里刚按了删除：选中的已经没了（r321：原来这里越界报错）
+                    GUI.enabled = lg >= 0 && !vedMechOn;
+                    vedHeightDrag = GUILayout.Toggle(vedHeightDrag && lg >= 0, lg >= 0 ? "float height " + vedFort.LiftHeight[lg].ToString("0") + " m  " + (vedHeightDrag ? "(drag up / down)" : "(press to drag)") : "float height", GUI.skin.button);
+                }
                 GUI.enabled = true;
-                if (ved.Fortress) InnerLevelPanel(sel);
+                if (ved.Fortress) FurnishButton(sel && vedSel >= 0);   // 给设施屋里摆家具（ARC-R446）
+                if (ved.Fortress) InnerLevelPanel(sel && vedSel >= 0);
                 GUILayout.Space(8);
                 if (ved.Fortress) FortSpecPanel();
                 else
@@ -266,12 +329,17 @@ namespace StarStaker.P0c
             if (GUILayout.Button("look lower [S]", GUILayout.Height(28))) vedPitch = Mathf.Max(5f, vedPitch - 10f);
             GUILayout.Label("", GUILayout.Width(44));
             if (GUILayout.Button("look higher [W]", GUILayout.Height(28))) vedPitch = Mathf.Min(85f, vedPitch + 10f);
-            GUI.enabled = !ved.Fortress && vedSpec != null && vedSpec.FormB != null;   // 堡垒的门和机关对局里收着不动（ARC-R296），对局外怎么动还没定：编辑器里不开
+            // 载具：有变形用的机构才开得了。堡垒：有机关就开得了——对局里收着不动（ARC-R296），开着看的是闲逛时自己来回动的样子（ARC-R389）
+            GUI.enabled = (ved.Fortress ? vedFortMech : vedSpec != null && vedSpec.FormB != null) && !vedLiftOn;
+            if (!GUI.enabled) vedMechOn = false;
             vedMechOn = GUILayout.Toggle(vedMechOn, vedMechOn ? "mechanisms ON" : "mechanisms off", GUI.skin.button, GUILayout.Height(28), GUILayout.Width(130));   // 编辑器里的机构开关（ARC-R270）
+            GUI.enabled = ved.Fortress && vedFort != null && vedFort.LiftGroup != null && vedFort.FloatGroups > 0 && !vedMechOn;
+            if (ved.Fortress) vedLiftOn = GUILayout.Toggle(vedLiftOn && GUI.enabled, vedLiftOn ? "lifted ON" : "lifted off", GUI.skin.button, GUILayout.Height(28), GUILayout.Width(100));   // 看浮空组升起来的样子（ARC-R399）
             GUI.enabled = true;
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
 
+            if (furnOn) FurnishGui(w, h);
             VehicleEditorEvents(w, h, Mathf.Max(1f, Screen.height / 720f));   // 与关卡编辑器同一个比例（界面按 720 行高放大画）
         }
 
@@ -292,7 +360,7 @@ namespace StarStaker.P0c
         {
             if (p.Class == PartClass.Wall) return "wall piece";
             if (p.Class == PartClass.Door) return "door";
-            if (p.Class == PartClass.Facility) return p.Kind == FacilityKind.Energy ? "energy facility" : p.Kind == FacilityKind.Workshop ? "robot workshop" : p.Kind == FacilityKind.Command ? "command room" : "facility";
+            if (p.Class == PartClass.Facility) return Facilities.Of(p.Kind).Name;
             return p.Vehicle.ToString().ToLowerInvariant();
         }
 
@@ -356,7 +424,8 @@ namespace StarStaker.P0c
             var f = vedFort;
             if (f == null) return;
             GUILayout.Label("parts " + ved.Parts.Count + "   buildings " + f.Buildings + " (" + f.Walls + " walls, " + f.Facilities + " facilities)", small);
-            GUILayout.Label("energy facilities " + f.Energy + "   workshops " + f.Workshops + "   command rooms " + f.Commands + "   doors " + f.Doors + "   with an inner world " + f.WithLevels, small);
+            GUILayout.Label("energy facilities " + f.Energy + "   robot workshops " + f.Workshops + "   vehicle workshops " + f.VehicleWorkshops + "   command rooms " + f.Commands + "   doors " + f.Doors + "   with an inner world " + f.WithLevels, small);
+            if (f.Floats > 0) GUILayout.Label("float components " + f.Floats + "   floating: " + f.FloatingParts + " parts in " + f.FloatGroups + (f.FloatGroups == 1 ? " group" : " groups") + " (they hang " + string.Join(" / ", System.Array.ConvertAll(f.LiftHeight, v => v.ToString("0"))) + " m up in a match)", small);   // 空中堡垒（ARC-R398、R436：每组浮多高是玩家定的）
             GUILayout.Label("power: makes " + f.Supply.ToString("0") + ", needs " + f.Demand.ToString("0") + " (driven vehicles take what is left)", small);
             if (!f.Valid)
             {

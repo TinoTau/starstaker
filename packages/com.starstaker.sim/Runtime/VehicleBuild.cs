@@ -84,7 +84,7 @@ namespace StarStaker.Sim
             Spawn(slot, EntityKind.Monster, E[player].Faction, (short)unit, Terrain.MainRoom, at, true);
             float y = Terrain.Ground(Terrain.MainRoom, at.X, at.Z, Rules.Units[unit].Radius, Terrain.FortTop + 50f);
             E[slot].M.Y = y; E[slot].M.PeakY = y; E[slot].IsCar = true;
-            var w = Terrain.Fort.Units[WorkingWorkshop()];
+            var w = Terrain.Fort.Units[WorkingVehicleWorkshop()];
             E[slot].M.Facing = (float)Math.Atan2(at.Z - (w.Min.Z + w.Max.Z) * 0.5f, at.X - (w.Min.X + w.Max.X) * 0.5f);   // 车头背对车间（从车间开出去）
             int ticks = Ticks(Rules.Vehicles.BuildSec);
             E[slot].ReadyTick = Tick + ticks;
@@ -93,12 +93,12 @@ namespace StarStaker.Sim
         }
 
         /// <summary>
-        /// 这名玩家此刻能不能造载具（ARC-R252“在堡垒车间里造好再开出来”、R255）：活着的守方玩家，自家堡垒里有一座正常工作的车间（没被毁、有电、没被渗透）。
+        /// 这名玩家此刻能不能造载具（ARC-R252“在堡垒车间里造好再开出来”、R255）：活着的守方玩家，自家堡垒里有一座正常工作的载具车间（ARC-R385；没被毁、有电、没被渗透）。
         /// 宿主收到造车的请求先问这一句，不能造的不往这一局里加单位（代码审查 2026-12-14 A3）。
         /// </summary>
         public bool MayBuildVehicles(int player)
         {
-            return FortBuilder(player) && WorkingWorkshop() >= 0;
+            return FortBuilder(player) && WorkingVehicleWorkshop() >= 0;
         }
 
         /// <summary>活着的守方玩家、这一局能造载具：差的只是车间。</summary>
@@ -108,12 +108,12 @@ namespace StarStaker.Sim
                 && E[player].Faction == Rules.Pve.Defenders;
         }
 
-        /// <summary>第一座正常工作的车间是哪一栋；没有返回 -1。</summary>
-        int WorkingWorkshop()
+        /// <summary>第一座正常工作的载具车间是哪一栋；没有返回 -1。ARC-R385：载具只在载具车间造，机器人车间只出机器人。</summary>
+        int WorkingVehicleWorkshop()
         {
             if (!Terrain.HasFort) return -1;
             for (int b = 0; b < Terrain.Fort.Units.Length; b++)
-                if (Terrain.Fort.Units[b].Kind == FacilityKind.Workshop && FortBuildingWorking(b)) return b;
+                if (Terrain.Fort.Units[b].Kind == FacilityKind.VehicleWorkshop && FortBuildingWorking(b)) return b;
             return -1;
         }
 
@@ -134,7 +134,7 @@ namespace StarStaker.Sim
         /// <summary>车间门口：车间那栋的外包范围中心，朝堡垒中心挪出车间的半边、车的半径、再空一米（ARC-R252“堡垒车间里造好开出来”）。没有车间就在堡垒中心。</summary>
         bool WorkshopDoor(float radius, out Vec2 at)
         {
-            var u = Terrain.Fort.Units[WorkingWorkshop()];
+            var u = Terrain.Fort.Units[WorkingVehicleWorkshop()];
             var c = new Vec2((u.Min.X + u.Max.X) * 0.5f, (u.Min.Z + u.Max.Z) * 0.5f);
             float hx = (u.Max.X - u.Min.X) * 0.5f + radius + WorkshopDoorGap, hz = (u.Max.Z - u.Min.Z) * 0.5f + radius + WorkshopDoorGap;
             // 朝堡垒中心的那一面排在最前（原来的做法），其余三面依次试

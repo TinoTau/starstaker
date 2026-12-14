@@ -197,6 +197,7 @@ namespace StarStaker.Sim
             }
             StepZoneEvent(t);
             StepFortPower();
+            StepFortFloat();  // 空中堡垒的坠落与升回（ARC-R403、R406）
             StepFortArms();   // 堡垒上的攻击组件（ARC-R296 至 R298；原来占位的炮台 StepTurrets 删掉了）
             StepFortRepair(); // 己方玩家在附近的建筑每秒恢复 4%（ARC-R328）
             if (MatchTick >= nextAnimalTick)
@@ -300,6 +301,7 @@ namespace StarStaker.Sim
             for (int k = 0; k < p.SpawnTries; k++)
             {
                 Vec2 edge = EdgePoint(radius);
+                if (p.SwarmEntryDist > 0f) { float ang = rng.Range(0f, 6.2831853f); edge = Terrain.FortCentre + new Vec2((float)Math.Cos(ang), (float)Math.Sin(ang)) * p.SwarmEntryDist; }   // 演示场景：在堡垒周围这么远的一圈上登场
                 if (Terrain.Islands.Length > 1)
                 {
                     int isle = 1 + (p.Behaviour.Squads ? squadSide : rng.Range(0, Terrain.Islands.Length - 1)) % (Terrain.Islands.Length - 1);

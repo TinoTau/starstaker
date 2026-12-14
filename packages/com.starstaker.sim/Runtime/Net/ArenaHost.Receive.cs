@@ -223,6 +223,13 @@ namespace StarStaker.Sim.Net
                     if (s.Entity >= 0) Sim.SubmitInteract(s.Entity);
                     break;
                 }
+                case Proto.CColumnChoice:
+                {
+                    int choice = r.U8();
+                    r.Done();
+                    if (s.Entity >= 0) Sim.SubmitColumnChoice(s.Entity, choice);   // 算不算数由模拟判（没在等他选就不理）
+                    break;
+                }
                 case Proto.CDropGear:
                 {
                     int what = r.U8(), item = r.U16();

@@ -185,7 +185,7 @@ namespace StarStaker.Sim
                 Vec2 c = Terrain.FortCentre; float h = Terrain.FortHalf;   // 内置的、编辑器里的那一座就是 HalfSize；产区里落的那一座是它的外包范围（ARC-R316）
                 return Math.Abs(at.X - c.X) <= h && Math.Abs(at.Z - c.Z) <= h;
             }
-            return PlayerMotor.InsideOwnSafeZone(E[player].M.Room, at, Rules.Zones, E[player].Faction, Terrain);
+            return PlayerMotor.InsideOwnSafeZone(E[player].M.Room, at, E[player].M.Y, Rules.Zones, E[player].Faction, Terrain);
         }
 
         /// <summary>

@@ -18,8 +18,8 @@ namespace StarStaker.Sim.Tests
             var s = Start(r, out log);
             var t = s.Terrain;
             // ARC-R39、R44：围墙被四个门断成四个拐角，是四栋外墙；总耐久平均分
-            Assert.True(t.HasFort); Assert.Equal(7, t.FortBuildings); Assert.Equal(127, t.FortBuildingMask);   // 四栋外墙 + 能源设施 + 车间 + 指挥室（ARC-R352）
-            Assert.Equal(r.Pve.FortHealth / 7f, WallFull);
+            Assert.True(t.HasFort); Assert.Equal(8, t.FortBuildings); Assert.Equal(255, t.FortBuildingMask);   // 四栋外墙 + 能源设施 + 机器人车间 + 指挥室（ARC-R352）+ 载具车间（ARC-R385）
+            Assert.Equal(r.Pve.FortHealth / 8f, WallFull);
             Assert.Equal(FortFull(s), FortTotal(s));
             // 四个拐角各一栋
             var corners = new HashSet<int>();
@@ -70,8 +70,9 @@ namespace StarStaker.Sim.Tests
             // 原来的目标是 20 秒左右拆掉一个象限（PVE-08，8000）。总耐久不变、平均到六栋之后（ARC-R44、R46；四栋外墙 + 能源设施 + 车间），
             // 一栋是 10667，是原来一个象限的 4/3，所以是 27 秒左右；
             // ARC-R352（2026-12-14）内置堡垒加了指挥室、成了七栋：一栋 9143，是一个象限的 8/7，23 秒左右（原来断言 25 到 35，按同样的比例改成 21 到 30）
+            // ARC-R385（2026-12-14）又加了载具车间、成了八栋：一栋 8000，正好是原来一个象限，20 秒左右（21 到 30 按同样的比例改成 18 到 26）
             // 挤在后排的有几只够不着，所以略多
-            Assert.InRange(took, 21.0, 30.0);
+            Assert.InRange(took, 18.0, 26.0);
             Assert.Equal(s.Terrain.FortBuildingAt(false, false), log.Of(MatchEventType.FortBuildingDestroyed)[0].B);
         }
 

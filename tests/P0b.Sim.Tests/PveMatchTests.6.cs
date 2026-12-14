@@ -26,8 +26,8 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(each, r.Units[MatchRuleSet.UnitFortBuilding].MaxShield);
             Assert.True(each < r.Pve.FortHealth / 4f);                    // 建筑多了（七栋对只有四栋外墙的），每栋外墙的耐久就低了
             for (int b = 0; b < 7; b++) Assert.Equal(each, s.E[s.FortBuildingEntity(b)].Shield);
-            // 现有玩法的堡垒是七栋（四栋外墙 + 能源设施 + 车间 + 指挥室，ARC-R352）
-            Assert.Equal(7, new Simulation(Quiet(Pve(Landform.Desert, 1))).Terrain.FortBuildings);
+            // 现有玩法的堡垒是八栋（四栋外墙 + 能源设施 + 机器人车间 + 指挥室 ARC-R352 + 载具车间 ARC-R385）
+            Assert.Equal(8, new Simulation(Quiet(Pve(Landform.Desert, 1))).Terrain.FortBuildings);
             // 设施和外墙一样挡路；被打成废墟之后不挡（ARC-R41）
             var u = t.Fort.Units[fac[0]];
             float midZ = (u.Min.Z + u.Max.Z) * 0.5f;
@@ -304,11 +304,12 @@ namespace StarStaker.Sim.Tests
             Log log; int me;
             var s = InfiltrationSim(InfiltrationMode.Infiltrate, out log, out me);
             int n = s.Terrain.FortBuildings;
-            Assert.Equal(7, s.FortEntrance.Length);
+            Assert.Equal(8, s.FortEntrance.Length);
             Assert.Equal(FacilityKind.Command, s.Terrain.Fort.Units[6].Kind); Assert.False(s.EntranceOpen(6));   // 指挥室不挂关卡、没有渗透用的入口（ARC-R354）
-            // 其余每栋都挂了关卡、都开着；外墙的入口在围墙外面，两座设施的入口在院子里、在设施外面
-            for (int b = 0; b < n - 1; b++)
+            // 其余每栋都挂了关卡、都开着；外墙的入口在围墙外面，三座设施（能源设施、机器人车间、载具车间）的入口在院子里、在设施外面
+            for (int b = 0; b < n; b++)
             {
+                if (b == 6) continue;
                 Assert.True(s.EntranceOpen(b));
                 var u = s.Terrain.Fort.Units[b]; var e = s.FortEntrance[b];
                 Assert.False(e.X >= u.Min.X && e.X <= u.Max.X && e.Z >= u.Min.Z && e.Z <= u.Max.Z);

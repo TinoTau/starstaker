@@ -36,7 +36,7 @@ namespace StarStaker.Sim.Tests
             Assert.True(s.E[car].IsCar && s.E[car].Alive && s.E[car].Unit == unit);
             // 在车间门口：堡垒里面、离车间不远
             var fort = s.Terrain.Fort; Vec2 shop = new Vec2(0f, 0f);
-            foreach (var b in fort.Units) if (b.Kind == FacilityKind.Workshop) shop = new Vec2((b.Min.X + b.Max.X) * 0.5f, (b.Min.Z + b.Max.Z) * 0.5f);
+            foreach (var b in fort.Units) if (b.Kind == FacilityKind.VehicleWorkshop) shop = new Vec2((b.Min.X + b.Max.X) * 0.5f, (b.Min.Z + b.Max.Z) * 0.5f);
             Assert.InRange((s.E[car].M.Pos - shop).Len, 2f, 12f);
             Assert.True((s.E[car].M.Pos - s.Terrain.FortCentre).Len < (shop - s.Terrain.FortCentre).Len);   // 往堡垒里面挪出来
             // 组装 10 秒：之前在车旁跳也坐不进去，之后坐得进去
@@ -60,8 +60,11 @@ namespace StarStaker.Sim.Tests
             int unit = r.AddVehicleUnit(Vehicles.Buggy());
             Assert.True(s.MayBuildVehicles(p));
             int shop = -1;
-            for (int b = 0; b < s.Terrain.Fort.Units.Length; b++) if (s.Terrain.Fort.Units[b].Kind == FacilityKind.Workshop) shop = b;
-            s.InfiltrateFortBuilding(shop);   // 被渗透：照样占电，但不出结果（ARC-R56）
+            int robots = -1;
+            for (int b = 0; b < s.Terrain.Fort.Units.Length; b++) { if (s.Terrain.Fort.Units[b].Kind == FacilityKind.VehicleWorkshop) shop = b; if (s.Terrain.Fort.Units[b].Kind == FacilityKind.Workshop) robots = b; }
+            s.InfiltrateFortBuilding(robots);   // ARC-R385：机器人车间停摆不耽误造车（载具只看载具车间）
+            Assert.True(s.MayBuildVehicles(p));
+            s.InfiltrateFortBuilding(shop);   // 载具车间被渗透：照样占电，但不出结果（ARC-R56）
             Assert.False(s.MayBuildVehicles(p));
             Assert.Equal(-1, s.BuildVehicle(p, unit));
             Assert.False(s.MayBuildVehicles(-1)); Assert.Equal(-1, s.BuildVehicle(-1, unit));   // 不存在的玩家：不报错

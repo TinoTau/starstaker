@@ -186,7 +186,7 @@ namespace StarStaker.P0c
                 bool down = pv.FortDown != null && (pv.FortDown[k] & (StarStaker.Sim.BuildingDown.Unpowered | StarStaker.Sim.BuildingDown.Infiltrated)) != 0;
                 if (pv.FortBuilding01[k] > 0f) Fill(new Rect(r.x, r.y, r.width * Mathf.Clamp01(pv.FortBuilding01[k]), r.height), down ? ClayGrey * 0.7f : pv.FortBuilding01[k] > 0.5f ? ClayGreen : ClayAmber);
                 var unit = core.Terrain != null && core.Terrain.Fort != null && k < core.Terrain.Fort.Units.Length ? core.Terrain.Fort.Units[k] : null;
-                string tag = unit == null ? "" : unit.Kind == StarStaker.Sim.FacilityKind.Energy ? T("energy", "能源") : unit.Kind == StarStaker.Sim.FacilityKind.Workshop ? T("workshop", "车间") : unit.Kind == StarStaker.Sim.FacilityKind.Command ? T("command room", "指挥室") : "";
+                string tag = unit == null || unit.Class != StarStaker.Sim.PartClass.Facility || unit.Kind == StarStaker.Sim.FacilityKind.None ? "" : T(StarStaker.Sim.Facilities.Of(unit.Kind).Short, StarStaker.Sim.Facilities.Of(unit.Kind).ShortZh);
                 if (pv.FortDown != null && pv.FortBuilding01[k] > 0f)
                 {
                     if ((pv.FortDown[k] & StarStaker.Sim.BuildingDown.Infiltrated) != 0) tag += T(" infiltrated", " 被渗透");

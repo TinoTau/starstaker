@@ -60,11 +60,11 @@ namespace StarStaker.Sim
             for (int q = 0; q < slots; q++) { InfiltrateAt[q] = -1; InnerAway[q] = -1; InnerLeftAt[q] = -1; }
         }
 
-        /// <summary>第 b 栋此刻能不能进：挂了内部关卡、没被打成废墟（ARC-R03）；PvE 里还没被渗透过（ARC-R12）。</summary>
+        /// <summary>第 b 栋此刻能不能进：挂了内部关卡、没被打成废墟（ARC-R03）；PvE 里还没被渗透过（ARC-R12）；浮着的建筑里只有粘着浮空组件的外墙能进（ARC-R419）。</summary>
         public bool EntranceOpen(int b)
         {
             if ((uint)b >= (uint)FortEntrance.Length) return false;
-            return EntranceOpenFor(Rules.Infiltration.Mode, Terrain.Fort.Units[b], Terrain.FortBuildingAlive(b), FortDown[b]);
+            return Terrain.FortEntranceReachable(b) && EntranceOpenFor(Rules.Infiltration.Mode, Terrain.Fort.Units[b], Terrain.FortBuildingAlive(b), FortDown[b]);
         }
 
         /// <summary>同上，给只有快照里的建筑状态的客户端用（画不画入口）：服务器与客户端是同一条规则。</summary>
@@ -90,6 +90,8 @@ namespace StarStaker.Sim
         {
             float r2 = Rules.Infiltration.EntranceRadius * Rules.Infiltration.EntranceRadius;
             int need = Math.Max(1, Ticks(Rules.Infiltration.EnterSec));
+            // 空中堡垒：浮着的、粘着浮空组件的外墙入口在光柱地面那一头，落地以后回到原处（ARC-R411、R419）——入口跟着此刻的高度重算
+            if (Terrain.FortLift.Length > 0) for (int b = 0; b < FortEntrance.Length; b++) FortEntrance[b] = Terrain.FortEntrance(b, Rules.Infiltration.EntranceGap);
             for (int q = 0; q < SlotEntity.Length; q++)
             {
                 int i = SlotEntity[q];
@@ -98,11 +100,13 @@ namespace StarStaker.Sim
                 if (E[i].Deployed && E[i].Alive && !Ended && E[i].M.Room == Terrain.MainRoom)
                 {
                     float best = r2;
-                    if (InnerLeftAt[q] >= 0 && Vec2.DistSq(E[i].M.Pos, FortEntrance[InnerLeftAt[q]]) > r2) InnerLeftAt[q] = -1;   // 走出了那一圈
+                    bool hold = ColumnHoldsInfiltration(q);
+                    if (InnerLeftAt[q] >= 0 && Terrain.FortEntranceDistSq(InnerLeftAt[q], E[i].M.Pos, E[i].M.Y, FortEntrance[InnerLeftAt[q]]) > r2) InnerLeftAt[q] = -1;   // 走出了那一圈
                     for (int b = 0; b < FortEntrance.Length; b++)
                     {
                         if (!EntranceOpen(b) || b == InnerLeftAt[q]) continue;
-                        float d2 = Vec2.DistSq(E[i].M.Pos, FortEntrance[b]);
+                        int lg; if (hold && Terrain.FortBuildingAloft(b, out lg)) continue;   // 游历：站在光柱图案里还没选“渗透”（ARC-R425）
+                        float d2 = Terrain.FortEntranceDistSq(b, E[i].M.Pos, E[i].M.Y, FortEntrance[b]);   // 浮空的外墙：它的每处光柱都是入口（ARC-R420）
                         if (d2 <= best) { best = d2; at = b; }
                     }
                 }
@@ -111,6 +115,7 @@ namespace StarStaker.Sim
                 if (++InfiltrateTicks[q] < need) continue;
                 InfiltrateAt[q] = -1; InfiltrateTicks[q] = 0;
                 InnerAway[q] = at;
+                if (q < columnChoice.Length) { columnChoice[q] = 0; columnAsk[q] = false; }
                 E[i].M.Vel = new Vec2(0f, 0f);
                 Emit(MatchEventType.InnerEnter, i, at, FortEntrance[at]);
             }

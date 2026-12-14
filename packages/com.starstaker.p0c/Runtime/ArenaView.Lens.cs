@@ -125,7 +125,7 @@ namespace StarStaker.P0c
                 if (!indoors) trs = lens * trs;
                 return false;
             }
-            int r = LensSide == LensInside ? LensRoom : LensSide == LensByPlace && !whole ? terrain.FortRoomAt(StarStaker.Sim.Terrain.MainRoom, at) : -1;
+            int r = LensSide == LensInside ? LensRoom : LensSide == LensByPlace && !whole ? terrain.FortRoomAt(StarStaker.Sim.Terrain.MainRoom, at, p.y) : -1;
             if ((uint)r >= (uint)lensOpen.Length || !lensOpen[r]) return false;
             if (LensSide == LensByPlace) { var roof = terrain.FortRooms[r].Shell[terrain.FortRooms[r].Shell.Length - 1]; if (p.y >= roof.Centre.Y - roof.Half.Y) return false; }   // 屋顶上面的标记不算屋里的
             DrawMagnified(r, m, trs, c);

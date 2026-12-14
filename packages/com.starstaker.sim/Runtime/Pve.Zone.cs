@@ -40,7 +40,18 @@ namespace StarStaker.Sim
             Vec2 to = E[i].SiegePos - E[i].M.Pos;
             float d = to.Len, range = w.Range;
             E[i].M.Facing = (float)Math.Atan2(to.Z, to.X);
-            if (d > (melee ? range + def.Radius + p.SiegeReach : range)) return to.Normalized;
+            float reach = melee ? range + def.Radius + p.SiegeReach : range;
+            int aloft;
+            if (!melee && Terrain.FortLift.Length > 0 && Terrain.FortBuildingAloft(E[i].SiegeBuilding, out aloft))
+            {
+                // 空中的建筑（ARC-R401 远程的能打）：射程按到它的直线距离量——平着量够得着、抬头却够不着的，要再走近一些（r318：原来停在平着量的射程上，子弹飞不到 12 米高）
+                float up = Terrain.FortBuildingAimHeight(E[i].SiegeBuilding) - (E[i].M.Y + Rules.SightHeight);
+                reach = (float)Math.Sqrt(Math.Max(0f, range * range - up * up)) * p.AloftRangeMargin;
+                if (reach <= 0f && d < def.Radius) return new Vec2(0, 0);   // 走到正底下也够不着：站着，不出手
+            }
+            if (d > reach) return to.Normalized;
+            // 空中的建筑（ARC-R414）：近战要够得着它的底——从头顶到建筑底的这一截不超过攻击范围（体型大的、攻击范围大的打得到）；够不着就站在底下，不出手
+            if (melee && Terrain.Fort.Units[E[i].SiegeBuilding].Min.Y - (E[i].M.Y + Rules.HeightOf(def)) > range + p.SiegeReach) return new Vec2(0, 0);
             if (Tick < E[i].NextAttackTick) return new Vec2(0, 0);
             E[i].NextAttackTick = Tick + Ticks(w.CooldownSec);
             StatusOnAttack(i);

@@ -12,7 +12,7 @@ namespace StarStaker.Sim
     /// </summary>
     public sealed class VehiclePiece { public string Name; public VehicleKind Kind; public Vec3 Half; public float Travel; public PartClass Class = PartClass.Vehicle; public FacilityKind Facility; }
 
-    public sealed class VehicleEditor
+    public sealed partial class VehicleEditor
     {
         public const float RotateStep = 45f, FineStep = 5f;   // 转一下 45 度；细调一下 5 度（ARC-R228 的“三轴可转”；细调的角度是占位）
         public const float Snap = 0.25f;                       // 贴到表面上时，沿着表面的位置吸到这么大的格子上（占位）
@@ -46,24 +46,39 @@ namespace StarStaker.Sim
         /// <summary>
         /// 堡垒模式的零件目录（ARC-R301：外墙段、功能设施、攻击组件、门和机关）。外墙高 6 米、厚 2 米与内置堡垒一样；设施 6 米见方、4 米高与内置的一样；
         /// 攻击组件、机构与载具上的同一个尺寸。长度是 Claude 先定的占位。铁笼不放（堡垒上不动作）。
+        /// 功能设施按 Facilities.All 的次序一种一件（ARC-R383 至 R387；没有功能的那种不放），名字取表里的。
         /// </summary>
-        public static readonly VehiclePiece[] FortCatalogue =
+        public static readonly VehiclePiece[] FortCatalogue = BuildFortCatalogue();
+
+        static VehiclePiece[] BuildFortCatalogue()
         {
+            var list = new System.Collections.Generic.List<VehiclePiece>
+            {
             new VehiclePiece { Name = "wall 8 m", Class = PartClass.Wall, Half = new Vec3(4f, 3f, 1f) },
             new VehiclePiece { Name = "wall 4 m", Class = PartClass.Wall, Half = new Vec3(2f, 3f, 1f) },
             new VehiclePiece { Name = "wall post 2 m", Class = PartClass.Wall, Half = new Vec3(1f, 3f, 1f) },
-            new VehiclePiece { Name = "energy facility", Class = PartClass.Facility, Facility = FacilityKind.Energy, Half = new Vec3(3f, 2f, 3f) },
-            new VehiclePiece { Name = "robot workshop", Class = PartClass.Facility, Facility = FacilityKind.Workshop, Half = new Vec3(3f, 2f, 3f) },
-            new VehiclePiece { Name = "command room", Class = PartClass.Facility, Facility = FacilityKind.Command, Half = new Vec3(3f, 2f, 3f) },   // 指挥室（ARC-R352 必须有）；大小与另两座一样，占位
+            // 多几种长方体（ARC-R407“多给几种长方体尺寸，让玩家自己创造”；尺寸 ARC-R410 认可）：平放是地板、平台，转起来拼球壳
+            new VehiclePiece { Name = "slab 8 x 8 m", Class = PartClass.Wall, Half = new Vec3(4f, 0.5f, 4f) },
+            new VehiclePiece { Name = "slab 4 x 4 m", Class = PartClass.Wall, Half = new Vec3(2f, 0.5f, 2f) },
+            new VehiclePiece { Name = "beam 2 x 8 m", Class = PartClass.Wall, Half = new Vec3(4f, 0.5f, 1f) },
+            };
+            for (int k = 1; k < Facilities.All.Length; k++)   // 都是 6 米见方、4 米高（占位）
+                list.Add(new VehiclePiece { Name = Facilities.All[k].Name, Class = PartClass.Facility, Facility = Facilities.All[k].Kind, Half = new Vec3(3f, 2f, 3f) });
+            list.AddRange(new[]
+            {
             // 门（ARC-R307 另做一种门零件）：宽 4 米、与外墙一样高 6 米、厚 1 米（占位）。粘在墙的一头，填在两段墙中间留的口子里；总是立在地面上
             new VehiclePiece { Name = "door 4 m", Class = PartClass.Door, Half = new Vec3(2f, 3f, 0.5f) },
             new VehiclePiece { Name = "cannon", Kind = VehicleKind.Cannon, Half = new Vec3(0.5f, 0.25f, 0.2f) },
             new VehiclePiece { Name = "laser cannon", Kind = VehicleKind.Laser, Half = new Vec3(0.3f, 0.2f, 0.2f) },
             new VehiclePiece { Name = "saw blade", Kind = VehicleKind.Saw, Half = new Vec3(0.5f, 0.5f, 0.06f) },
+            // 浮空组件（ARC-R405、R409）：载具的浮空器这一种零件，堡垒用大一号的；只能粘在外墙上，和它粘成一串的都浮在空中
+            new VehiclePiece { Name = "float component (lifts what it is glued to)", Kind = VehicleKind.Hover, Half = new Vec3(1f, 0.5f, 1f) },
             new VehiclePiece { Name = "hinge (door, turns 90)", Kind = VehicleKind.Hinge, Half = new Vec3(0.15f, 0.15f, 0.15f), Travel = 90f },
             new VehiclePiece { Name = "slider (moves 1 m)", Kind = VehicleKind.Slider, Half = new Vec3(0.15f, 0.15f, 0.15f), Travel = 1f },
             new VehiclePiece { Name = "swing (sways 45)", Kind = VehicleKind.Swing, Half = new Vec3(0.15f, 0.15f, 0.15f), Travel = 45f },
-        };
+            });
+            return list.ToArray();
+        }
 
         /// <summary>搭的是堡垒（ARC-R299 编辑器堡垒模式）；否则是载具。同一个编辑器、同一套粘法，只换零件目录、原点和验证。</summary>
         public readonly bool Fortress;
@@ -85,6 +100,8 @@ namespace StarStaker.Sim
         /// 删零件时跟着改编号。一栋只能挂一张：两栋各挂了一张、后来粘成一栋的，验证会报出来。
         /// </summary>
         public readonly List<BuildingLevel> Inner = new List<BuildingLevel>();
+        /// <summary>堡垒模式：设施屋里摆的家具（ARC-R445、R446；增删改在 VehicleEditor.Furniture.cs）。</summary>
+        public readonly List<Furnishing> Furniture = new List<Furnishing>();
 
         /// <summary>第 part 块零件所在的那一栋挂的关卡在 Inner 里的位置；没挂返回 -1。零件不在任何一栋里（定型不了）时按零件本身找。</summary>
         public int InnerOf(int part) { return InnerOf(part, UnitsOfParts()); }
@@ -207,8 +224,10 @@ namespace StarStaker.Sim
                 if (other < 0) { Inner.RemoveAt(k); continue; }
                 var b = Inner[k]; b.Part = other; Inner[k] = b;
             }
+            Furniture.RemoveAll(f => f.Part == i);   // 这座设施没了，屋里的家具跟着没了
             Parts.RemoveAt(i);
             // 后面的零件编号往前挪一位
+            for (int k = 0; k < Furniture.Count; k++) { var f = Furniture[k]; if (f.Part > i) { f.Part--; Furniture[k] = f; } }
             for (int k = 0; k < Inner.Count; k++) { var b = Inner[k]; if (b.Part > i) { b.Part--; Inner[k] = b; } }
         }
 
@@ -261,14 +280,47 @@ namespace StarStaker.Sim
         static bool SameSize(Vec3 a, Vec3 b) { return Math.Abs(a.X - b.X) < 1e-3f && Math.Abs(a.Y - b.Y) < 1e-3f && Math.Abs(a.Z - b.Z) < 1e-3f; }
 
         /// <summary>编辑器里的“开关”（ARC-R270：搭建时运动机构可以通过开关控制）：全车的机构走到 f（0 全关、1 全开）时零件在哪（编辑器里的位置，不挪原点）。</summary>
-        public Blueprint Preview(float f)
+        public Blueprint Preview(float f) { return Preview(f, 0f); }
+
+        /// <summary>同上，再加上来回摆的机构摆到 swing（-1 到 1）。堡垒模式按堡垒的规矩定哪一边不动（VehicleRig 的 fortress）。</summary>
+        public Blueprint Preview(float f, float swing)
         {
             var bp = new Blueprint { Name = SafeName(Name), Version = 1, Parts = Parts.ToArray() };
-            var rig = new VehicleRig(bp);
-            if (!rig.HasJoints || f == 0f) return bp;
-            var posed = rig.Pose(f);
-            // Pose 把最低点挪到 y = 0；编辑器里本来最低点就在地面上，所以只差这一截（全关时为 0）
-            return posed;
+            var rig = new VehicleRig(bp, Fortress);
+            if (!rig.HasJoints || (f == 0f && swing == 0f)) return bp;
+            // 载具：Pose 把最低点挪到 y = 0；编辑器里本来最低点就在地面上，所以只差这一截（全关时为 0）。堡垒不挪
+            return rig.Pose(f, swing);
+        }
+
+        /// <summary>
+        /// 堡垒模式：浮空组升到各自高度的 k 成（0 在地面、1 升到头）时零件在哪——对局里开局就浮在这个高度（ARC-R436）。
+        /// liftGroup 是每件属于第几个浮空组、height 是每组浮多高（FortSpec.LiftGroup、LiftHeight）；与对局里抬起来是同一个意思（Bake.Lift：整组只改高度）。只给编辑器看样子。
+        /// </summary>
+        public List<BlueprintPart> Lifted(int[] liftGroup, float[] height, float k)
+        {
+            var parts = new List<BlueprintPart>(Parts);
+            for (int i = 0; i < parts.Count && liftGroup != null && i < liftGroup.Length; i++)
+            {
+                if (liftGroup[i] < 0) continue;
+                var p = parts[i]; p.Pos = new Vec3(p.Pos.X, p.Pos.Y + height[liftGroup[i]] * k, p.Pos.Z); parts[i] = p;
+            }
+            return parts;
+        }
+
+        /// <summary>
+        /// 给第 part 件所在的浮空组定浮空高度（ARC-R436、R437：粘上了浮空组件的外墙可以被纵向拖动）：这一组里每件浮空组件都记成这个高度，
+        /// 吸到 FloatHeightStep 的档上、夹在 FloatHeightMin 到 FloatHeight 之间。返回定成了多少；这一件不在浮空组里返回 0、什么都不改。
+        /// </summary>
+        public float SetFloatHeight(int[] liftGroup, int part, float height, FortRules f)
+        {
+            if (liftGroup == null || (uint)part >= (uint)liftGroup.Length || liftGroup[part] < 0) return 0f;
+            float h = Math.Max(f.FloatHeightMin, Math.Min(f.FloatHeight, (float)Math.Round(height / f.FloatHeightStep) * f.FloatHeightStep));
+            for (int i = 0; i < Parts.Count && i < liftGroup.Length; i++)
+            {
+                if (liftGroup[i] != liftGroup[part] || !Bake.IsFloat(Parts[i])) continue;
+                var p = Parts[i]; p.Travel = h; Parts[i] = p;
+            }
+            return h;
         }
 
         /// <summary>
@@ -324,7 +376,7 @@ namespace StarStaker.Sim
                 Vec3 shift = new Vec3(Round((minX + maxX) * 0.5f), minY, Round((minZ + maxZ) * 0.5f));
                 for (int i = 0; i < parts.Length; i++) parts[i].Pos = parts[i].Pos - shift;
             }
-            return new Blueprint { Name = SafeName(Name), Version = 1, Parts = parts, Inner = Fortress ? Inner.ToArray() : new BuildingLevel[0] };
+            return new Blueprint { Name = SafeName(Name), Version = 1, Parts = parts, Inner = Fortress ? Inner.ToArray() : new BuildingLevel[0], Furniture = Fortress ? Furniture.ToArray() : new Furnishing[0] };
         }
 
         public static VehicleEditor FromBlueprint(Blueprint bp)
@@ -334,6 +386,7 @@ namespace StarStaker.Sim
             var e = new VehicleEditor(fort) { Name = bp.Name };
             foreach (var p in bp.Parts) e.Parts.Add(p);
             if (fort) foreach (var b in bp.Inner) e.Inner.Add(b);
+            if (fort) e.Furniture.AddRange(bp.Furniture);
             return e;
         }
 

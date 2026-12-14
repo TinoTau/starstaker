@@ -85,6 +85,8 @@ namespace StarStaker.Sim.Net
         public bool InnerCoverUp;   // 停止按钮的保护罩还在（终点区里有守卫，ARC-R206）
         /// <summary>从外面闯进内部世界（ARC-R210、R212、R214）：正在入口旁边倒计时、或此刻在里面的人——实体、饼图几成、在哪一栋里面（-1 不在）。画饼图和半透明的身体用。</summary>
         public int[] InfEntity = new int[0]; public float[] InfProgress = new float[0]; public int[] InfBuilding = new int[0];
+        /// <summary>正在光柱里站着的人（ARC-R417，画人原地升起）：实体编号、站了几成、第几处光柱、站的是不是上面那一头。</summary>
+        public int[] ColEntity = new int[0]; public float[] ColProgress = new float[0]; public int[] ColAt = new int[0]; public bool[] ColFromTop = new bool[0]; public bool[] ColAsk = new bool[0];
         RoomTable rooms = RoomTable.Single(ArenaShape.Flat); // 房间表：握手时由规则集造出（MatchRuleSet.MakeRooms，与服务器同一个函数），地形到了交给 Terrain.SetRooms
         /// <summary>自己所在房间的形状（ARC-R155：客户端按自己所在的房间取）。观战的人在 0 号房间。</summary>
         public ArenaShape OwnShape { get { return rooms.Shape(Predicted.Room); } }
