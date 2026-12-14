@@ -102,7 +102,7 @@ namespace StarStaker.Sim.Tests
             var r = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 5, DynamicJoin = true, CivLevel = 1, Party = 1 });
             var t = new Simulation(r).Terrain; var f = r.Pve.Fort;
             var walls = Bake.Run(Blueprints.PveFort(f), new Vec3(t.FortCentre.X, t.FortBase, t.FortCentre.Z));
-            Assert.Equal(6, t.FortBuildings); Assert.Equal(26, t.Fort.Solids.Items.Length);   // 八段墙、每栋外墙墙角上四件攻击组件（ARC-R298，原来是 10：没有攻击组件）、两座设施
+            Assert.Equal(7, t.FortBuildings); Assert.Equal(27, t.Fort.Solids.Items.Length);   // 八段墙、每栋外墙墙角上四件攻击组件（ARC-R298，原来是 10：没有攻击组件）、三座设施（ARC-R352 加了指挥室，原来是 6 栋 26 块）
             for (int b = 0; b < 4; b++)
             {
                 Assert.Equal(PartClass.Wall, t.Fort.Units[b].Class); Assert.Equal(FacilityKind.None, t.Fort.Units[b].Kind);
@@ -114,9 +114,13 @@ namespace StarStaker.Sim.Tests
             Assert.True(t.Fort.Units[4].Max.X < t.FortCentre.X - f.GateHalfWidth && t.Fort.Units[4].Max.Z < t.FortCentre.Z - f.GateHalfWidth);
             Assert.True(t.Fort.Units[5].Min.X > t.FortCentre.X + f.GateHalfWidth && t.Fort.Units[5].Min.Z > t.FortCentre.Z + f.GateHalfWidth);
             Assert.True(t.Fort.Units[5].Max.X < t.FortCentre.X + f.HalfSize - f.WallThickness);
+            // 指挥室（ARC-R352）在西北，同样在墙里面、不压着门到正中的直路
+            Assert.Equal(PartClass.Facility, t.Fort.Units[6].Class); Assert.Equal(FacilityKind.Command, t.Fort.Units[6].Kind);
+            Assert.True(t.Fort.Units[6].Max.X < t.FortCentre.X - f.GateHalfWidth && t.Fort.Units[6].Min.Z > t.FortCentre.Z + f.GateHalfWidth);
+            Assert.True(t.Fort.Units[6].Min.X > t.FortCentre.X - f.HalfSize + f.WallThickness);
             // 种类存进蓝图的文本，读回来还在
             var back = Blueprint.Parse(Blueprints.Fort(f).ToText());
-            Assert.Equal(FacilityKind.Energy, back.Parts[24].Kind); Assert.Equal(FacilityKind.Workshop, back.Parts[25].Kind);   // 排在八段墙和十六件攻击组件之后（ARC-R298，原来是 8、9） Assert.Equal(PartClass.Wall, back.Parts[0].Class);
+            Assert.Equal(FacilityKind.Energy, back.Parts[24].Kind); Assert.Equal(FacilityKind.Workshop, back.Parts[25].Kind); Assert.Equal(FacilityKind.Command, back.Parts[26].Kind);   // 排在八段墙和十六件攻击组件之后（ARC-R298，原来是 8、9） Assert.Equal(PartClass.Wall, back.Parts[0].Class);
             Assert.Equal(Blueprints.Fort(f).ToText(), back.ToText());
         }
 
@@ -136,7 +140,8 @@ namespace StarStaker.Sim.Tests
             var back = Blueprint.Parse(text);
             Assert.Equal(text, back.ToText());
             var baked = Bake.Run(back, new Vec3(0f, 0f, 0f));
-            for (int b = 0; b < 6; b++) { Assert.Equal(t.Fort.Units[b].InnerLevel, baked.Units[b].InnerLevel); Assert.Equal(t.Fort.Units[b].InnerEntry, baked.Units[b].InnerEntry); }
+            Assert.Null(t.Fort.Units[6].InnerLevel);   // 指挥室不挂内部关卡（ARC-R354）
+            for (int b = 0; b < 7; b++) { Assert.Equal(t.Fort.Units[b].InnerLevel, baked.Units[b].InnerLevel); Assert.Equal(t.Fort.Units[b].InnerEntry, baked.Units[b].InnerEntry); }
         }
 
         [Fact]

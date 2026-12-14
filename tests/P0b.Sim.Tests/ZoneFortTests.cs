@@ -21,6 +21,7 @@ namespace StarStaker.Sim.Tests
             Vec3 hit, n;
             Assert.Equal(wall, e.Ray(V(1f, 20f, -10f), V(0f, -1f, 0f), out hit, out n));
             e.Attach(Piece("laser cannon"), wall, n, hit, 0f, 0f, 0f);
+            e.PlaceOnGround(Piece("command room"), -10f, 8f, 0f, 0f, 0f);   // 指挥室（ARC-R352 堡垒必须有）：放在最后，前面零件的序号不变
             return e.ToBlueprint();
         }
 
@@ -50,9 +51,9 @@ namespace StarStaker.Sim.Tests
         public void EachPartCostsOneMaterialAndAttackComponentsUseTheVehiclePriceList()
         {
             var bp = WallAndEnergy();
-            Assert.Equal(Expected(bp.Parts), FortCost.Sum(bp.Parts, R));
+            Assert.Equal(Expected(bp.Parts), PartCost.Sum(bp.Parts, R));
             // 激光炮与造车是同一张价目（ARC-R315 照载具的做法，不另记一份）
-            int m, c; FortCost.Of(bp.Parts[2], R, out m, out c);
+            int m, c; PartCost.Of(bp.Parts[2], R, out m, out c);
             Assert.Equal(R.Vehicles.CostMaterial[(int)VehicleKind.Laser], m); Assert.Equal(R.Vehicles.CostCount[(int)VehicleKind.Laser], c);
         }
 
@@ -62,7 +63,7 @@ namespace StarStaker.Sim.Tests
             var bp = WallAndEnergy(); var at = Site(60f, 0f);
             var p = ZoneFort.Place(null, bp, at.X + 0.3f, at.Z - 0.2f, 1, true, R, Ground);
             Assert.True(p.Valid, string.Join("; ", p.Problems));
-            Assert.Equal(3, p.Added); Assert.Equal(0, p.Removed);
+            Assert.Equal(4, p.Added); Assert.Equal(0, p.Removed);   // 墙、能源设施、激光炮、指挥室（ARC-R352，原来是 3）
             Assert.Equal(Expected(bp.Parts), p.Pay);   // 空地上落：全价
             // 转 90 度：编辑器里 (0, -10) 的墙到了 (at.X - 10, at.Z)；位置吸附到 1 米
             var wall = p.Result.Parts[0];
@@ -83,7 +84,7 @@ namespace StarStaker.Sim.Tests
             var first = ZoneFort.Place(null, a, at.X, at.Z, 0, true, R, Ground).Result;
             // 同一座落在同一个地方：拆的与放的一样，一份都不花（R317“只算消耗的素材量”）
             var same = ZoneFort.Place(first, a, at.X, at.Z, 0, true, R, Ground);
-            Assert.True(same.Valid); Assert.All(same.Pay, v => Assert.Equal(0, v)); Assert.Equal(3, same.Removed);
+            Assert.True(same.Valid); Assert.All(same.Pay, v => Assert.Equal(0, v)); Assert.Equal(4, same.Removed);
             // 换成内置的那一座：付新的、退旧的（多退少补）
             var big = Blueprints.Fort(R.Pve.Fort);
             var swap = ZoneFort.Place(first, big, at.X, at.Z, 0, true, R, Ground);
@@ -141,18 +142,49 @@ namespace StarStaker.Sim.Tests
         {
             var a = WallAndEnergy(); var at = Site(60f, 0f);
             var first = ZoneFort.Place(null, a, at.X, at.Z, 0, true, R, Ground).Result;
-            var health = new[] { 0.5f, 1f, 0.5f };   // 墙和墙上的激光炮打掉一半
+            var health = new[] { 0.5f, 1f, 0.5f, 1f };   // 墙和墙上的激光炮打掉一半（第四件是指挥室，ARC-R352）
             var e = new VehicleEditor(true) { Name = "post" };
             e.PlaceOnGround(Piece("wall post 2 m"), 0f, 0f, 0f, 0f, 0f);
             var p = ZoneFort.Place(first, e.ToBlueprint(), first.Parts[0].Pos.X - 3f, first.Parts[0].Pos.Z, 0, false, R, Ground, health);
             Assert.Equal(2, p.Removed);
             // 退：价钱 × 剩下的耐久，向下取整（Claude 先定）
             var back = new float[R.Materials.Length];
-            foreach (int i in new[] { 0, 2 }) { int m, c; FortCost.Of(first.Parts[i], R, out m, out c); back[m] += c * 0.5f; }
+            foreach (int i in new[] { 0, 2 }) { int m, c; PartCost.Of(first.Parts[i], R, out m, out c); back[m] += c * 0.5f; }
             var add = Expected(e.ToBlueprint().Parts);
             for (int m = 0; m < add.Length; m++) Assert.Equal(add[m] - (int)Math.Floor(back[m] + 1e-4f), p.Pay[m]);
-            // 留下的能源设施原来是第 1 块，新放的柱子是新的
-            Assert.Equal(new[] { 1, -1 }, p.OldIndex);
+            // 留下的能源设施原来是第 1 块、指挥室原来是第 3 块（ARC-R352），新放的柱子是新的
+            Assert.Equal(new[] { 1, 3, -1 }, p.OldIndex);
+        }
+
+        [Fact]
+        public void AFortressWhoseCentreIsABuildingSpawnsPlayersBesideIt()
+        {
+            var e = new VehicleEditor(true) { Name = "one block" };
+            e.PlaceOnGround(Piece("energy facility"), 0f, 0f, 0f, 0f, 0f);
+            var at = Site(60f, 0f);
+            var placed = ZoneFort.Place(null, e.ToBlueprint(), at.X, at.Z, 0, true, R, Ground).Result;
+            var baked = Bake.Run(placed, V(0f, 0f, 0f));
+            Vec2 sp = ZoneFort.SpawnPoint(baked, ZoneFort.SpawnClear);
+            var b = baked.Solids.Items[0];
+            Assert.False(sp.X > b.Min.X - 1f && sp.X < b.Max.X + 1f && sp.Z > b.Min.Z - 1f && sp.Z < b.Max.Z + 1f);
+            Assert.True(Math.Abs(sp.X - at.X) < 8f && Math.Abs(sp.Z - at.Z) < 8f);   // 就在旁边
+        }
+
+        [Fact]
+        public void UploadedBlueprintsMustUseCataloguePiecesAndFiniteNumbers()
+        {
+            // 代码审查 A1、A5：ARC-R248 零件使用固定尺寸
+            var ok = WallAndEnergy();
+            Assert.Empty(VehicleEditor.UploadProblems(ok, true, R));
+            var big = Blueprint.Parse(ok.ToText()); big.Parts[0].Half = V(40f, 3f, 1f);   // 目录里没有 80 米的墙
+            Assert.Contains(VehicleEditor.UploadProblems(big, true, R), p => p.Contains("catalogue"));
+            var car = new VehicleEditor(false);
+            Assert.Contains(VehicleEditor.UploadProblems(Vehicles.Buggy(), false, R), p => p.Contains("catalogue"));   // 内置的小车不是用目录搭的
+            string text = ok.ToText();
+            Assert.Throws<FormatException>(() => Blueprint.Parse(text.Replace(" 3 ", " NaN ")));
+            Assert.Throws<FormatException>(() => Blueprint.Parse(text.Replace(" 3 ", " Infinity ")));
+            Assert.Throws<FormatException>(() => FloatText.Parse("1e999", "x"));
+            Assert.Equal(1.5f, FloatText.Parse("1.5", "x"));
         }
 
         [Fact]
@@ -180,6 +212,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(w1, e.Ray(V(4.5f, 1f, -10f), V(-1f, 0f, 0f), out hit, out n));
             e.Attach(Piece("wall 8 m"), w1, n, hit, 0f, 0f, 0f);   // 接在右端：两段连成一栋
             e.PlaceOnGround(Piece("energy facility"), 0f, 6f, 0f, 0f, 0f);
+            e.PlaceOnGround(Piece("command room"), -10f, 6f, 0f, 0f, 0f);   // ARC-R352 堡垒必须有指挥室
             var bp = e.ToBlueprint();
             bp.Inner = new[] { new BuildingLevel { Part = 0, Entry = InnerEntry.WallPanel, Level = "side-test" } };
             var at = Site(60f, 0f);
@@ -253,7 +286,12 @@ namespace StarStaker.Sim.Tests
             for (int i = 0; i < placed.Parts.Length; i++) { Assert.Equal(placed.Parts[i].Pos.X, t.Fort.Solids.Items[i].Centre.X, 3); Assert.Equal(placed.Parts[i].Pos.Y, t.Fort.Solids.Items[i].Centre.Y, 3); }
             Vec2 c; float half; ZoneFort.Extent(t.Fort, out c, out half);
             Assert.Equal(c.X, t.FortCentre.X, 3); Assert.Equal(half, t.FortHalf, 3);
-            Assert.Equal(c.X, r.Factions[0].Spawn.X, 3); Assert.Equal(c.Z, r.Factions[0].Spawn.Z, 3);
+            // 出生点：外包范围的正中心压着零件时挪到最近的空地（代码审查 B3）
+            Vec2 sp = r.Factions[0].Spawn;
+            Assert.Equal(ZoneFort.SpawnPoint(t.Fort, ZoneFort.SpawnClear).X, sp.X, 3); Assert.Equal(ZoneFort.SpawnPoint(t.Fort, ZoneFort.SpawnClear).Z, sp.Z, 3);
+            foreach (var b in t.Fort.Solids.Items) Assert.False(sp.X > b.Min.X - 1f && sp.X < b.Max.X + 1f && sp.Z > b.Min.Z - 1f && sp.Z < b.Max.Z + 1f);
+            // 每栋建筑的实体在它自己的墙脚（代码审查 B2）
+            for (int k = 0; k < t.FortBuildings; k++) Assert.Equal(t.Fort.Units[k].Min.Y, s.E[s.FortBuildingEntity(k)].M.Y);
             // 没有整平：离开零件的地方高度场与只有地貌时一样
             for (int k = 0; k < 20; k++) { float x = c.X - 30f + k * 3f, z = c.Z + 30f; Assert.Equal(Ground.FieldHeight(x, z), t.FieldHeight(x, z)); }
             // 落在进攻方落点上的登记不了（登记时按产区的规矩查）

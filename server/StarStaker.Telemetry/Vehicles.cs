@@ -45,6 +45,13 @@ namespace StarStaker.Telemetry
                     c.Parameters.AddWithValue("$i", id);
                     if ((long)c.ExecuteScalar() > 0) return null;
                 }
+                // 同一个人、同一个名字再存：新的一份换掉旧的（ARC-R337，用户 2026-12-14；原来每存一次多一份，存满 MaxPerOwner 份就再也存不了）
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "DELETE FROM vehicles WHERE owner = $o AND name = $n";
+                    c.Parameters.AddWithValue("$o", owner); c.Parameters.AddWithValue("$n", name ?? "");
+                    c.ExecuteNonQuery();
+                }
                 using (var c = db.CreateCommand())
                 {
                     c.CommandText = "SELECT COUNT(*), SUM(owner = $o) FROM vehicles";
@@ -94,6 +101,19 @@ namespace StarStaker.Telemetry
                     c.CommandText = "SELECT blueprint FROM vehicles WHERE id = $i";
                     c.Parameters.AddWithValue("$i", id);
                     return c.ExecuteScalar() as string;
+                }
+        }
+
+        /// <summary>删掉自己存的一份（ARC-R337）。返回 null 是删了；否则是原因（没有这一份、不是你的）。</summary>
+        public string Delete(string id, string owner)
+        {
+            if (!LevelStore.IdOk(id)) return "no such " + noun;
+            lock (gate)
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "DELETE FROM vehicles WHERE id = $i AND owner = $o";
+                    c.Parameters.AddWithValue("$i", id); c.Parameters.AddWithValue("$o", owner);
+                    return c.ExecuteNonQuery() > 0 ? null : "no " + noun + " of yours has that id";
                 }
         }
 

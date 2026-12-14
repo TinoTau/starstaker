@@ -20,7 +20,8 @@ namespace StarStaker.Sim
     /// 功能设施是哪一种（统一架构 A3）。None：没有功能（外墙都是 None；功能设施类里的 None 只是一栋占地方的建筑，测试用）。
     /// 零件目录还没有审定（BLD-21）：这里只有已经有玩法的两种，目录定了再加。
     /// </summary>
-    public enum FacilityKind { None = 0, Energy = 1, Workshop = 2 }
+    // Command：指挥室（ARC-R350、R352、R355：每座堡垒必须有，复活点、储物箱、传送门在它的室内）
+    public enum FacilityKind { None = 0, Energy = 1, Workshop = 2, Command = 3 }
 
     /// <summary>
     /// 闯进内部世界的方式（ARC-R196 的三种镜头）。挂在建筑上的关卡用哪一种由建造者给每栋选（ARC-R211）；外墙上的入口长什么样跟着它（ARC-R210：
@@ -92,8 +93,8 @@ namespace StarStaker.Sim
             return entryWords[(int)e];
         }
 
-        // 存档里零件的种类写成一个词：wall（外墙）、facility（没有功能的设施）、energy（能源设施）、workshop（机器人车间）
-        static readonly string[] kindWords = { "facility", "energy", "workshop" };
+        // 存档里零件的种类写成一个词：wall（外墙）、facility（没有功能的设施）、energy（能源设施）、workshop（机器人车间）、command（指挥室）；下标就是 FacilityKind
+        static readonly string[] kindWords = { "facility", "energy", "workshop", "command" };
         // 载具的零件写成：body（车身）、seat（驾驶座）、wheel、leg、track、hover
         static readonly string[] vehicleWords = { "body", "seat", "wheel", "leg", "track", "hover", "hinge", "slider", "cannon", "laser", "saw", "cage", "rocket", "fan", "swing" };
         static bool IsMechanism(BlueprintPart p) { return p.Class == PartClass.Vehicle && (p.Vehicle == VehicleKind.Hinge || p.Vehicle == VehicleKind.Slider || p.Vehicle == VehicleKind.Swing); }
@@ -131,13 +132,13 @@ namespace StarStaker.Sim
                 {
                     if (!head) throw new FormatException("line " + line + ": a part before the 'blueprint' line");
                     int kind = Array.IndexOf(kindWords, w[1]), veh = Array.IndexOf(vehicleWords, w[1]);
-                    if (w[1] != "wall" && w[1] != "door" && kind < 0 && veh < 0) throw new FormatException("line " + line + ": part class '" + w[1] + "' is not wall, door, facility, energy, workshop, body, seat, wheel, leg, track, hover, hinge, slider, cannon, laser, saw, cage, rocket, fan or swing");
+                    if (w[1] != "wall" && w[1] != "door" && kind < 0 && veh < 0) throw new FormatException("line " + line + ": part class '" + w[1] + "' is not wall, door, facility, energy, workshop, command, body, seat, wheel, leg, track, hover, hinge, slider, cannon, laser, saw, cage, rocket, fan or swing");
                     bool mech = veh == (int)VehicleKind.Hinge || veh == (int)VehicleKind.Slider || veh == (int)VehicleKind.Swing;
                     if (w.Length != (mech ? 13 : 12)) throw new FormatException("line " + line + ": a " + w[1] + " part needs class, group and " + (mech ? "10 numbers (the last is its travel)" : "9 numbers") + ", got " + (w.Length - 1) + " fields");
                     var f = new float[9];
-                    for (int k = 0; k < 9; k++) f[k] = float.Parse(w[3 + k], CultureInfo.InvariantCulture);
+                    for (int k = 0; k < 9; k++) f[k] = FloatText.Parse(w[3 + k], "blueprint part");
                     parts.Add(new BlueprintPart { Class = veh >= 0 ? PartClass.Vehicle : w[1] == "wall" ? PartClass.Wall : w[1] == "door" ? PartClass.Door : PartClass.Facility, Kind = kind > 0 ? (FacilityKind)kind : FacilityKind.None, Vehicle = veh >= 0 ? (VehicleKind)veh : VehicleKind.Body, Group = int.Parse(w[2], CultureInfo.InvariantCulture),
-                        Pos = new Vec3(f[0], f[1], f[2]), Half = new Vec3(f[3], f[4], f[5]), Yaw = f[6], Pitch = f[7], Roll = f[8], Travel = mech ? float.Parse(w[12], CultureInfo.InvariantCulture) : 0f });
+                        Pos = new Vec3(f[0], f[1], f[2]), Half = new Vec3(f[3], f[4], f[5]), Yaw = f[6], Pitch = f[7], Roll = f[8], Travel = mech ? FloatText.Parse(w[12], "blueprint part") : 0f });
                 }
                 else if (w[0] == "inner")
                 {
@@ -348,13 +349,16 @@ namespace StarStaker.Sim
             var half = new Vec3(f.FacilityHalf, f.FacilityHeight * 0.5f, f.FacilityHalf);
             parts.Add(new BlueprintPart { Class = PartClass.Facility, Kind = FacilityKind.Energy, Group = -1, Pos = new Vec3(-f.FacilityOffset, half.Y, -f.FacilityOffset), Half = half });
             parts.Add(new BlueprintPart { Class = PartClass.Facility, Kind = FacilityKind.Workshop, Group = -1, Pos = new Vec3(f.FacilityOffset, half.Y, f.FacilityOffset), Half = half });
+            int energyPart = parts.Count - 2, workshopPart = parts.Count - 1;
+            // 指挥室（ARC-R352 堡垒必须有、R355 只要一座）：西北角，与另两座一样大（占位）。不挂内部关卡：它不是内部世界，敌人进不去也渗透不了（ARC-R354）
+            parts.Add(new BlueprintPart { Class = PartClass.Facility, Kind = FacilityKind.Command, Group = -1, Pos = new Vec3(-f.FacilityOffset, half.Y, f.FacilityOffset), Half = half });
             // 挂的内部关卡（ARC-R203）：占位，都是内置的测试关；土著堡垒的正式关卡由用户以后自己搭（ARC-R197）。
             // 闯入方式（ARC-R211 由建造者选）这里是 Claude 替建造者选的占位：四栋外墙依次用裂缝、暗门、炸弹按钮、裂缝，能源设施暗门，车间炸弹按钮
             var inner = new List<BuildingLevel>();
             var wallEntries = new[] { InnerEntry.WallPanel, InnerEntry.HiddenDoor, InnerEntry.Blast, InnerEntry.WallPanel };
             for (int w = 0; w < 4; w++) inner.Add(new BuildingLevel { Part = 2 * w, Entry = wallEntries[w], Level = "side-test" });   // PveFort 每栋外墙是相邻的两块零件
-            inner.Add(new BuildingLevel { Part = parts.Count - 2, Entry = InnerEntry.HiddenDoor, Level = "box-test" });
-            inner.Add(new BuildingLevel { Part = parts.Count - 1, Entry = InnerEntry.Blast, Level = "box-test" });
+            inner.Add(new BuildingLevel { Part = energyPart, Entry = InnerEntry.HiddenDoor, Level = "box-test" });
+            inner.Add(new BuildingLevel { Part = workshopPart, Entry = InnerEntry.Blast, Level = "box-test" });
             return new Blueprint { Name = "pve-fort", Version = 3, Parts = parts.ToArray(), Inner = inner.ToArray() };
         }
 

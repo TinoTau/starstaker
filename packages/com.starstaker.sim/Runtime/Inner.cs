@@ -238,7 +238,7 @@ namespace StarStaker.Sim
                         float mine = Rules.Units[E[i].Unit].Radius;
                         for (int j = 0; j < Count; j++)
                         {
-                            if (j == i || !Body(j) || E[j].M.Room != E[i].M.Room || !Rules.IsHostile(E[i].Faction, E[j].Faction)) continue;
+                            if (j == i || !HostileBody(j, E[i].M.Room, E[i].Faction)) continue;
                             float reach = mine + Rules.Units[E[j].Unit].Radius + inner.CarCrushReach;   // 身体互相挤开之后正好隔着两个半径：再多算一点才碰得到
                             if (Toward(i, E[j].M.Pos).LenSq > reach * reach || Math.Abs(E[j].M.Y - E[i].M.Y) > Rules.BodyHeight) continue;
                             Damage(i, E[i].Faction, 0, j, Rules.Weapons[MatchRuleSet.WeaponEnvironment], inner.CarCrushDamage, 0, 0, -1);

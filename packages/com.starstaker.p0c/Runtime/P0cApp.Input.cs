@@ -1,0 +1,249 @@
+// 客户端：输入（键鼠、触屏）（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：ReadInput、ReadTouch
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.Networking;
+using StarStaker.Sim;
+using StarStaker.Sim.Net;
+
+namespace StarStaker.P0c
+{
+    public sealed partial class P0cApp
+    {
+        // ------------------------------------------------------------------ 输入
+        void ReadInput()
+        {
+            inMove = new Vec2(0, 0); inButtons = 0; inMoveY = 0f; inAutoPitch = true; inPitch = 0f;
+            UpdateFrames();
+            if (cine != null) return;   // 播镜头的时候人不动（撤离的那一段还在房间里：发的是不动的输入）
+            var kb = Keyboard.current;
+            var mouse = Mouse.current;
+            var ts = Touchscreen.current;
+            if (kb != null)
+            {
+                float x = (kb.dKey.isPressed ? 1 : 0) - (kb.aKey.isPressed ? 1 : 0);
+                float z = (kb.wKey.isPressed ? 1 : 0) - (kb.sKey.isPressed ? 1 : 0);
+                inMove = new Vec2(x, z);
+                // 空格跳跃，左 Shift 闪避，E 升空，Q 降落
+                if (kb.leftShiftKey.wasPressedThisFrame) dodgeLatch = true;
+                if (kb.spaceKey.wasPressedThisFrame) jumpLatch = true;
+                if (kb.eKey.wasPressedThisFrame) flyDir = 1;
+                if (kb.bKey.wasPressedThisFrame && core.Rules != null && core.Rules.Pve.Active && core.Entity >= 0) { int bn = core.WriteBeacon(sendBuf, core.Predicted.Pos); NetSend(sendBuf, bn); } // PvE：把信标放到自己脚下
+                // 交互键 G（ARC-R375）：在指挥室里，站在储物箱旁是存素材，站在传送门上是传送
+                if (kb.gKey.wasPressedThisFrame && InCommandRoom) { int gn = core.WriteInteract(sendBuf); NetSend(sendBuf, gn); }
+                if (kb.qKey.wasPressedThisFrame) flyDir = -1;
+                // 降落途中按空格：恢复飞行，重新升回飞行高度，而不是继续降到落地（ARN-41）。在地面上按空格同样直接起飞
+                if (kb.spaceKey.wasPressedThisFrame && core.Predicted.Flight >= MatchRuleSet.MaxFlight) flyDir = 1;
+                if (!core.Alive || (flyDir < 0 && core.Predicted.Y <= GroundY(core.Predicted.Pos.X, core.Predicted.Pos.Z) + 0.01f)) flyDir = 0;
+                // 俯视视角的飞行高度是固定的（ARN-24）：八角笼为天花板；壳体里没有天花板，占位取 12 米，不越过中心
+                float mobaTop = core.OwnShape.Shell ? Mathf.Min(12f, core.OwnShape.Radius - 2.5f) : float.MaxValue;
+                inMoveY = flyDir > 0 && core.Predicted.Y >= mobaTop ? 0 : flyDir;
+                // 满级飞行：按住空格就是升空，俯冲途中按空格可以重新飞起来（ARN-40）。俯视视角到了固定高度就不再升
+                bool canFly = core.Predicted.Flight >= MatchRuleSet.MaxFlight;
+                bool capped = canFly && !CloseView && core.Predicted.Y >= mobaTop;
+                if (capped) jumpLatch = false;
+                else if (canFly && kb.spaceKey.isPressed) inButtons |= InputCmd.Jump;
+                if ((kb.tKey.isPressed || transformTap) && Driving) inButtons |= InputCmd.Transform;   // 开着车：T（或驾驶室里的按钮）让全车的运动机构开、关一次（变形，ARC-R270）
+                transformTap = false;
+                // 局内成长：F 用副武器（朝瞄准方向）；1、2、3 把带着的范围、速度、追踪元素用在主武器上，4、5、6 用在副武器上
+                if (core.Rules != null && core.Rules.Growth.Enabled && core.Entity >= 0)
+                {
+                    if (kb.fKey.isPressed) inButtons |= InputCmd.Secondary;
+                    if (kb.iKey.wasPressedThisFrame) gearOpen = !gearOpen; // 装备、背包与仓库（GearUi.cs）
+                    if (kb.rKey.isPressed) inButtons |= InputCmd.Flask;      // 血瓶（EQP-33）
+                    int use = kb.digit1Key.wasPressedThisFrame ? 0 : kb.digit2Key.wasPressedThisFrame ? 1 : kb.digit3Key.wasPressedThisFrame ? 2
+                            : kb.digit4Key.wasPressedThisFrame ? 3 : kb.digit5Key.wasPressedThisFrame ? 4 : kb.digit6Key.wasPressedThisFrame ? 5 : -1;
+                    if (use >= 0) { int un = core.WriteUseElement(sendBuf, use % 3, use >= 3); NetSend(sendBuf, un); }
+                    // 7、8、9：把带着的范围、速度、追踪元素扔在脚下给队友（PVE-88）
+                    int drop = kb.digit7Key.wasPressedThisFrame ? 0 : kb.digit8Key.wasPressedThisFrame ? 1 : kb.digit9Key.wasPressedThisFrame ? 2 : -1;
+                    if (drop >= 0) { int dn = core.WriteDropElement(sendBuf, drop); NetSend(sendBuf, dn); }
+                }
+                showScore = kb.tabKey.isPressed;
+                if (kb.vKey.wasPressedThisFrame && !touchUi)
+                {
+                    viewMode = (viewMode + 1) % (BoxView ? 2 : 3);   // 箱庭里没有第一人称
+                    if (viewMode == 1) lookInit = false; // 从俯视切过来：朝角色面对的方向看
+                }
+            }
+            // 指挥机器人（PVE-113）：指挥模式里鼠标、触摸归指挥用，不出手
+            bool commanding = ReadCommandInput(kb, mouse, ts);
+            bool close = CloseView && mouse != null && kb != null;
+            bool wantLock = close && !showScore;
+            Cursor.lockState = wantLock ? CursorLockMode.Locked : CursorLockMode.None;
+            Cursor.visible = !wantLock;
+            if (close)
+            {
+                // 鼠标转视线：左右绕镜头的“上”转，上下绕镜头的“右”转；俯仰限制在正负 80 度
+                Vector2 md = mouse.delta.ReadValue();
+                if (wantLock)
+                {
+                    lookW = Quaternion.AngleAxis(md.x * LookSens, camUpW) * lookW;
+                    Vector3 rt = Vector3.Cross(camUpW, lookW);
+                    if (rt.sqrMagnitude > 1e-6f) lookW = Quaternion.AngleAxis(-md.y * LookSens, rt.normalized) * lookW;
+                }
+                float sinP = Mathf.Clamp(Vector3.Dot(lookW, camUpW), -0.985f, 0.985f);
+                Vector3 flat = Vector3.ProjectOnPlane(lookW, camUpW);
+                if (flat.sqrMagnitude > 1e-6f) lookW = (flat.normalized * Mathf.Sqrt(1f - sinP * sinP) + camUpW * sinP).normalized;
+                // 视线换到脚下的坐标系里：x、z 在地面内，y 是朝上的分量
+                Vector3 ll = Quaternion.Inverse(view.FrameRot(SelfRenderPos())) * lookW;
+                Vector2 f2 = new Vector2(ll.x, ll.z);
+                f2 = f2.sqrMagnitude > 1e-6f ? f2.normalized : new Vector2(1, 0);
+                Vec2 fwd = new Vec2(f2.x, f2.y), right = new Vec2(f2.y, -f2.x);
+                float mx = inMove.X, mz = inMove.Z;
+                bool hover = core.Predicted.Hover;
+                // 飞行中只有“前进”沿着视线走：抬头前进就上升，低头前进就下降（俯冲，ARN-20）。后退和左右平移保持当前高度，平行于地面
+                bool along = hover && mz > 0f;
+                inMove = right * mx + fwd * (along ? mz * Mathf.Sqrt(Mathf.Max(0f, 1f - ll.y * ll.y)) : mz);
+                float camVert = mz > 0f ? mz * ll.y : 0f;
+                // 刚越过中心时服务器会把升降输入反向，直到松开（按住 E 就一路飞到对面）；视线的朝上分量已经随坐标系翻过来了，所以先抵消掉
+                if (core.Predicted.FlipInvert) camVert = -camVert;
+                inMoveY = Mathf.Clamp((kb.eKey.isPressed ? 1 : 0) - (kb.qKey.isPressed ? 1 : 0) + camVert, -1f, 1f);
+                flyDir = 0;
+            }
+            else if (core.Entity >= 0 && core.OwnShape.Shell && lookInit)
+            {
+                // 俯视：WASD 相对屏幕方向；屏幕朝上的方向贴着地面、随移动连续地转，换到脚下的坐标系里交给模拟
+                Vector3 mw = Quaternion.LookRotation(northW, lastUpW) * new Vector3(inMove.X, 0, inMove.Z);
+                Vector3 ml = Quaternion.Inverse(view.FrameRot(SelfRenderPos())) * mw;
+                inMove = new Vec2(ml.x, ml.z);
+            }
+            if (!touchUi && mouse != null && core.Entity >= 0)
+            {
+                // 俯视：瞄准点是鼠标；第一、第三人称：瞄准点是屏幕中心的准星
+                Vector2 mp = close ? new Vector2(Screen.width * 0.5f, Screen.height * 0.5f) : mouse.position.ReadValue();
+                var ray = cam.ScreenPointToRay(new Vector3(mp.x, mp.y, 0));
+                float center = core.Rules.SightHeight;
+                Vector3 me = SelfRenderPos(); me.y += center;
+                // 下面的 la 是瞄准点相对自己身体中心的位置，按自己所在处的坐标系：x、z 在地面内，y 是高度差。壳体里各处的“上”不同，所以都换到自己这里来算
+                Vector3 meW = view.ToWorld(me); Quaternion meInv = Quaternion.Inverse(view.FrameRot(me));
+                Vector3 la = Vector3.zero;
+                // 自动瞄准：准星、鼠标指着某个敌人或敌方打得中的真眼（按屏幕距离）就直接朝它瞄，不管它在地面还是空中，也不管自己在不在空中。
+                // 选谁由 AimAssist.Pick 定（ROG-08、ROG-10；规则写在那里，有测试），这里只负责把候选和它们离准星的屏幕距离交过去
+                var gw = core.Growth;
+                int trackLv = gw.Seen && gw.Own && gw.Main != null ? gw.Main[Rog.Track] + (gw.BuffTicks > 0 ? 1 : 0) : 0;
+                aimBodyPx.Clear(); aimBodyPos.Clear(); aimBodyAt.Clear(); aimEyePx.Clear(); aimEyePos.Clear(); aimEyeAt.Clear();
+                for (int id = 0; id < core.EntityCount; id++)
+                {
+                    RemoteEntity e;
+                    if (id == core.Entity || !core.GetRemote(id, clockMs, out e) || !e.Alive || e.Hidden || e.Room != view.Room || !core.Rules.IsHostile(core.Faction, e.Faction)) continue; // 中立的能源动物不是瞄准对象；别的房间里的打不着
+                    Vector3 w = view.ToWorld(new Vector3(e.Pos.X, e.Y + center, e.Pos.Z));
+                    Vector3 s = cam.WorldToScreenPoint(w);
+                    aimBodyPx.Add(s.z > 0f ? Vector2.Distance(new Vector2(s.x, s.y), mp) : float.MaxValue); aimBodyPos.Add(e.Pos); aimBodyAt.Add(w);
+                }
+                for (int k = 0; gw.Seen && k < gw.Objects; k++)
+                {
+                    var o = gw.Obj[k];
+                    if (o.Kind != SecondaryKind.Eye || (o.Flags & ObjFlags.Hittable) == 0 || (o.Flags & ObjFlags.Unseen) != 0 || o.Room != view.Room || !core.Rules.IsHostile(core.Faction, o.Faction)) continue;
+                    Vector3 w = view.ToWorld(new Vector3(o.Pos.X, GroundY(o.Pos.X, o.Pos.Z) + o.Lift, o.Pos.Z));
+                    Vector3 s = cam.WorldToScreenPoint(w);
+                    aimEyePx.Add(s.z > 0f ? Vector2.Distance(new Vector2(s.x, s.y), mp) : float.MaxValue); aimEyePos.Add(o.Pos); aimEyeAt.Add(w);
+                }
+                int aimIndex;
+                var aimKind = AimAssist.Pick(close, trackLv, core.Rules.Weapons[core.Rules.Units[core.Unit].Weapon].Class == DamageClass.Ranged, Screen.height * AimPickFrac, AimEyeOverDist,
+                    aimBodyPx, aimBodyPos, aimEyePx, aimEyePos, out aimIndex);
+                aimPick = (int)aimKind;
+                bool picked = aimKind != AimPickKind.None;
+                Vector3 aimAt = aimKind == AimPickKind.Body ? aimBodyAt[aimIndex] : aimKind == AimPickKind.Eye ? aimEyeAt[aimIndex] : Vector3.zero;
+                // 否则：第一、第三人称朝准星方向远处的一点；俯视朝鼠标指着的地面点（身体中心的高度）
+                if (!picked && close) { aimAt = ray.origin + ray.direction * 30f; picked = true; }
+                if (picked) la = meInv * (aimAt - meW);
+                else if (SideView)
+                {
+                    // 横版（ARC-R61）：鼠标在画面的那个竖直平面里 360 度瞄准。瞄准点是鼠标射线与“自己所在的那个平面”（z 不变）的交点
+                    Vector3 ro = meInv * (ray.origin - meW), rd = meInv * ray.direction;
+                    if (Mathf.Abs(rd.z) > 1e-4f)
+                    {
+                        float t = -ro.z / rd.z;
+                        la = ro + rd * t; la.z = 0f; picked = t > 0f;
+                    }
+                }
+                else
+                {
+                    // 鼠标射线与“自己身体中心所在的那层地面”的交点
+                    Vector3 ro = meInv * (ray.origin - meW), rd = meInv * ray.direction;
+                    if (Mathf.Abs(rd.y) > 1e-4f)
+                    {
+                        float t = -ro.y / rd.y;
+                        la = ro + rd * t; picked = t > 0f;
+                    }
+                }
+                if (picked)
+                {
+                    float dx = la.x, dz = la.z, h = Mathf.Sqrt(dx * dx + dz * dz);
+                    inAim = Mathf.Atan2(dz, dx);
+                    inPitch = Mathf.Atan2(la.y, Mathf.Max(h, SideView ? 0.02f : 0.5f));   // 横版里可以几乎笔直地朝上、朝下瞄
+                    inAutoPitch = false;
+                    // 榴弹：第一、第三人称由玩家自己抬头控制抛射角度，抬多高就抛多高，不替玩家换算（CMB-23）。
+                    // 俯视视角不做高抛：固定落在前方一段距离，远近由玩家自己走位控制（CMB-25）
+                    var aw = core.Rules.Weapons[core.Rules.Units[Mathf.Clamp(core.Unit, 0, core.Rules.Units.Length - 1)].Weapon];
+                    if (aw.ArcGravity > 0f && !close)
+                        inPitch = Ballistics.LowArc(aw.ProjectileSpeed, aw.ArcGravity, aw.MobaArcDistance, -core.Rules.SightHeight);
+                }
+                bool arcWeapon = core.Rules.Weapons[core.Rules.Units[Mathf.Clamp(core.Unit, 0, core.Rules.Units.Length - 1)].Weapon].ArcGravity > 0f;
+                // 装备界面开着的时候，鼠标是在点界面，不出手
+                if (mouse.leftButton.isPressed && GUIUtility.hotControl == 0 && !gearOpen && !commanding) inButtons |= InputCmd.Light;
+                if (mouse.rightButton.isPressed && !arcWeapon && !gearOpen && !commanding) inButtons |= InputCmd.Heavy; // 榴弹炮没有重击
+#if UNITY_EDITOR
+                // 测试键（只在编辑器里有）：J 等于按住左键，K 等于按住右键。远程操作电脑做测试时按不住鼠标右键，蓄力重击只能这样测
+                if (kb != null && kb.jKey.isPressed && !gearOpen && !commanding) inButtons |= InputCmd.Light;
+                // 测试键 G：等于同时按住 D 和空格（往右边走边跳）。远程操作一次只能按住一个键，横版关卡里不这样过不了缺口
+                if (kb != null && kb.gKey.isPressed && !gearOpen && !commanding) { inMove = new Vec2(1f, 0f); inButtons |= InputCmd.Jump; }
+                if (kb != null && kb.kKey.isPressed && !arcWeapon && !gearOpen && !commanding) inButtons |= InputCmd.Heavy;
+#endif
+            }
+            if (touchUi && ts != null && !commanding) ReadTouch(ts);
+        }
+
+        Rect DodgeRect { get { float s = Screen.height * 0.16f; return new Rect(Screen.width - s * 1.25f, s * 0.35f, s, s); } }  // 屏幕坐标（原点左下）
+        Rect HeavyRect { get { float s = Screen.height * 0.16f; return new Rect(Screen.width - s * 2.5f, s * 0.35f, s, s); } }
+
+        void ReadTouch(Touchscreen ts)
+        {
+            bool moveSeen = false, aimSeen = false;
+            float dead = Screen.height * 0.03f, full = Screen.height * 0.12f;
+            foreach (var t in ts.touches)
+            {
+                if (!t.press.isPressed) continue;
+                int id = t.touchId.ReadValue();
+                Vector2 p = t.position.ReadValue();
+                bool began = t.press.wasPressedThisFrame;
+                if (began)
+                {
+                    if (DodgeRect.Contains(p)) { dodgeLatch = true; continue; }
+                    if (GearRect.Contains(p)) { gearOpen = !gearOpen; continue; }
+                    if (SecondaryRect.Contains(p)) { secondaryTouch = id; continue; }
+                    if (FlaskRect.Contains(p)) { inButtons |= InputCmd.Flask; continue; }
+                    if (gearOpen) continue; // 装备界面开着：这一下是在点界面，不当作摇杆
+                    if (HeavyRect.Contains(p)) { heavyTouch = id; continue; }
+                    if (p.x < Screen.width * 0.5f && moveTouch < 0) { moveTouch = id; moveOrigin = p; }
+                    else if (p.x >= Screen.width * 0.5f && aimTouch < 0) { aimTouch = id; aimOrigin = p; }
+                }
+                if (id == heavyTouch) { inButtons |= InputCmd.Heavy; heavySeen = true; continue; }
+                if (id == secondaryTouch) { inButtons |= InputCmd.Secondary; secondarySeen = true; continue; }
+                if (id == moveTouch)
+                {
+                    moveSeen = true;
+                    Vector2 d = p - moveOrigin;
+                    if (d.magnitude > dead) { Vector2 v = Vector2.ClampMagnitude(d / full, 1f); inMove = new Vec2(v.x, v.y); }
+                }
+                else if (id == aimTouch)
+                {
+                    aimSeen = true;
+                    Vector2 d = p - aimOrigin;
+                    if (d.magnitude > dead) { inAim = Mathf.Atan2(d.y, d.x); inButtons |= InputCmd.Light; }
+                }
+            }
+            if (!moveSeen) moveTouch = -1;
+            if (!aimSeen) aimTouch = -1;
+            if (!heavySeen) heavyTouch = -1;
+            heavySeen = false;
+            if (!secondarySeen) secondaryTouch = -1;
+            secondarySeen = false;
+        }
+
+        int heavyTouch = -1; bool heavySeen;
+    }
+}

@@ -53,6 +53,8 @@ namespace StarStaker.Sim
         public float BuildSec = 10f;
         /// <summary>一局里最多同时有几辆造出来的载具（实体的位置是开局时留好的；ARC-R254 说不限数量、只受代价约束，这是实现的上限，占位）。</summary>
         public int BuildSlots = 16;
+        /// <summary>一局里最多有多少种不同的载具蓝图（每种在这一局的单位表里占一两格，还要发给每个人；占位）。</summary>
+        public int MaxDesigns = 32;
         /// <summary>
         /// 每个零件花哪种素材、花几份（PvE，ARC-R251、R256“PVE里消耗的素材都用占位数字”；下标按 VehicleKind，素材是 MatchRuleSet.Materials 的序号）。
         /// PvP 不花（ARC-R257）。BuildCostScale 乘在份数上（0：不花，给测试用）。
@@ -281,7 +283,8 @@ namespace StarStaker.Sim
         /// <summary>攻击组件（ARC-R264）：火炮、激光炮、锯齿、铁笼。</summary>
         public static bool IsArm(VehicleKind k) { return k == VehicleKind.Cannon || k == VehicleKind.Laser || k == VehicleKind.Saw || k == VehicleKind.Cage; }
 
-        static bool IsMover(VehicleKind k) { return k == VehicleKind.Wheel || k == VehicleKind.Leg || k == VehicleKind.Track || k == VehicleKind.Hover; }
+        /// <summary>移动组件（BLD-01）：轮子、步足、履带、浮空器。</summary>
+        public static bool IsMover(VehicleKind k) { return k == VehicleKind.Wheel || k == VehicleKind.Leg || k == VehicleKind.Track || k == VehicleKind.Hover; }
     }
 
     /// <summary>内置的测试载具（试验场用；占位的造型）。原点在车底的地面上。</summary>
@@ -304,11 +307,12 @@ namespace StarStaker.Sim
                 case "strider": return Strider();
                 case "warbuggy": return WarBuggy();
             }
-            lock (registered) { Blueprint b; if (registered.TryGetValue(name, out b)) return b; }
+            var found = registered.Find(name);
+            if (found != null) return found;
             throw new ArgumentException("vehicle '" + name + "' is not known; built in: buggy, crawler, walker, skimmer, strider, warbuggy; and whatever was registered");
         }
 
-        static readonly Dictionary<string, Blueprint> registered = new Dictionary<string, Blueprint>();
+        static readonly Registry<Blueprint> registered = new Registry<Blueprint>();
 
         /// <summary>登记一辆玩家搭的载具，返回取它用的名字（由内容算出：同一份内容同一个名字）。不合规矩的报错。</summary>
         public static string Register(Blueprint bp, VehicleRules r)
@@ -317,7 +321,7 @@ namespace StarStaker.Sim
             if (!v.Valid) throw new ArgumentException("vehicle '" + bp.Name + "' is not valid: " + string.Join("; ", v.Problems.ToArray()));
             string text = bp.ToText();
             string name = RegisteredPrefix + bp.ContentId();
-            lock (registered) registered[name] = Sim.Blueprint.Parse(text);
+            registered.Put(name, Sim.Blueprint.Parse(text));
             return name;
         }
 

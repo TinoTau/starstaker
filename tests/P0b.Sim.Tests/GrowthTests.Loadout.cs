@@ -83,7 +83,10 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(WearResult.NotInFort, s.TryWear(p, sword, out why)); Assert.Contains("inside your fortress", why);   // R008.1
             Assert.Equal(WearResult.NotInFort, s.TryWear(p, Loadout.Parse("shoes:C:flight3:-;sec:mine"), out why));          // 只换防具也不行
             Assert.Equal(Rifle, s.E[p].Unit); Assert.Null(s.Worn[q]); Assert.Equal(0, s.E[p].M.Flight);
+            // ARC-R353（用户 2026-12-14）“储物箱：换装改到指挥室”：在堡垒里但不在储物箱旁，也不行；站到指挥室的储物箱旁才行
             Put(s, p, inside.X, inside.Z);
+            Assert.False(s.CanSwitchHere(p));
+            Put(s, p, s.Terrain.CommandBox.X, s.Terrain.CommandBox.Z);
             Assert.True(s.CanSwitchHere(p));
             Assert.Equal(WearResult.Invalid, s.TryWear(p, Loadout.Parse("helmet:A:speed5:-;weapon:rifle:1-0-0"), out why)); Assert.Contains("1 to 4", why);
             Assert.Equal(WearResult.Invalid, s.TryWear(p, Loadout.Parse("helmet:A:speed2+shield3:-;sec:mine"), out why)); Assert.Contains("need a main weapon", why); // 武器格不能空着（EQP-69）
@@ -169,7 +172,7 @@ namespace StarStaker.Sim.Tests
             var buf = new byte[1024];
             host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(Rifle));
             host.Receive(id, buf, pipe.Core.WriteHello(buf, rules.Pve.Defenders, StarStaker.Sim.Net.Proto.TierNone, "p"), 0);
-            int me = host.GetSession(id).Entity;
+            int me = Outdoors.Out(host.Sim, host.GetSession(id).Entity);   // 入场在指挥室里（ARC-R350）：放到外面，机器人摆在他旁边
             var s = host.Sim;
             int robot = s.Pods[0].First;
             Put(s, robot, s.E[me].M.Pos.X + 3f, s.E[me].M.Pos.Z);
@@ -245,7 +248,8 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(Rifle, host.Sim.E[me].Unit); Assert.Equal((int)SecondaryKind.Mine, host.Sim.SecKind[host.Sim.SlotOf[me]]);
             Assert.Equal(110, pipe.Core.Inventory.Length); Assert.Equal("weapon:rifle:1-0-0;sec:mine", pipe.Core.Worn); Assert.Equal(1, pipe.Core.GearSeq);
             Func<string, WearResult> wear = text => { host.Receive(id, buf, pipe.Core.WriteWear(buf, text), 0); return pipe.Core.GearResult; };
-            // 出生在堡垒里：可以换。仓库里没有的装备不行
+            // 站到指挥室的储物箱旁（ARC-R353）：可以换。仓库里没有的装备不行
+            Put(host.Sim, me, host.Sim.Terrain.CommandBox.X, host.Sim.Terrain.CommandBox.Z);
             Assert.Equal(WearResult.NotOwned, wear("helmet:A:speed4+shield1:-;sec:mine")); Assert.Contains("do not own", pipe.Core.GearReason);
             Assert.Equal(WearResult.Invalid, wear("hat:A:speed5:-"));
             const string set = "helmet:A:speed2+shield3:mine-A;necklace:set:mine-B;armor:A:shield4+regen1:mine-A;weapon:sword:0-1-0;sec:mine";
@@ -284,10 +288,10 @@ namespace StarStaker.Sim.Tests
             for (int k = 0; k < host.Sim.PickupCount; k++) if (host.Sim.Pickups[k].Dim == Pickup.Gear) host.Sim.Pickups[k].Pos = new Vec2(host.Sim.Pickups[k].Pos.X + 60f, host.Sim.Pickups[k].Pos.Z);
             // 背包（协议 40，EQP-65）：一共几格、用了几格、里面捡到的装备和素材都发给本人；素材从背包里整堆扔掉
             Assert.Equal(rules.Equip.PackSlots, pipe.Core.PackSlots); Assert.Equal(0, pipe.Core.PackUsed); Assert.Empty(pipe.Core.PackGear);
-            Vec2 feet = host.Sim.E[host.GetSession(id).Entity].M.Pos;
+            Vec2 feet = host.Sim.E[host.GetSession(id).Entity].M.Pos; byte here = host.Sim.E[host.GetSession(id).Entity].M.Room;   // 他还在指挥室的室内（刚入场，ARC-R350）：东西摆在他所在的房间里
             int other = rules.Equip.CatalogueIndex("legs:C:flight3:-");
-            host.Sim.Pickups[host.Sim.PickupCount++] = new Pickup { Pos = new Vec2(feet.X + 0.5f, feet.Z), Dim = Pickup.Gear, Item = (ushort)other, Count = 1, DieTick = int.MaxValue };
-            host.Sim.Pickups[host.Sim.PickupCount++] = new Pickup { Pos = new Vec2(feet.X + 0.5f, feet.Z), Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatCore), Count = 4, DieTick = int.MaxValue };
+            host.Sim.Pickups[host.Sim.PickupCount++] = new Pickup { Room = here, Pos = new Vec2(feet.X + 0.5f, feet.Z), Dim = Pickup.Gear, Item = (ushort)other, Count = 1, DieTick = int.MaxValue };
+            host.Sim.Pickups[host.Sim.PickupCount++] = new Pickup { Room = here, Pos = new Vec2(feet.X + 0.5f, feet.Z), Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatCore), Count = 4, DieTick = int.MaxValue };
             for (int k = 21; k <= 30; k++) host.Tick(k * 1000.0 / rules.TickHz);
             Assert.Equal(2, pipe.Core.PackUsed); Assert.Equal(new[] { other }, pipe.Core.PackGear);
             Assert.Equal(4, pipe.Core.Growth.Materials[MatchRuleSet.MatCore]);

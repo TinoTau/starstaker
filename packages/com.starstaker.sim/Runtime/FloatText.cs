@@ -10,6 +10,28 @@ namespace StarStaker.Sim
 
     public static class FloatText
     {
+        /// <summary>
+        /// 读一个数：蓝图、关卡、产区这些从外面来的文字都走这里（代码审查 2026-12-14 A1）。只收有限的数——NaN、无穷大通得过“超过上限才报错”的检查，
+        /// 进了对局会把位置算坏。what 说的是哪里的数，写进报错里。
+        /// </summary>
+        public static float Parse(string text, string what)
+        {
+            float v;
+            if (!float.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) || float.IsNaN(v) || float.IsInfinity(v))
+                throw new FormatException(what + ": '" + text + "' is not a number");
+            return v;
+        }
+
+        /// <summary>逗号分隔的一串数（空的是零个）。</summary>
+        public static float[] ParseList(string text, string what)
+        {
+            if (string.IsNullOrEmpty(text)) return new float[0];
+            string[] parts = text.Split(',');
+            var v = new float[parts.Length];
+            for (int k = 0; k < parts.Length; k++) v[k] = Parse(parts[k], what);
+            return v;
+        }
+
         public static string Of(float v)
         {
             if (float.IsNaN(v)) return "NaN";

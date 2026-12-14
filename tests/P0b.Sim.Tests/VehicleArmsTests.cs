@@ -56,7 +56,7 @@ namespace StarStaker.Sim.Tests
             if (animals) { g.R.Pve.Animals.FirstSec = 1f; g.R.Pve.Animals.EveryMinSec = 1e6f; g.R.Pve.Animals.EveryMaxSec = 2e6f; g.R.Units[MatchRuleSet.UnitAnimalLow].Speed = 0f; g.R.Units[MatchRuleSet.UnitAnimalHigh].Speed = 0f; }
             else g.R.Pve.Animals.FirstSec = 1e6f;
             g.S = new Simulation(g.R); g.S.Events = g.L;
-            g.P = g.S.JoinPlayer(g.R.Pve.Defenders, MatchRuleSet.UnitRifle); g.S.Step();
+            g.P = Outdoors.Out(g.S, g.S.JoinPlayer(g.R.Pve.Defenders, MatchRuleSet.UnitRifle)); g.S.Step();
             g.Unit = g.R.AddVehicleUnit(bp ?? Vehicles.WarBuggy());
             int car = g.S.BuildVehicle(g.P, g.Unit);
             Assert.True(car >= 0);

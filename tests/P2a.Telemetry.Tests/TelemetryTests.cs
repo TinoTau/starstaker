@@ -8,7 +8,7 @@ using Xunit;
 
 namespace StarStaker.Telemetry.Tests
 {
-    public class TelemetryTests
+    public partial class TelemetryTests
     {
         sealed class Sink : IOutbox { public void Send(byte[] data, int len) { } }
         static string TempFile(string name) { string dir = Path.Combine(Path.GetTempPath(), "starstaker-tel-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir); return Path.Combine(dir, name); }
@@ -101,6 +101,8 @@ namespace StarStaker.Telemetry.Tests
                 host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
                 host.Receive(id, buf, client.WriteHello(buf, rules.Pve.Defenders, Proto.TierNone, "p"), now);
                 int me = host.GetSession(id).Entity;
+                // 入场在指挥室里（ARC-R350，屋里不能用副武器）：放到外面堡垒的出生点，再扔雷
+                { var sim = host.Sim; Vec2 at = sim.Rules.Factions[0].Spawn; sim.E[me].M.Pos = at; sim.E[me].M.Y = sim.Terrain.FieldHeight(at.X, at.Z); sim.E[me].M.PeakY = sim.E[me].M.Y; Assert.False(sim.Sheltered(me)); }
                 host.Sim.Wear(me, Loadout.Parse(worn));
                 host.Sim.SubmitInput(me, InputCmd.From(new Vec2(0, 0), 0f, InputCmd.Secondary), 1, 0, -1f);
                 for (int k = 0; k < 45 * rules.TickHz && !host.Sim.Ended; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
@@ -145,9 +147,10 @@ namespace StarStaker.Telemetry.Tests
                 int me = host.GetSession(id).Entity;
                 var sim = host.Sim;
                 for (int k = 0; k < 5; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
-                Vec2 at = sim.E[me].M.Pos;
-                sim.Pickups[sim.PickupCount++] = new Pickup { Pos = at, Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatHide), Count = 3, DieTick = int.MaxValue };
+                Vec2 at = sim.E[me].M.Pos; byte here = sim.E[me].M.Room;   // 他刚入场，在指挥室的室内（ARC-R350）：脚边的东西摆在他所在的房间里
+                sim.Pickups[sim.PickupCount++] = new Pickup { Room = here, Pos = at, Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatHide), Count = 3, DieTick = int.MaxValue };
                 sim.Pickups[sim.PickupCount++] = new Pickup { Pos = new Vec2(at.X + 25f, at.Z), Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatCore), Count = 5, DieTick = int.MaxValue };
+                sim.Pickups[sim.PickupCount++] = new Pickup { Room = here, Pos = at, Dim = Pickup.Coins, Item = 20, Count = 1, DieTick = int.MaxValue };   // 一堆钱（ARC-R345）：捡的时候也要记得下来
                 sim.SubmitDropGear(me, 2);
                 for (int k = 0; k < 45 * rules.TickHz && !sim.Ended; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
                 Assert.True(sim.Ended); Assert.Equal(PvePhase.TimeUp, sim.Phase);
@@ -158,6 +161,7 @@ namespace StarStaker.Telemetry.Tests
                 Assert.Equal(1L, Count(store, "kind='loot.drop'" + mine + " AND json_extract(data,'$.kind')='gear' AND json_extract(data,'$.source')='player' AND json_extract(data,'$.count')=1 AND json_extract(data,'$.rarity')=" + rules.Equip.GearRarity(2)));
                 Assert.Equal(gear, (string)store.Scalar("SELECT json_extract(data,'$.item') FROM records WHERE kind='loot.drop'" + mine));
                 Assert.Equal(1L, Count(store, "kind='loot.pickup'" + mine + " AND json_extract(data,'$.kind')='material' AND json_extract(data,'$.item')='" + rules.Materials[MatchRuleSet.MatHide] + "' AND json_extract(data,'$.count')=3 AND json_extract(data,'$.rarity')=0"));
+                Assert.Equal(1L, Count(store, "kind='loot.pickup'" + mine + " AND json_extract(data,'$.kind')='coins' AND json_extract(data,'$.count')=20"));
                 Assert.Equal(1L, Count(store, "kind='loot.held'" + mine + " AND json_extract(data,'$.kind')='material' AND json_extract(data,'$.count')=3 AND json_extract(data,'$.mode')='pve'"));
                 // 扔下的那一件（他站着没动，不会又捡回去）和远处那堆没人捡的：守方胜，送进地主的仓库
                 Assert.Equal(1L, Count(store, "kind='loot.settled' AND json_extract(data,'$.result')='landlord' AND json_extract(data,'$.gear')=1 AND json_extract(data,'$.materials')=5 AND json_extract(data,'$.materials_lost')=0"));
@@ -187,7 +191,8 @@ namespace StarStaker.Telemetry.Tests
                 Assert.Equal(MatchRuleSet.UnitSword, host.Sim.E[me].Unit);            // 一把实物单手剑
                 Assert.Equal(pve.Equip.FirstLoadout + ";sec:none", host.Sim.Worn[host.Sim.SlotOf[me]].ToString());
                 Assert.True(host.Sim.Owns(me, pve.Equip.FirstLoadout));
-                host.Receive(id, buf, client.WriteWear(buf, worn), 0);                // 出生在堡垒里：换成激光枪加一件头盔、带三角雷
+                host.Sim.E[me].M.Pos = host.Sim.Terrain.CommandBox;                    // 换装改到指挥室的储物箱旁（ARC-R375）：出生在指挥室里，走到储物箱
+                host.Receive(id, buf, client.WriteWear(buf, worn), 0);                // 换成激光枪加一件头盔、带三角雷
                 Assert.Equal(MatchRuleSet.UnitLaser, host.Sim.E[me].Unit);
                 Assert.Equal(worn, store.Load(who));
             }
@@ -220,28 +225,151 @@ namespace StarStaker.Telemetry.Tests
             p.Tuning = new[] { "Pve.MatchSec=40", "Pve.BossLastSec=10", "Pve.Animals.FirstSec=1000", "Pve.SpawnBasePerSec=0", "Pve.SpawnRampPerMin=0", "Pve.EliteEverySec=1000", "Pve.HurricaneEverySec=1000" };
             var rules = MatchRuleSet.Create("pve-zone", p);
             const string who = "guest:0123456789abcdef", landlord = "guest:landlord-0001";
-            using (var zones = new ZoneStore(TempFile("zones.db"), rules.Materials.Length))
+            using (var zones = new EstateStore(TempFile("zones.db"), rules.Materials.Length))
             {
-                zones.Create(who, "plain", 1, "x"); zones.Create(landlord, "plain", 2, "y");
                 var host = new ArenaHost(rules, 0);
-                host.PveSettled = settled =>
-                {
-                    Assert.Single(settled.Packs);
-                    zones.AddMaterials(who, settled.Packs[0].Value); zones.AddMaterials(landlord, settled.Landlord);
-                };
+                // 服务器就是这么接的：结算整个交给仓库（没有产区的人第一次结算时开一个）
+                host.PveSettled = settled => { Assert.Single(settled.Carried); Assert.Equal(who, settled.Carried[0].Player); zones.Settle(landlord, null, settled); };
                 double now = 0; var buf = new byte[64];
                 int id = host.Connect(new Sink());
+                host.SetSessionKey(id, who);
                 host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
                 host.Receive(id, buf, new ClientCore().WriteHello(buf, rules.Pve.Defenders, Proto.TierNone, "p"), now);
                 int me = host.GetSession(id).Entity; var sim = host.Sim;
                 for (int k = 0; k < 5; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); }
-                Vec2 at = sim.E[me].M.Pos;
-                sim.Pickups[sim.PickupCount++] = new Pickup { Pos = at, Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatHide), Count = 3, DieTick = int.MaxValue };
+                Vec2 at = sim.E[me].M.Pos; byte here = sim.E[me].M.Room;   // 他刚入场，在指挥室的室内（ARC-R350）：脚边的东西摆在他所在的房间里
+                sim.Pickups[sim.PickupCount++] = new Pickup { Room = here, Pos = at, Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatHide), Count = 3, DieTick = int.MaxValue };
                 sim.Pickups[sim.PickupCount++] = new Pickup { Pos = new Vec2(at.X + 25f, at.Z), Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatCore), Count = 5, DieTick = int.MaxValue };
                 for (int k = 0; k < 45 * rules.TickHz && !sim.Ended; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); }
                 Assert.True(sim.Ended);
                 Assert.Equal(3, zones.Get(who).Materials[MatchRuleSet.MatHide]); Assert.Equal(0, zones.Get(who).Materials[MatchRuleSet.MatCore]);
                 Assert.Equal(5, zones.Get(landlord).Materials[MatchRuleSet.MatCore]); Assert.Equal(0, zones.Get(landlord).Materials[MatchRuleSet.MatHide]);
+            }
+        }
+
+        [Fact]
+        public void SettlingAMatchChargesRepairsByProportionStoresTheDamageAndAutoRepairs()
+        {
+            // 代码审查 2026-12-14 C5：结算这一段原来写在服务器的主程序里，没有测试
+            var rules = MatchRuleSet.Create("pve-zone");
+            var layout = Blueprints.Fort(rules.Pve.Fort);
+            int buildings = Bake.Run(layout, new Vec3(0f, 0f, 0f)).Units.Length, mats = rules.Materials.Length;
+            const string landlord = "guest:landlord-0002";
+            using (var zones = new EstateStore(TempFile("zones3.db"), mats))
+            {
+                Assert.Empty(EstateStore.State(zones.Open(landlord)).Layout.Parts);   // 新产区：没有堡垒（ARC-R320）
+                zones.Change(landlord, z => { z.Layout = layout.ToText(); for (int m = 0; m < mats; m++) z.Materials[m] = 10; return true; });
+                var health = new float[buildings]; for (int b = 0; b < buildings; b++) health[b] = b == 0 ? 0.5f : 1f;
+                var spent = new float[mats]; spent[0] = 0.4f;
+                var settled = new PveSettlement { Landlord = new int[mats], BuildingHealth = health, RepairSpent = spent };
+                // 局内修了 0.4 份：不满一份，仓库不少，零头记着（ARC-R333）；损伤写回零件（ARC-R324）
+                zones.Settle(landlord, layout.ToText(), settled);
+                var z1 = zones.Get(landlord);
+                Assert.Equal(10, z1.Materials[0]); Assert.Equal(0.4f, z1.RepairOwed[0], 4);
+                var st = EstateStore.State(z1);
+                Assert.Equal(health, ZoneRepair.PerBuilding(st.Layout, st.Health));
+                // 再修 0.7 份：攒满一份，仓库少一份
+                spent[0] = 0.7f;
+                zones.Settle(landlord, layout.ToText(), settled);
+                Assert.Equal(9, zones.Get(landlord).Materials[0]); Assert.Equal(0.1f, zones.Get(landlord).RepairOwed[0], 4);
+                // 这一局期间堡垒被换过（开局时的蓝图对不上）：损伤不存
+                zones.Change(landlord, z => { z.Health = ""; return true; });
+                zones.Settle(landlord, "some other layout", settled);
+                Assert.Equal("", zones.Get(landlord).Health);
+                // 开了自动维修：结算完立刻修好（ARC-R330）
+                zones.Change(landlord, z => { z.AutoRepair = true; return true; });
+                spent[0] = 0f;
+                zones.Settle(landlord, layout.ToText(), settled);
+                Assert.Equal("", zones.Get(landlord).Health);
+                // 不是谁的产区：只有背包入库
+                settled.Carried.Add(new PveCarry { Player = "guest:visitor-0001", Materials = new int[mats] });
+                zones.Settle(null, null, settled);
+                Assert.NotNull(zones.Get("guest:visitor-0001"));
+                // 捡到的钱进各自的钱包；地上没捡、按规矩送给地主的进地主的钱包（ARC-R345）
+                settled.Carried[0].Coins = 30; settled.LandlordCoins = 200;
+                zones.Settle(landlord, layout.ToText(), settled);
+                Assert.Equal(30, zones.Coins("guest:visitor-0001")); Assert.Equal(200, zones.Coins(landlord)); Assert.Equal(200, zones.Get(landlord).Coins);
+            }
+        }
+
+        [Fact]
+        public void TheExchangeSellsFromTheWarehouseBuysCheapestFirstAndTaxesTheSeller()
+        {
+            // ARC-R339、R340：挂单卖（素材从仓库进挂单）、从最低价的开始买、卖家所得扣税 15%、撤单退回
+            using (var zones = new EstateStore(TempFile("zones-exchange.db"), 3))
+            {
+                const string seller = "guest:seller-00001", cheap = "guest:seller-00002", buyer = "guest:buyer-000001";
+                foreach (string who in new[] { seller, cheap, buyer }) { zones.Create(who, "plain", 1, "fort"); zones.AddMaterials(who, new[] { 10, 0, 0 }); }
+                long dear = zones.Sell(seller, 0, 6, 20);
+                zones.Sell(cheap, 0, 4, 10);
+                Assert.Equal(4, zones.Get(seller).Materials[0]); Assert.Equal(2, zones.Book().Count);
+                Assert.Throws<InvalidOperationException>(() => zones.Sell(seller, 0, 5, 20));   // 仓库里只剩 4 份
+                Assert.Equal(2, zones.Book().Count);                                            // 没挂上
+                Assert.Throws<ArgumentException>(() => zones.Sell(seller, 0, 1, 0));
+                // 没钱：一份也买不到
+                long cost; Assert.Equal(0, zones.Buy(buyer, 0, 5, out cost)); Assert.Equal(0, cost);
+                zones.AddCoins(buyer, 70);
+                // 70 块：先买完 10 块的 4 份，剩 30 只够 1 份 20 的
+                Assert.Equal(5, zones.Buy(buyer, 0, 8, out cost)); Assert.Equal(60, cost);
+                Assert.Equal(15, zones.Get(buyer).Materials[0]); Assert.Equal(10, zones.Coins(buyer));
+                Assert.Equal(34, zones.Coins(cheap));    // 40 扣 15%
+                Assert.Equal(17, zones.Coins(seller));   // 20 扣 15%
+                var book = zones.Book(); Assert.Single(book); Assert.Equal(5, book[0].Count); Assert.Equal(dear, book[0].Id);
+                // 撤单：剩下的回仓库；别人的单撤不了
+                Assert.Throws<InvalidOperationException>(() => zones.Cancel(buyer, dear));
+                zones.Cancel(seller, dear);
+                Assert.Equal(9, zones.Get(seller).Materials[0]); Assert.Empty(zones.Book());
+            }
+        }
+
+        [Fact]
+        public void RepairingBuysWhatTheWarehouseLacksFromTheExchange()
+        {
+            // ARC-R339：素材不够修，就用玩家的货币去交易所买回来接着修；钱不够买齐，修到哪算哪（ARC-R335）
+            var rules = MatchRuleSet.Create("pve-zone");
+            var layout = Blueprints.Fort(rules.Pve.Fort);
+            int mats = rules.Materials.Length;
+            const string landlord = "guest:landlord-0003", market = "test:market";
+            using (var zones = new EstateStore(TempFile("zones-buy-repair.db"), mats))
+            {
+                zones.Open(landlord);
+                var health = new float[layout.Parts.Length]; for (int i = 0; i < health.Length; i++) health[i] = 0.5f;
+                zones.Change(landlord, z => { z.Layout = layout.ToText(); z.Health = EstateStore.HealthText(health); return true; });
+                var need = ZoneRepair.Need(layout, health, rules);
+                int total = 0; for (int m = 0; m < mats; m++) { int n = (int)Math.Ceiling(need[m] - 1e-4f); if (n > 0) { zones.SeedOrder(market, m, n, 10); total += n; } }
+                Assert.True(total > 1);
+                // 仓库是空的、也没钱：修不动
+                zones.Change(landlord, z => zones.Repair(z));
+                Assert.NotEqual("", zones.Get(landlord).Health);
+                // 钱只够买一份：买回一份、修一部分
+                zones.AddCoins(landlord, 10);
+                zones.Change(landlord, z => zones.Repair(z));
+                var part = zones.Get(landlord);
+                Assert.Equal(0, part.Coins); Assert.NotEqual("", part.Health); Assert.Equal(8, zones.Coins(market));
+                // 钱够了：缺的全买回来，修好；仓库里不多留
+                zones.AddCoins(landlord, 10 * total);
+                zones.Change(landlord, z => zones.Repair(z));
+                var done = zones.Get(landlord);
+                Assert.Equal("", done.Health); Assert.Empty(zones.Book());
+                Assert.Equal(10, done.Coins);   // 一共买了 total 份，每份 10
+                foreach (int have in done.Materials) Assert.InRange(have, 0, 1);
+            }
+        }
+
+        [Fact]
+        public void SavingABlueprintUnderTheSameNameReplacesTheOldOneAndOwnersCanDelete()
+        {
+            // ARC-R337
+            using (var store = new BlueprintStore(TempFile("forts.db"), "fortress"))
+            {
+                bool added;
+                Assert.Null(store.Add("00000000000000a1", "my-fortress", "guest:a", "one", DateTime.UtcNow, out added)); Assert.True(added);
+                Assert.Null(store.Add("00000000000000a2", "my-fortress", "guest:a", "two", DateTime.UtcNow, out added)); Assert.True(added);
+                Assert.Single(store.ListOf("guest:a")); Assert.Null(store.Blueprint("00000000000000a1")); Assert.Equal("two", store.Blueprint("00000000000000a2"));
+                Assert.Null(store.Add("00000000000000b1", "my-fortress", "guest:b", "theirs", DateTime.UtcNow, out added));   // 别人的同名不受影响
+                Assert.NotNull(store.Delete("00000000000000a2", "guest:b"));   // 不是你的：删不了
+                Assert.Null(store.Delete("00000000000000a2", "guest:a"));
+                Assert.Empty(store.ListOf("guest:a")); Assert.Single(store.ListOf("guest:b"));
             }
         }
 
@@ -255,21 +383,52 @@ namespace StarStaker.Telemetry.Tests
             var rules = MatchRuleSet.Create("pve-zone", p);
             var host = new ArenaHost(rules, 0);
             int settled = 0; host.PveSettled = s => settled++;
+            var left = new System.Collections.Generic.List<PveCarry>(); host.PveLeft = left.Add;
             double now = 0; var buf = new byte[64];
             int id = host.Connect(new Sink());
+            host.SetSessionKey(id, "guest:0123456789abcdef");
             host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
             host.Receive(id, buf, new ClientCore().WriteHello(buf, rules.Pve.Defenders, Proto.TierNone, "p"), now);
             for (int k = 0; k < 5 * rules.TickHz; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); }
+            // ARC-R364（用户 2026-12-14）：“没打完也能带走背包里的，包括钱。回滚建筑和花掉的素材”——退出的那一下把背包交出来，产区的结算仍然没有
+            int q = host.Sim.SlotOf[host.GetSession(id).Entity];
+            host.Sim.MaterialsOf[q][2] = 3; host.Sim.CoinsOf[q] = 20;
             host.Disconnect(id);
+            Assert.Single(left); Assert.Equal("guest:0123456789abcdef", left[0].Player); Assert.Equal(3, left[0].Materials[2]); Assert.Equal(20, left[0].Coins);
             for (int k = 0; k < 50 * rules.TickHz; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); }
-            Assert.Equal(0, settled);
+            Assert.Equal(0, settled); Assert.Single(left);
+        }
+
+        [Fact]
+        public void APlayerWhoLeavesAfterThePveMatchEndedIsNotPaidTwice()
+        {
+            // 打完时在场的人在结算里拿过一次（ARC-R319）；之后才走，不再按“没打完就退出”给一次（ARC-R364）
+            var p = MatchRuleSet.Create("pve-zone").Params;
+            p.Landform = Landform.Plain; p.CivLevel = 1; p.Party = 1; p.Seed = 3;
+            p.Tuning = new[] { "Pve.MatchSec=40", "Pve.Animals.FirstSec=1000", "Pve.SpawnBasePerSec=0", "Pve.SpawnRampPerMin=0", "Pve.EliteEverySec=1000", "Pve.HurricaneEverySec=1000", "Pve.RematchAfterSec=0" };
+            var rules = MatchRuleSet.Create("pve-zone", p);
+            var host = new ArenaHost(rules, 0);
+            var settled = new System.Collections.Generic.List<PveSettlement>(); host.PveSettled = settled.Add;
+            var left = new System.Collections.Generic.List<PveCarry>(); host.PveLeft = left.Add;
+            double now = 0; var buf = new byte[64];
+            int id = host.Connect(new Sink());
+            host.SetSessionKey(id, "guest:0123456789abcdef");
+            host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
+            host.Receive(id, buf, new ClientCore().WriteHello(buf, rules.Pve.Defenders, Proto.TierNone, "p"), now);
+            for (int k = 0; k < 5 * rules.TickHz; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); }
+            int q = host.Sim.SlotOf[host.GetSession(id).Entity];
+            host.Sim.CoinsOf[q] = 20;
+            for (int k = 0; k < 50 * rules.TickHz && settled.Count == 0; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); }
+            Assert.Single(settled); Assert.Single(settled[0].Carried); Assert.Equal(20, settled[0].Carried[0].Coins);
+            host.Disconnect(id);
+            Assert.Empty(left);
         }
 
         [Fact]
         public void PlacingInTheZoneTakesOnlyWhatTheWarehouseHasAndRefundsNegativePrices()
         {
             // ARC-R317 多退少补：不够扣就什么都不变，回每种差多少；负的价钱退回仓库
-            using (var zones = new ZoneStore(TempFile("zones2.db"), 3))
+            using (var zones = new EstateStore(TempFile("zones2.db"), 3))
             {
                 const string who = "guest:0123456789abcdef";
                 Assert.Null(zones.Get(who));
@@ -289,224 +448,5 @@ namespace StarStaker.Telemetry.Tests
             }
         }
 
-        [Fact]
-        public void APvpPlayerWhoLeavesMidRoundStillGetsThatRoundsRecord()
-        {
-            // 中途离开的人（自己退出，或连续两回合第一名在回合结束时被请出场，ARE-29 至 31）当场写下这一回合的记录。
-            // 以前记录是回合结束时只给还在场的人写，被请出场的那个人——恰好是打得最好的——这一回合的数据就丢了
-            var p = MatchRuleSet.Create("public-arena").Params;
-            p.RoundSec = 20f; p.Seed = 3;
-            var rules = MatchRuleSet.Create("public-arena", p);
-            using (var store = new SqliteRecordStore(TempFile("t.db")))
-            using (var rec = new Recorder(store))
-            {
-                var host = new ArenaHost(rules, 4);
-                var mr = new MatchRecorder(host, rec, "test-build", "default", entity => 0);
-                host.Tap = mr;
-                double now = 0;
-                for (int k = 0; k < 12 * rules.TickHz; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
-                // 这时候击杀最多的那个人离开
-                int top = -1;
-                for (int i = 0; i < host.Sim.E.Length; i++)
-                    if (host.Sim.E[i].Kind == EntityKind.Player && host.Sim.E[i].Deployed && (top < 0 || host.Sim.E[i].RoundKills > host.Sim.E[top].RoundKills)) top = i;
-                int kills = host.Sim.E[top].RoundKills;
-                Assert.True(kills > 0, "nobody had a kill after 12 seconds; the scenario needs one");
-                string unit = rules.Units[host.Sim.E[top].Unit].Name;
-                host.Sim.LeavePlayer(top);
-                for (int k = 0; k < 10 * rules.TickHz; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
-                rec.Flush();
-                Assert.Equal(0, rec.Failed);
-                Assert.Equal(1L, Count(store, "kind='match.player' AND json_extract(data,'$.left')=1"));
-                Assert.Equal(1L, Count(store, "kind='match.player' AND json_extract(data,'$.left')=1 AND json_extract(data,'$.kills')=" + kills + " AND json_extract(data,'$.unit')='" + unit + "' AND json_extract(data,'$.seconds')<13"));
-                // 回合结束时在场的人照常各一条，不标 left
-                Assert.True(Count(store, "kind='match.player' AND json_extract(data,'$.left')=0") >= 3);
-            }
-        }
-
-        [Fact]
-        public void ASquadMatchLeavesItsOutcomeTheShipCurvesAndARecordPerPlayerAndTheNextMatchIsRecordedSeparately()
-        {
-            // 船很脆、结束后 3 秒再来一局：几十秒里打完不止一局
-            var rules = MatchRuleSet.Create("squad-4v4", new MatchParams { Seed = 3, DynamicJoin = true, LagCompMaxMs = 350f,
-                Tuning = new[] { "Units.transport-ship.MaxShield=1500", "Squad.RematchAfterSec=3" } });
-            using (var store = new SqliteRecordStore(TempFile("t.db")))
-            using (var rec = new Recorder(store))
-            {
-                var host = new ArenaHost(rules, 8);
-                var mr = new MatchRecorder(host, rec, "test-build", "default", entity => 0) { ShipSampleSec = 5f };
-                host.Tap = mr;
-                double now = 0;
-                for (int k = 0; k < 600 * rules.TickHz && host.Rematches < 2; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
-                Assert.True(host.Rematches >= 2, "two squad matches did not finish in ten minutes");
-                rec.Flush();
-                Assert.Equal(0, rec.Failed);
-                Assert.Equal(2L, Count(store, "kind='squad.match'"));
-                Assert.Equal(2L, Count(store, "kind='squad.match' AND json_extract(data,'$.reason')='ShipDestroyed' AND json_extract(data,'$.seconds')>0 AND json_extract(data,'$.winner') IN (0,1)"));
-                // 输的一方的船是 0，赢的一方的船还在
-                Assert.Equal(2L, Count(store, "kind='squad.match' AND ((json_extract(data,'$.winner')=0 AND json_extract(data,'$.ship_left_01_1')=0 AND json_extract(data,'$.ship_left_01_0')>0) OR (json_extract(data,'$.winner')=1 AND json_extract(data,'$.ship_left_01_0')=0 AND json_extract(data,'$.ship_left_01_1')>0))"));
-                Assert.True(Count(store, "kind='squad.ship_health' AND json_extract(data,'$.side')=0") >= 2);
-                Assert.Equal(Count(store, "kind='squad.ship_health' AND json_extract(data,'$.side')=0"), Count(store, "kind='squad.ship_health' AND json_extract(data,'$.side')=1"));
-                // 每局 8 名玩家各一条，赢的 4 条
-                Assert.Equal(16L, Count(store, "kind='match.player' AND json_extract(data,'$.mode')='squad'"));
-                Assert.Equal(8L, Count(store, "kind='match.player' AND json_extract(data,'$.mode')='squad' AND json_extract(data,'$.won')=1"));
-                // 两局是两个对局编号
-                Assert.Equal(2L, (long)store.Scalar("SELECT COUNT(DISTINCT match_id) FROM records WHERE kind='squad.match'"));
-            }
-        }
-
-        [Fact]
-        public void ADualShipMatchRecordsRobotLossesAndTheItemsEarnedFromThem()
-        {
-            // 4 分钟就进决战：机器人全部报废，然后全灭一方
-            var rules = MatchRuleSet.Create("dualship-4v4", new MatchParams { Seed = 5, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Squad.ShowdownAtSec=240", "Squad.RematchAfterSec=0" } });
-            using (var store = new SqliteRecordStore(TempFile("t.db")))
-            using (var rec = new Recorder(store))
-            {
-                var host = new ArenaHost(rules, 8);
-                var mr = new MatchRecorder(host, rec, "test-build", "default", entity => 0);
-                host.Tap = mr;
-                double now = 0;
-                for (int k = 0; k < 1500 * rules.TickHz && !host.Sim.Ended; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
-                Assert.True(host.Sim.Ended, "the dual-ship match did not finish in 25 minutes");
-                rec.Flush();
-                Assert.Equal(0, rec.Failed);
-                Assert.Equal(1L, Count(store, "kind='squad.match'"));
-                // 双方都投过运兵舱、都损失过机器人（进决战时在场的全部报废也算损失）
-                Assert.Equal(1L, Count(store, "kind='squad.match' AND json_extract(data,'$.robots_lost_0')>0 AND json_extract(data,'$.robots_lost_1')>0"));
-                Assert.Equal(1L, Count(store, "kind='squad.match' AND json_extract(data,'$.items_earned_0')<=json_extract(data,'$.robots_lost_1') AND json_extract(data,'$.items_earned_1')<=json_extract(data,'$.robots_lost_0')"));
-                Assert.Equal(8L, Count(store, "kind='match.player' AND json_extract(data,'$.mode')='dualship'"));
-                Assert.Equal(1L, (long)store.Scalar("SELECT COUNT(*) FROM records WHERE kind='squad.match' AND rule_set='dualship-4v4'"));
-            }
-        }
-
-        [Fact]
-        public void PvpRoundsLeaveOneRecordPerRoundAndPerPlayer()
-        {
-            var p = MatchRuleSet.Create("public-arena").Params;
-            p.RoundSec = 10f; p.Seed = 3;
-            var rules = MatchRuleSet.Create("public-arena", p);
-            using (var store = new SqliteRecordStore(TempFile("t.db")))
-            using (var rec = new Recorder(store))
-            {
-                var host = new ArenaHost(rules, 4);
-                var mr = new MatchRecorder(host, rec, "test-build", "default", entity => 0);
-                host.Tap = mr;
-                double now = 0;
-                for (int k = 0; k < 35 * rules.TickHz; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
-                rec.Flush();
-                long rounds = Count(store, "kind='pvp.round'");
-                Assert.InRange(rounds, 2, 3);
-                Assert.Equal(rounds * 4, Count(store, "kind='match.player' AND json_extract(data,'$.mode')='pvp'"));
-
-                Assert.Equal(rounds, (long)store.Scalar("SELECT COUNT(DISTINCT match_id) FROM records"));
-                Assert.Equal(0L, Count(store, "kind LIKE 'pve.%'"));
-            }
-        }
-
-        [Fact]
-        public void AccountsKeepNoPlainPasswordAndOnlyTheRightPasswordLogsIn()
-        {
-            string path = TempFile("a.db");
-            var now = DateTime.UtcNow;
-            using (var a = new AccountStore(path))
-            {
-                long id, id2;
-                Assert.Null(a.Register("Landlord_1", "correct horse battery", out id));
-                Assert.True(id > 0);
-                Assert.Contains("taken", a.Register("landlord_1", "another password", out id2));      // 名字不分大小写
-                Assert.Contains("3 to 24", a.Register("ab", "long enough password", out id2));
-                Assert.Contains("letters, digits", a.Register("bad name!", "long enough password", out id2));
-                Assert.Contains("8 to 128", a.Register("someone", "short", out id2));
-                Assert.Null(a.Login("Landlord_1", "wrong password", now));
-                Assert.Null(a.Login("nobody", "correct horse battery", now));
-                string token = a.Login("Landlord_1", "correct horse battery", now);
-                Assert.NotNull(token);
-                Assert.Equal(id, a.AccountOf(token, now));
-                Assert.Equal(0, a.AccountOf(token, now + AccountStore.TokenLife + TimeSpan.FromSeconds(1)));   // 令牌过期
-                Assert.Equal(0, a.AccountOf("not-a-token", now));
-                // 同一来源一分钟里的尝试次数有上限
-                for (int k = 0; k < AccountStore.AttemptsPerMinute; k++) Assert.True(a.Allow("1.2.3.4", now));
-                Assert.False(a.Allow("1.2.3.4", now));
-                Assert.True(a.Allow("5.6.7.8", now));
-                Assert.True(a.Allow("1.2.3.4", now + TimeSpan.FromSeconds(61)));
-            }
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            // 库文件里找不到密码原文
-            byte[] file = File.ReadAllBytes(path);
-            Assert.True(Encoding.UTF8.GetString(file).IndexOf("correct horse battery", StringComparison.Ordinal) < 0);
-        }
-    
-        // ARC-R186：玩家传上来的关卡存在服务器上：同一份蓝图只存一次；按上传者认“自己的”；数量有上限；取得回蓝图
-        [Fact]
-        public void UploadedLevelsAreStoredOncePerBlueprintAndCountedPerOwner()
-        {
-            string file = TempFile("levels.db");
-            var now = new DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc);
-            using (var store = new LevelStore(file))
-            {
-                Assert.True(LevelStore.IdOk("0123456789abcdef")); Assert.False(LevelStore.IdOk("0123")); Assert.False(LevelStore.IdOk("0123456789ABCDEF"));
-                bool added;
-                Assert.Throws<ArgumentException>(() => store.Add("bad", "x", "side", "guest:a", "b", "p", now, out added));
-                Assert.Throws<ArgumentException>(() => store.Add("0000000000000001", "x", "side", "", "b", "p", now, out added));
-                Assert.Null(store.Add("0000000000000001", "first", "side", "guest:a", "level first", "proof 1", now, out added)); Assert.True(added);
-                Assert.Null(store.Add("0000000000000002", "second", "box", "account:7", "level second", "proof 2", now.AddMinutes(1), out added)); Assert.True(added);
-                Assert.Null(store.Add("0000000000000001", "first", "side", "guest:b", "level first", "proof 1", now.AddMinutes(2), out added)); Assert.False(added);   // 同一份蓝图：不重复存，仍是 a 的
-                var list = store.List();
-                Assert.Equal(2, list.Count);
-                Assert.Equal("0000000000000002", list[0].Id);                      // 新传的在前
-                Assert.Equal("guest:a", list[1].Owner); Assert.Equal("side", list[1].Kind); Assert.Equal("first", list[1].Name);
-                Assert.Equal("level second", store.Blueprint("0000000000000002"));
-                Assert.Null(store.Blueprint("0000000000000009")); Assert.Null(store.Blueprint("../etc"));
-            }
-            using (var store = new LevelStore(file))                                 // 服务器重启之后还在
-            {
-                Assert.Equal(2, store.List().Count);
-                bool added;
-                for (int k = 0; k < LevelStore.MaxPerOwner - 1; k++) Assert.Null(store.Add((100 + k).ToString("x16"), "n", "side", "guest:a", "b" + k, "p", now, out added));
-                Assert.Contains("already uploaded", store.Add("00000000000fffff", "one more", "side", "guest:a", "b", "p", now, out added)); Assert.False(added);   // 一个人最多 MaxPerOwner 关
-                Assert.Null(store.Add("00000000000ffffe", "someone else", "side", "guest:c", "b", "p", now, out added)); Assert.True(added);
-            }
-        }
-    
-        // ARC-R192、R16a、R195、R194：游玩、通关、点赞、单人速通、删关
-        [Fact]
-        public void LevelStatsCountPlaysClearsLikesAndTheFastestSoloRun()
-        {
-            string file = TempFile("levels.db");
-            var now = new DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc);
-            const string id = "00000000000000aa";
-            using (var store = new LevelStore(file))
-            {
-                bool added;
-                Assert.Null(store.Add(id, "speedy", "side", "guest:author", "level", "proof", now, out added));
-                store.AddPlay(id); store.AddPlay(id); store.AddPlay(id);
-                Assert.Equal("reach the goal of this level first", store.Like(id, "guest:a"));   // 没通关不能点赞
-                Assert.False(store.AddClear(id, "guest:a", 9.5, false));                         // 多人一起的：算通关，不算速通
-                Assert.True(store.AddClear(id, "guest:b", 12.0, true));                          // 单人：第一份速通记录
-                Assert.True(store.AddClear(id, "guest:c", 8.25, true));                          // 更快：刷新
-                Assert.False(store.AddClear(id, "guest:b", 10.0, true));                         // 没更快：不变
-                Assert.False(store.AddClear(id, null, 1.0, true));                               // 没带身份：只记次数
-                Assert.Null(store.Like(id, "guest:a"));
-                Assert.Equal("you already liked this level", store.Like(id, "guest:a"));
-                Assert.Null(store.Like(id, "guest:c"));
-                Assert.Equal("there is no such level", store.Like("00000000000000bb", "guest:a"));
-                store.AddPlay("00000000000000bb");                                                // 没有的关：不记
-                var e = store.List()[0];
-                Assert.Equal(3, e.Plays); Assert.Equal(5, e.Clears); Assert.Equal(2, e.Likes);
-                Assert.Equal(8.25, e.BestSec, 3); Assert.Equal("guest:c", e.BestWho);
-            }
-            using (var store = new LevelStore(file))                                             // 重启之后还在；只有上传者能删，数据一起删
-            {
-                Assert.Equal(2, store.List()[0].Likes);
-                Assert.Equal("only the player who uploaded a level can delete it", store.Delete(id, "guest:a"));
-                Assert.Null(store.Delete(id, "guest:author"));
-                Assert.Empty(store.List());
-                Assert.Equal("there is no such level", store.Delete(id, "guest:author"));
-                bool added;
-                Assert.Null(store.Add(id, "speedy", "side", "guest:author", "level", "proof", now, out added));   // 再传一次：数据从零开始
-                var e = store.List()[0];
-                Assert.Equal(0, e.Plays); Assert.Equal(0, e.Clears); Assert.Equal(0, e.Likes); Assert.True(e.BestSec < 0);
-            }
-        }
     }
 }

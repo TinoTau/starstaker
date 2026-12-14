@@ -250,7 +250,7 @@ namespace StarStaker.Sim
         {
             LoadLandform(rules.Landform, rules.TerrainSeed, rules.Land);
             if (rules.HasFortress && Forts.IsNone(rules.Pve.Fort.Layout)) PlaceNoFortress(Spawn);   // 产区里还没有堡垒（ARC-R320）
-            else if (rules.HasFortress && Forts.IsZone(rules.Pve.Fort.Layout)) PlaceZoneFortress(Forts.Blueprint(rules.Pve.Fort.Layout));   // 产区里立着的那一座（ARC-R316）
+            else if (rules.HasFortress && Forts.IsZone(rules.Pve.Fort.Layout)) PlaceZoneFortress(Forts.Blueprint(rules.Pve.Fort.Layout), rules.Pve.Fort);   // 产区里立着的那一座（ARC-R316）
             else if (rules.HasFortress) PlaceFortress(Spawn, rules.Pve.Fort);
             if (rules.Squad.Active) LoadSquadGround(rules);
         }

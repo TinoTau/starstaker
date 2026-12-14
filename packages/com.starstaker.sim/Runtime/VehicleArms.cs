@@ -49,11 +49,16 @@ namespace StarStaker.Sim
             var def = Rules.Units[E[i].Unit];
             if (def.Rig == null) return def.Posed;
             float swing = def.Rig.HasSwing && !E[i].M.NoPower ? VehicleRig.SwingAt(Tick, Rules.TickHz, Rules.Vehicles.SwingPeriodSec) : 0f;   // 来回摆（ARC-R260），断了电不摆
-            if (E[i].FormTo == 0) return swing == 0f ? def.Posed : def.Rig.Pose(def.Form, swing);
+            // 在摆、在变形的车每个 tick 都要摆一次：每个席位留一份工作区反复用（这一步里用完，不留到下一步）
+            int q = SlotOf[i];
+            if (armPose.Length != SlotEntity.Length) armPose = new VehicleRig.PoseBuffer[SlotEntity.Length];
+            if (armPose[q] == null) armPose[q] = new VehicleRig.PoseBuffer();
+            if (E[i].FormTo == 0) return swing == 0f ? def.Posed : def.Rig.Pose(def.Form, swing, armPose[q]);
             int total = Math.Max(1, Ticks(def.TransformSec));
             float done = 1f - Math.Max(0, E[i].FormDoneTick - Tick) / (float)total;
-            return def.Rig.Pose(def.Form == 0 ? done : 1f - done, swing);
+            return def.Rig.Pose(def.Form == 0 ? done : 1f - done, swing, armPose[q]);
         }
+        VehicleRig.PoseBuffer[] armPose = new VehicleRig.PoseBuffer[0];
 
         /// <summary>
         /// 零件 p 此刻在场上的位置：零件的位置相对车底中心（+x 朝车头），跟着车头转（与客户端 ArenaView.DrawVehicle 同一个换算）。
@@ -148,9 +153,9 @@ namespace StarStaker.Sim
             float reach = Math.Max(p.Half.X, Math.Max(p.Half.Y, p.Half.Z)) + Rules.Vehicles.SawReach;
             for (int j = 0; j < Count; j++)
             {
-                if (j == source || !Body(j) || E[j].M.Room != room || !Rules.IsHostile(E[source].Faction, E[j].Faction)) continue;
+                if (j == source || !HostileBody(j, room, E[source].Faction)) continue;
                 var u = Rules.Units[E[j].Unit];
-                float r = reach + u.Radius, h = u.Height > 0f ? u.Height : Rules.BodyHeight;
+                float r = reach + u.Radius, h = Rules.HeightOf(u);
                 if (Vec2.DistSq(at, E[j].M.Pos) > r * r || ay < E[j].M.Y - reach || ay > E[j].M.Y + h + reach) continue;
                 Damage(source, E[source].Faction, 0, j, saw, amount, 0, 0, -1);
             }
@@ -308,7 +313,7 @@ namespace StarStaker.Sim
                 Vec2 at; float ay; ArmAt(i, p, out at, out ay);
                 for (int j = 0; j < Count; j++)
                 {
-                    if (j == i || !Body(j) || E[j].M.Room != room || !Rules.IsHostile(E[i].Faction, E[j].Faction)) continue;
+                    if (j == i || !HostileBody(j, room, E[i].Faction)) continue;
                     if (E[j].Kind != EntityKind.Monster && E[j].Kind != EntityKind.Robot) continue;
                     var u = Rules.Units[E[j].Unit];
                     if (u.Immovable || E[j].Unit == Rules.Pve.NativeElite || E[j].Unit == Rules.Pve.NativeBoss) continue;
@@ -336,7 +341,7 @@ namespace StarStaker.Sim
             float amount = Rules.Vehicles.StompDamage[(int)def.VehicleSize];
             for (int j = 0; j < Count; j++)
             {
-                if (j == i || !Body(j) || E[j].M.Room != E[i].M.Room || !Rules.IsHostile(E[i].Faction, E[j].Faction)) continue;
+                if (j == i || !HostileBody(j, E[i].M.Room, E[i].Faction)) continue;
                 float r = def.Radius + Rules.Units[E[j].Unit].Radius + Rules.Vehicles.StompReach;
                 if (Toward(i, E[j].M.Pos).LenSq > r * r || Math.Abs(E[j].M.Y - E[i].M.Y) > Rules.BodyHeight) continue;
                 Damage(i, E[i].Faction, 0, j, w, amount, 0, 0, -1);
@@ -369,14 +374,14 @@ namespace StarStaker.Sim
             var def = Rules.Units[E[i].Unit];
             var vr = Rules.Vehicles;
             var w = Rules.Weapons[MatchRuleSet.WeaponVehicleStomp];
-            float amount = vr.StompDamage[(int)def.VehicleSize], top = E[i].M.Y + (def.Height > 0f ? def.Height : Rules.BodyHeight);
+            float amount = vr.StompDamage[(int)def.VehicleSize], top = E[i].M.Y + Rules.HeightOf(def);
             for (int j = 0; j < Count; j++)
             {
-                if (j == i || hit[j] || !Body(j) || E[j].M.Room != E[i].M.Room || !Rules.IsHostile(E[i].Faction, E[j].Faction)) continue;
+                if (j == i || hit[j] || !HostileBody(j, E[i].M.Room, E[i].Faction)) continue;
                 var u = Rules.Units[E[j].Unit];
                 bool air = u.FlyHeight > 0f || E[j].M.Y - Terrain.Ground(E[j].M.Room, E[j].M.Pos.X, E[j].M.Pos.Z, u.Radius, E[j].M.Y) > vr.AirborneAbove;
                 if (!air) continue;
-                float r = def.Radius + u.Radius + vr.StompReach, h = u.Height > 0f ? u.Height : Rules.BodyHeight;
+                float r = def.Radius + u.Radius + vr.StompReach, h = Rules.HeightOf(u);
                 if (Toward(i, E[j].M.Pos).LenSq > r * r || E[j].M.Y > top + vr.StompReach || E[j].M.Y + h < E[i].M.Y - vr.StompReach) continue;
                 hit[j] = true;
                 Damage(i, E[i].Faction, 0, j, w, amount, 0, 0, -1);

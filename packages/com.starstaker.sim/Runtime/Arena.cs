@@ -36,6 +36,7 @@ namespace StarStaker.Sim
         {
             room = Terrain.MainRoom; // 阵营与小队的出生点、安全区以外的出生点都在主房间（单房间玩法）
             if (Rules.Inner.Enabled) { var mark = InnerMark(i); room = mark.Room; return mark.Pos; }   // 内部关卡：起点、检查点或能量站所在的房间
+            if (UsesCommandRoom(i) && Terrain.CommandRoomOpen) return CommandSpawn(i);   // 有指挥室的堡垒：守方在指挥室里出生、复活（ARC-R350、R351）
             int f = E[i].Faction;
             // 有安全区则在己方安全区内（ARE-04）
             for (int z = 0; z < Rules.Zones.Count; z++)

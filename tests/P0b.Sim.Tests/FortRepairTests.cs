@@ -13,7 +13,7 @@ namespace StarStaker.Sim.Tests
                 "Pve.EliteEverySec=50000", "Pve.HurricaneEverySec=100000", "Pve.Fort.WeaponsFire=false", "Pods.ProduceEverySec=100000" }.Concat(more).ToArray();
             var r = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 3, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, Tuning = tuning });
             var s = new Simulation(r);
-            me = s.JoinPlayer(0, MatchRuleSet.UnitRifle);
+            me = Outdoors.Out(s, s.JoinPlayer(0, MatchRuleSet.UnitRifle));
             return s;
         }
 
@@ -32,7 +32,7 @@ namespace StarStaker.Sim.Tests
         {
             var p = new float[s.Rules.Materials.Length];
             for (int i = 0; i < s.Terrain.Fort.Parts.Length; i++)
-                if (s.Terrain.Fort.UnitOfSolid[i] == k) { int m, c; FortCost.Of(s.Terrain.Fort.Parts[i], s.Rules, out m, out c); p[m] += c; }
+                if (s.Terrain.Fort.UnitOfSolid[i] == k) { int m, c; PartCost.Of(s.Terrain.Fort.Parts[i], s.Rules, out m, out c); p[m] += c; }
             return p;
         }
 
@@ -100,29 +100,51 @@ namespace StarStaker.Sim.Tests
         }
 
         [Fact]
-        public void OutsideAMatchTheWarehouseRepairsAsMuchAsItCanAfford()
+        public void OutsideAMatchEachMaterialRepairsWhatItCanAffordAndChargesByProportion()
         {
+            // ARC-R325 按价钱的比例修；R335 缺素材时每种素材各修各的；R333 按比例扣、零头记账
             var rules = MatchRuleSet.Create("pve-zone");
             var bp = Blueprints.Fort(rules.Pve.Fort);
             var health = Enumerable.Repeat(0.5f, bp.Parts.Length).ToArray();
             var need = ZoneRepair.Need(bp, health, rules);
-            var full = FortCost.Sum(bp.Parts, rules);
-            for (int m = 0; m < need.Length; m++) Assert.Equal(full[m] * 0.5f, need[m], 3);   // 缺一半，花价钱的一半（R325）
-            // 够：全修好
-            var rich = Enumerable.Repeat(1000, need.Length).ToArray();
-            var h1 = (float[])health.Clone(); var pay = ZoneRepair.Apply(bp, h1, rich, rules);
+            var full = PartCost.Sum(bp.Parts, rules);
+            for (int m = 0; m < need.Length; m++) Assert.Equal(full[m] * 0.5f, need[m], 3);   // 缺一半，花价钱的一半
+            // 够：全修好；扣的是整份，零头留在账上，两样加起来正好是花掉的
+            var have = Enumerable.Repeat(1000, need.Length).ToArray(); var owed = new float[need.Length];
+            var h1 = (float[])health.Clone();
+            Assert.True(ZoneRepair.Apply(bp, h1, have, owed, rules));
             Assert.All(h1, v => Assert.Equal(1f, v));
-            for (int m = 0; m < need.Length; m++) Assert.Equal((int)Math.Ceiling(need[m]), pay[m]);
-            // 只够一半：每块都修回缺口的一半，扣的不超过有的
-            var half = need.Select(v => (int)Math.Ceiling(v) / 2).ToArray();
-            int tight = Enumerable.Range(0, need.Length).Where(m => need[m] > 0).OrderBy(m => (float)half[m] / Math.Ceiling(need[m])).First();
-            float t = (float)half[tight] / (float)Math.Ceiling(need[tight]);
-            var h2 = (float[])health.Clone(); pay = ZoneRepair.Apply(bp, h2, half, rules);
-            Assert.All(h2, v => Assert.Equal(0.5f + 0.5f * t, v, 3));
-            for (int m = 0; m < need.Length; m++) Assert.True(pay[m] <= half[m]);
-            // 一点都没有：不修（R327：没修好只出现在仓库没素材的时候）
-            var h3 = (float[])health.Clone(); pay = ZoneRepair.Apply(bp, h3, new int[need.Length], rules);
-            Assert.All(h3, v => Assert.Equal(0.5f, v)); Assert.All(pay, v => Assert.Equal(0, v));
+            for (int m = 0; m < need.Length; m++) { Assert.Equal(need[m], 1000 - have[m] + owed[m], 3); Assert.InRange(owed[m], 0f, 0.9999f); }
+            // 只有外墙用的那种素材：外墙修好，别的零件一点没动（原来是缺一种就全不修）
+            int wallMat = rules.Pve.Fort.CostWallMaterial;
+            have = new int[need.Length]; have[wallMat] = 1000; owed = new float[need.Length];
+            var h2 = (float[])health.Clone();
+            Assert.True(ZoneRepair.Apply(bp, h2, have, owed, rules));
+            for (int i = 0; i < h2.Length; i++) { int m, c; PartCost.Of(bp.Parts[i], rules, out m, out c); Assert.Equal(m == wallMat ? 1f : 0.5f, h2[i]); }
+            // 某种素材只够一半：用它的零件修回缺口的一半
+            have = new int[need.Length]; owed = new float[need.Length];
+            have[wallMat] = (int)Math.Floor(need[wallMat] / 2f);
+            float share = have[wallMat] / need[wallMat];
+            var h3 = (float[])health.Clone();
+            Assert.True(ZoneRepair.Apply(bp, h3, have, owed, rules));
+            for (int i = 0; i < h3.Length; i++) { int m, c; PartCost.Of(bp.Parts[i], rules, out m, out c); if (m == wallMat) Assert.Equal(0.5f + 0.5f * share, h3[i], 3); }
+            Assert.Equal(0, have[wallMat]);
+            // 一点都没有：不修（R327）
+            var h4 = (float[])health.Clone();
+            Assert.False(ZoneRepair.Apply(bp, h4, new int[need.Length], new float[need.Length], rules));
+            Assert.All(h4, v => Assert.Equal(0.5f, v));
+        }
+
+        [Fact]
+        public void TheRepairLedgerTakesAWholeUnitOnlyWhenTheRemainderFillsOne()
+        {
+            // ARC-R333：局内、局外同一本账
+            var have = new[] { 3, 0 }; var owed = new float[2];
+            ZoneRepair.Charge(have, owed, new[] { 0.4f, 0.4f });
+            Assert.Equal(new[] { 3, 0 }, have); Assert.Equal(0.4f, owed[0], 4);
+            ZoneRepair.Charge(have, owed, new[] { 0.7f, 0.7f });
+            Assert.Equal(2, have[0]); Assert.Equal(0.1f, owed[0], 4);
+            Assert.Equal(0, have[1]); Assert.Equal(1.1f, owed[1], 4);   // 仓库里没有：欠着
         }
 
         [Fact]
@@ -135,9 +157,14 @@ namespace StarStaker.Sim.Tests
             var parts = ZoneRepair.PerPart(bp, per);
             Assert.Equal(per, ZoneRepair.PerBuilding(bp, parts));
             Assert.Null(ZoneRepair.PerBuilding(bp, ZoneRepair.PerPart(bp, Enumerable.Repeat(1f, n).ToArray())));   // 全满：不用传
-            var z = new ZoneState { Landform = Landform.Plain, Seed = 5, Materials = new int[rules.Materials.Length], Layout = bp, Health = parts, AutoRepair = true };
+            var owedNow = new float[rules.Materials.Length]; owedNow[1] = 0.375f;
+            var z = new ZoneState { Landform = Landform.Plain, Seed = 5, Materials = new int[rules.Materials.Length], Layout = bp, Health = parts, AutoRepair = true, RepairOwed = owedNow };
             var back = ZoneState.Parse(z.ToText());
-            Assert.True(back.AutoRepair); Assert.Equal(parts, back.Health);
+            Assert.True(back.AutoRepair); Assert.Equal(parts, back.Health); Assert.Equal(owedNow, back.RepairOwed);
+            // 很小的耐久写出去、读回来还是它（不会变成 0 成了废墟）
+            var tiny = (float[])parts.Clone(); tiny[0] = 0.00003f; z.Health = tiny;
+            Assert.Equal(0.00003f, ZoneState.Parse(z.ToText()).Health[0]);
+            z.Health = parts;
             z.Health = null; z.AutoRepair = false;
             back = ZoneState.Parse(z.ToText());
             Assert.False(back.AutoRepair); Assert.Null(back.Health);

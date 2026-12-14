@@ -86,11 +86,30 @@ namespace StarStaker.Sim
         /// <summary>
         /// 同上，再加上来回摆的机构摆到 swing（-1 到 1；每个摆到自己 Travel 的 swing 倍）。摆动不改变车底在哪：最低的一点只按没被摆动带着的零件算（锯齿往下挥不会把车顶起来）。
         /// </summary>
-        public Blueprint Pose(float f, float swing)
+        public Blueprint Pose(float f, float swing) { return Pose(f, swing, new PoseBuffer()); }
+
+        /// <summary>
+        /// 摆姿势用的工作区（代码审查 2026-12-14 C1）：每个 tick、每帧都要摆的地方（对局里在摆动、在变形的车）各留一份反复用，不再每次新建一份蓝图和四个数组。
+        /// 摆出来的蓝图就放在这份工作区里：下一次用同一份工作区摆，上一次的结果就被盖掉——要留着的另用一份（或用不带工作区的 Pose）。
+        /// </summary>
+        public sealed class PoseBuffer
+        {
+            internal Vec3[] C, Ax, Ay, Az; internal Blueprint Out;
+            internal void Fit(Blueprint b)
+            {
+                int n = b.Parts.Length;
+                if (C == null || C.Length != n) { C = new Vec3[n]; Ax = new Vec3[n]; Ay = new Vec3[n]; Az = new Vec3[n]; Out = null; }
+                if (Out == null || Out.Name != b.Name || Out.Version != b.Version) Out = new Blueprint { Name = b.Name, Version = b.Version, Parts = new BlueprintPart[n] };
+            }
+        }
+
+        /// <summary>同上，摆在 buf 里（见 PoseBuffer）。算法、结果与不带工作区的逐位相同。</summary>
+        public Blueprint Pose(float f, float swing, PoseBuffer buf)
         {
             if (Joints.Length == 0 || (f == 0f && swing == 0f)) return Base;
             int n = Base.Parts.Length;
-            var c = new Vec3[n]; var ax = new Vec3[n]; var ay = new Vec3[n]; var az = new Vec3[n];
+            buf.Fit(Base);
+            Vec3[] c = buf.C, ax = buf.Ax, ay = buf.Ay, az = buf.Az;
             for (int i = 0; i < n; i++)
             {
                 var p = Base.Parts[i]; var s = Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll);
@@ -118,7 +137,7 @@ namespace StarStaker.Sim
                     for (int i = 0; i < n; i++) if (moves[k][i]) c[i] = c[i] + d;
                 }
             }
-            var parts = new BlueprintPart[n];
+            var parts = buf.Out.Parts;
             float low = float.MaxValue;
             for (int i = 0; i < n; i++)
             {
@@ -132,7 +151,7 @@ namespace StarStaker.Sim
                 if (!swung[i]) low = Math.Min(low, c[i].Y - (Math.Abs(ax[i].Y) * p.Half.X + Math.Abs(ay[i].Y) * p.Half.Y + Math.Abs(az[i].Y) * p.Half.Z));
             }
             for (int i = 0; i < n; i++) parts[i].Pos = new Vec3(parts[i].Pos.X, parts[i].Pos.Y - low, parts[i].Pos.Z);
-            return new Blueprint { Name = Base.Name, Version = Base.Version, Parts = parts };
+            return buf.Out;
         }
 
         /// <summary>从全关到全开（或反过来）要几秒：最慢的那个机构走完（VehicleRules 的机构速度）。没有机构是 0。</summary>

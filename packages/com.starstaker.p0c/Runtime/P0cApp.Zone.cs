@@ -30,6 +30,7 @@ namespace StarStaker.P0c
             var mats = new List<string>();
             for (int m = 0; m < zone.Materials.Length; m++) mats.Add(ShortMaterial(m) + " " + zone.Materials[m]);
             GUILayout.Label("warehouse: " + string.Join(", ", mats.ToArray()), small);
+            GUILayout.Label("coins: " + zone.Coins, small);
             RepairRow();
             if (zone.Layout.Parts.Length == 0) GUILayout.Label("no fortress yet: fight in your zone to collect materials (a match without a fortress is lost at time up; killing the boss still wins), then place your first one", small);
             GUILayout.Label("zone " + zone.Landform.ToString().ToLowerInvariant() + " " + zoneRules.ArenaSize.ToString("0") + " m; grey = your fortress, red = attackers' landing ground (cannot build), cyan = where the picked fortress goes. Click the map to place.", small);
@@ -71,58 +72,47 @@ namespace StarStaker.P0c
             }
         }
 
-        /// <summary>堡垒的损伤与局外维修（ARC-R324、R325、R330）、测试用的素材（ARC-R331）。</summary>
+        /// <summary>堡垒的损伤与局外维修（ARC-R324、R325、R330、R335）、测试用的素材（ARC-R331）。</summary>
         void RepairRow()
         {
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("test: +50 of each material", GUILayout.Width(190))) StartCoroutine(ZonePost("/zone/test-materials", ""));
-            bool auto = GUILayout.Toggle(zone.AutoRepair, "auto repair after matches", GUI.skin.button, GUILayout.Width(190));
-            if (auto != zone.AutoRepair) StartCoroutine(ZonePost("/zone/autorepair", "&on=" + (auto ? "1" : "0")));
+            if (GUILayout.Button("test: +50 of each material", GUILayout.Width(190))) ZonePost("/zone/test-materials", "");
+            if (GUILayout.Button("test: coins + sell orders", GUILayout.Width(190))) ZonePost("/exchange/test-data", "");   // 交易所的测试数据（ARC-R342）
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();   // 开关另起一行：三个按钮排一行比大厅的面板宽
+            // 开着关着写在字上（按钮样式的开关看不出选没选中，和编辑器的连线开关同一个做法）
+            bool auto = GUILayout.Toggle(zone.AutoRepair, zone.AutoRepair ? "auto repair after matches: ON" : "auto repair after matches: off", GUI.skin.button, GUILayout.Width(230));
+            if (auto != zone.AutoRepair) ZonePost("/zone/autorepair", "&on=" + (auto ? "1" : "0"));
             GUILayout.EndHorizontal();
             if (zone.Layout.Parts.Length == 0) return;
             if (zone.Health == null) { GUILayout.Label("fortress: undamaged", small); return; }
             float sum = 0f; foreach (float h in zone.Health) sum += h;
+            // 全修好要多少（按比例算，带小数：ARC-R333）；哪种素材不够，用它的零件只修得回一部分（ARC-R335 每种素材各修各的）
             var need = ZoneRepair.Need(zone.Layout, zone.Health, zoneRules);
-            var cost = new List<string>(); bool enough = true;
+            var cost = new List<string>(); var lacking = new List<string>();
             for (int m = 0; m < need.Length; m++)
             {
-                int whole = Mathf.CeilToInt(need[m] - 1e-4f);
-                if (whole <= 0) continue;
-                cost.Add(whole + " " + ShortMaterial(m));
-                if (whole > zone.Materials[m]) enough = false;
+                if (need[m] <= 0f) continue;
+                cost.Add(need[m].ToString("0.##") + " " + ShortMaterial(m));
+                if (need[m] > zone.Materials[m] - zone.RepairOwed[m]) lacking.Add(ShortMaterial(m));
             }
             GUILayout.BeginHorizontal();
-            GUILayout.Label("fortress " + Mathf.RoundToInt(100f * sum / zone.Health.Length) + "% (damage stays after matches). Full repair: " + string.Join(", ", cost.ToArray()) + (enough ? "" : "  (not enough: repairs part of it)"), small);
-            if (GUILayout.Button("REPAIR", GUILayout.Width(80))) StartCoroutine(ZonePost("/zone/repair", ""));
+            GUILayout.Label("fortress " + Mathf.RoundToInt(100f * sum / zone.Health.Length) + "% (damage stays after matches). Full repair: " + string.Join(", ", cost.ToArray())
+                + (lacking.Count == 0 ? "" : "  (short of " + string.Join(", ", lacking.ToArray()) + ": bought from the exchange with your coins, cheapest first; what you cannot afford stays damaged)"), small);
+            if (GUILayout.Button("REPAIR", GUILayout.Width(80))) ZonePost("/zone/repair", "");
             GUILayout.EndHorizontal();
         }
 
-        System.Collections.IEnumerator ZonePost(string path, string query)
-        {
-            string http = HttpBase();
-            if (http == null) yield break;
-            using (var req = new UnityWebRequest(http + path + "?" + IdentityQuery() + query, "POST"))
-            {
-                req.downloadHandler = new DownloadHandlerBuffer();
-                yield return req.SendWebRequest();
-                if (req.result != UnityWebRequest.Result.Success) { zoneMsg = req.downloadHandler.text.Length > 0 ? req.downloadHandler.text : req.error; yield break; }
-                SetZone(req.downloadHandler.text);
-            }
-        }
+        /// <summary>改产区的请求（维修、自动维修、测试素材）：服务器回新的产区。</summary>
+        void ZonePost(string path, string query) { StartCoroutine(Http("POST", path + "?" + IdentityQuery() + query, SetZone, why => zoneMsg = why)); }
 
-        static string ShortMaterial(int m) { string n = MatchRuleSet.Create("pve-zone").Materials[m]; return n.StartsWith("native-") ? n.Substring(7) : n; }
+        static readonly string[] MaterialNames = MatchRuleSet.Create("pve-zone").Materials;   // 只取一次：这个面板每帧要显示十几个名字
+        static string ShortMaterial(int m) { string n = MaterialNames[m]; return n.StartsWith("native-") ? n.Substring(7) : n; }
 
         System.Collections.IEnumerator LoadZone()
         {
-            string http = HttpBase();
-            if (http == null) { zoneMsg = "the server address must end in /ws"; yield break; }
             zoneMsg = "loading...";
-            using (var req = UnityWebRequest.Get(http + "/zone?" + IdentityQuery()))
-            {
-                yield return req.SendWebRequest();
-                if (req.result != UnityWebRequest.Result.Success) { zoneMsg = "could not get your zone: " + req.error + " " + req.downloadHandler.text; yield break; }
-                SetZone(req.downloadHandler.text);
-            }
+            yield return Http("GET", "/zone?" + IdentityQuery(), SetZone, why => zoneMsg = "could not get your zone: " + why);
             if (pveForts == null) yield return LoadFortList();
         }
 
@@ -133,7 +123,7 @@ namespace StarStaker.P0c
                 var z = ZoneState.Parse(text);
                 bool sameGround = zone != null && zone.Landform == z.Landform && zone.Seed == z.Seed;
                 zone = z;
-                if (!sameGround) { zoneRules = ZoneState.Rules(z.Landform, z.Seed); zoneGround = ZoneFort.Ground(zoneRules); zoneMapBase = null; }
+                if (!sameGround) { zoneRules = ZoneState.Rules(z.Landform, z.Seed); zoneGround = ZoneFort.Ground(zoneRules); if (zoneMapBase != null) Destroy(zoneMapBase); zoneMapBase = null; }
                 zoneMsg = "";
             }
             catch (Exception e) { zoneMsg = "your zone could not be read: " + e.Message; zone = null; return; }
@@ -142,14 +132,7 @@ namespace StarStaker.P0c
 
         System.Collections.IEnumerator PickZoneFort(string id)
         {
-            string http = HttpBase();
-            if (http == null) yield break;
-            using (var req = UnityWebRequest.Get(http + "/forts/" + id))
-            {
-                yield return req.SendWebRequest();
-                if (req.result != UnityWebRequest.Result.Success) { zoneMsg = "could not get the fortress: " + req.error; yield break; }
-                zonePick = id; zonePickBp = Blueprint.Parse(req.downloadHandler.text);
-            }
+            yield return Http("GET", "/forts/" + id, text => { zonePick = id; zonePickBp = Blueprint.Parse(text); }, why => zoneMsg = "could not get the fortress: " + why);
             RefreshZonePreview();
         }
 
@@ -209,19 +192,11 @@ namespace StarStaker.P0c
 
         System.Collections.IEnumerator PlaceInZone()
         {
-            string http = HttpBase();
-            if (http == null || zonePick == null) yield break;
-            string q = "&fort=" + zonePick + "&x=" + zoneAt.x.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "&z=" + zoneAt.y.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
-                + "&turn=" + zoneTurn + "&mode=" + (zoneReplace ? "replace" : "add");
+            if (zonePick == null) yield break;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            string q = "&fort=" + zonePick + "&x=" + zoneAt.x.ToString("0.###", inv) + "&z=" + zoneAt.y.ToString("0.###", inv) + "&turn=" + zoneTurn + "&mode=" + (zoneReplace ? "replace" : "add");
             zoneMsg = "placing...";
-            using (var req = new UnityWebRequest(http + "/zone/place?" + IdentityQuery() + q, "POST"))
-            {
-                req.downloadHandler = new DownloadHandlerBuffer();
-                yield return req.SendWebRequest();
-                if (req.result != UnityWebRequest.Result.Success) { zoneMsg = req.downloadHandler.text.Length > 0 ? req.downloadHandler.text : req.error; yield break; }
-                SetZone(req.downloadHandler.text);
-                zoneMsg = "placed";
-            }
+            yield return Http("POST", "/zone/place?" + IdentityQuery() + q, text => { SetZone(text); zoneMsg = "placed"; }, why => zoneMsg = why);
         }
 
         /// <summary>进自己的产区（zone=mine）：先取回立着的那一座、本机登记同一份（规则集用 Pve.Fort.Layout = zone:编号 选它，两边要一样），再连。</summary>
@@ -230,7 +205,7 @@ namespace StarStaker.P0c
             yield return LoadZone();
             if (zone == null) yield break;
             try { if (zone.Layout.Parts.Length > 0) Forts.RegisterZone(zone.Layout, zoneRules); }   // 还没建堡垒：服务器用 Pve.Fort.Layout=none，不用登记
-            catch (Exception e) { zoneMsg = "your zone's fortress could not be used: " + e.Message; yield break; }
+            catch (Exception e) { joinMsg = "your zone's fortress could not be used: " + e.Message; yield break; }
             Connect();
         }
     }

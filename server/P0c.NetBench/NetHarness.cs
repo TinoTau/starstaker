@@ -34,6 +34,8 @@ namespace StarStaker.NetBench
             var def = c.Rules.Units[c.Unit];
             var w = c.Rules.Weapons[def.Weapon];
             Vec2 me = c.Predicted.Pos;
+            // 在指挥室里（刚出生、刚复活，ARC-R350）：先从大门走出去
+            if (c.Terrain != null && c.Terrain.InCommandRoom(c.Predicted.Room, me)) { move = (c.Terrain.CommandDoorOut - me).Normalized; return; }
             int best = -1; float bd = float.MaxValue; RemoteEntity be = default(RemoteEntity);
             for (int id = 0; id < c.EntityCount; id++)
             {

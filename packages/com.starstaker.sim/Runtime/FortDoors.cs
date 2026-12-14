@@ -43,7 +43,7 @@ namespace StarStaker.Sim
         {
             for (int j = 0; j < Count; j++)
             {
-                if (!E[j].Alive || !E[j].Deployed || E[j].Faction != own || E[j].M.Room != room) continue;
+                if (!Present(j, room) || E[j].Faction != own) continue;
                 if (E[j].Kind != EntityKind.Player && E[j].Kind != EntityKind.Robot) continue;
                 if (fighters && E[j].Kind == EntityKind.Player && !IsDriving(j)) continue;
                 float r = reach + Rules.Units[E[j].Unit].Radius;
@@ -57,7 +57,7 @@ namespace StarStaker.Sim
         {
             for (int j = 0; j < Count; j++)
             {
-                if (!E[j].Alive || !E[j].Deployed || E[j].M.Room != room || E[j].Kind == EntityKind.Structure || !Rules.IsHostile(own, E[j].Faction)) continue;
+                if (!Present(j, room) || E[j].Kind == EntityKind.Structure || !Rules.IsHostile(own, E[j].Faction)) continue;
                 if (Vec2.DistSq(c, E[j].M.Pos) > reach * reach || StealthedFrom(own, j)) continue;
                 return true;
             }
@@ -85,7 +85,7 @@ namespace StarStaker.Sim
             for (int j = 0; j < Count; j++)
             {
                 if (!E[j].Alive || !E[j].Deployed || E[j].Kind == EntityKind.Structure || E[j].M.Room != Terrain.MainRoom) continue;
-                if (E[j].M.Y > s.Max.Y || E[j].M.Y + Rules.BodyHeight < s.Min.Y) continue;
+                if (E[j].M.Y > s.Max.Y || E[j].M.Y + Rules.HeightOf(Rules.Units[E[j].Unit]) < s.Min.Y) continue;   // 车按车的高度算（代码审查 C8）
                 var p = E[j].M.Pos;
                 Vec3 l = s.ToLocal(new Vec3(p.X, s.Centre.Y, p.Z));
                 Vec3 q = s.Centre + s.AxisX * Math.Max(-s.Half.X, Math.Min(s.Half.X, l.X)) + s.AxisZ * Math.Max(-s.Half.Z, Math.Min(s.Half.Z, l.Z));

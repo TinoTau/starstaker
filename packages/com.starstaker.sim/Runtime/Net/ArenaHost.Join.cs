@@ -1,0 +1,242 @@
+// 对局宿主：入场、欢迎消息、下发、代打队友（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Join、SendGear、WriteBag、SendBagIfChanged、SendWelcome、SendTerrain、SendVehicleDef、SendTo、HasUnreliable、Pump……
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+
+namespace StarStaker.Sim.Net
+{
+    public sealed partial class ArenaHost
+    {
+        void Join(Session s, int faction)
+        {
+            int e = Sim.JoinPlayer(faction, s.Unit);
+            if (e < 0)
+            {
+                // 席位被陪练机器人占着：让出一个（优先让出玩家想进的一方）
+                int pick = -1;
+                for (int i = 0; i < controllers.Count; i++) if (controllers[i].Seat >= 0 && (faction < 0 || controllers[i].View.Faction == faction)) { pick = i; break; }
+                if (pick >= 0) { Sim.LeavePlayer(controllers[pick].Seat); controllers.RemoveAt(pick); e = Sim.JoinPlayer(faction, s.Unit); }
+            }
+            if (e < 0) { var w = new W(buf); w.U8(Proto.SFull); SendTo(s, w.N, 0); return; }
+            s.Entity = e; s.Faction = Sim.E[e].Faction; s.Epoch++; s.LastInSeq = 0;
+            if (PlayerEntered != null) PlayerEntered(s.Id);
+            if (Sim.GrowthOn) Sim.Wear(e, s.Saved); // 进场就穿上存着的那一身（没有成长线的规则集里只用得上它的主武器：Unit）
+        }
+
+        /// <summary>
+        /// 握手的回复：u8 协议版本、u8 入场序号、u16 自己的实体（NoEntity 为观战）、u8 阵营（255 为无）、u32 服务器 tick、
+        /// u16 实体总数（客户端按它分配）、规则集的身份（Proto.WriteRuleSet）。随后发地形。
+        /// </summary>
+        /// <summary>
+        /// 装备的回执，走可靠通道：换装的结果与原因、此刻穿着的整身装备（没穿过为空）；withInventory 时带上仓库清单（入场时发一次）。
+        /// </summary>
+        void SendGear(Session s, WearResult result, string why, bool withInventory, double nowMs)
+        {
+            if (s.Entity < 0 || !Sim.GrowthOn) return;
+            var w = new W(buf);
+            w.U8(Proto.SGear); w.U8((int)result); w.Text(why ?? "");
+            var worn = Sim.Worn[Sim.SlotOf[s.Entity]];
+            w.Text(worn != null ? worn.ToString() : "");
+            w.U8(withInventory ? 1 : 0);
+            if (withInventory) { WriteBag(ref w, s); s.BagSerialSent = Sim.BagSerial[Sim.SlotOf[s.Entity]]; }
+            SendTo(s, w.N, nowMs);
+        }
+
+        /// <summary>这名玩家背包里的装备：件数与各一段装备文本（有几件写几遍）。背包在模拟里（Simulation.Bag），这里只是把它写出去。</summary>
+        void WriteBag(ref W w, Session s)
+        {
+            int q = Sim.SlotOf[s.Entity];
+            int[] bag = Sim.Bag[q], pack = Sim.Pack[q];
+            string[] catalogue = Sim.Rules.Equip.Catalogue;
+            int n = 0;
+            for (int k = 0; k < bag.Length; k++) n += bag[k] + pack[k];
+            w.U16(n);
+            for (int k = 0; k < bag.Length; k++) for (int c = 0; c < bag[k] + pack[k]; c++) w.Str(catalogue[k]);
+            // v40：背包用了几格、一共几格；这一局捡到、放在背包里的装备（清单里的序号，有几件写几遍）
+            w.U8(Sim.PackUsed(q)); w.U8(Sim.Rules.Equip.PackSlots);
+            int held = 0;
+            for (int k = 0; k < pack.Length; k++) held += pack[k];
+            w.U8(held);
+            for (int k = 0; k < pack.Length; k++) for (int c = 0; c < pack[k]; c++) w.U16(k);
+        }
+
+        /// <summary>背包变了（扔了一件、捡了一件）：把新的背包发给他，走可靠通道。</summary>
+        void SendBagIfChanged(Session s, double nowMs)
+        {
+            if (s.Entity < 0 || !Sim.GrowthOn) return;
+            int serial = Sim.BagSerial[Sim.SlotOf[s.Entity]];
+            if (serial == s.BagSerialSent) return;
+            s.BagSerialSent = serial;
+            var w = new W(buf);
+            w.U8(Proto.SBag); WriteBag(ref w, s);
+            SendTo(s, w.N, nowMs);
+        }
+
+        void SendWelcome(Session s, double nowMs)
+        {
+            var w = new W(buf);
+            w.U8(Proto.SWelcome); w.U8(Proto.Version); w.U8(s.Epoch & 255);
+            w.U16(s.Entity >= 0 ? s.Entity : Proto.NoEntity);
+            w.U8(s.Faction >= 0 ? s.Faction : 255);
+            w.U32((uint)Sim.Tick);
+            w.U16(Sim.Count);
+            Proto.WriteRuleSet(ref w, Rules);
+            SendTo(s, w.N, nowMs);
+            SendTerrain(s, nowMs);
+            for (int u = baseUnits; u < Rules.Units.Length; u++) if (Rules.Units[u].Form == 0) SendVehicleDef(s, u, nowMs);   // 全开那一种形态由客户端跟着加   // 这一局里已经造过的载具单位（中途进来的人也要有，ARC-R250）
+            SendGear(s, WearResult.Ok, "", true, nowMs); // 入场的玩家：仓库清单与此刻穿着的装备
+        }
+
+        /// <summary>
+        /// 地形，走可靠通道。由地貌生成的地形只发“是哪一张”与当前水位（Proto.WriteLandform），客户端自己生成；
+        /// 其余的发位图：按 Proto.WriteTerrainChunk 分片（大场地一条消息装不下）。
+        /// </summary>
+        void SendTerrain(Session s, double nowMs)
+        {
+            if (Rules.LandformTerrain)
+            {
+                var lw = new W(buf);
+                Proto.WriteLandform(ref lw, Rules, Sim.Terrain);
+                SendTo(s, lw.N, nowMs);
+                return;
+            }
+            if (terrainBits == null || terrainVersionSent != Sim.Terrain.Version) { terrainBits = Sim.Terrain.PackBits(); terrainVersionSent = Sim.Terrain.Version; }
+            for (int at = 0; at < terrainBits.Length; )
+            {
+                var w = new W(buf);
+                at += Proto.WriteTerrainChunk(ref w, Sim.TerrainIndex, Sim.Terrain.N, terrainBits, at);
+                SendTo(s, w.N, nowMs);
+            }
+        }
+
+        /// <summary>一种载具单位的蓝图（SVehicleDef），走可靠通道。</summary>
+        void SendVehicleDef(Session s, int unit, double nowMs)
+        {
+            var w = new W(buf);
+            w.U8(Proto.SVehicleDef); w.U16(unit); w.Text(Rules.Units[unit].Vehicle.ToText());
+            SendTo(s, w.N, nowMs);
+        }
+
+        /// <summary>按编号取一辆玩家存过的载具的蓝图文本（服务器从它的存储里取；没有返回 null）。没设的宿主造不了载具。</summary>
+        public Func<string, string> VehicleSource;
+        int baseUnits;   // 开局时规则集里有几种单位；之后加的都是对局里造的载具
+
+        void SendTo(Session s, int len, double nowMs) { SendTo(s, len, nowMs, false); }
+
+        void SendTo(Session s, int len, double nowMs, bool unreliable)
+        {
+            s.BytesDown += len;
+            if (unreliable)
+            {
+                if (s.DownD.Enabled) s.DownD.Enqueue(buf, len, nowMs);
+                else ((IUnreliableOutbox)s.Out).SendUnreliable(buf, len);
+            }
+            else if (s.Down.Enabled) s.Down.Enqueue(buf, len, nowMs);
+            else s.Out.Send(buf, len);
+        }
+
+        static bool HasUnreliable(Session s) { var u = s.Out as IUnreliableOutbox; return u != null && u.UnreliableReady; }
+
+        /// <summary>把到了时间的上行、下行数据放行。可以比 Tick 调得更密，放行时间更准。</summary>
+        public void Pump(double nowMs)
+        {
+            byte[] d;
+            for (int i = 0; i < sessionList.Count; i++)
+            {
+                var s = sessionList[i];
+                while (s.Up.TryDequeue(nowMs, out d)) Handle(s, d, d.Length, nowMs);
+                while (s.UpD.TryDequeue(nowMs, out d)) Handle(s, d, d.Length, nowMs);
+                while (s.Down.TryDequeue(nowMs, out d)) s.Out.Send(d, d.Length);
+                while (s.DownD.TryDequeue(nowMs, out d)) { var u = s.Out as IUnreliableOutbox; if (u != null && u.UnreliableReady) u.SendUnreliable(d, d.Length); }
+            }
+        }
+
+        public void Tick(double nowMs)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            ExpireParked(nowMs);
+            Pump(nowMs);
+            if (Rules.RematchAfterSec > 0f && Sim.Ended)
+            {
+                if (endedAtMs < 0) endedAtMs = nowMs;
+                else if (nowMs - endedAtMs >= Rules.RematchAfterSec * 1000.0) Rematch(nowMs);
+            }
+            MaintainBots();
+            long t1 = Stopwatch.GetTimestamp();
+            for (int i = 0; i < controllers.Count; i++) controllers[i].Brain.Think(controllers[i].View, Sim);
+            long t2 = Stopwatch.GetTimestamp();
+            tickEvents.Clear();
+            Sim.Step();
+            long t3 = Stopwatch.GetTimestamp();
+
+            // 被移出的玩家（ARE-21）：通知并转为场边观战；可以立刻再进（ARE-32）
+            for (int k = 0; k < tickEvents.Count; k++)
+            {
+                if (tickEvents[k].Type != MatchEventType.Removed) continue;
+                int ent = tickEvents[k].A;
+                for (int i = 0; i < sessionList.Count; i++)
+                {
+                    var s = sessionList[i];
+                    if (s.Entity != ent) continue;
+                    s.Entity = -1; s.Faction = -1;
+                    var w = new W(buf); w.U8(Proto.SRemoved); w.U8(tickEvents[k].B);
+                    SendTo(s, w.N, nowMs);
+                }
+                for (int i = controllers.Count - 1; i >= 0; i--) if (controllers[i].Seat == ent) controllers.RemoveAt(i);
+            }
+
+            bool terrainChanged = Sim.Terrain.Version != terrainVersion;
+            terrainVersion = Sim.Terrain.Version;
+            for (int i = 0; i < sessionList.Count; i++)
+            {
+                var s = sessionList[i];
+                if (!s.Hello) continue;
+                if (terrainChanged) SendTerrain(s, nowMs);
+                SendBagIfChanged(s, nowMs);
+                if (Sim.Tick % Rules.SnapshotEveryTicks == 0)
+                {
+                    if (HasUnreliable(s))
+                    {
+                        // 状态走不可靠通道；事件不能丢，单独走可靠通道
+                        var w = new W(buf); Proto.WriteSnapshot(ref w, Sim, s.Entity, s.Faction, null);
+                        SendTo(s, w.N, nowMs, true);
+                        w = new W(buf); w.U8(Proto.SEvents); w.U32((uint)Sim.Tick);
+                        if (Proto.WriteEvents(ref w, tickEvents, s.Entity, Rules.ArenaSize) > 0) SendTo(s, w.N, nowMs, false);
+                    }
+                    else { var w = new W(buf); Proto.WriteSnapshot(ref w, Sim, s.Entity, s.Faction, tickEvents); SendTo(s, w.N, nowMs); }
+                    s.Snapshots++;
+                }
+            }
+            Pump(nowMs);
+            TicksAi += t2 - t1; TicksSim += t3 - t2; TicksNet += (t1 - t0) + (Stopwatch.GetTimestamp() - t3);
+        }
+
+        /// <summary>陪练机器人轮流使用的单位：默认就是玩家可选的那几种（唯一的名单在 MatchRuleSet.PlayerUnits）。</summary>
+        public int[] BotUnits = (int[])MatchRuleSet.PlayerUnits.Clone();
+
+        void MaintainBots()
+        {
+            int humans = 0, sparring = 0;
+            for (int i = 0; i < sessionList.Count; i++) if (sessionList[i].Entity >= 0) humans++;
+            for (int i = 0; i < controllers.Count; i++) if (controllers[i].Seat >= 0) sparring++;
+            // 主动 PvE：陪练机器人是补位的，不算小队成员（PVE-63）。小队到齐、开战之后才补进来，否则它们先占了席位，对局在真人进场前就开战、真人反被拒之门外
+            if (Rules.Pve.Active && Sim.Phase == PvePhase.None && humans < Rules.Pve.Party) return;
+            int want = Math.Min(WantedBots, Sim.SlotEntity.Length - humans);
+            while (sparring < want)
+            {
+                int unit = BotUnits[sparring % BotUnits.Length];
+                int e = Sim.JoinPlayer(-1, unit);
+                if (e < 0) break;
+                if (Sim.GrowthOn)
+                {
+                    // 代打队友：随机带一种副武器，防具穿它的一套（A 或 B 随机，4 件），项链是一条与主武器相符的特性项链（EQP-67、EQP-68）
+                    var pick = new Rng(Rules.Seed * 31 + e * 7919 + 17);
+                    int sec = pick.Range(0, (int)SecondaryKind.Station + 1);
+                    Sim.Wear(e, Rules.Equip.BotOutfit(unit, sec, pick.Range(0, 2), pick.Range(0, 5), pick.Range(0, 20)));
+                }
+                controllers.Add(new Ctl { Seat = e, Brain = new BotIndividual(e, botDiff, 7919 * (e + 1) + Sim.Tick), View = new WorldView(Sim, Sim.E[e].Faction) });
+                sparring++;
+            }
+        }
+    }
+}

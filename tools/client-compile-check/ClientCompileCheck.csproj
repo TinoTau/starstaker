@@ -3,13 +3,11 @@
   <ItemGroup>
     <PackageReference Include="UnityEngine.Modules" Version="2021.3.33" IncludeAssets="compile" />
     <ProjectReference Include="../../server/StarStaker.Sim/StarStaker.Sim.csproj" />
-    <Compile Include="../../packages/com.starstaker.p0c/Runtime/P0cApp.cs" />
-    <Compile Include="../../packages/com.starstaker.p0c/Runtime/P0cApp.Editor.cs" />
-    <Compile Include="../../packages/com.starstaker.p0c/Runtime/P0cApp.VehicleEditor.cs" />
-    <Compile Include="../../packages/com.starstaker.p0c/Runtime/P0cApp.Zone.cs" />
+    <!-- P0cApp、ArenaView 各拆成了多个文件（代码文件不超过 500 行）：按名字的开头全收 -->
+    <Compile Include="../../packages/com.starstaker.p0c/Runtime/P0cApp*.cs" />
+    <Compile Include="../../packages/com.starstaker.p0c/Runtime/ArenaView*.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/GearUi.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/RobotCommandUi.cs" />
-    <Compile Include="../../packages/com.starstaker.p0c/Runtime/ArenaView.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/NetSocket.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/TestTrace.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/InnerCinematic.cs" />

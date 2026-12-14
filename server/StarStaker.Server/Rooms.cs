@@ -1,0 +1,229 @@
+// 服务器的房间（--rooms）：按查询串找到或开一个对局、玩家的身份、关卡与堡垒内部的房间（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：IdentityOf、AddRoom、RoomFor、HookLevelStats、FindLevel、FortInnerRoom
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Net.WebSockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using StarStaker.Sim;
+using StarStaker.Sim.Net;
+using StarStaker.Telemetry;
+using SIPSorcery.Net;
+
+static partial class Program
+{
+    // ---- 房间（--rooms）：一个进程里同时开多个对局，客户端用查询串选，换玩法不用重启服务器。只给本机测试用 ----
+    sealed class Room
+    {
+        public string Key; public ArenaHost Host; public MatchRecorder Recorder; public int BadSeen; public double EmptySinceMs = -1;
+        /// <summary>建筑的内部房间（mode=fortinner）：它是外面哪一局的哪一栋（ARC-R203）。别的房间为 null。</summary>
+        public Room Outer; public int Building = -1;
+        public readonly Dictionary<int, string> Players = new Dictionary<int, string>(); // 连接编号 → 玩家的身份（存装备用的键）；由 gate 保护
+        /// <summary>这是谁的产区（zone=mine 开的房间）：守方胜时地上没捡的素材送进他的仓库（EQP-65.6）。别的房间为 null。</summary>
+        public string Landlord;
+        /// <summary>zone=mine 的 PvE 房间开局时产区里那一座的蓝图文本：结算时对得上才存损伤（ARC-R324）。</summary>
+        public string ZoneLayout;
+        /// <summary>这个房间算坏了（ARC-R349）：取消它，房间里每条连接就断开，客户端自己退回大厅。默认房间坏了以后重开一局，所以取消完换一个新的。</summary>
+        public CancellationTokenSource Broken = new CancellationTokenSource();
+    }
+    static readonly List<Room> rooms = new List<Room>();   // 第 0 个是命令行指定的那一个，永不关；其余按需创建。由 gate 保护
+    static bool roomsEnabled; static string tuningFile;
+    const double RoomIdleSec = 5;                           // 房间空了这么久就关掉（PvE 开战后不能再进，留着也没用）
+    const int MaxRooms = 8;
+    static string gameVersion = "", recordGroup = "default";
+
+    /// <summary>
+    /// 这条连接是谁（存装备用的键）：带着登录令牌的是账号；否则是客户端自己记住的访客标识（占位：登录接进对局握手之后去掉）；都没有返回 null（不存，每次都是第一次来的那一身）。
+    /// 令牌无效、访客标识不合用时抛 ArgumentException：不悄悄当成没带。
+    /// </summary>
+    static string IdentityOf(IQueryCollection q)
+    {
+        if (q.ContainsKey("token"))
+        {
+            long account = accounts.AccountOf(q["token"].ToString(), DateTime.UtcNow);
+            if (account == 0) throw new ArgumentException("the login token is not valid or has expired: log in again");
+            return "account:" + account;
+        }
+        if (q.ContainsKey("player"))
+        {
+            string key = q["player"].ToString();
+            if (!LoadoutStore.GuestKeyOk(key)) throw new ArgumentException("player must be 8 to 64 letters, digits or hyphens");
+            return "guest:" + key;
+        }
+        return null;
+    }
+
+    static Room AddRoom(string key, ArenaHost h)
+    {
+        var room = new Room { Key = key, Host = h, Recorder = new MatchRecorder(h, telemetry, gameVersion, recordGroup, entity => 0 /* 对局握手还不带账号：登录接进握手之后在这里返回账号编号 */) };
+        h.Tap = room.Recorder;
+        // 玩家在堡垒里换装成功：把这一身按玩家存起来，下一次对局（PvE、PvP 都是）直接用（EQP-69）
+        h.LoadoutChanged = (id, text) => { string who; if (room.Players.TryGetValue(id, out who)) loadouts.Save(who, text); };
+        // PvE 对局结束：背包进各自的仓库，地上的、损伤、局内修花的记进产区主人那里（EstateStore.Settle）
+        h.PveSettled = settled => estates.Settle(room.Landlord, room.ZoneLayout, settled);
+        // 没打完就退出的人：背包里的素材和钱照样带走（ARC-R364）；建筑和花掉的素材在都退出时回滚（ARC-R332）
+        h.PveLeft = estates.TakeHome;
+        rooms.Add(room);
+        return room;
+    }
+
+    /// <summary>按查询串找到或创建房间。没有查询串：命令行的那一个。选项不对时抛 ArgumentException。调用方持有 gate。</summary>
+    static Room RoomFor(IQueryCollection q)
+    {
+        // player、token 说的是“谁”，不是“哪个房间”（见 IdentityOf）
+        int roomOptions = 0;
+        foreach (string k in q.Keys) if (k != "player" && k != "token") roomOptions++;   // 身份只说是谁；玩家关卡的 level= 跟着 mode=level
+        if (roomOptions == 0) return rooms[0];
+        if (!roomsEnabled) throw new ArgumentException("this server was started without --rooms; connect to /ws without a query");
+        string mode = q["mode"].ToString();
+        if (mode != "octagon" && mode != "shell" && mode != "planet" && mode != "pve" && mode != "squad" && mode != "dualship" && mode != "solidyard" && mode != "vehicleyard" && mode != "innerside" && mode != "innerpuzzle" && mode != "innerbox" && mode != "level" && mode != "infiltration" && mode != "visit" && mode != "fortinner") throw new ArgumentException("mode must be octagon, shell, planet, pve, squad, dualship, solidyard, vehicleyard, innerside, innerpuzzle, innerbox, level, infiltration, visit or fortinner, got '" + mode + "'");
+        if (mode == "fortinner") return FortInnerRoom(q);
+        // 玩家传上来的关卡（ARC-R186）：按编号取出蓝图、登记成规则集（与客户端同一个 SolidLevels.Register），开一个合作闯关的房间
+        string levelRules = null;
+        if (mode == "level")
+        {
+            string id = q["level"].ToString();
+            string text = levels.Blueprint(id);
+            if (text == null) throw new ArgumentException("there is no uploaded level '" + id + "'");
+            levelRules = MatchRuleSet.InnerLevelPrefix + SolidLevels.Register(LevelBlueprint.Parse(text));
+        }
+        else if (q.ContainsKey("level")) throw new ArgumentException("level= goes with mode=level");
+        // 试开玩家存的载具（V1c，ARC-R249）：按编号取出蓝图、登记（与客户端同一个 Vehicles.Register），试验场里多停这一辆
+        string yardRules = null;
+        if (q.ContainsKey("vehicle"))
+        {
+            if (mode != "vehicleyard") throw new ArgumentException("vehicle= goes with mode=vehicleyard");
+            string id = q["vehicle"].ToString();
+            string text = vehicles.Blueprint(id);
+            if (text == null) throw new ArgumentException("there is no saved vehicle '" + id + "'");
+            yardRules = MatchRuleSet.VehicleYardPrefix + Vehicles.Register(Blueprint.Parse(text), MatchRuleSet.Create("vehicle-yard").Vehicles);
+        }
+        // 玩家搭的堡垒（ARC-R303 建房时选）：按编号取出蓝图、登记（与客户端同一个 Forts.Register），规则集用 Pve.Fort.Layout 选它
+        string fortSet = null;
+        if (q.ContainsKey("fort"))
+        {
+            if (mode != "pve" && mode != "visit" && mode != "infiltration") throw new ArgumentException("fort= goes with mode=pve, visit or infiltration");   // 产区闲逛（安保测试）、渗透测试也能用玩家的堡垒：进它挂的内部关卡
+            string id = q["fort"].ToString();
+            string text = forts.Blueprint(id);
+            if (text == null) throw new ArgumentException("there is no saved fortress '" + id + "'");
+            fortSet = "Pve.Fort.Layout=" + Forts.Register(Blueprint.Parse(text), MatchRuleSet.Create("pve-zone"));
+        }
+        string landform = q.ContainsKey("landform") ? q["landform"].ToString() : null;
+        // 进自己的产区（ARC-R314 至 R318）：地貌、种子、立着的那一座都按存着的；与 fort=、landform= 不同时用
+        string landlord = null, zoneLayout = null; int zoneSeed = -1; var zoneSets = new List<string>();
+        if (q.ContainsKey("zone"))
+        {
+            if (q["zone"].ToString() != "mine") throw new ArgumentException("zone= takes 'mine' (your own zone)");
+            if (mode != "pve" && mode != "visit" && mode != "infiltration") throw new ArgumentException("zone= goes with mode=pve, visit or infiltration");
+            if (fortSet != null || landform != null) throw new ArgumentException("zone=mine brings its own fortress and landform: leave out fort= and landform=");
+            landlord = IdentityOf(q);
+            if (landlord == null) throw new ArgumentException("zone=mine needs who you are: player=... or token=...");
+            var z = ZoneOf(landlord);
+            if (z.Layout.Parts.Length == 0 && mode != "pve") throw new ArgumentException("your zone has no fortress yet: there is nothing to visit (place one first)");
+            landform = z.Landform.ToString().ToLowerInvariant(); zoneSeed = z.Seed; zoneLayout = z.Layout.ToText();
+            // PvE：上一局留下的损伤开局就在（ARC-R324），仓库里的素材带进对局给局内维修花（ARC-R329）
+            if (mode == "pve" && z.Layout.Parts.Length > 0)
+            {
+                var per = ZoneRepair.PerBuilding(z.Layout, z.Health);
+                if (per != null) zoneSets.Add("Pve.Fort.StartHealth=" + ZoneRepair.ListText(per));
+                // 带进去的是仓库里有的减去还欠着的零头（ARC-R333）
+                var stock = new float[z.Materials.Length];
+                for (int m = 0; m < stock.Length; m++) stock[m] = Math.Max(0f, z.Materials[m] - z.RepairOwed[m]);
+                zoneSets.Add("Pve.Fort.RepairStock=" + ZoneRepair.ListText(stock));
+                // 一局打完回大厅再开下一局：房间的规则集是开房时按产区定的（损伤、带进去的素材），自动再开一局会用过时的（Claude 先定）
+                zoneSets.Add("Pve.RematchAfterSec=0");
+            }
+            // 还没建堡垒的产区（ARC-R320 新产区没有初始堡垒）：没有堡垒地打，时间到算失败（ARC-R322）
+            fortSet = "Pve.Fort.Layout=" + (z.Layout.Parts.Length == 0 ? Forts.None : Forts.RegisterZone(z.Layout, ZoneState.Rules(z.Landform, z.Seed)));
+        }
+        int civ = q.ContainsKey("civ") ? int.Parse(q["civ"].ToString(), CultureInfo.InvariantCulture) : -1;
+        int bots = q.ContainsKey("bots") ? int.Parse(q["bots"].ToString(), CultureInfo.InvariantCulture) : -1;
+        int party = q.ContainsKey("party") ? int.Parse(q["party"].ToString(), CultureInfo.InvariantCulture) : 1;
+        var sets = new List<string>();
+        // 调参候选文件（--tuning-file）对每个 PvE 房间生效，并且在开房间时重新读：改了文件，退出再进就是新数值，不用重启服务器
+        if ((mode == "pve" || mode == "infiltration") && tuningFile != null) sets.AddRange(MatchRuleSet.ParseTuning(File.ReadAllText(tuningFile)));
+        foreach (string v in q["set"]) sets.Add(v);
+        // 不是谁的产区（内置堡垒、fort= 选的那一座）：守方胜时地上没捡的也消失（ARC-R319）
+        if ((mode == "pve" || mode == "infiltration") && landlord == null) sets.Add("Pve.HasLandlord=false");
+        sets.AddRange(zoneSets);
+        if (fortSet != null) sets.Add(fortSet);   // 放在最后：调参文件、set= 里的 Layout 都让给房间选的这一座
+        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set" && k != "player" && k != "token" && k != "level" && k != "vehicle" && k != "fort" && k != "zone") throw new ArgumentException("unknown room option '" + k + "'");
+        string key = mode + "|" + (levelRules ?? yardRules ?? "") + "|" + landform + "|" + zoneSeed + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
+        foreach (var r in rooms) if (r.Key == key) return r;
+        if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
+        var h = MakeHost(levelRules != null ? levelRules : yardRules != null ? yardRules : mode == "pve" ? "pve-zone" : mode == "infiltration" ? "pve-infiltration-test" : mode == "visit" ? "zone-visit" : mode == "squad" ? "squad-4v4" : mode == "dualship" ? "dualship-4v4" : mode == "solidyard" ? "solid-yard" : mode == "vehicleyard" ? "vehicle-yard" : mode == "innerside" ? "inner-side-test" : mode == "innerpuzzle" ? "inner-puzzle-test" : mode == "innerbox" ? "inner-box-test" : mode, landform, zoneSeed, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
+        if (h.Rules.TickHz != rooms[0].Host.Rules.TickHz) throw new ArgumentException("rule set '" + h.Rules.Name + "' ticks at " + h.Rules.TickHz + " Hz, the server loop at " + rooms[0].Host.Rules.TickHz);
+        Console.WriteLine("room opened: " + key);
+        var room = AddRoom(key, h);
+        room.Landlord = landlord; room.ZoneLayout = mode == "pve" ? zoneLayout : null;
+        if (mode == "level") HookLevelStats(room, q["level"].ToString());
+        return room;
+    }
+
+    /// <summary>安保测试的数据（ARC-R192、R195）：进一次算一次游玩；每人第一次到终点算一次通关，单人的看是不是新的速通记录。</summary>
+    static void HookLevelStats(Room room, string levelId)
+    {
+        var h = room.Host;
+        h.PlayerEntered = id => levels.AddPlay(levelId);
+        h.ReachedGoal = (id, e) =>
+        {
+            string who; room.Players.TryGetValue(id, out who);
+            if (levels.AddClear(levelId, who, e.V, e.D == 1)) Console.WriteLine("level " + levelId + ": new solo best " + e.V.ToString("0.0", CultureInfo.InvariantCulture) + " s by " + who);
+        };
+    }
+
+    /// <summary>按名字找关卡：内置的（SolidLevels），否则玩家上传的编号；都没有返回 null。堡垒存的时候查建筑挂的关卡用。</summary>
+    static LevelBlueprint FindLevel(string name)
+    {
+        try { return SolidLevels.Blueprint(name); }
+        catch (ArgumentException) { }
+        string text = levels.Blueprint(name);
+        return text == null ? null : LevelBlueprint.Parse(text);
+    }
+
+    /// <summary>
+    /// 建筑的内部房间（ARC-R203 第 2 步）：这个人站满了入口的倒计时、断开了外面那一局（身体停放着），现在连进来。
+    /// 按他停放在哪一局、哪一栋找到要开的关卡：同一局同一栋的人进同一个房间（合作，ARC-R195）。
+    /// 外墙挂的必须是横版、功能设施挂的必须是箱庭（ARC-R14）；关卡是内置的名字或玩家上传的编号。
+    /// </summary>
+    static Room FortInnerRoom(IQueryCollection q)
+    {
+        string who = IdentityOf(q);
+        if (who == null) throw new ArgumentException("entering a building needs who you are: player=... or token=...");
+        foreach (string k in q.Keys) if (k != "mode" && k != "bots" && k != "player" && k != "token") throw new ArgumentException("unknown option '" + k + "' for mode=fortinner");
+        Room outer = null; int b = -1;
+        foreach (var r in rooms) { int bb = r.Host.ParkedBuilding(who); if (bb >= 0) { outer = r; b = bb; break; } }
+        if (outer == null) throw new ArgumentException("you are not inside any building: stand at a building's entrance for " + MatchRuleSet.Create("pve-infiltration-test").Infiltration.EnterSec + " s first");
+        string key = "fortinner|" + outer.Key + "|" + b;
+        outer.Host.InnerStarted(who);
+        foreach (var r in rooms) if (r.Key == key) return r;
+        if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
+        var unit = outer.Host.Sim.Terrain.Fort.Units[b];
+        string levelName = unit.InnerLevel; LevelBlueprint bp; bool uploaded = false;
+        try { bp = SolidLevels.Blueprint(levelName); }
+        catch (ArgumentException)
+        {
+            string text = levels.Blueprint(levelName);
+            if (text == null) throw new ArgumentException("building " + b + " has inner level '" + levelName + "', which is neither built in nor uploaded");
+            bp = LevelBlueprint.Parse(text); uploaded = true;
+        }
+        bool wantSide = unit.Class == PartClass.Wall;
+        if (bp.Side != wantSide) throw new ArgumentException("building " + b + " is a " + (wantSide ? "wall" : "facility") + " but its inner level '" + levelName + "' is a " + (bp.Side ? "side-scroller" : "box level") + " (ARC-R14)");
+        string rulesName = MatchRuleSet.InnerLevelPrefix + (uploaded ? SolidLevels.Register(bp) : levelName);
+        var h = MakeHost(rulesName, null, -1, -1, -1, 1, 0, new string[0], -1f, -1f, -1);
+        Console.WriteLine("room opened: " + key + " (level " + levelName + ")");
+        var room = AddRoom(key, h);
+        room.Outer = outer; room.Building = b;
+        if (uploaded) HookLevelStats(room, levelName);
+        return room;
+    }
+}

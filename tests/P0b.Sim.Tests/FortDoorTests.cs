@@ -24,6 +24,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(a, e.Ray(V(5f, 4.7f, -10f), V(-1f, 0f, 0f), out hit, out n));   // 点在墙 A 东头的高处：门照样立在地面上
             e.Attach(Piece("door 4 m"), a, n, hit, 0f, 0f, 0f);
             e.PlaceOnGround(Piece("wall 8 m"), 7f, -10f, 0f, 0f, 0f);
+            e.PlaceOnGround(Piece("command room"), -10f, 8f, 0f, 0f, 0f);   // 指挥室（ARC-R352 堡垒必须有）：放在最后，前面零件的序号不变
             return e;
         }
 
@@ -51,7 +52,7 @@ namespace StarStaker.Sim.Tests
             r.Pve.SpawnBasePerSec = 0f; r.Pve.SpawnRampPerMin = 0f; r.Pve.Animals.FirstSec = 1e6f; r.Pods.ProduceEverySec = 1e6f;
             r.Pve.MatchSec = 1e5f; r.Pve.EliteEverySec = 5e4f; r.Pve.HurricaneEverySec = 1e6f; r.Pve.Fort.WeaponsFire = false;
             var s = new Simulation(r);
-            me = s.JoinPlayer(0, MatchRuleSet.UnitRifle);
+            me = Outdoors.Out(s, s.JoinPlayer(0, MatchRuleSet.UnitRifle));
             Assert.True(me >= 0);
             return s;
         }
@@ -91,7 +92,7 @@ namespace StarStaker.Sim.Tests
             var spec = e.FortSpec(Rules);
             Assert.True(spec.Valid, string.Join("; ", spec.Problems));
             Assert.Equal(1, spec.Doors);
-            Assert.Equal(3, spec.Buildings);                                  // 门不把两段墙连成一栋：墙 A（连门）、墙 B、能源设施
+            Assert.Equal(4, spec.Buildings);                                  // 门不把两段墙连成一栋：墙 A（连门）、墙 B、能源设施，再加指挥室（ARC-R352）
             Assert.Equal(Rules.Pve.Fort.DoorPower, spec.Demand);              // 门也耗电（ARC-R273）
             var baked = Bake.Run(e.ToBlueprint(), V(0f, 0f, 0f));
             Assert.Equal(baked.UnitOfSolid[1], baked.UnitOfSolid[2]);         // 门算它粘着的墙 A 那一栋

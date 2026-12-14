@@ -179,6 +179,7 @@ namespace StarStaker.Sim
                 for (int c = 0; c <= reached && c < course.Checkpoints.Length; c++) if (AtMark(player, course.Checkpoints[c], rr)) return true;
                 return false;
             }
+            if (Rules.Pve.Active && Terrain.CommandPart >= 0) return AtCommandBox(player);   // 有指挥室的堡垒：站在储物箱旁才能换（EQP-31、EQP-58“后期会改成在指挥室切换”，ARC-R353）
             if (Rules.Pve.Active)
             {
                 Vec2 c = Terrain.FortCentre; float h = Terrain.FortHalf;   // 内置的、编辑器里的那一座就是 HalfSize；产区里落的那一座是它的外包范围（ARC-R316）

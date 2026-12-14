@@ -22,6 +22,7 @@ namespace StarStaker.Sim.Tests
             e.Attach(Piece("laser cannon"), wall, n, hit, 0f, 0f, 0f);
             Assert.Equal(wall, e.Ray(V(-2f, 20f, -10f), V(0f, -1f, 0f), out hit, out n));
             e.Attach(Piece("hinge (door, turns 90)"), wall, n, hit, 0f, 0f, 0f);
+            e.PlaceOnGround(Piece("command room"), -10f, 8f, 0f, 0f, 0f);   // 指挥室（ARC-R352 堡垒必须有）：放在最后，前面零件的序号不变
             return e;
         }
 
@@ -69,8 +70,8 @@ namespace StarStaker.Sim.Tests
             var e = SmallFort();
             var s = e.FortSpec(Rules);
             Assert.True(s.Valid, string.Join("; ", s.Problems));
-            // 墙一栋（激光炮、关节都算它的）、能源设施一栋
-            Assert.Equal(2, s.Buildings); Assert.Equal(1, s.Walls); Assert.Equal(1, s.Facilities); Assert.Equal(1, s.Energy);
+            // 墙一栋（激光炮、关节都算它的）、能源设施一栋、指挥室一栋（ARC-R352）
+            Assert.Equal(3, s.Buildings); Assert.Equal(1, s.Walls); Assert.Equal(2, s.Facilities); Assert.Equal(1, s.Energy); Assert.Equal(1, s.Commands);
             Assert.Equal(Rules.Pve.Fort.EnergyOutput, s.Supply);
             Assert.Equal(Rules.Vehicles.Power[(int)VehicleKind.Laser] + Rules.Vehicles.Power[(int)VehicleKind.Hinge], s.Demand);   // 门和机关也耗电（与载具“会动的机关都耗电”一样，Claude 先定）
             // 没有能源设施：不行
@@ -113,8 +114,8 @@ namespace StarStaker.Sim.Tests
             var r = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 3, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, Tuning = new[] { "Pve.Fort.Layout=" + name } });
             var s = new Simulation(r);
             var t = s.Terrain;
-            Assert.Equal(2, t.FortBuildings);
-            Assert.Equal(PartClass.Wall, t.Fort.Units[0].Class); Assert.Equal(FacilityKind.Energy, t.Fort.Units[1].Kind);
+            Assert.Equal(3, t.FortBuildings);
+            Assert.Equal(PartClass.Wall, t.Fort.Units[0].Class); Assert.Equal(FacilityKind.Energy, t.Fort.Units[1].Kind); Assert.Equal(FacilityKind.Command, t.Fort.Units[2].Kind);
             Assert.Equal(bp.Parts.Length, t.Fort.Solids.Items.Length);
             // 墙在中心的南边 10 米（编辑器里摆在哪个方位，对局里就在堡垒中心的哪个方位）
             float cz = (t.Fort.Units[0].Min.Z + t.Fort.Units[0].Max.Z) * 0.5f;
@@ -190,6 +191,7 @@ namespace StarStaker.Sim.Tests
             // 两栋墙各挂一张，后来接成一栋：验证报出来（一栋只能挂一张）
             var f = new VehicleEditor(true);
             f.PlaceOnGround(Piece("energy facility"), 0f, 0f, 0f, 0f, 0f);
+            f.PlaceOnGround(Piece("command room"), 0f, 10f, 0f, 0f, 0f);   // ARC-R352 堡垒必须有指挥室
             int a = f.PlaceOnGround(Piece("wall 4 m"), -10f, -10f, 0f, 0f, 0f), b2 = f.PlaceOnGround(Piece("wall 4 m"), -2f, -10f, 0f, 0f, 0f);
             f.SetInner(a, InnerEntry.HiddenDoor, "side-test"); f.SetInner(b2, InnerEntry.HiddenDoor, "lift-test");
             Assert.True(f.FortSpec(Rules, SolidLevels.Blueprint).Valid);

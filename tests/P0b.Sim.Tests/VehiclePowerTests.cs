@@ -52,7 +52,8 @@ namespace StarStaker.Sim.Tests
             g.Run(3, new Vec2(0f, -1f), InputCmd.Jump);
             g.Run(5, 0);
             Assert.False(g.S.IsDriving(g.P));
-            Assert.Equal(100f, g.S.PowerDemand);
+            // 车还在场：指挥室里绑它的那扇传送门耗电（ARC-R366“有传送门时按传送门数量耗电”；原来是 100）
+            Assert.Equal(100f + g.R.Pve.Fort.Command.PortalPower, g.S.PowerDemand);
             Assert.False(g.S.E[g.P].M.NoPower);
         }
 
@@ -92,7 +93,7 @@ namespace StarStaker.Sim.Tests
         {
             var r = MatchRuleSet.Create("vehicle-yard", MatchRuleSet.Create("vehicle-yard").Params);
             var s = new Simulation(r);
-            int p = s.JoinPlayer(0, MatchRuleSet.UnitRifle); s.Step();
+            int p = Outdoors.Out(s, s.JoinPlayer(0, MatchRuleSet.UnitRifle)); s.Step();
             int car = -1; for (int i = 0; i < s.Count; i++) if (s.E[i].IsCar && s.E[i].Unit == r.Yard.Units[0]) car = i;
             uint seq = 0;
             Action<int, Vec2, byte> run = (ticks, move, b) => { for (int t = 0; t < ticks; t++) { s.SubmitInput(p, InputCmd.From(move, 0f, b), seq++, 0, -1f); s.Step(); } };

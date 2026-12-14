@@ -11,7 +11,7 @@ namespace StarStaker.Sim
 {
     public sealed partial class Simulation
     {
-        /// <summary>局内维修花掉的素材（按序号，带小数；结算时向上取整从地主仓库扣，R329）。</summary>
+        /// <summary>局内维修花掉的素材（按序号，带小数；结算时按比例从地主仓库扣，零头记在产区里，R329、R333）。</summary>
         public float[] RepairSpent = new float[0];
         /// <summary>这一 tick 正在修的建筑（位掩码）：头上画维修标志（R328），随 PvE 快照发给客户端。</summary>
         public int FortRepairMask;
@@ -27,13 +27,13 @@ namespace StarStaker.Sim
             for (int k = 0; k < n; k++) buildingPrice[k] = new float[mats];
             for (int i = 0; i < Terrain.Fort.Parts.Length; i++)
             {
-                int m, c; FortCost.Of(Terrain.Fort.Parts[i], Rules, out m, out c);
+                int m, c; PartCost.Of(Terrain.Fort.Parts[i], Rules, out m, out c);
                 buildingPrice[Terrain.Fort.UnitOfSolid[i]][m] += c * f.RepairPriceScale;
             }
-            float[] stock = ParseList(f.RepairStock, "Pve.Fort.RepairStock");
+            float[] stock = ParseFloats(f.RepairStock, "Pve.Fort.RepairStock");
             if (stock.Length != 0 && stock.Length != mats) throw new ArgumentException("Pve.Fort.RepairStock lists " + stock.Length + " materials; the game has " + mats);
             for (int m = 0; m < stock.Length; m++) repairStock[m] = stock[m];
-            float[] health = ParseList(f.StartHealth, "Pve.Fort.StartHealth");
+            float[] health = ParseFloats(f.StartHealth, "Pve.Fort.StartHealth");
             if (health.Length == 0) return;
             if (health.Length != n) throw new ArgumentException("Pve.Fort.StartHealth lists " + health.Length + " buildings; the fortress has " + n);
             float full = Rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield; int mask = Terrain.FortBuildingMask;
@@ -49,14 +49,18 @@ namespace StarStaker.Sim
             StepFortPower();   // 废墟不工作、不用电
         }
 
-        static float[] ParseList(string text, string what)
+        /// <summary>规则集里的一串数（调参写错了是 ArgumentException，与别的调参错误一样）。</summary>
+        static float[] ParseFloats(string text, string what)
         {
-            if (string.IsNullOrEmpty(text)) return new float[0];
-            string[] parts = text.Split(',');
-            var v = new float[parts.Length];
-            for (int k = 0; k < parts.Length; k++)
-                if (!float.TryParse(parts[k], NumberStyles.Float, CultureInfo.InvariantCulture, out v[k])) throw new ArgumentException(what + ": '" + parts[k] + "' is not a number");
-            return v;
+            try { return FloatText.ParseList(text, what); }
+            catch (FormatException e) { throw new ArgumentException(e.Message); }
+        }
+
+        /// <summary>点 p 到一栋建筑占地（俯视的长方形 min 到 max）的距离的平方；在里面是 0。</summary>
+        static float FootprintDistSq(Vec3 min, Vec3 max, Vec2 p)
+        {
+            float dx = Math.Max(0f, Math.Max(min.X - p.X, p.X - max.X)), dz = Math.Max(0f, Math.Max(min.Z - p.Z, p.Z - max.Z));
+            return dx * dx + dz * dz;
         }
 
         /// <summary>局内维修（R328）：每栋受损、没被毁的建筑，附近有活着的己方玩家就按 RepairNearPerSec 回耐久，花带进来的素材（R325、R329）；素材不够就修到够为止。</summary>
@@ -75,10 +79,8 @@ namespace StarStaker.Sim
                 for (int q = 0; q < SlotEntity.Length && !near; q++)
                 {
                     int p = SlotEntity[q];
-                    if (!E[p].Alive || !E[p].Deployed || E[p].Kind != EntityKind.Player || E[p].Faction != Rules.Pve.Defenders) continue;
-                    float dx = Math.Max(0f, Math.Max(u.Min.X - E[p].M.Pos.X, E[p].M.Pos.X - u.Max.X));
-                    float dz = Math.Max(0f, Math.Max(u.Min.Z - E[p].M.Pos.Z, E[p].M.Pos.Z - u.Max.Z));
-                    near = dx * dx + dz * dz <= reach * reach;
+                    if (!E[p].Alive || !E[p].Deployed || E[p].Kind != EntityKind.Player || E[p].Faction != Rules.Pve.Defenders || Sheltered(p)) continue;   // 躲在指挥室里的人不算在建筑旁边
+                    near = FootprintDistSq(u.Min, u.Max, E[p].M.Pos) <= reach * reach;
                 }
                 if (!near) continue;
                 float frac = Math.Min(f.RepairNearPerSec * dt, 1f - E[e].Shield / full);
@@ -104,7 +106,7 @@ namespace StarStaker.Sim
 
     /// <summary>
     /// 局外维修（R325、R326 局外不用等、R330 大厅里点“维修”，也可以切成自动）：按零件存着的耐久（产区里每块零件一个 0 到 1 的数）算要花多少、修多少。
-    /// 服务器修、客户端显示价钱走同一段。素材不够时所有零件修回同样的比例（够多少修多少，R327 没修好只出现在仓库没素材的时候）。
+    /// 服务器修、客户端显示价钱走同一段。素材不够时每种素材各修各的（R335；R327 没修好只出现在仓库没素材的时候）。
     /// </summary>
     public static class ZoneRepair
     {
@@ -114,24 +116,47 @@ namespace StarStaker.Sim
             var need = new float[rules.Materials.Length];
             if (health == null) return need;
             if (health.Length != layout.Parts.Length) throw new ArgumentException("the zone stores health for " + health.Length + " parts; its fortress has " + layout.Parts.Length);
-            for (int i = 0; i < health.Length; i++) { int m, c; FortCost.Of(layout.Parts[i], rules, out m, out c); need[m] += c * (1f - health[i]) * rules.Pve.Fort.RepairPriceScale; }
+            for (int i = 0; i < health.Length; i++) { int m, c; PartCost.Of(layout.Parts[i], rules, out m, out c); need[m] += c * (1f - health[i]) * rules.Pve.Fort.RepairPriceScale; }
             return need;
         }
 
         /// <summary>
-        /// 用仓库里的 have 修：都够就全修好；不够就按最紧的那种素材算出能修回缺口的几成，所有零件修回同样的几成。
-        /// 返回扣多少（按序号，整数：缺口 × 比例向上取整，不超过仓库里有的），health 原地改。
+        /// 用仓库修（ARC-R335，用户 2026-12-14：缺素材时每种素材各修各的）：每块零件看它自己那种素材——够就修好，不够就修回缺口里付得起的那几成。
+        /// 花的记进同一本账（Charge）。health 原地改；返回有没有修动。
         /// </summary>
-        public static int[] Apply(Blueprint layout, float[] health, int[] have, MatchRuleSet rules)
+        public static bool Apply(Blueprint layout, float[] health, int[] have, float[] owed, MatchRuleSet rules)
         {
             var need = Need(layout, health, rules);
-            var pay = new int[need.Length];
-            float t = 1f;
-            for (int m = 0; m < need.Length; m++) { int whole = (int)Math.Ceiling(need[m] - 1e-4f); if (whole > 0) t = Math.Min(t, (float)have[m] / whole); }
-            if (t <= 0f) return pay;
-            for (int m = 0; m < need.Length; m++) { int whole = (int)Math.Ceiling(need[m] - 1e-4f); pay[m] = Math.Min(have[m], (int)Math.Ceiling(whole * t - 1e-4f)); }
-            for (int i = 0; i < health.Length; i++) health[i] = t >= 1f ? 1f : health[i] + (1f - health[i]) * t;
-            return pay;
+            var share = new float[need.Length]; var spent = new float[need.Length]; bool any = false;
+            for (int m = 0; m < need.Length; m++)
+            {
+                if (need[m] <= 0f) continue;
+                share[m] = Math.Min(1f, Math.Max(0f, have[m] - owed[m]) / need[m]);
+                spent[m] = need[m] * share[m];
+                if (share[m] > 0f) any = true;
+            }
+            if (!any) return false;
+            for (int i = 0; i < health.Length; i++)
+            {
+                int m, c; PartCost.Of(layout.Parts[i], rules, out m, out c);
+                health[i] = share[m] >= 1f ? 1f : health[i] + (1f - health[i]) * share[m];
+            }
+            Charge(have, owed, spent);
+            return true;
+        }
+
+        /// <summary>
+        /// 维修的账（ARC-R333 按一份的比例扣；局内、局外同一本）：花掉的 spent（带小数）记进 owed，攒满一份就从仓库 have 里少一份，零头留在 owed 里。
+        /// 仓库里不够扣的那部分留在 owed 里欠着。
+        /// </summary>
+        public static void Charge(int[] have, float[] owed, float[] spent)
+        {
+            for (int m = 0; m < have.Length; m++)
+            {
+                float total = owed[m] + spent[m];
+                int whole = Math.Min(have[m], (int)Math.Floor(total + 1e-4f));
+                have[m] -= whole; owed[m] = Math.Max(0f, total - whole);
+            }
         }
 
         /// <summary>每栋开局的耐久（R324）：一栋里各块零件存着的耐久取平均（Claude 先定：加建以后一栋里可能混着新旧零件）。全满时返回 null（不用传）。</summary>
@@ -160,17 +185,15 @@ namespace StarStaker.Sim
         {
             if (v == null) return "";
             var s = new string[v.Length];
-            for (int k = 0; k < v.Length; k++) s[k] = v[k].ToString("0.####", CultureInfo.InvariantCulture);
+            for (int k = 0; k < v.Length; k++) s[k] = FloatText.Of(v[k]);   // 读回来是同一个数：很小的耐久不会被写成 0（废墟）
             return string.Join(",", s);
         }
 
         public static float[] ParseHealth(string text, int parts)
         {
             if (string.IsNullOrEmpty(text)) return null;
-            string[] p = text.Split(',');
-            if (p.Length != parts) throw new FormatException("stored health lists " + p.Length + " parts; the fortress has " + parts);
-            var h = new float[p.Length];
-            for (int k = 0; k < p.Length; k++) h[k] = float.Parse(p[k], NumberStyles.Float, CultureInfo.InvariantCulture);
+            var h = FloatText.ParseList(text, "stored health");
+            if (h.Length != parts) throw new FormatException("stored health lists " + h.Length + " parts; the fortress has " + parts);
             return h;
         }
     }

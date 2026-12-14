@@ -54,6 +54,7 @@ namespace StarStaker.Sim
             new VehiclePiece { Name = "wall post 2 m", Class = PartClass.Wall, Half = new Vec3(1f, 3f, 1f) },
             new VehiclePiece { Name = "energy facility", Class = PartClass.Facility, Facility = FacilityKind.Energy, Half = new Vec3(3f, 2f, 3f) },
             new VehiclePiece { Name = "robot workshop", Class = PartClass.Facility, Facility = FacilityKind.Workshop, Half = new Vec3(3f, 2f, 3f) },
+            new VehiclePiece { Name = "command room", Class = PartClass.Facility, Facility = FacilityKind.Command, Half = new Vec3(3f, 2f, 3f) },   // 指挥室（ARC-R352 必须有）；大小与另两座一样，占位
             // 门（ARC-R307 另做一种门零件）：宽 4 米、与外墙一样高 6 米、厚 1 米（占位）。粘在墙的一头，填在两段墙中间留的口子里；总是立在地面上
             new VehiclePiece { Name = "door 4 m", Class = PartClass.Door, Half = new Vec3(2f, 3f, 0.5f) },
             new VehiclePiece { Name = "cannon", Kind = VehicleKind.Cannon, Half = new Vec3(0.5f, 0.25f, 0.2f) },
@@ -86,9 +87,11 @@ namespace StarStaker.Sim
         public readonly List<BuildingLevel> Inner = new List<BuildingLevel>();
 
         /// <summary>第 part 块零件所在的那一栋挂的关卡在 Inner 里的位置；没挂返回 -1。零件不在任何一栋里（定型不了）时按零件本身找。</summary>
-        public int InnerOf(int part)
+        public int InnerOf(int part) { return InnerOf(part, UnitsOfParts()); }
+
+        /// <summary>同上，调用方已经有每块零件属于哪一栋（定型一次的结果）时用这个，不再定型一遍。</summary>
+        public int InnerOf(int part, int[] unitOf)
         {
-            int[] unitOf = UnitsOfParts();
             for (int k = 0; k < Inner.Count; k++)
             {
                 int p = Inner[k].Part;
@@ -162,7 +165,7 @@ namespace StarStaker.Sim
                 p.Pos = new Vec3(p.Pos.X, t.Pos.Y - Extent(t, up) + Extent(p, up), p.Pos.Z);
                 return p;
             }
-            bool mover = p.Class == PartClass.Vehicle && (p.Vehicle == VehicleKind.Wheel || p.Vehicle == VehicleKind.Leg || p.Vehicle == VehicleKind.Track || p.Vehicle == VehicleKind.Hover);
+            bool mover = p.Class == PartClass.Vehicle && VehicleSpec.IsMover(p.Vehicle);
             if (mover && Math.Abs(normal.Y) < 0.5f)
             {
                 var up = new Vec3(0f, 1f, 0f);
@@ -200,7 +203,7 @@ namespace StarStaker.Sim
                 int other = -1;
                 if (unitOf != null)
                     for (int j = 0; j < Parts.Count && other < 0; j++)
-                        if (j != i && unitOf[j] == unitOf[i] && Parts[j].Class != PartClass.Vehicle) other = j;
+                        if (j != i && unitOf[j] == unitOf[i] && !Bake.IsAttachment(Parts[j])) other = j;   // 关卡挂在外墙、设施上，不挂在攻击组件、门、机关上
                 if (other < 0) { Inner.RemoveAt(k); continue; }
                 var b = Inner[k]; b.Part = other; Inner[k] = b;
             }
@@ -213,12 +216,49 @@ namespace StarStaker.Sim
         public void ChangeTravel(int i, int dir)
         {
             var p = Parts[i];
-            if (p.Vehicle == VehicleKind.Hinge) p.Travel = Math.Max(-180f, Math.Min(180f, p.Travel + dir * HingeStep));
-            else if (p.Vehicle == VehicleKind.Swing) p.Travel = Math.Max(0f, Math.Min(90f, p.Travel + dir * HingeStep));
-            else if (p.Vehicle == VehicleKind.Slider) p.Travel = Math.Max(-4f, Math.Min(4f, p.Travel + dir * SliderStep));
-            else return;
+            float lo, hi;
+            if (!TravelRange(p.Vehicle, out lo, out hi)) return;
+            p.Travel = Math.Max(lo, Math.Min(hi, p.Travel + dir * (p.Vehicle == VehicleKind.Slider ? SliderStep : HingeStep)));
             Parts[i] = p;
         }
+
+        /// <summary>机构的行程能调到多少（转动关节、来回摆的是度，伸缩是米；占位）。不是机构返回 false。</summary>
+        public static bool TravelRange(VehicleKind k, out float lo, out float hi)
+        {
+            lo = hi = 0f;
+            if (k == VehicleKind.Hinge) { lo = -180f; hi = 180f; }
+            else if (k == VehicleKind.Swing) { hi = 90f; }
+            else if (k == VehicleKind.Slider) { lo = -4f; hi = 4f; }
+            else return false;
+            return true;
+        }
+
+        /// <summary>
+        /// 玩家传上来的蓝图能不能收（服务器存之前查；代码审查 2026-12-14 A5）：每块零件都得是零件目录里的一种、尺寸与目录一致（ARC-R248“零件使用固定尺寸”），
+        /// 机构的行程在能调的范围里；再按载具或堡垒的规矩查（VehicleSpec、FortSpec）。返回问题清单，空的是能收。
+        /// 内置的蓝图（Vehicles.Buggy、内置堡垒）不是用目录搭的，不走这里。
+        /// </summary>
+        public static List<string> UploadProblems(Blueprint bp, bool fortress, MatchRuleSet rules, Func<string, LevelBlueprint> findLevel = null)
+        {
+            var problems = new List<string>();
+            var pieces = fortress ? FortCatalogue : Catalogue;
+            for (int i = 0; i < bp.Parts.Length && problems.Count == 0; i++)
+            {
+                var p = bp.Parts[i];
+                bool known = false;
+                foreach (var c in pieces)
+                    if (c.Class == p.Class && c.Facility == p.Kind && c.Kind == p.Vehicle && SameSize(c.Half, p.Half)) { known = true; break; }
+                float lo, hi;
+                if (!known) problems.Add("part " + i + " is not a piece from the catalogue (pieces have fixed sizes)");
+                else if (p.Class == PartClass.Vehicle && TravelRange(p.Vehicle, out lo, out hi) && (p.Travel < lo || p.Travel > hi)) problems.Add("part " + i + " moves further than a " + p.Vehicle.ToString().ToLowerInvariant() + " can (" + lo.ToString("0") + " to " + hi.ToString("0") + ")");
+            }
+            if (problems.Count > 0) return problems;
+            if (fortress) problems.AddRange(Sim.FortSpec.Of(bp, rules, findLevel).Problems);
+            else problems.AddRange(VehicleSpec.Of(bp, rules.Vehicles).Problems);
+            return problems;
+        }
+
+        static bool SameSize(Vec3 a, Vec3 b) { return Math.Abs(a.X - b.X) < 1e-3f && Math.Abs(a.Y - b.Y) < 1e-3f && Math.Abs(a.Z - b.Z) < 1e-3f; }
 
         /// <summary>编辑器里的“开关”（ARC-R270：搭建时运动机构可以通过开关控制）：全车的机构走到 f（0 全关、1 全开）时零件在哪（编辑器里的位置，不挪原点）。</summary>
         public Blueprint Preview(float f)

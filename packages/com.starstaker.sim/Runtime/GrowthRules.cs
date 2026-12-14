@@ -150,6 +150,9 @@ namespace StarStaker.Sim
         public float CommonDropChance = 0.3f;    // 小怪掉普通素材的概率
         public float RareDropChance = 0.02f;     // 小怪掉稀有素材的概率（GDD-06-R004.1：PvE 机器人用普通怪物的稀有素材强化）
         public int EliteRareDrops = 1;           // 每只精英掉这么多份稀有素材
+        // ---- 货币（ARC-R345，用户 2026-12-14：“PVE土著精英和boss掉落在地上一堆钱，玩家经过的时候直接拾取”）：一堆有多少（占位）----
+        public int EliteCoins = 20;              // 每只精英掉的一堆
+        public int BossCoins = 200;              // 每个首领掉的一堆
 
         // ---- 套装（GDD-03 各副武器的 A、B 两套；GDD-05-R010）----
         public SetRules SetNumbers = new SetRules();

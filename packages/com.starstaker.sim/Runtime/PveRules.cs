@@ -44,6 +44,7 @@ namespace StarStaker.Sim
     /// <summary>堡垒（PVE-07、08）：一圈方形的围墙，四面各有一个门。按中心分成八个象限：东西 × 南北 × 上下两层，各有一份耐久（单位表里的 fortress-building）。</summary>
     public sealed class FortRules
     {
+        public CommandRoomRules Command = new CommandRoomRules();   // 指挥室的室内（ARC-R354 起，CommandRoom.cs）
         public float HalfSize = 24f;        // 围墙外沿到中心的距离（米）
         public float WallThickness = 2f;
         public float WallHeight = 6f;       // 墙高；上下两层各一半
@@ -73,8 +74,8 @@ namespace StarStaker.Sim
         // 攻击组件与机关（载具类的零件）用 VehicleRules.CostMaterial/CostCount，与造车同一张表，不另记一份
         public int CostWallMaterial = 6, CostWallCount = 1;              // 外墙段（不分长短：每段一样，占位）
         public int CostDoorMaterial = 1, CostDoorCount = 1;              // 门
-        public int[] CostFacilityMaterial = { 6, 7, 2 };                 // 功能设施，下标按 FacilityKind：没有功能的、能源设施、机器人车间
-        public int[] CostFacilityCount = { 2, 2, 2 };
+        public int[] CostFacilityMaterial = { 6, 7, 2, 6 };              // 功能设施，下标按 FacilityKind：没有功能的、能源设施、机器人车间、指挥室
+        public int[] CostFacilityCount = { 2, 2, 2, 2 };
         // 产区里不能建设的那片进攻方落点（WLD-52：沼泽或森林，贴着产区边缘，是 WLD-45“建造范围是整个产区”的例外）。
         // 地形里还没有这片沼泽、森林：先只是一块长方形（占位）——贴着离出生点最远的那条边，正对出生点，沿边 LandingWidth 米、往里 LandingDepth 米
         public float LandingWidth = 96f, LandingDepth = 48f;

@@ -82,7 +82,7 @@ namespace StarStaker.P0c.EditorTools
         public static void StartAllModes()
         {
             EnsureSetup();
-            StartServer("octagon --rooms" + (EditorPrefs.GetBool(CandidatePref, false) ? " --tuning-file \"" + Path.Combine(Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..")), "tuning", "pve-candidate.txt") + "\"" : ""));
+            StartServer("octagon --rooms --test-data" + (EditorPrefs.GetBool(CandidatePref, false) ? " --tuning-file \"" + Path.Combine(Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..")), "tuning", "pve-candidate.txt") + "\"" : ""));
         }
 
         static void StartServer(string arena)

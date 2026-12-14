@@ -5,95 +5,6 @@ using System.Collections.Generic;
 
 namespace StarStaker.Sim
 {
-    public struct MotorState
-    {
-        public byte Room;              // 在哪个房间（Terrain.ShapeOf 的下标；ARC-R155）：Pos、Y 是相对这个房间的形状说的。只通过传送装置换（ARC-R157）
-        public byte Warps;             // 被传送装置送走过几次（0..WarpMask，到头从 0 再数）：只有服务器改。客户端校正时据此认出“是服务器把我送走的”，不算预测错了
-        public const int WarpMask = 31; // 线上占 5 位（和几个开关挤在一个字节里）
-        public Vec2 Pos, Vel;
-        public float Facing;
-        public int DodgeCd, InvulnLeft, DashLeft, AttackCd, SafeLeft;
-        public int StallLeft, LungeCd; // 出手后的停顿；突进冷却
-        public Vec2 DashDir;
-        public float DashSpeed;        // 当前冲刺的速度（闪避或突进）
-        public byte Heat;
-        public byte Ammo;              // 弹匣余量；0 表示尚未装填（首次出手时装满）
-        // ---- 高度（P1a）----
-        public float Y, VelY;          // 脚底高度与纵向速度
-        public float PeakY;            // 离地以来到过的最高处，用来算坠落高度
-        public byte Flight;            // 飞行等级 0..10（装备词条；ARN-06、ARN-16、ARN-22）
-        public bool Hover;             // 正在飞行：停在空中不下落，直到落地
-        public bool Chute;             // 开着降落伞（ARC-R245：在半空中下浮空车）：下落最快 ChuteFallSpeed，落地不摔伤，落地就收起
-        public bool RocketJump;        // 火箭跳在空中（ARC-R283）：落地那一下砸到身边的敌人（MotorResult.RocketLanded），落地不摔伤；半空中被挡了一下（撞到外墙）就不算了，照常摔（ARC-R294）
-        public bool NoPower;           // 开着的载具断了电（ARC-R274、R277：堡垒的电先给堡垒，剩下的才给载具）：开不动，浮空的慢慢落地（同降落伞的下落，不摔伤）。服务器每 tick 定，跟着运动状态发给客户端
-        public float DashVelY;         // 空中突进的纵向速度（ARN-28）；闪避为 0
-        public int StaggerLeft;        // 硬直：不能移动、出手、闪避（GDD-01-R005.3、R007）
-        public int PendStagger; public uint PendStaggerSeq; // 已经判定、还没开始的硬直：从这个输入序号起生效（让被打的人的画面不被拉回）
-        public int GlideLeft;          // 主动闪避收尾的滑行还剩多久（CMB-28）
-        public int WindLeft;           // 前摇还剩多久；到 0 时出手（CMB-21）
-        public bool WindHeavy;         // 前摇中的这一击是重击
-        public byte WindLunge; public float WindLungePitch; public bool WindLungeTarget; // 按下时请求的突进，出手时使用
-        public int BurstLeft;          // 大于 0：刚开过火，继续按住算连发（CMB-22）
-        public bool Bursting;          // 正在连发：移速更慢
-        public byte Momentum;          // 势能层数（GDD-02-R002）
-        public byte LastAct;           // 上一个连招动作：0 无，1 闪避，2 轻击，3 重击
-        public int ChainLeft;          // 连招还能保留多久
-        public int ChargeTicks;        // 重击蓄力了多久（双手锤）
-        public bool FlipInvert;        // 壳体里刚越过轴心：升降输入反向，直到松开，这样按住“升”会一路飞到对面
-        public int HangLeft;           // 空中滞留：这段时间不受重力（ARN-19）
-        public bool DashFloat;         // 当前这次冲刺不受重力（有飞行等级的闪避、突进；ARN-14、ARN-18）
-        public byte AttrSpeed;         // 装备的“移动速度”属性等级 0..10（GDD-05-R006）：走路的速度按它放大；闪避、突进不变
-        public byte Slow;              // 被减速的百分比（死斗，肉鸽近战追踪 6 级）：服务器每次处理输入前写入，客户端从快照拿到
-        public byte SpinLeft;          // 大风车还要转多少 tick（双手锤蓄力重击，EQP-46）；0 为没在转
-        public byte FlaskLeft;         // 正在喝血瓶：这个动作还剩多少 tick（前摇加后摇）；0 为没在喝
-        public byte FlaskCharges;      // 血瓶还剩几次
-        public byte RogSpeed;          // 主武器“速度”维度此刻的等级（GDD-04）：出手间隔按它缩短。服务器每次处理输入前写入，客户端从快照拿到
-
-        /// <summary>
-        /// 两份运动状态是否一致：客户端校正时拿“当时预测的”与“服务器发来的”比，唯一的比较函数。
-        /// 房间必须相同；位置与高度允许 posEps 以内的误差（posErr 返回实际误差，按所在房间的形状算：shape 由调用方按 a.Room 取）；其余字段必须逐个相等。
-        /// 新增字段时在这里加一行；测试 MotorStateTests 会逐字段检查有没有漏。
-        /// </summary>
-        public static bool Same(in MotorState a, in MotorState b, ArenaShape shape, float posEps, out float posErr)
-        {
-            if (a.Room != b.Room || a.Warps != b.Warps) { posErr = float.PositiveInfinity; return false; } // 不在同一个房间、中间被传送过：位置没法比，一定不一致
-            float errY = a.Y - b.Y;
-            posErr = (float)Math.Sqrt(shape.Delta(a.Pos, b.Pos).LenSq + errY * errY);
-            return posErr <= posEps
-                && a.Vel.X == b.Vel.X && a.Vel.Z == b.Vel.Z && a.Facing == b.Facing
-                && a.DodgeCd == b.DodgeCd && a.InvulnLeft == b.InvulnLeft && a.DashLeft == b.DashLeft && a.AttackCd == b.AttackCd && a.SafeLeft == b.SafeLeft
-                && a.StallLeft == b.StallLeft && a.LungeCd == b.LungeCd
-                && a.DashDir.X == b.DashDir.X && a.DashDir.Z == b.DashDir.Z && a.DashSpeed == b.DashSpeed
-                && a.Heat == b.Heat && a.Ammo == b.Ammo
-                && a.VelY == b.VelY && a.PeakY == b.PeakY && a.Flight == b.Flight && a.Hover == b.Hover && a.Chute == b.Chute && a.NoPower == b.NoPower && a.RocketJump == b.RocketJump && a.DashVelY == b.DashVelY
-                && a.StaggerLeft == b.StaggerLeft && a.PendStagger == b.PendStagger && a.PendStaggerSeq == b.PendStaggerSeq
-                && a.GlideLeft == b.GlideLeft
-                && a.WindLeft == b.WindLeft && a.WindHeavy == b.WindHeavy
-                && a.WindLunge == b.WindLunge && a.WindLungePitch == b.WindLungePitch && a.WindLungeTarget == b.WindLungeTarget
-                && a.BurstLeft == b.BurstLeft && a.Bursting == b.Bursting
-                && a.Momentum == b.Momentum && a.LastAct == b.LastAct && a.ChainLeft == b.ChainLeft && a.ChargeTicks == b.ChargeTicks
-                && a.FlipInvert == b.FlipInvert && a.HangLeft == b.HangLeft && a.DashFloat == b.DashFloat && a.RogSpeed == b.RogSpeed && a.AttrSpeed == b.AttrSpeed && a.SpinLeft == b.SpinLeft && a.Slow == b.Slow && a.FlaskLeft == b.FlaskLeft && a.FlaskCharges == b.FlaskCharges;
-        }
-    }
-
-    public struct MotorResult
-    {
-        public bool Dodged;
-        public bool RocketLanded;   // 火箭跳落地了（ARC-R283）：模拟按载具大小砸身边的敌人
-        public bool FiredLight, FiredHeavy, Overheated;
-        public bool Reloading;
-        public float Lunged; // 本次出手横向突进了多远（米）；0 为没有突进
-        public float LungedY; // 本次突进的纵向位移（空中突进才有）
-        public bool Jumped;
-        public bool WindStarted; // 这一 tick 开始了前摇
-        public int Finisher;   // 这一击是终结技：消耗了几层势能
-        public float Charge01; // 这次重击的蓄力程度 0..1
-        public bool Flipped; // 本 tick 越过了壳体的轴心
-        public float Fell;   // 本 tick 落地时的坠落高度（米）；0 为没有落地
-        public bool FlaskHeal; // 这一 tick 血瓶回上血了（前摇走完）
-        public bool Spin;      // 这次重击是大风车（蓄够了）；否则蓄力武器的重击是一记横挥
-        public bool SpinHit;   // 大风车这一 tick 又打了一圈
-    }
 
     public static class PlayerMotor
     {
@@ -133,7 +44,7 @@ namespace StarStaker.Sim
         {
             for (int i = 0; i < zones.Count; i++)
                 if ((zones[i].Flags & ZoneFlags.SafeZone) != 0 && zones[i].Owner == faction && zones[i].Contains(room, p, t)) return true;
-            return false;
+            return t.NearCommandRoom(room, p);   // 指挥室里和它的门口附近：从里面出来得到的无敌离开这里就没了（ARC-R356）
         }
 
         /// <summary>从 from 走到 (x,z) 会不会被挡住：地形（掩体、陡坡、深水，Terrain.MoveBlocked），或对方的安全区（ARE-26：敌方玩家本人不能进入对方安全区）。</summary>
@@ -186,6 +97,12 @@ namespace StarStaker.Sim
             float upDown = side ? c.MoveZ / 127f : 0f;   // 横版里“上、下”键不走路：留给贴着磁性表面爬（ARC-R94）、离开载具（ARC-R95）用
             if (side) { c.MoveZ = 0; s.Pos = new Vec2(s.Pos.X, course.PlaneZ); s.Vel = new Vec2(s.Vel.X, 0f); }
             Vec2 startPos = s.Pos;
+            // 在指挥室里（ARC-R370 至 R373）：人变小（半径、速度按 CommandScale），只能走路——不能攻击、闪避、跳、用副武器（屋里完全安全，也不能从屋里往外打）
+            bool sheltered = terrain.InCommandRoom(s.Room, s.Pos);
+            // 到了大门口就已经是小个子（整个门洞的宽度都走得进去）；出了屋要等原样大小的身体放得下才变回去（挨着墙、门边时放不下：碰撞只会挡住不会推开，在那里变大就卡死了。2026-12-14 用户在 Unity 里“门口容易卡住”）
+            s.CommandSmall = sheltered || terrain.AtCommandDoor(s.Room, s.Pos) || (s.CommandSmall && Blocked(s.Room, s.Pos, s.Pos.X, s.Pos.Z, def.Radius, terrain, rules.Zones, faction, s.Y));
+            float scale = s.CommandSmall ? terrain.CommandScale : 1f;
+            if (sheltered) { c.Buttons = (byte)(c.Buttons & ~(InputCmd.Light | InputCmd.Heavy | InputCmd.Secondary | InputCmd.Dodge | InputCmd.Jump | InputCmd.LungeTarget)); c.Lunge = 0; }
             var res = new MotorResult();
             int hz = rules.TickHz;
             float dt = 1f / hz;
@@ -388,7 +305,7 @@ namespace StarStaker.Sim
                 }
             }
 
-            s.Vel = s.DashLeft > 0 ? s.DashDir * s.DashSpeed : mv * (def.Speed * rules.Equip.SpeedMul(s.AttrSpeed) * (s.SpinLeft > 0 ? w.ChargeMoveFactor : s.StallLeft > 0 ? (s.Bursting && w.BurstMoveFactor >= 0f ? w.BurstMoveFactor : w.FireMoveFactor) : s.WindLeft > 0 ? w.WindupMoveFactor : charging ? w.ChargeMoveFactor : 1f));
+            s.Vel = s.DashLeft > 0 ? s.DashDir * s.DashSpeed : mv * (def.Speed * scale * rules.Equip.SpeedMul(s.AttrSpeed) * (s.SpinLeft > 0 ? w.ChargeMoveFactor : s.StallLeft > 0 ? (s.Bursting && w.BurstMoveFactor >= 0f ? w.BurstMoveFactor : w.FireMoveFactor) : s.WindLeft > 0 ? w.WindupMoveFactor : charging ? w.ChargeMoveFactor : 1f));
             if (s.GlideLeft > 0)
             {
                 s.GlideLeft--;
@@ -399,7 +316,7 @@ namespace StarStaker.Sim
             }
             // 涉水（WLD-87）：脚底在水面以下超过浅水深度就减速。飞在水面上不受影响
             if (terrain.WaterLevel - s.Y > rules.ShallowWaterDepth) s.Vel = s.Vel * rules.ShallowWaterSpeedFactor;
-            float r = def.Radius;
+            float r = def.Radius * scale;
             var shape = terrain.ShapeOf(s.Room);
             // 沿地面走：高度不变，平行于内壁；壳体里离内壁越高，同样的速度扫过的内壁越长（ARN-10）。两个方向分开试，贴着障碍物可以滑过去。
             // 上坡时每走成一步，脚底就按新位置的地面抬高，第二个方向的坡度从那里量起
@@ -546,6 +463,8 @@ namespace StarStaker.Sim
 
             if (around != null && around.Count > 0) around.Apply(ref s, startPos, terrain, rules, def, faction);
 
+            // 从指挥室的大门走出来（ARC-R356、R369、R373）：出生、复活后第一次出来得到 SafeSec 的无敌，之后再进再出不再给
+            if (sheltered && !s.CommandOut && !terrain.InCommandRoom(s.Room, s.Pos)) { s.SafeLeft = Ticks(terrain.CommandSafeSec, hz); s.CommandOut = true; }
             // 离开安全区即失去无敌，回来也不再获得（ARE-19）
             if (s.SafeLeft > 0 && !InsideOwnSafeZone(s.Room, s.Pos, rules.Zones, faction, terrain)) s.SafeLeft = 0;
 
@@ -554,166 +473,4 @@ namespace StarStaker.Sim
         }
     }
 
-    /// <summary>一个会影响玩家移动的副武器实体，只带移动要用到的那几项（服务器取自 FieldObject，客户端取自快照里的 ObjectView）。</summary>
-    public struct Obstacle
-    {
-        public SecondaryKind Kind; public ObjFlags Flags; public int Faction;
-        public int Room;        // 在哪个房间：只挡同一个房间里的人
-        public Vec2 Pos; public float Facing, Width, Arc;
-        public float Body;      // 实体半径（巨大化的三角雷）；0 为没有
-        public float Gravity;   // 引力范围（三角雷 B2）；0 为没有
-        public float Y;         // 它立在多高的地面上
-        public float Lift;      // 打得中的实体（能量站、真眼）：身体中心离它立的地面多高
-        public float Top;       // 顶面的高度；0 为没有顶面（无限高，外面的对战场地一直是这样）。有顶面的：脚底高过它就不挡，还能站在上面（ARC-R104）
-    }
-
-    /// <summary>
-    /// 挡不挡、穿没穿过：模拟里对机器人与怪物（Simulation.SolidBlocksMove）、对攻击（ObjectStops），和这里对玩家，用的是同一组判断。
-    /// </summary>
-    public static class ObjectShape
-    {
-        /// <summary>flags、objFaction 的实体挡不挡 faction 一方：敌方一律挡；物理掩体连友方也挡，除非它对友方放行（GDD-03-R018.1、R018.2）。</summary>
-        /// <summary>立在 y 高度、实体半径为 body 的物理掩体的顶面在多高；没有顶面返回 0。服务器与客户端预测用同一条。</summary>
-        public static float TopOf(MatchRuleSet rules, float y, float body)
-        {
-            float h = rules.Growth.SetNumbers.CoverTopHeight;
-            return h > 0f && body > 0f ? y + h : 0f;
-        }
-
-        /// <summary>同上，按实体的种类：屏障的顶面是它立的地面加上屏障的高度（Barrier.Height；0 为没有顶面）；别的按实体半径（物理掩体）。</summary>
-        public static float TopOf(MatchRuleSet rules, SecondaryKind kind, float y, float body)
-        {
-            if (kind == SecondaryKind.Barrier) { float h = rules.Growth.Barrier.Height; return h > 0f ? y + h : 0f; }
-            return TopOf(rules, y, body);
-        }
-
-        /// <summary>
-        /// 从高度 ya 到 yb 的一击，在高度上碰不碰得到立在 y、顶面在 top 的实体（ARC-R116，用户 2026-12-12 15:43：屏障和掩体不该是无限高）：
-        /// 整段都在顶面之上、或者整段都在它脚下，就碰不到。top 为 0（没有顶面）或者不知道高度（NaN）时一律算碰得到。
-        /// </summary>
-        public static bool HeightReaches(float y, float top, float ya, float yb)
-        {
-            if (top <= 0f || float.IsNaN(ya) || float.IsNaN(yb)) return true;
-            return Math.Max(ya, yb) >= y && Math.Min(ya, yb) <= top;
-        }
-
-        /// <summary>线段 a→b（带两端的高度）到球心 c、高度 yc 的最近距离在不在半径 r 之内。</summary>
-        public static bool SegSphere(Vec2 a, float ya, Vec2 b, float yb, Vec2 c, float yc, float r)
-        {
-            float dx = b.X - a.X, dy = yb - ya, dz = b.Z - a.Z;
-            float len2 = dx * dx + dy * dy + dz * dz;
-            float t = len2 > 1e-9f ? ((c.X - a.X) * dx + (yc - ya) * dy + (c.Z - a.Z) * dz) / len2 : 0f;
-            t = t < 0f ? 0f : t > 1f ? 1f : t;
-            float px = a.X + dx * t - c.X, py = ya + dy * t - yc, pz = a.Z + dz * t - c.Z;
-            return px * px + py * py + pz * pz <= r * r;
-        }
-
-        public static bool Stops(MatchRuleSet rules, int faction, int objFaction, ObjFlags flags)
-        {
-            if (rules.IsHostile(faction, objFaction)) return true;
-            return (flags & ObjFlags.Solid) != 0 && (flags & ObjFlags.FriendPass) == 0;
-        }
-
-        /// <summary>线段 a→b 有没有穿过实体的形状：屏障是它的折线；有实体半径的是一个圆；别的没有形状。</summary>
-        public static bool Crosses(MatchRuleSet rules, SecondaryKind kind, Vec2 pos, float facing, float width, float arc, float body, Vec2 a, Vec2 b)
-        {
-            if (kind == SecondaryKind.Barrier) return BarrierShape.Crossed(pos, facing, width, arc, rules.Growth.Barrier, a, b);
-            return body > 0f && SegCircle(a, b, pos, body);
-        }
-
-        public static bool SegCircle(Vec2 a, Vec2 b, Vec2 c, float r)
-        {
-            Vec2 d = b - a;
-            float len2 = d.LenSq, t = len2 > 1e-9f ? ((c.X - a.X) * d.X + (c.Z - a.Z) * d.Z) / len2 : 0f;
-            t = t < 0f ? 0f : t > 1f ? 1f : t;
-            return Vec2.DistSq(a + d * t, c) <= r * r;
-        }
-    }
-
-    /// <summary>这一刻场上会影响玩家移动的实体。</summary>
-    /// <remarks>一局里所有房间的实体放在同一张表里，每一项记着自己的房间；每个查询都带着“在哪个房间问”，只看那个房间里的（ARC-R155：不同房间的东西互相不算）。</remarks>
-    public sealed class MotorField
-    {
-        public Obstacle[] Items = new Obstacle[32];
-        public int Count;
-
-        public void Clear() { Count = 0; }
-
-        /// <summary>
-        /// faction 一方从 a 到 b 的一击会不会被场上的实体挡下（屏障的折线、物理掩体的圆）。只问不记：不扣实体的护盾。
-        /// 服务器判定陷阱的伤害、客户端画射击装置的弹丸，用的是这同一条。
-        /// </summary>
-        public bool StopsAttack(MatchRuleSet rules, int room, int faction, Vec2 a, Vec2 b) { return StopsAttack(rules, room, faction, a, float.NaN, b, float.NaN); }
-
-        /// <summary>
-        /// 同上，带这一击两端的高度：打得中的敌方实体（能量站；真眼是隐形的，不算）是空间里的一个球，这一击穿过它也算被它挡下（打在它身上）。
-        /// 高度是 NaN 时不看这一类。
-        /// </summary>
-        public bool StopsAttack(MatchRuleSet rules, int room, int faction, Vec2 a, float ya, Vec2 b, float yb)
-        {
-            for (int k = 0; k < Count; k++)
-            {
-                if (Items[k].Room != room) continue;
-                if (!float.IsNaN(ya) && (Items[k].Flags & ObjFlags.Hittable) != 0 && (Items[k].Flags & ObjFlags.Hidden) == 0 && Items[k].Kind != SecondaryKind.Barrier
-                    && rules.IsHostile(faction, Items[k].Faction) && ObjectShape.SegSphere(a, ya, b, yb, Items[k].Pos, Items[k].Y + Items[k].Lift, rules.Growth.ObjectBodyRadius)) return true;
-                if (ObjectShape.Crosses(rules, Items[k].Kind, Items[k].Pos, Items[k].Facing, Items[k].Width, Items[k].Arc, Items[k].Body, a, b)
-                    && ObjectShape.HeightReaches(Items[k].Y, Items[k].Top, ya, yb)
-                    && ObjectShape.Stops(rules, faction, Items[k].Faction, Items[k].Flags)) return true;
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// 脚底在 y 高度、站在 pos 的人，脚下有没有物理掩体的顶面可以站（ARC-R104，用户 2026-12-12 13:01：“三角类掩体能够作为高台使用”）：
-        /// 有就返回最高的那个顶面，没有返回负无穷。只有有顶面（Top 大于 0）、有实体半径的掩体算；谁放的都能站。
-        /// </summary>
-        public float TopUnder(int room, Vec2 pos, float y)
-        {
-            float best = float.NegativeInfinity;
-            for (int k = 0; k < Count; k++)
-            {
-                if (Items[k].Room != room || Items[k].Top <= 0f || Items[k].Body <= 0f || (Items[k].Flags & ObjFlags.Solid) == 0) continue;
-                if (y < Items[k].Top - Terrain.StepEps || Vec2.DistSq(pos, Items[k].Pos) >= Items[k].Body * Items[k].Body) continue;
-                if (Items[k].Top > best) best = Items[k].Top;
-            }
-            return best;
-        }
-        public void Add(in Obstacle o)
-        {
-            if ((o.Flags & (ObjFlags.Solid | ObjFlags.Hittable)) == 0 && o.Gravity <= 0f && o.Kind != SecondaryKind.Barrier) return; // 既不挡路、不拉人，也不挡攻击（屏障）、打不中的不用记
-            if (Count == Items.Length) Array.Resize(ref Items, Items.Length * 2);
-            Items[Count++] = o;
-        }
-
-        /// <summary>
-        /// 这一步走完之后：先受引力（敌方的引力雷把人往它那边拉一点，GDD-03-R006.2“包括玩家”），再看有没有撞上物理掩体——
-        /// 穿过了它的形状或走进了它的身体，就退回这一步开始的位置（与机器人、怪物同一条规则；掩体不推人，GDD-03-R018.3）。
-        /// </summary>
-        public void Apply(ref MotorState s, Vec2 from, Terrain terrain, MatchRuleSet rules, UnitDef def, int faction)
-        {
-            float dt = 1f / rules.TickHz;
-            for (int k = 0; k < Count; k++)
-            {
-                if (Items[k].Room != s.Room || Items[k].Gravity <= 0f || !rules.IsHostile(faction, Items[k].Faction) || s.InvulnLeft > 0) continue;
-                Vec2 d = Items[k].Pos - s.Pos;
-                float d2 = d.LenSq;
-                if (d2 > Items[k].Gravity * Items[k].Gravity || d2 < 0.25f) continue;
-                Vec2 to = s.Pos + d * (rules.Growth.SetNumbers.GravityPull * dt / (float)Math.Sqrt(d2));
-                if (!terrain.MoveBlocked(s.Room, s.Pos.X, s.Pos.Z, to.X, to.Z, def.Radius, s.Y)) s.Pos = to;
-            }
-            for (int k = 0; k < Count; k++)
-            {
-                if (Items[k].Room != s.Room || (Items[k].Flags & ObjFlags.Solid) == 0 || !ObjectShape.Stops(rules, faction, Items[k].Faction, Items[k].Flags)) continue;
-                if (Items[k].Top > 0f && s.Y >= Items[k].Top - Terrain.StepEps) continue; // 有顶面的掩体：人在它上面，不挡
-                bool inside = Items[k].Body > 0f && Vec2.DistSq(s.Pos, Items[k].Pos) < Items[k].Body * Items[k].Body;
-                bool wasInside = Items[k].Body > 0f && Vec2.DistSq(from, Items[k].Pos) < Items[k].Body * Items[k].Body;
-                if (wasInside) continue; // 掩体放出来的时候人已经在里面（或它跟着主人挪了过来）：让他走出去，不把他钉在原地
-                if (inside || ObjectShape.Crosses(rules, Items[k].Kind, Items[k].Pos, Items[k].Facing, Items[k].Width, Items[k].Arc, Items[k].Body, from, s.Pos))
-                {
-                    s.Pos = from; s.Vel = new Vec2(0f, 0f);
-                    return;
-                }
-            }
-        }
-    }
 }

@@ -206,7 +206,9 @@ namespace StarStaker.Telemetry
                         .Set("source", e.D == 255 ? "monster" : "part").Set("second", Sec(e.Tick)));
                     break;
                 case MatchEventType.LootDropped:
-                    if (Valid(e.A)) // 玩家扔的；怪物掉的素材在 MaterialDrop 里已经记了
+                    if (e.B == Pickup.Coins) // 一堆钱（ARC-R345）：精英、首领倒下时掉的，没有另外的事件，就记在这里
+                        Write(Loot(new Record("loot.drop"), e.B, 0).Set("count", (int)e.C).Set("source", "monster").Set("second", Sec(e.Tick)));
+                    else if (Valid(e.A)) // 玩家扔的；怪物掉的素材在 MaterialDrop 里已经记了
                     {
                         var r = new Record("loot.drop") { Account = accountOf(e.A) };
                         Loot(r, e.B, (int)e.C).Set("source", "player").Set("second", Sec(e.Tick));
@@ -217,7 +219,7 @@ namespace StarStaker.Telemetry
                 case MatchEventType.LootTaken:
                 {
                     var r = new Record("loot.pickup") { Account = Valid(e.A) ? accountOf(e.A) : 0 };
-                    // 素材：C 是份数，哪一种在 B 里；装备：C 是清单里的序号
+                    // 素材：C 是份数，哪一种在 B 里；装备：C 是清单里的序号；一堆钱：C 是数额（ARC-R345）
                     Loot(r, e.B, e.B == Pickup.Gear ? (int)e.C : e.B - Pickup.MaterialBase).Set("count", e.B == Pickup.Gear ? 1 : (int)e.C).Set("second", Sec(e.Tick));
                     Write(r);
                     break;
@@ -274,6 +276,8 @@ namespace StarStaker.Telemetry
         Record Loot(Record r, int dim, int index)
         {
             var rules = host.Rules;
+            if (dim == Pickup.Coins) return r.Set("kind", "coins");   // 钱没有“哪一样”：数额在 count 里
+            if (!Pickup.IsMaterialDim(dim) && dim != Pickup.Gear) throw new ArgumentException("loot of kind " + dim + " is neither gear, a material nor coins");
             if (dim == Pickup.Gear) return r.Set("kind", "gear").Set("item", rules.Equip.Catalogue[index]).Set("rarity", (int)rules.Equip.GearRarity(index));
             return r.Set("kind", "material").Set("item", rules.Materials[index]).Set("rarity", (int)rules.MaterialRarity[index]);
         }

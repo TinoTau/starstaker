@@ -54,7 +54,8 @@ namespace StarStaker.Sim
             var stand = new System.Collections.Generic.List<Solid>(); var nav = new System.Collections.Generic.List<Solid>();
             for (int i = 0; i < Fort.Solids.Items.Length; i++)
             {
-                if (FortSolidStands(i, false)) stand.Add(Fort.Solids.Items[i]);
+                // 指挥室（ARC-R370）：挡人的是它的壳（四面墙、屋顶，朝外一面留着大门）；寻路仍当它是实心的一块（土著进不去，不往里找路）
+                if (FortSolidStands(i, false)) { if (i == CommandPart) stand.AddRange(CommandShell); else stand.Add(Fort.Solids.Items[i]); }
                 if (FortSolidStands(i, true)) nav.Add(Fort.Solids.Items[i]);
             }
             Solids = new SolidSet(stand.ToArray()); NavSolids = new SolidSet(nav.ToArray());
@@ -99,14 +100,14 @@ namespace StarStaker.Sim
                     if ((uint)(cx0 + dx) < (uint)N && (uint)(cz0 + dz) < (uint)N && (solid[c] == 1 || solid[c] == 3)) solid[c] = 0;
                 }
             Obstacles = ClipObstacles(Obstacles, cx0 - clear, cz0 - clear, cx0 + clear, cz0 + clear);
-            AdoptFort(Bake.Run(Blueprints.Fort(f), new Vec3(centre.X, FortBase, centre.Z)));
+            AdoptFort(Bake.Run(Blueprints.Fort(f), new Vec3(centre.X, FortBase, centre.Z)), f);
         }
 
         /// <summary>
         /// 放产区里立着的那一座（ZoneFort，ARC-R316）：蓝图的坐标就是产区里的位置、高度是绝对的，原样定型；不整平地形，只清掉每块零件底下原有的天然障碍。
         /// FortCentre、FortHalf 取它的外包范围（土著围攻、信标、换装范围都按它）。
         /// </summary>
-        public void PlaceZoneFortress(Blueprint bp)
+        public void PlaceZoneFortress(Blueprint bp, FortRules f)
         {
             if (Solids != null) throw new InvalidOperationException("this terrain already has solids; a fortress and a solid level on the same map are not supported yet");
             var baked = Bake.Run(bp, new Vec3(0f, 0f, 0f));
@@ -123,7 +124,7 @@ namespace StarStaker.Sim
                         if ((uint)x < (uint)N && (uint)z < (uint)N && (solid[z * N + x] == 1 || solid[z * N + x] == 3)) solid[z * N + x] = 0;
                 Obstacles = ClipObstacles(Obstacles, x0, z0, x1, z1);
             }
-            AdoptFort(baked);
+            AdoptFort(baked, f);
         }
 
         /// <summary>
@@ -136,12 +137,14 @@ namespace StarStaker.Sim
             FortBase = FieldHeight(spawn.X, spawn.Z); FortTop = FortBase;
             Fort = new Baked { Solids = new SolidSet(new Solid[0]), Units = new BuildingUnit[0], UnitOfSolid = new int[0], Parts = new BlueprintPart[0], Origin = new Vec3(spawn.X, FortBase, spawn.Z) };
             FortWallBits = 0; FortDoorPart = new int[0]; FortDoorOpen = 0; FortBuildingMask = 0;
+            CommandBuilding = -1; CommandPart = -1; CommandShell = new Sim.Solid[0];
         }
 
         /// <summary>定型好的堡垒交给地形：哪几栋是外墙、门、全部建筑都在。两种放法（PlaceFortress、PlaceZoneFortress）共用。</summary>
-        void AdoptFort(Baked baked)
+        void AdoptFort(Baked baked, FortRules f)
         {
             Fort = baked;
+            PlaceCommandRoom(f.Command);   // 指挥室的壳与室内几处的位置（ARC-R370）：下面重建方块体时用
             if (Fort.Units.Length > MaxFortBuildings) throw new InvalidOperationException("the fortress has " + Fort.Units.Length + " buildings; the 'buildings still standing' mask holds " + MaxFortBuildings);
             FortWallBits = 0;
             for (int b = 0; b < Fort.Units.Length; b++) if (Fort.Units[b].Class == PartClass.Wall) FortWallBits |= 1 << b;

@@ -11,11 +11,11 @@ namespace StarStaker.Sim
     {
         public bool Valid;
         public readonly List<string> Problems = new List<string>();
-        public int Buildings, Walls, Facilities, Energy, Workshops, WithLevels, Doors;   // WithLevels：挂了内部关卡的建筑（ARC-R203）
+        public int Buildings, Walls, Facilities, Energy, Workshops, Commands, WithLevels, Doors;   // WithLevels：挂了内部关卡的建筑（ARC-R203）
         public float Supply, Demand;   // 全部完好时的发电与耗电
 
         /// <summary>
-        /// 规矩（ARC-R302“必须有一座能源设施，耗电不能超过发电，先不限制”），再加上对局里放得下所需的几条（Claude 先定，见文档）：
+        /// 规矩（ARC-R302“必须有一座能源设施，耗电不能超过发电，先不限制”；ARC-R352 必须有指挥室），再加上对局里放得下所需的几条（Claude 先定，见文档）：
         /// 只能有外墙段、功能设施、攻击组件、门和机关（R301）；攻击组件、门和机关要粘在一栋建筑上（Bake）；都在堡垒的地块里（HalfSize 以内）；
         /// 建筑不超过“还在的建筑”掩码装得下的数目（Terrain.MaxFortBuildings）。
         /// </summary>
@@ -27,6 +27,7 @@ namespace StarStaker.Sim
         /// true：落在产区里的那一份（ZoneFort，ARC-R314 至 R318）——坐标就是产区里的位置，零件都在产区里（离边 ZoneEdgeMargin 以上）、不碰进攻方落点（WLD-52）；
         /// 每栋按它脚下的地面放（R316），所以不查“不低于零”。
         /// </param>
+        public const string NeedsCommandRoom = "a fortress needs a command room";
         public static FortSpec Of(Blueprint bp, MatchRuleSet rules, Func<string, LevelBlueprint> findLevel = null, bool zone = false)
         {
             var s = new FortSpec();
@@ -66,9 +67,15 @@ namespace StarStaker.Sim
                 if (u.Class == PartClass.Wall) s.Walls++; else s.Facilities++;
                 if (u.Class == PartClass.Facility && u.Kind == FacilityKind.Energy) { s.Energy++; s.Supply += f.EnergyOutput; }
                 if (u.Class == PartClass.Facility && u.Kind == FacilityKind.Workshop) s.Workshops++;
+                if (u.Class == PartClass.Facility && u.Kind == FacilityKind.Command)
+                {
+                    s.Commands++;
+                    if (u.InnerLevel != null) s.Problems.Add("a command room cannot carry an inner world (it is a room of its own; enemies cannot enter or infiltrate it)");   // ARC-R354
+                }
                 PowerClass cls; s.Demand += Simulation.BuildingPower(baked, b, rules, out cls);
             }
             if (s.Energy == 0) s.Problems.Add("a fortress needs an energy facility");
+            if (s.Commands == 0) s.Problems.Add(NeedsCommandRoom);   // ARC-R352 堡垒必须有指挥室；旧的没有指挥室的堡垒补建以后才能开局（ARC-R360）
             if (s.Demand > s.Supply + 1e-3f) s.Problems.Add("needs " + s.Demand.ToString("0") + " power but makes " + s.Supply.ToString("0"));
             s.Valid = s.Problems.Count == 0;
             return s;
@@ -79,17 +86,14 @@ namespace StarStaker.Sim
     public static class Forts
     {
         public const string RegisteredPrefix = "fort:";
-        static readonly Dictionary<string, Blueprint> registered = new Dictionary<string, Blueprint>();
+        static readonly Registry<Blueprint> registered = new Registry<Blueprint>();
 
         /// <summary>登记一座，返回规则集里选它用的名字（fort:编号，编号由内容算出）。不合规矩的报错。</summary>
         public static string Register(Blueprint bp, MatchRuleSet rules)
         {
             var spec = FortSpec.Of(bp, rules);
             if (!spec.Valid) throw new ArgumentException("fortress '" + bp.Name + "' is not valid: " + string.Join("; ", spec.Problems.ToArray()));
-            string text = bp.ToText();
-            string name = RegisteredPrefix + bp.ContentId();
-            lock (registered) registered[name] = Sim.Blueprint.Parse(text);
-            return name;
+            return Put(RegisteredPrefix, bp);
         }
 
         /// <summary>落在产区里的那一份（ZoneFort，坐标是产区里的位置）：登记的名字是 zone:编号，对局按原样放、不整平（R316）。查的是产区的规矩（FortSpec zone）。</summary>
@@ -98,8 +102,13 @@ namespace StarStaker.Sim
         {
             var spec = FortSpec.Of(bp, rules, null, true);
             if (!spec.Valid) throw new ArgumentException("the fortress standing in this zone is not valid: " + string.Join("; ", spec.Problems.ToArray()));
-            string name = ZonePrefix + bp.ContentId();
-            lock (registered) registered[name] = Sim.Blueprint.Parse(bp.ToText());
+            return Put(ZonePrefix, bp);
+        }
+
+        static string Put(string prefix, Blueprint bp)
+        {
+            string name = prefix + bp.ContentId();
+            registered.Put(name, Sim.Blueprint.Parse(bp.ToText()));   // 存一份自己的：登记以后调用方再改它的那份不影响这里
             return name;
         }
         /// <summary>产区里还没有堡垒（ARC-R320 新产区没有初始堡垒）：规则集用 Pve.Fort.Layout = none。</summary>
@@ -109,7 +118,8 @@ namespace StarStaker.Sim
 
         public static Blueprint Blueprint(string name)
         {
-            lock (registered) { Blueprint b; if (registered.TryGetValue(name, out b)) return b; }
+            var found = registered.Find(name);
+            if (found != null) return found;
             throw new ArgumentException("fortress '" + name + "' is not registered here (fetch it from the server and register it before joining the room)");
         }
     }

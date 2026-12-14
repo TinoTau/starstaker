@@ -138,7 +138,7 @@ namespace StarStaker.Sim.Tests
             r.Pve.Fort.WeaponsFire = false;   // 堡垒上的攻击组件不开火（原来是把占位炮台的伤害设成 0，ARC-R298 换掉了）
             var log = new EventLog { Capacity = 1000000 };
             var s = new Simulation(r); s.Events = log;
-            int p = s.JoinPlayer(0, MatchRuleSet.UnitRifle);
+            int p = Outdoors.Out(s, s.JoinPlayer(0, MatchRuleSet.UnitRifle));
             s.Step();
             Vec2 at = new Vec2(s.Terrain.FortCentre.X - 200f, s.Terrain.FortCentre.Z);
             s.E[p].M.Pos = at; s.E[p].M.Y = s.Terrain.FieldHeight(at.X, at.Z);

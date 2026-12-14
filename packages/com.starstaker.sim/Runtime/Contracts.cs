@@ -88,6 +88,8 @@ namespace StarStaker.Sim
         void SubmitDropGear(int entity, int item);
         /// <summary>把背包里的一种素材整堆扔在脚下：material 是素材序号。</summary>
         void SubmitDropMaterial(int entity, int material);
+        /// <summary>交互键（ARC-R375）：在指挥室里，站在储物箱旁是存素材，站在传送门上是传送。</summary>
+        void SubmitInteract(int entity);
         /// <summary>选出生点（战术小队、双船，SQD-11）：point 是己方出生点的序号，下一次出生时生效。</summary>
         void SubmitSpawnChoice(int entity, int point);
     }
@@ -128,6 +130,9 @@ namespace StarStaker.Sim
         VehicleFire = 46,      // 车上的一件攻击组件开火（ARC-R269 各自瞄准、轮流开火）：A=开车的玩家 B=那件零件在蓝图里的下标 C=打的目标实体。激光炮出手即中（客户端画一道光），火炮另有弹道
         VehicleCage = 47,      // 铁笼（ARC-R268）：A=开车的玩家 B=那件零件的下标 C=0 扔出去（前摇开始）、1 落下套住了、2 落下没套住 D=套的那只动物；X、Z 是落点
         VehicleRefused = 44,  // 造不了（ARC-R251 至 R255）：A=玩家 B=原因（VehicleRefusal）
+        Stored = 49,          // 把背包里的素材存进了指挥室的储物箱（ARC-R363）：A=玩家 C=存了几份
+        PortalUsed = 50,      // 从指挥室的传送门到了载具旁（ARC-R30）：A=玩家 B=第几扇（载具名额） X、Z=落在哪
+        CommandRoomDoor = 48, // 守方玩家进、出指挥室的室内（ARC-R354）：A=玩家 B=1 进去、0 出来（出来时得到无敌，ARC-R356） X、Z=他到了哪
         InnerReturn = 42,     // 在里面的人出来了，回到入口（ARC-R212）：A=玩家 B=建筑编号 C=1 那一栋就此被渗透（ARC-R07、R12） X、Z=入口
         InnerCleared = 39,    // 内部关卡：有人到了终点（每人第一次各报一次，ARC-R188）。A=玩家 B=他失败过几次 C=1 是第一个到的（关卡就此通关） V=他从进来到碰到终点的秒数（ARC-R191、R195） D=1 是一路上房间里只有他一个人（单人速通）
         Showdown = 35,       // 战术小队进入 20 分钟决战：之后玩家不能复活（SQD-05）

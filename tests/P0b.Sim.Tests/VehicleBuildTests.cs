@@ -19,7 +19,7 @@ namespace StarStaker.Sim.Tests
         public void InAPveMatchAVehicleIsAssembledAtTheWorkshopDoorForMaterialsAndCanBeDrivenAfterTenSeconds()
         {
             var r = Pve(); var s = new Simulation(r);
-            int p = s.JoinPlayer(r.Pve.Defenders, MatchRuleSet.UnitRifle); s.Step();
+            int p = Outdoors.Out(s, s.JoinPlayer(r.Pve.Defenders, MatchRuleSet.UnitRifle)); s.Step();
             int unit = r.AddVehicleUnit(Vehicles.Buggy());
             Assert.Equal(unit, r.AddVehicleUnit(Blueprint.Parse(Vehicles.Buggy().ToText())));   // 同一份内容只加一次
             // 价钱（占位数字）：四个轮子、一块车身、一个驾驶座
@@ -51,6 +51,22 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(unit, s.E[p].Unit);
         }
 
+        // ARC-R252：在堡垒车间里造好再开出来——没有正常工作的车间就造不了（代码审查 2026-12-14 B1）
+        [Fact]
+        public void WithoutAWorkingWorkshopNoVehicleIsBuiltAndNothingIsPaid()
+        {
+            var r = Pve("Pve.SpawnBasePerSec=0", "Pve.SpawnRampPerMin=0", "Pve.EliteEverySec=100000", "Vehicles.BuildCostScale=0"); var s = new Simulation(r);
+            int p = Outdoors.Out(s, s.JoinPlayer(r.Pve.Defenders, MatchRuleSet.UnitRifle)); s.Step();
+            int unit = r.AddVehicleUnit(Vehicles.Buggy());
+            Assert.True(s.MayBuildVehicles(p));
+            int shop = -1;
+            for (int b = 0; b < s.Terrain.Fort.Units.Length; b++) if (s.Terrain.Fort.Units[b].Kind == FacilityKind.Workshop) shop = b;
+            s.InfiltrateFortBuilding(shop);   // 被渗透：照样占电，但不出结果（ARC-R56）
+            Assert.False(s.MayBuildVehicles(p));
+            Assert.Equal(-1, s.BuildVehicle(p, unit));
+            Assert.False(s.MayBuildVehicles(-1)); Assert.Equal(-1, s.BuildVehicle(-1, unit));   // 不存在的玩家：不报错
+        }
+
         // ARC-R255：PvP 的进攻方没有自家堡垒，造不了（现在 PvP 里还没有自家堡垒）；ARC-R257：PvP 不花素材
         [Fact]
         public void APvpMatchWithoutOwnFortressCannotBuildAndPvpCostsNothing()
@@ -58,7 +74,7 @@ namespace StarStaker.Sim.Tests
             var r = MatchRuleSet.Create("public-arena");
             Assert.Equal(0, Simulation.VehicleSlotCount(r));
             var s = new Simulation(MatchRuleSet.Create("public-arena", r.Params));
-            int p = s.JoinPlayer(0, MatchRuleSet.UnitRifle); s.Step();
+            int p = Outdoors.Out(s, s.JoinPlayer(0, MatchRuleSet.UnitRifle)); s.Step();
             Assert.Equal(-1, s.BuildVehicle(p, s.Rules.AddVehicleUnit(Vehicles.Buggy())));
             foreach (int c in s.Rules.VehicleCost(Vehicles.Buggy())) Assert.Equal(0, c);
             // PvE 里不花素材的测试开关（BuildCostScale=0）

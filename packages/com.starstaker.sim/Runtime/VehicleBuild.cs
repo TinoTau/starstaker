@@ -9,7 +9,7 @@ using System;
 namespace StarStaker.Sim
 {
     /// <summary>造不了的原因（VehicleRefused 事件的 B）。</summary>
-    public enum VehicleRefusal : byte { NotHere = 1, NotAVehicle = 2, NoMaterials = 3, NoRoom = 4 }
+    public enum VehicleRefusal : byte { NotHere = 1, NotAVehicle = 2, NoMaterials = 3, NoRoom = 4, NoWorkshop = 5 }
 
     public sealed partial class MatchRuleSet
     {
@@ -39,8 +39,8 @@ namespace StarStaker.Sim
             if (!Pve.Active) return cost;
             foreach (var p in bp.Parts)
             {
-                int k = (int)p.Vehicle;
-                cost[Vehicles.CostMaterial[k]] += (int)Math.Ceiling(Vehicles.CostCount[k] * Vehicles.BuildCostScale);
+                int material, count; PartCost.Of(p, this, out material, out count);   // 与堡垒零件同一张价目
+                cost[material] += (int)Math.Ceiling(count * Vehicles.BuildCostScale);
             }
             return cost;
         }
@@ -67,30 +67,56 @@ namespace StarStaker.Sim
         /// </summary>
         public int BuildVehicle(int player, int unit)
         {
-            var why = VehicleRefusal.NotHere;
-            int slot = -1;
-            if ((uint)player < (uint)Count && E[player].Kind == EntityKind.Player && E[player].Alive && E[player].Deployed && VehicleSlotCount(Rules) > 0 && Terrain.HasFort
-                && E[player].Faction == Rules.Pve.Defenders)   // 自家有堡垒的一方（PvE 里的玩家）；PvP 的进攻方没有（ARC-R255）
+            var why = FortBuilder(player) ? VehicleRefusal.NoWorkshop : VehicleRefusal.NotHere;   // 人对、堡垒里没有正常工作的车间：说清是缺车间（ARC-R252）
+            int slot = -1; Vec2 at = new Vec2(0f, 0f);
+            if (MayBuildVehicles(player))
             {
                 why = VehicleRefusal.NotAVehicle;
                 if ((uint)unit < (uint)Rules.Units.Length && Rules.Units[unit].Vehicle != null)
                 {
                     why = VehicleRefusal.NoRoom;
                     for (int k = 0; k < VehicleSlotCount(Rules) && slot < 0; k++) if (!E[VehicleFirst + k].Alive && !E[VehicleFirst + k].Deployed) slot = VehicleFirst + k;
+                    if (slot >= 0 && !WorkshopDoor(Rules.Units[unit].Radius, out at)) slot = -1;   // 车间门口都被挡住了：没地方出车
                     if (slot >= 0 && !PayForVehicle(player, Rules.Units[unit].Vehicle)) { why = VehicleRefusal.NoMaterials; slot = -1; }
                 }
             }
-            if (slot < 0) { Emit(MatchEventType.VehicleRefused, player, (int)why, E[player < Count ? player : 0].M.Pos); return -1; }
-            Vec2 at = WorkshopDoor(Rules.Units[unit].Radius);
+            if (slot < 0) { Emit(MatchEventType.VehicleRefused, player, (int)why, (uint)player < (uint)Count ? E[player].M.Pos : new Vec2(0f, 0f)); return -1; }
             Spawn(slot, EntityKind.Monster, E[player].Faction, (short)unit, Terrain.MainRoom, at, true);
             float y = Terrain.Ground(Terrain.MainRoom, at.X, at.Z, Rules.Units[unit].Radius, Terrain.FortTop + 50f);
             E[slot].M.Y = y; E[slot].M.PeakY = y; E[slot].IsCar = true;
-            E[slot].M.Facing = (float)Math.Atan2(at.Z - Terrain.FortCentre.Z, at.X - Terrain.FortCentre.X);   // 车头朝外（从车间开出去）
+            var w = Terrain.Fort.Units[WorkingWorkshop()];
+            E[slot].M.Facing = (float)Math.Atan2(at.Z - (w.Min.Z + w.Max.Z) * 0.5f, at.X - (w.Min.X + w.Max.X) * 0.5f);   // 车头背对车间（从车间开出去）
             int ticks = Ticks(Rules.Vehicles.BuildSec);
             E[slot].ReadyTick = Tick + ticks;
             Emit(MatchEventType.VehicleBuilt, slot, unit, at, ticks);
             return slot;
         }
+
+        /// <summary>
+        /// 这名玩家此刻能不能造载具（ARC-R252“在堡垒车间里造好再开出来”、R255）：活着的守方玩家，自家堡垒里有一座正常工作的车间（没被毁、有电、没被渗透）。
+        /// 宿主收到造车的请求先问这一句，不能造的不往这一局里加单位（代码审查 2026-12-14 A3）。
+        /// </summary>
+        public bool MayBuildVehicles(int player)
+        {
+            return FortBuilder(player) && WorkingWorkshop() >= 0;
+        }
+
+        /// <summary>活着的守方玩家、这一局能造载具：差的只是车间。</summary>
+        bool FortBuilder(int player)
+        {
+            return (uint)player < (uint)Count && E[player].Kind == EntityKind.Player && E[player].Alive && E[player].Deployed && VehicleSlotCount(Rules) > 0
+                && E[player].Faction == Rules.Pve.Defenders;
+        }
+
+        /// <summary>第一座正常工作的车间是哪一栋；没有返回 -1。</summary>
+        int WorkingWorkshop()
+        {
+            if (!Terrain.HasFort) return -1;
+            for (int b = 0; b < Terrain.Fort.Units.Length; b++)
+                if (Terrain.Fort.Units[b].Kind == FacilityKind.Workshop && FortBuildingWorking(b)) return b;
+            return -1;
+        }
+
 
         bool PayForVehicle(int player, Blueprint bp)
         {
@@ -106,22 +132,26 @@ namespace StarStaker.Sim
         }
 
         /// <summary>车间门口：车间那栋的外包范围中心，朝堡垒中心挪出车间的半边、车的半径、再空一米（ARC-R252“堡垒车间里造好开出来”）。没有车间就在堡垒中心。</summary>
-        Vec2 WorkshopDoor(float radius)
+        bool WorkshopDoor(float radius, out Vec2 at)
         {
-            var fort = Terrain.Fort;
-            for (int b = 0; b < fort.Units.Length; b++)
+            var u = Terrain.Fort.Units[WorkingWorkshop()];
+            var c = new Vec2((u.Min.X + u.Max.X) * 0.5f, (u.Min.Z + u.Max.Z) * 0.5f);
+            float hx = (u.Max.X - u.Min.X) * 0.5f + radius + WorkshopDoorGap, hz = (u.Max.Z - u.Min.Z) * 0.5f + radius + WorkshopDoorGap;
+            // 朝堡垒中心的那一面排在最前（原来的做法），其余三面依次试
+            Vec2 d = Terrain.FortCentre - c;
+            bool alongX = Math.Abs(d.X) >= Math.Abs(d.Z);
+            float sx = d.X >= 0f ? 1f : -1f, sz = d.Z >= 0f ? 1f : -1f;
+            Vec2[] sides = alongX ? new[] { new Vec2(sx * hx, 0f), new Vec2(0f, sz * hz), new Vec2(0f, -sz * hz), new Vec2(-sx * hx, 0f) }
+                                  : new[] { new Vec2(0f, sz * hz), new Vec2(sx * hx, 0f), new Vec2(-sx * hx, 0f), new Vec2(0f, -sz * hz) };
+            foreach (var side in sides)
             {
-                if (fort.Units[b].Kind != FacilityKind.Workshop) continue;
-                var u = fort.Units[b];
-                var c = new Vec2((u.Min.X + u.Max.X) * 0.5f, (u.Min.Z + u.Max.Z) * 0.5f);
-                Vec2 d = Terrain.FortCentre - c;
-                float len = d.Len;
-                if (len < 0.01f) return c;
-                d = d * (1f / len);
-                float half = Math.Abs(d.X) * (u.Max.X - u.Min.X) * 0.5f + Math.Abs(d.Z) * (u.Max.Z - u.Min.Z) * 0.5f;
-                return c + d * (half + radius + 1f);
+                at = c + side;
+                if (!Terrain.CircleBlocked(Terrain.MainRoom, at.X, at.Z, radius)) return true;
             }
-            return Terrain.FortCentre;
+            at = c;
+            return false;
         }
+
+        const float WorkshopDoorGap = 1f;   // 出车点离车间的墙面多远（米，几何上的间隙）
     }
 }

@@ -9,8 +9,11 @@ using System.Collections.Generic;
 
 namespace StarStaker.Sim
 {
-    /// <summary>堡垒零件的价钱（ARC-R315，数字都是占位：FortRules.Cost*；攻击组件与机关用造车的那张表 VehicleRules.CostMaterial/CostCount）。</summary>
-    public static class FortCost
+    /// <summary>
+    /// 一块零件的价钱，堡垒的和载具的都是这一处（ARC-R315 照载具的做法；数字都是占位）：外墙段、门、功能设施在 FortRules.Cost*，
+    /// 载具类的零件（车上的、堡垒上的攻击组件与机关）在 VehicleRules.CostMaterial/CostCount。造车另乘 BuildCostScale（MatchRuleSet.VehicleCost）。
+    /// </summary>
+    public static class PartCost
     {
         public static void Of(BlueprintPart p, MatchRuleSet rules, out int material, out int count)
         {
@@ -158,8 +161,8 @@ namespace StarStaker.Sim
             {
                 if (gone[i] || !Bake.IsAttachment(old[i])) continue;
                 bool held = false;
-                for (int j = 0; j < old.Length && !held; j++) if (!gone[j] && IsHost(old[j]) && oldSolids[i].Touches(oldSolids[j], Bake.GlueTolerance)) held = true;
-                for (int j = 0; j < moved.Parts.Length && !held; j++) if (IsHost(moved.Parts[j]) && oldSolids[i].Touches(newSolids[j], Bake.GlueTolerance)) held = true;
+                for (int j = 0; j < old.Length && !held; j++) if (!gone[j] && !Bake.IsAttachment(old[j]) && oldSolids[i].Touches(oldSolids[j], Bake.GlueTolerance)) held = true;
+                for (int j = 0; j < moved.Parts.Length && !held; j++) if (!Bake.IsAttachment(moved.Parts[j]) && oldSolids[i].Touches(newSolids[j], Bake.GlueTolerance)) held = true;
                 if (!held) gone[i] = true;
             }
             if (oldHealth != null && oldHealth.Length != old.Length) throw new ArgumentException("health is stored for " + oldHealth.Length + " parts; the fortress has " + old.Length);
@@ -167,7 +170,7 @@ namespace StarStaker.Sim
             var backF = new float[rules.Materials.Length]; int removedCount = 0;
             for (int i = 0; i < old.Length; i++)
             {
-                if (gone[i]) { keptIndex[i] = -1; removedCount++; int m, c; FortCost.Of(old[i], rules, out m, out c); backF[m] += c * (oldHealth != null ? oldHealth[i] : 1f); }
+                if (gone[i]) { keptIndex[i] = -1; removedCount++; int m, c; PartCost.Of(old[i], rules, out m, out c); backF[m] += c * (oldHealth != null ? oldHealth[i] : 1f); }
                 else { keptIndex[i] = parts.Count; parts.Add(old[i]); oldIndex.Add(i); }
             }
             int newFrom = parts.Count;
@@ -176,7 +179,7 @@ namespace StarStaker.Sim
             var result = new Blueprint { Name = "zone", Parts = parts.ToArray() };
             r.OldIndex = oldIndex.ToArray();
             r.Added = moved.Parts.Length; r.Removed = removedCount;
-            var add = FortCost.Sum(moved.Parts, rules);
+            var add = PartCost.Sum(moved.Parts, rules);
             for (int m = 0; m < r.Pay.Length; m++) r.Pay[m] = add[m] - (int)Math.Floor(backF[m] + 1e-4f);
 
             Baked joined;
@@ -209,8 +212,6 @@ namespace StarStaker.Sim
             return r;
         }
 
-        static bool IsHost(BlueprintPart p) { return p.Class == PartClass.Wall || p.Class == PartClass.Facility; }
-
         /// <summary>产区里那一座的外包范围（水平方向）：中心与半边长（取长的一边）。对局里土著围攻、信标、换装范围都按它（Terrain.FortCentre、FortHalf）。</summary>
         public static void Extent(Baked baked, out Vec2 centre, out float half)
         {
@@ -219,12 +220,40 @@ namespace StarStaker.Sim
             centre = new Vec2((x0 + x1) * 0.5f, (z0 + z1) * 0.5f);
             half = Math.Max(x1 - x0, z1 - z0) * 0.5f;
         }
+
+        /// <summary>
+        /// 玩家在产区堡垒里的出生点（代码审查 2026-12-14 B3）：外包范围的正中心；正中心压着零件时，往外一圈一圈找最近的空地（每圈八个方向，先东后逆时针），
+        /// 找到外包范围外面 SpawnClear 米为止。clear 是人身边要空出来的半径。
+        /// </summary>
+        public static Vec2 SpawnPoint(Baked baked, float clear)
+        {
+            Vec2 centre; float half; Extent(baked, out centre, out half);
+            if (SpawnFree(baked, centre, clear)) return centre;
+            for (float ring = SpawnRing; ring <= half + clear + SpawnRing; ring += SpawnRing)
+                for (int k = 0; k < 8; k++)
+                {
+                    var p = new Vec2(centre.X + ring * SpawnDirX[k], centre.Z + ring * SpawnDirZ[k]);
+                    if (SpawnFree(baked, p, clear)) return p;
+                }
+            return new Vec2(centre.X, centre.Z - half - clear - SpawnRing);   // 不会走到这里：最外一圈已经在外包范围外面
+        }
+
+        public const float SpawnClear = 1.5f;   // 出生点四周离零件至少这么远（米，占位：比人的半径大一圈）
+        const float SpawnRing = 2f;   // 找出生点时一圈往外挪多少（米，几何上的步长）
+        static readonly float[] SpawnDirX = { 1f, 0.70710678f, 0f, -0.70710678f, -1f, -0.70710678f, 0f, 0.70710678f }, SpawnDirZ = { 0f, 0.70710678f, 1f, 0.70710678f, 0f, -0.70710678f, -1f, -0.70710678f };
+
+        static bool SpawnFree(Baked baked, Vec2 p, float clear)
+        {
+            foreach (var b in baked.Solids.Items)
+                if (p.X > b.Min.X - clear && p.X < b.Max.X + clear && p.Z > b.Min.Z - clear && p.Z < b.Max.Z + clear) return false;
+            return true;
+        }
     }
 
     /// <summary>
     /// 一名玩家的产区（WLD-48 持续世界）在服务器与客户端之间传的样子：地貌与种子、地主仓库里的素材、立着的那一座（ZoneFort 的坐标）。
     /// 写法：第一行 “zone 地貌 种子”，第二行 “materials 份数 份数 …”（按 MatchRuleSet.Materials 的序号），
-    /// 第三行 “repair auto|manual 每块零件的耐久”（逗号分隔；全满写 -，ARC-R324、R330），之后是堡垒的蓝图文本。
+    /// 第三行 “repair auto|manual 每块零件的耐久 维修的零头”（都是逗号分隔；耐久全满写 -，ARC-R324、R330、R333），之后是堡垒的蓝图文本。
     /// </summary>
     public sealed class ZoneState
     {
@@ -233,6 +262,10 @@ namespace StarStaker.Sim
         public float[] Health;
         /// <summary>结算后自动从仓库修（ARC-R330 可以切换成自动维修）。</summary>
         public bool AutoRepair;
+        /// <summary>维修按比例扣、还不满一份的零头（ARC-R333、R335；局内、局外同一本账），按素材序号。</summary>
+        public float[] RepairOwed;
+        /// <summary>这名玩家的货币（ARC-R339：素材不够修时用它去交易所买）。</summary>
+        public long Coins;
 
         public string ToText()
         {
@@ -240,26 +273,33 @@ namespace StarStaker.Sim
             sb.Append("zone ").Append(Landform.ToString().ToLowerInvariant()).Append(' ').Append(Seed.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
             sb.Append("materials");
             foreach (int m in Materials) sb.Append(' ').Append(m.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            sb.Append("\nrepair ").Append(AutoRepair ? "auto" : "manual").Append(' ').Append(Health == null ? "-" : ZoneRepair.ListText(Health));
+            sb.Append("\ncoins ").Append(Coins.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            sb.Append("\nrepair ").Append(AutoRepair ? "auto" : "manual").Append(' ').Append(Health == null ? "-" : ZoneRepair.ListText(Health)).Append(' ').Append(ZoneRepair.ListText(RepairOwed ?? new float[Materials.Length]));
             sb.Append('\n').Append(Layout.ToText());
             return sb.ToString();
         }
 
         public static ZoneState Parse(string text)
         {
-            int a = text.IndexOf('\n'), b = a < 0 ? -1 : text.IndexOf('\n', a + 1), c = b < 0 ? -1 : text.IndexOf('\n', b + 1);
-            if (c < 0) throw new FormatException("a zone is three header lines and a blueprint");
-            string[] rep = text.Substring(b + 1, c - b - 1).Split(' ');
-            if (rep.Length != 3 || rep[0] != "repair" || (rep[1] != "auto" && rep[1] != "manual")) throw new FormatException("the third line of a zone is 'repair auto|manual <health>'");
+            int a = text.IndexOf('\n'), b = a < 0 ? -1 : text.IndexOf('\n', a + 1), w = b < 0 ? -1 : text.IndexOf('\n', b + 1), c = w < 0 ? -1 : text.IndexOf('\n', w + 1);
+            if (c < 0) throw new FormatException("a zone is four header lines and a blueprint");
+            string[] coin = text.Substring(b + 1, w - b - 1).Split(' ');
+            long coins;
+            if (coin.Length != 2 || coin[0] != "coins" || !long.TryParse(coin[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out coins)) throw new FormatException("the third line of a zone is 'coins <amount>'");
+            string[] rep = text.Substring(w + 1, c - w - 1).Split(' ');
+            if (rep.Length != 4 || rep[0] != "repair" || (rep[1] != "auto" && rep[1] != "manual")) throw new FormatException("the fourth line of a zone is 'repair auto|manual <health> <owed>'");
             string[] head = text.Substring(0, a).Split(' '), mats = text.Substring(a + 1, b - a - 1).Split(' ');
             Landform lf;
             if (head.Length != 3 || head[0] != "zone" || !Enum.TryParse(head[1], true, out lf) || !Enum.IsDefined(typeof(Landform), lf)) throw new FormatException("the first line of a zone is 'zone <landform> <seed>'");
             if (mats[0] != "materials") throw new FormatException("the second line of a zone is 'materials <counts>'");
             var z = new ZoneState { Landform = lf, Seed = int.Parse(head[2], System.Globalization.CultureInfo.InvariantCulture), Materials = new int[mats.Length - 1] };
-            for (int k = 1; k < mats.Length; k++) z.Materials[k - 1] = int.Parse(mats[k], System.Globalization.CultureInfo.InvariantCulture);
+            for (int k = 1; k < mats.Length; k++) if (!int.TryParse(mats[k], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out z.Materials[k - 1])) throw new FormatException("'" + mats[k] + "' is not a material count");
             z.Layout = Blueprint.Parse(text.Substring(c + 1));
+            z.Coins = coins;
             z.AutoRepair = rep[1] == "auto";
             z.Health = rep[2] == "-" ? null : ZoneRepair.ParseHealth(rep[2], z.Layout.Parts.Length);
+            z.RepairOwed = FloatText.ParseList(rep[3], "repair remainder");
+            if (z.RepairOwed.Length != z.Materials.Length) throw new FormatException("the repair remainder lists " + z.RepairOwed.Length + " materials; the warehouse has " + z.Materials.Length);
             return z;
         }
 

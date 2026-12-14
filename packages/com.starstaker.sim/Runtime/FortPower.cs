@@ -62,7 +62,10 @@ namespace StarStaker.Sim
         {
             cls = PowerClass.Other;
             if ((FortDown[b] & BuildingDown.Destroyed) != 0) return 0f;
-            return BuildingPower(Terrain.Fort, b, Rules, out cls);
+            float want = BuildingPower(Terrain.Fort, b, Rules, out cls);
+            // 指挥室（ARC-R366）：只有复活点时不耗电；有传送门时按绑了载具的扇数耗电，排在最前（ARC-R38、R54）
+            if (b == Terrain.CommandBuilding) { int bound = PortalsBound(); if (bound > 0) { cls = PowerClass.Portal; want += bound * Rules.Pve.Fort.Command.PortalPower; } }
+            return want;
         }
 
         /// <summary>
