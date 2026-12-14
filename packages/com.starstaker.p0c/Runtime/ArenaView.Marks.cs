@@ -95,18 +95,22 @@ namespace StarStaker.P0c
                     if (dk >= 0 && t.FortDoorIsOpen(dk)) sink = s.Max.Y - s.Min.Y - 0.15f;
                 }
                 if (deploys) { float d = arm01 != null && w < arm01.Length ? Mathf.Clamp01(arm01[w]) : 0f; sink = (1f - d) * (s.Max.Y - s.Min.Y + 0.05f); }
-                if (i == t.CommandPart)
+                int fr = i < t.FortRoomOfPart.Length ? t.FortRoomOfPart[i] : -1;
+                if (fr >= 0)
                 {
-                    // 指挥室（ARC-R370）：画它的壳——四面墙、大门、屋顶（与挡人的是同一份）；看的人在屋里时不画屋顶
-                    for (int k = 0; k < t.CommandShell.Length; k++)
+                    // 功能设施（指挥室 ARC-R370，其余 ARC-R358）：画它的壳——四面墙、大门、屋顶（与挡人的是同一份）；看的人俯视着在这间屋里时不画屋顶
+                    var shell = t.FortRooms[fr].Shell; bool cut = InsideRoom == fr;
+                    for (int k = 0; k < shell.Length; k++)
                     {
-                        if (InsideCommandRoom && k == t.CommandShell.Length - 1) continue;
-                        var q = t.CommandShell[k];
+                        if (cut && k == shell.Length - 1) continue;
+                        var q = shell[k];
                         // 看的人在屋里：墙只画下面一截（人变小了多少就画多高），不然靠近镜头的墙把屋里挡住（2026-12-14 Unity 里看到）。挡人的还是整面墙
                         float hgt = q.Half.Y * 2f, cy = q.Centre.Y;
-                        if (InsideCommandRoom) { hgt *= t.CommandScale; cy = q.Centre.Y - q.Half.Y + hgt * 0.5f; }
-                        DrawCommandShell(Matrix4x4.TRS(new Vector3(q.Centre.X, cy, q.Centre.Z), rot, new Vector3(q.Half.X * 2f, hgt, q.Half.Z * 2f)), k == t.CommandShell.Length - 1 ? col * 0.85f : col);
+                        if (cut) { hgt *= t.CommandScale; cy = q.Centre.Y - q.Half.Y + hgt * 0.5f; }
+                        DrawRoomShell(fr, Matrix4x4.TRS(new Vector3(q.Centre.X, cy, q.Centre.Z), rot, new Vector3(q.Half.X * 2f, hgt, q.Half.Z * 2f)), k == shell.Length - 1 ? col * 0.85f : col);
                     }
+                    // 大门的门槛（占位画法：一个绿色的圆）
+                    DrawMarker(new Vector3(t.FortRooms[fr].Door.X, shell[0].Centre.Y - shell[0].Half.Y, t.FortRooms[fr].Door.Z), new Color(0.35f, 0.9f, 0.45f), t.FortRooms[fr].DoorHalf * 1.6f);
                     continue;
                 }
                 Draw(box, lit, Matrix4x4.TRS(new Vector3(s.Centre.X, s.Centre.Y - sink, s.Centre.Z), rot, new Vector3(s.Half.X * 2f, s.Half.Y * 2f, s.Half.Z * 2f)), col);
@@ -208,11 +212,11 @@ namespace StarStaker.P0c
             }
         }
 
-        /// <summary>看的人自己在指挥室里：DrawFort 不画它的屋顶（ARC-R370“能够透视屋顶”）。</summary>
-        public bool InsideCommandRoom;
+        /// <summary>看的人自己俯视着在哪一间设施的室内（Terrain.FortRooms 里的编号，不在是 -1）：DrawFort 不画那间的屋顶、把它的墙画矮（ARC-R370“能够透视屋顶”）。</summary>
+        public int InsideRoom = -1;
 
         /// <summary>
-        /// 指挥室里面的东西（ARC-R361 固定布局，占位画法）：复活点、储物箱、大门的门槛。屋里的东西按人在屋里的大小画（ARC-R371：scale）。
+        /// 指挥室里面的东西（ARC-R361 固定布局，占位画法）：传送门、复活点、储物箱（大门的门槛每间设施都有，在 DrawFort 里画）。屋里的东西按人在屋里的大小画（ARC-R371：scale）。
         /// 墙和屋顶由 DrawFort 画（指挥室那一块画成它的壳）。
         /// </summary>
         public void DrawCommandInside(StarStaker.Sim.Terrain t, CommandRoomRules c, float y, int portals, int portalMask)
@@ -226,7 +230,6 @@ namespace StarStaker.P0c
             DrawMarker(new Vector3(t.CommandRespawn.X, y, t.CommandRespawn.Z), new Color(0.45f, 0.75f, 1f, 1f) * 0.6f, c.RespawnSpread * 2f + 0.5f);   // 复活点
             float k = c.Scale;
             Draw(box, lit, Trs(new Vector3(t.CommandBox.X, y + 0.5f * k, t.CommandBox.Z), 0, new Vector3(1.6f * k, 1f * k, 1f * k)), new Color(0.62f, 0.45f, 0.25f));   // 储物箱（第三步才有用）
-            DrawMarker(new Vector3(t.CommandDoor.X, y, t.CommandDoor.Z), new Color(0.35f, 0.9f, 0.45f), c.DoorHalfWidth * 1.6f);                                    // 大门的门槛
         }
 
         public void DrawMarker(Vector3 p, Color c, float size)

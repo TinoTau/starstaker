@@ -292,7 +292,8 @@ namespace StarStaker.Sim
                 }
             }
             // 在指挥室里（刚出生、刚复活，ARC-R350）：先从大门走出去，别的都放下
-            if (v.Terrain.InCommandRoom(room, me.M.Pos)) { move = (v.Terrain.CommandDoorOut - me.M.Pos).Normalized; buttons = 0; lunge = 0f; vert = 0f; ownPitch = false; }
+            int indoors = v.Terrain.FortRoomAt(room, me.M.Pos);   // 在哪一间设施的室内：先从它的大门走出去
+            if (indoors >= 0) { move = (v.Terrain.FortRooms[indoors].DoorOut - me.M.Pos).Normalized; buttons = 0; lunge = 0f; vert = 0f; ownPitch = false; }
             var cmd = InputCmd.From(move, aim, buttons, lunge);
             if (ownPitch) cmd = cmd.WithVertical(0f, pitch, false);
             else if (vert != 0f) cmd = cmd.WithVertical(vert, 0f, true);

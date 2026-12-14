@@ -34,18 +34,46 @@ namespace StarStaker.Sim
         public float SafeRadius = 8f;                 // ARC-R356“离开指挥室附近”：离大门超过这么远就不再无敌
     }
 
+    /// <summary>
+    /// 一座功能设施的室内（ARC-R358：“其他设施也是一样，都需要一个入口，己方玩家可以随时进入设施”；2026-12-14 18:35：“其他设施把大门做出来就行，内部可以先空着”）。
+    /// 每座功能设施都是这样一间：挡人的是它的壳（三面整墙、大门两侧的两段、屋顶），朝它自己 +x 的那一面中间留着大门。指挥室是其中放了复活点、储物箱、传送门的那一间。
+    /// </summary>
+    public sealed class FacilityRoom
+    {
+        public int Part, Building;      // 堡垒方块体里的第几块、第几栋建筑
+        public FacilityKind Kind;
+        public Solid Box;               // 整块的外形（朝向、大小都从它取）
+        public Solid[] Shell;           // 挡人的壳；屋顶是最后一块
+        public float InX, InZ;          // 室内净空的半长、半宽（墙里面）
+        public float DoorHalf, Porch;   // 大门的半宽；大门外沿往外多远以内算“大门口”
+        public Vec2 Door, DoorOut;      // 大门正中（墙厚的中间）、门外一步远
+
+        /// <summary>这间屋自己的坐标里的一点（x 朝大门、z 朝左右）换成地面坐标。</summary>
+        public Vec2 Point(float lx, float lz) { return new Vec2(Box.Centre.X + Box.AxisX.X * lx + Box.AxisZ.X * lz, Box.Centre.Z + Box.AxisX.Z * lx + Box.AxisZ.Z * lz); }
+        void Local(Vec2 p, out float lx, out float lz)
+        {
+            float dx = p.X - Box.Centre.X, dz = p.Z - Box.Centre.Z;
+            lx = dx * Box.AxisX.X + dz * Box.AxisX.Z; lz = dx * Box.AxisZ.X + dz * Box.AxisZ.Z;
+        }
+        /// <summary>在不在屋里（墙里面的净空；门洞不算）。</summary>
+        public bool Holds(Vec2 p) { float lx, lz; Local(p, out lx, out lz); return Math.Abs(lx) < InX && Math.Abs(lz) < InZ; }
+        /// <summary>半径 r 的身体站在 p 会不会碰到这间屋占的那块地（里面、墙、门洞）。</summary>
+        public bool Touches(Vec2 p, float r) { float lx, lz; Local(p, out lx, out lz); return Math.Abs(lx) < Box.Half.X + r && Math.Abs(lz) < Box.Half.Z + r; }
+        /// <summary>在不在大门口：门洞里（那一段墙厚），或者大门外沿往外 Porch 以内、正对着门洞。</summary>
+        public bool AtDoor(Vec2 p) { float lx, lz; Local(p, out lx, out lz); return lx >= InX && lx < Box.Half.X + Porch && Math.Abs(lz) < DoorHalf; }
+    }
+
     public sealed partial class Terrain
     {
-        /// <summary>指挥室是第几栋建筑、它是堡垒方块体里的第几块；堡垒里没有指挥室（或没有堡垒）是 -1。有几座时是编号最小的那一座（ARC-R355 只需要一个；Claude 先定）。</summary>
-        public int CommandBuilding = -1, CommandPart = -1;
-        /// <summary>挡人的壳：三面整墙、大门两侧的两段墙、屋顶（最后一块）。指挥室被毁以后不在（RebuildFortSolids）。</summary>
+        /// <summary>堡垒里每座功能设施的室内（没有堡垒、没有设施是空的）；FortRoomOfPart[i]：第 i 块方块体是哪一间，不是设施是 -1。</summary>
+        public FacilityRoom[] FortRooms = new FacilityRoom[0];
+        public int[] FortRoomOfPart = new int[0];
+        /// <summary>指挥室是哪一间（FortRooms 里的编号）、第几栋建筑、堡垒方块体里的第几块；堡垒里没有指挥室（或没有堡垒）是 -1。有几座时是编号最小的那一座（ARC-R355 只需要一个；Claude 先定）。</summary>
+        public int CommandRoom = -1, CommandBuilding = -1, CommandPart = -1;
+        /// <summary>指挥室的壳（没有指挥室是空的）、大门正中、门外一步远的地方（代打的队友朝这里走出去）、复活点、储物箱。</summary>
         public Sim.Solid[] CommandShell = new Sim.Solid[0];
-        /// <summary>大门正中（地面坐标）、门外一步远的地方（代打的队友朝这里走出去）、复活点、储物箱。</summary>
         public Vec2 CommandDoor, CommandDoorOut, CommandRespawn, CommandBox;
         CommandRoomRules commandRules;
-        Sim.Solid commandBox;          // 指挥室整块的外形（朝向、大小都从它取）
-        float commandInX, commandInZ;  // 室内净空的半长、半宽（墙里面）
-        float commandDoorHalf;         // 大门的半宽
 
         /// <summary>有指挥室而且它还在（没被打成废墟）：进得去、能在里面复活。</summary>
         public bool CommandRoomOpen { get { return CommandBuilding >= 0 && FortBuildingAlive(CommandBuilding); } }
@@ -53,78 +81,90 @@ namespace StarStaker.Sim
         public float CommandSafeSec { get { return commandRules.SafeSec; } }
 
         /// <summary>指挥室自己的坐标里的一点（x 朝大门、z 朝左右）换成地面坐标。</summary>
-        public Vec2 CommandPoint(float lx, float lz)
+        public Vec2 CommandPoint(float lx, float lz) { return FortRooms[CommandRoom].Point(lx, lz); }
+
+        void ClearFortRooms()
         {
-            var b = commandBox;
-            return new Vec2(b.Centre.X + b.AxisX.X * lx + b.AxisZ.X * lz, b.Centre.Z + b.AxisX.Z * lx + b.AxisZ.Z * lz);
+            FortRooms = new FacilityRoom[0]; FortRoomOfPart = new int[0];
+            CommandRoom = -1; CommandBuilding = -1; CommandPart = -1; CommandShell = new Sim.Solid[0];
         }
 
-        void CommandLocal(Vec2 p, out float lx, out float lz)
+        /// <summary>堡垒定型以后（AdoptFort）：给每座功能设施造出它的壳，找到指挥室、定下它室内几处的位置。服务器与客户端同一段，结果逐位相同。</summary>
+        void PlaceFortRooms(CommandRoomRules c)
         {
-            var b = commandBox; float dx = p.X - b.Centre.X, dz = p.Z - b.Centre.Z;
-            lx = dx * b.AxisX.X + dz * b.AxisX.Z; lz = dx * b.AxisZ.X + dz * b.AxisZ.Z;
-        }
-
-        /// <summary>堡垒定型以后（AdoptFort）：找到指挥室，造出它的壳，定下室内几处的位置。服务器与客户端同一段，结果逐位相同。</summary>
-        void PlaceCommandRoom(CommandRoomRules c)
-        {
-            commandRules = c; CommandBuilding = -1; CommandPart = -1; CommandShell = new Sim.Solid[0];
-            for (int i = 0; i < Fort.Solids.Items.Length && CommandPart < 0; i++)
+            commandRules = c; ClearFortRooms();
+            var rooms = new System.Collections.Generic.List<FacilityRoom>();
+            FortRoomOfPart = new int[Fort.Solids.Items.Length];
+            for (int i = 0; i < Fort.Solids.Items.Length; i++)
             {
+                FortRoomOfPart[i] = -1;
                 var part = Fort.Parts[i];
-                if (part.Class == PartClass.Facility && part.Kind == FacilityKind.Command) { CommandPart = i; CommandBuilding = Fort.UnitOfSolid[i]; }
+                if (part.Class != PartClass.Facility) continue;
+                FortRoomOfPart[i] = rooms.Count;
+                rooms.Add(MakeRoom(i, c));
+                if (part.Kind == FacilityKind.Command && CommandRoom < 0) { CommandRoom = rooms.Count - 1; CommandPart = i; CommandBuilding = Fort.UnitOfSolid[i]; }
             }
-            if (CommandPart < 0) return;
-            var p = Fort.Parts[CommandPart];
-            commandBox = Fort.Solids.Items[CommandPart];
-            var b = commandBox;
+            FortRooms = rooms.ToArray();
+            if (CommandRoom < 0) return;
+            var cr = FortRooms[CommandRoom];
+            CommandShell = cr.Shell; CommandDoor = cr.Door; CommandDoorOut = cr.DoorOut;
+            CommandRespawn = cr.Point(c.RespawnX, c.RespawnZ);
+            CommandBox = cr.Point(c.BoxX, c.BoxZ);
+        }
+
+        FacilityRoom MakeRoom(int i, CommandRoomRules c)
+        {
+            var p = Fort.Parts[i];
+            var b = Fort.Solids.Items[i];
             float hx = b.Half.X, hy = b.Half.Y, hz = b.Half.Z, t = c.WallThick, dw = c.DoorHalfWidth, side = (hz - dw) * 0.5f;   // side：大门每一侧那段墙的半长（从门边到屋角）
-            if (hz - t - dw <= 0f || hx <= t * 2f) throw new InvalidOperationException("the command room is too small for its walls and door (half size " + hx + " x " + hz + ", wall " + t + ", door half width " + dw + ")");
-            commandInX = hx - t; commandInZ = hz - t; commandDoorHalf = dw;
+            if (hz - t - dw <= 0f || hx <= t * 2f) throw new InvalidOperationException("the " + p.Kind + " facility is too small for its walls and door (half size " + hx + " x " + hz + ", wall " + t + ", door half width " + dw + ")");
             Func<float, float, float, float, float, float, Sim.Solid> piece = (lx, ly, lz, px, py, pz) =>
                 Sim.Solid.Turned(new Vec3(b.Centre.X + b.AxisX.X * lx + b.AxisY.X * ly + b.AxisZ.X * lz, b.Centre.Y + b.AxisX.Y * lx + b.AxisY.Y * ly + b.AxisZ.Y * lz, b.Centre.Z + b.AxisX.Z * lx + b.AxisY.Z * ly + b.AxisZ.Z * lz),
                     new Vec3(px, py, pz), p.Yaw, p.Pitch, p.Roll);
-            CommandShell = new[]
+            var room = new FacilityRoom { Part = i, Building = Fort.UnitOfSolid[i], Kind = p.Kind, Box = b, InX = hx - t, InZ = hz - t, DoorHalf = dw, Porch = c.DoorPorch };
+            room.Shell = new[]
             {
                 piece(-hx + t * 0.5f, 0f, 0f, t * 0.5f, hy, hz),                     // 背面的墙（-x）
                 piece(0f, 0f, hz - t * 0.5f, hx - t, hy, t * 0.5f),                  // 两侧的墙（±z）
                 piece(0f, 0f, -hz + t * 0.5f, hx - t, hy, t * 0.5f),
-                // 大门两侧的两段（+x 那一面）：从门边正好到屋角。原来多算了半个墙厚，两段各往门里伸出 0.25，门洞比 DoorHalfWidth 窄（2026-12-14 查“门口容易卡住”时发现）
+                // 大门两侧的两段（+x 那一面）：从门边正好到屋角
                 piece(hx - t * 0.5f, 0f, dw + side, t * 0.5f, hy, side),
                 piece(hx - t * 0.5f, 0f, -dw - side, t * 0.5f, hy, side),
                 piece(0f, hy - c.RoofThick * 0.5f, 0f, hx, c.RoofThick * 0.5f, hz),  // 屋顶
             };
-            CommandDoor = CommandPoint(hx - t * 0.5f, 0f);
-            CommandDoorOut = CommandPoint(hx + 1.5f, 0f);
-            CommandRespawn = CommandPoint(c.RespawnX, c.RespawnZ);
-            CommandBox = CommandPoint(c.BoxX, c.BoxZ);
+            room.Door = room.Point(hx - t * 0.5f, 0f);
+            room.DoorOut = room.Point(hx + 1.5f, 0f);
+            return room;
+        }
+
+        /// <summary>这一点在哪一间设施的室内（FortRooms 里的编号）；不在任何一间、那间已经被毁，是 -1。</summary>
+        public int FortRoomAt(int room, Vec2 p)
+        {
+            if (room != MainRoom) return -1;
+            for (int k = 0; k < FortRooms.Length; k++) if (FortBuildingAlive(FortRooms[k].Building) && FortRooms[k].Holds(p)) return k;
+            return -1;
         }
 
         /// <summary>这一点在不在指挥室里面（墙里面的净空；门洞不算）。指挥室被毁以后没有“里面”。</summary>
-        public bool InCommandRoom(int room, Vec2 p)
+        public bool InCommandRoom(int room, Vec2 p) { return CommandRoom >= 0 && FortRoomAt(room, p) == CommandRoom; }
+
+        /// <summary>半径 r 的身体站在 p 会不会碰到哪一间设施占的那块地（不许进的单位用它挡在外面，ARC-R354）。</summary>
+        public bool FortRoomKeepsOut(int room, Vec2 p, float r)
         {
-            if (CommandPart < 0 || room != MainRoom || !FortBuildingAlive(CommandBuilding)) return false;
-            float lx, lz; CommandLocal(p, out lx, out lz);
-            return Math.Abs(lx) < commandInX && Math.Abs(lz) < commandInZ;
+            if (room != MainRoom) return false;
+            for (int k = 0; k < FortRooms.Length; k++) if (FortBuildingAlive(FortRooms[k].Building) && FortRooms[k].Touches(p, r)) return true;
+            return false;
         }
 
         /// <summary>
-        /// 这一点在不在大门口：门洞里（那一段墙厚），或者大门外沿往外 DoorPorch 以内、正对着门洞。在这里人已经是屋里的小个子（PlayerMotor 的 CommandSmall），
-        /// 但还不算躲在屋里。原样大小的人只有对得很正才挤得进门洞；到门口先变小，整个门洞的宽度都走得进去（2026-12-14 用户：“门口容易卡住”）。
+        /// 这一点在不在哪一间设施的大门口。在这里人已经是屋里的小个子（PlayerMotor 的 CommandSmall），但还不算躲在屋里。
+        /// 原样大小的人只有对得很正才挤得进门洞；到门口先变小，整个门洞的宽度都走得进去（2026-12-14 用户：“门口容易卡住”）。
         /// </summary>
-        public bool AtCommandDoor(int room, Vec2 p)
+        public bool AtFortRoomDoor(int room, Vec2 p)
         {
-            if (CommandPart < 0 || room != MainRoom || !FortBuildingAlive(CommandBuilding)) return false;
-            float lx, lz; CommandLocal(p, out lx, out lz);
-            return lx >= commandInX && lx < commandBox.Half.X + commandRules.DoorPorch && Math.Abs(lz) < commandDoorHalf;
-        }
-
-        /// <summary>半径 r 的身体站在 p 会不会碰到指挥室的里面或者门洞（不许进的单位用它挡在外面，ARC-R354）。</summary>
-        public bool CommandKeepsOut(int room, Vec2 p, float r)
-        {
-            if (CommandPart < 0 || room != MainRoom || !FortBuildingAlive(CommandBuilding)) return false;
-            float lx, lz; CommandLocal(p, out lx, out lz);
-            return Math.Abs(lx) < commandBox.Half.X + r && Math.Abs(lz) < commandBox.Half.Z + r;
+            if (room != MainRoom) return false;
+            for (int k = 0; k < FortRooms.Length; k++) if (FortBuildingAlive(FortRooms[k].Building) && FortRooms[k].AtDoor(p)) return true;
+            return false;
         }
 
         /// <summary>
@@ -141,26 +181,26 @@ namespace StarStaker.Sim
     public sealed partial class Simulation
     {
         /// <summary>
-        /// 躲在指挥室里的守方玩家（ARC-R354、R372）：敌方看不到、打不到，也不算“在场的身体”。与身体留在外面去了内部世界的人（IsAway）合成一句 Untouchable。
+        /// 躲在设施室内（指挥室，或别的功能设施，ARC-R358）的守方玩家（ARC-R354、R372）：敌方看不到、打不到，也不算“在场的身体”。与身体留在外面去了内部世界的人（IsAway）合成一句 Untouchable。
         /// </summary>
         public bool Sheltered(int e)
         {
-            return Terrain.CommandPart >= 0 && (uint)e < (uint)Count && E[e].Kind == EntityKind.Player && E[e].Faction == Rules.Pve.Defenders
-                && E[e].Alive && E[e].Deployed && Terrain.InCommandRoom(E[e].M.Room, E[e].M.Pos);
+            return Terrain.FortRooms.Length > 0 && (uint)e < (uint)Count && E[e].Kind == EntityKind.Player && E[e].Faction == Rules.Pve.Defenders
+                && E[e].Alive && E[e].Deployed && Terrain.FortRoomAt(E[e].M.Room, E[e].M.Pos) >= 0;
         }
 
         /// <summary>打不到、看不到的身体：人在内部世界里（ARC-R214），或者躲在指挥室里（ARC-R372）。</summary>
         bool Untouchable(int e) { return IsAway(e) || Sheltered(e); }
 
         /// <summary>
-        /// 只有守方玩家本人走得进指挥室（ARC-R354）：开着载具的守方玩家这一步进了屋就退回去。别的单位在各自的移动里挡（Move 里的 CommandKeepsOut）。
+        /// 只有守方玩家本人走得进设施的室内（ARC-R354、R358）：开着载具的守方玩家这一步进了屋就退回去。别的单位在各自的移动里挡（Move 里的 FortRoomKeepsOut）。
         /// 进出时发一条事件（数据收集、画面用）。
         /// </summary>
-        void StepCommandRoom(int i, Vec2 from, bool wasInside)
+        void StepFortRooms(int i, Vec2 from, int wasIn)
         {
-            if (IsDriving(i) && Terrain.CommandKeepsOut(E[i].M.Room, E[i].M.Pos, Rules.Units[E[i].Unit].Radius)) { E[i].M.Pos = from; E[i].M.Vel = new Vec2(0f, 0f); return; }
-            bool inside = Terrain.InCommandRoom(E[i].M.Room, E[i].M.Pos);
-            if (inside != wasInside) Emit(MatchEventType.CommandRoomDoor, i, inside ? 1 : 0, E[i].M.Pos);
+            if (IsDriving(i) && Terrain.FortRoomKeepsOut(E[i].M.Room, E[i].M.Pos, Rules.Units[E[i].Unit].Radius)) { E[i].M.Pos = from; E[i].M.Vel = new Vec2(0f, 0f); return; }
+            int now = Terrain.FortRoomAt(E[i].M.Room, E[i].M.Pos);
+            if (now != wasIn) Emit(MatchEventType.CommandRoomDoor, i, now >= 0 ? 1 : 0, E[i].M.Pos);   // 进出哪一间设施都发（B：1 进、0 出）
         }
 
         /// <summary>守方玩家 i 在指挥室里的复活点（ARC-R350）；几个人同时复活时围着复活点散开。</summary>

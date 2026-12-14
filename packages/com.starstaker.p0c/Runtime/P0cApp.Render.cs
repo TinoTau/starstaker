@@ -49,6 +49,7 @@ namespace StarStaker.P0c
         /// <summary>(x,z) 处的地面高度（产区的高度场；八角笼、壳体为 0）。影子、镜头都以它为地面。</summary>
         const float CommandZoomSec = 0.6f, CommandCamSlack = 1.6f;   // 占位：进出指挥室镜头拉近、拉远用多久；拉近以后比“正好抵消人变小”再远这么多倍
         float commandZoom;
+        int lastIndoorRoom = -1;
         float GroundY(float x, float z) { return core.Terrain != null ? core.Terrain.FieldHeight(x, z) : 0f; }
 
         void Render()
@@ -70,7 +71,9 @@ namespace StarStaker.P0c
             if (core.Entity >= 0 && lookInit) frame = Quaternion.LookRotation(northW, lastUpW);
             FollowDriving();
             // 在指挥室里人变小了（ARC-R371）：镜头的各个尺寸跟着按同样的比例缩（进出各用 CommandZoomSec 过渡）
-            commandZoom = Mathf.MoveTowards(commandZoom, InCommandRoom ? 1f : 0f, Time.unscaledDeltaTime / CommandZoomSec);
+            int indoorNow = IndoorRoom;
+            if (indoorNow >= 0) lastIndoorRoom = indoorNow;   // 出门以后镜头、透镜还要过渡一小会儿：记着刚才那一间
+            commandZoom = Mathf.MoveTowards(commandZoom, indoorNow >= 0 ? 1f : 0f, Time.unscaledDeltaTime / CommandZoomSec);
             float bodyScale = commandZoom > 0f ? Mathf.Lerp(1f, core.Terrain.CommandScale, Mathf.SmoothStep(0f, 1f, commandZoom)) : 1f;
             cam.nearClipPlane = Mathf.Lerp(0.3f, 0.05f, commandZoom);
             if (BoxView && viewMode == 2) viewMode = 1;   // 从别的玩法带着第一人称进了箱庭：换成第三人称
@@ -159,7 +162,9 @@ namespace StarStaker.P0c
                 // 躲在指挥室里的人变小（ARC-R371）：占的圈和整个人形都按这个比例
                 // 自己按预测的运动状态（出了屋、身体还没放得下时仍是小的，MotorState.CommandSmall）；别人的快照里没有这一位，按位置
                 view.BodySize = id == core.Entity ? (core.Predicted.CommandSmall ? core.Terrain.CommandScale : 1f) : CommandScaleOf(e.Kind, e.Faction, e.Room, e.Pos);
-                view.LensSide = view.BodySize < 1f ? ArenaView.LensInside : ArenaView.LensOutside;   // 透镜按人本身在屋里还是屋外算，不按身上每一块的位置
+                // 透镜按人本身在哪间屋里（或屋外）算，不按身上每一块的位置
+                view.LensRoom = id == core.Entity ? core.Terrain.FortRoomAt(core.Predicted.Room, core.Predicted.Pos) : core.Terrain.FortRoomAt(e.Room, e.Pos);
+                view.LensSide = view.BodySize < 1f && view.LensRoom >= 0 ? ArenaView.LensInside : ArenaView.LensOutside;
                 float radius = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Radius * (e.Size > 0f ? e.Size : 1f) * view.BodySize; // 被缩小的画小一号
                 if (id != core.Entity && (view.AboveFloor(e.Y) || view.OtherRoom(e.Room))) continue;   // 上面一层的人和守卫：俯视里不画（ARC-R124）
                 view.DrawIn(id == core.Entity ? view.Room : e.Room);   // 按它所在的房间画（死了、观战时别的房间的也画）
@@ -222,7 +227,7 @@ namespace StarStaker.P0c
                 if (e.Windup) view.DrawWindup(new Vector3(e.Pos.X, e.Y, e.Pos.Z), radius); // 对手正在前摇或蓄力：看得见才有得博弈
                 if (e.Staggered) view.DrawStun(new Vector3(e.Pos.X, e.Y, e.Pos.Z), (float)clockMs);
             }
-            view.BodySize = 1f; view.LensSide = ArenaView.LensByPlace;
+            view.BodySize = 1f; view.LensSide = ArenaView.LensByPlace; view.LensRoom = -1;
 
             view.DrawIn(view.Room);
             if (core.Pve.Seen) RenderPve();

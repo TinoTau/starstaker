@@ -54,14 +54,14 @@ namespace StarStaker.Sim
         {
             var def = Rules.Units[E[i].Unit];
             Vec2 prePos = E[i].M.Pos; float preY = E[i].M.Y;
-            bool wasInCommand = Terrain.CommandPart >= 0 && Terrain.InCommandRoom(E[i].M.Room, prePos);
+            int wasIndoors = Terrain.FortRoomAt(E[i].M.Room, prePos);
             bool growth = RogMain != null;
             if (growth) { E[i].M.RogSpeed = (byte)MainLevel(i, Rog.Speed); E[i].M.Slow = (byte)Math.Round(100f * (1f - StatusSpeedMul(i))); }
             E[i].M.AttrSpeed = AttrOf(i, Attr.Speed);
             PlayerMotor.ApplyPending(ref E[i].M, seq);
             c = PlayerMotor.GateFlask(c, E[i].Shield, MaxShieldOf(i));
             var res = PlayerMotor.Step(ref E[i].M, c, Terrain, Rules, def, E[i].Faction, Field);
-            if (Terrain.CommandPart >= 0) StepCommandRoom(i, prePos, wasInCommand);   // 指挥室：只有己方玩家本人进得去（ARC-R354）
+            if (Terrain.FortRooms.Length > 0) StepFortRooms(i, prePos, wasIndoors);   // 指挥室：只有己方玩家本人进得去（ARC-R354）
             if (IsDriving(i)) RocketHits(i, res);   // 火箭跳落下来砸人（ARC-R283）；火箭跳、空中冲刺撞空中的单位（ARC-R284）
             if (growth) CrossAfterMotor(i, res, Rules.Weapons[def.Weapon]);
             if (res.Dodged) { var bw = DodgeBuffSource(i, Rules.Weapons[def.Weapon]); if (bw != null) E[i].DodgeBuffUntil = Tick + Ticks(bw.DodgeBuffSec); }

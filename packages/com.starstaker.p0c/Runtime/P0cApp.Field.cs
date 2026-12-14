@@ -16,7 +16,7 @@ namespace StarStaker.P0c
             var pv = core.Pve;
             var t = core.Terrain;
             if (t == null || !t.HasFort) return;
-            view.InsideCommandRoom = InCommandRoom && !CloseView;   // 俯视才透视屋顶、把墙画矮；第一、第三人称在屋里看到的是完整的屋子，从大门看出去（ARC-R376）
+            view.InsideRoom = CloseView ? -1 : IndoorRoom;   // 俯视才透视屋顶、把墙画矮；第一、第三人称在屋里看到的是完整的屋子，从大门看出去（ARC-R376）
             view.DrawFort(t, pv.FortBuilding01, pv.FortArmDeploy01);
             RenderCommandInside();
             // 正在修的建筑头上的维修标志（ARC-R328：己方玩家在附近才修）

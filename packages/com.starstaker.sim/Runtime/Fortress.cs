@@ -54,8 +54,8 @@ namespace StarStaker.Sim
             var stand = new System.Collections.Generic.List<Solid>(); var nav = new System.Collections.Generic.List<Solid>();
             for (int i = 0; i < Fort.Solids.Items.Length; i++)
             {
-                // 指挥室（ARC-R370）：挡人的是它的壳（四面墙、屋顶，朝外一面留着大门）；寻路仍当它是实心的一块（土著进不去，不往里找路）
-                if (FortSolidStands(i, false)) { if (i == CommandPart) stand.AddRange(CommandShell); else stand.Add(Fort.Solids.Items[i]); }
+                // 功能设施（指挥室 ARC-R370，其余 ARC-R358）：挡人的是它的壳（四面墙、屋顶，朝外一面留着大门）；寻路仍当它是实心的一块（土著进不去，不往里找路）
+                if (FortSolidStands(i, false)) { if (FortRoomOfPart[i] >= 0) stand.AddRange(FortRooms[FortRoomOfPart[i]].Shell); else stand.Add(Fort.Solids.Items[i]); }
                 if (FortSolidStands(i, true)) nav.Add(Fort.Solids.Items[i]);
             }
             Solids = new SolidSet(stand.ToArray()); NavSolids = new SolidSet(nav.ToArray());
@@ -137,14 +137,14 @@ namespace StarStaker.Sim
             FortBase = FieldHeight(spawn.X, spawn.Z); FortTop = FortBase;
             Fort = new Baked { Solids = new SolidSet(new Solid[0]), Units = new BuildingUnit[0], UnitOfSolid = new int[0], Parts = new BlueprintPart[0], Origin = new Vec3(spawn.X, FortBase, spawn.Z) };
             FortWallBits = 0; FortDoorPart = new int[0]; FortDoorOpen = 0; FortBuildingMask = 0;
-            CommandBuilding = -1; CommandPart = -1; CommandShell = new Sim.Solid[0];
+            ClearFortRooms();
         }
 
         /// <summary>定型好的堡垒交给地形：哪几栋是外墙、门、全部建筑都在。两种放法（PlaceFortress、PlaceZoneFortress）共用。</summary>
         void AdoptFort(Baked baked, FortRules f)
         {
             Fort = baked;
-            PlaceCommandRoom(f.Command);   // 指挥室的壳与室内几处的位置（ARC-R370）：下面重建方块体时用
+            PlaceFortRooms(f.Command);   // 每座功能设施的壳，指挥室室内几处的位置（ARC-R370、R358）：下面重建方块体时用
             if (Fort.Units.Length > MaxFortBuildings) throw new InvalidOperationException("the fortress has " + Fort.Units.Length + " buildings; the 'buildings still standing' mask holds " + MaxFortBuildings);
             FortWallBits = 0;
             for (int b = 0; b < Fort.Units.Length; b++) if (Fort.Units[b].Class == PartClass.Wall) FortWallBits |= 1 << b;

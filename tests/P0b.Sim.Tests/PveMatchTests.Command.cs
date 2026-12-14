@@ -229,5 +229,40 @@ namespace StarStaker.Sim.Tests
             for (int k = 0; k < 3 * r.TickHz && !s.Sheltered(p); k++) { s.SubmitInput(p, InputCmd.From(dir * -1f, 0f, 0), seq++, 0, -1f); s.Step(); }
             Assert.True(s.Sheltered(p));
         }
+
+        // ARC-R358：“其他设施也是一样，都需要一个入口，己方玩家可以随时进入设施”；2026-12-14 18:35：“其他设施把大门做出来就行，内部可以先空着”。
+        // 每座功能设施都有一间带大门的室内：己方玩家走得进去（变小、敌方打不到），土著进不去；从别的设施出来不给 30 秒无敌（那是指挥室的，ARC-R356）。
+        [Fact]
+        public void EveryFacilityHasADoorAndARoomDefendersCanWalkInto()
+        {
+            var r = Quiet(Pve(Landform.Plain, 1));
+            Log log; int p;
+            var s = Indoors(r, out log, out p);
+            var t = s.Terrain;
+            int facilities = 0;
+            for (int i = 0; i < t.Fort.Parts.Length; i++) if (t.Fort.Parts[i].Class == PartClass.Facility) { facilities++; Assert.True(t.FortRoomOfPart[i] >= 0); } else Assert.Equal(-1, t.FortRoomOfPart[i]);
+            Assert.Equal(facilities, t.FortRooms.Length);
+            Assert.True(facilities >= 3);   // 能源、车间、指挥室
+            WalkOut(s, p);
+            s.E[p].M.SafeLeft = 0;          // 指挥室给的无敌先拿掉，下面看别的设施给不给
+            for (int k = 0; k < t.FortRooms.Length; k++)
+            {
+                if (k == t.CommandRoom) continue;
+                var room = t.FortRooms[k];
+                // 摆到这间屋的门外一步远，直着走进去
+                s.E[p].M.Pos = room.DoorOut; s.E[p].M.Vel = new Vec2(0f, 0f); s.E[p].M.Y = t.FieldHeight(room.DoorOut.X, room.DoorOut.Z); s.E[p].M.Warps++;
+                WalkTo(s, p, room.Point(0f, 0f));
+                Assert.Equal(k, t.FortRoomAt(s.E[p].M.Room, s.E[p].M.Pos));
+                Assert.True(s.Sheltered(p)); Assert.True(s.E[p].M.CommandSmall);
+                Assert.False(t.InCommandRoom(s.E[p].M.Room, s.E[p].M.Pos));
+                // 土著站不进来
+                Assert.True(t.FortRoomKeepsOut(Terrain.MainRoom, room.Point(0f, 0f), r.Units[r.Pve.NativeGrunt].Radius));
+                // 走出来：恢复原样大小，没有无敌
+                WalkTo(s, p, room.Door); WalkTo(s, p, room.DoorOut);
+                Stand(s, p, 0.2);
+                Assert.False(s.Sheltered(p)); Assert.False(s.E[p].M.CommandSmall);
+                Assert.Equal(0, s.E[p].M.SafeLeft);
+            }
+        }
     }
 }

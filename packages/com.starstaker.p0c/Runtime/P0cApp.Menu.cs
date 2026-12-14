@@ -309,6 +309,7 @@ namespace StarStaker.P0c
                     string here = CommandHint();
                     if (here != null) GUI.Label(new Rect(w * 0.5f - 300, 120f, 600, 24), here, small);
                 }
+                else if (IndoorRoom >= 0) GUI.Label(new Rect(w * 0.5f - 300, 96f, 600, 24), T("inside a facility: safe in here, walking only. Go out through the door", "设施室内：屋里安全，只能走路。从大门出去"), small);
                 if (hitFlash > 0f) { var col = GUI.color; GUI.color = new Color(1, 0.2f, 0.2f, hitFlash * 1.6f); GUI.DrawTexture(new Rect(0, 0, w, h), Texture2D.whiteTexture); GUI.color = col; }
             }
             else if (!innerJoinPending)   // 内部关卡还在播闯入的镜头：不显示“观战中”

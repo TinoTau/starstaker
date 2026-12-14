@@ -10,15 +10,15 @@ namespace StarStaker.P0c
 {
     public sealed partial class P0cApp
     {
-        /// <summary>每帧开头、画任何东西之前调。俯视时两面透镜都不开。</summary>
+        /// <summary>每帧开头、画任何东西之前调。俯视时两面透镜都不开。每间功能设施的大门都有（ARC-R358）。</summary>
         void CommandLens()
         {
             var t = core.Terrain;
-            if (t.CommandPart < 0 || !CloseView) { view.SetLens(1f, null); return; }
+            if (t.FortRooms.Length == 0 || !CloseView) { view.SetLens(1f, -1, null); return; }
             var c = core.Rules.Pve.Fort.Command;
             float w = Mathf.SmoothStep(0f, 1f, commandZoom);   // 进出屋的过渡
-            if (w > 0f) view.SetLens(Mathf.Lerp(1f, t.CommandScale, w), c);
-            else view.SetLens(t.CommandRoomOpen ? 1f / t.CommandScale : 1f, c);
+            if (w > 0f) view.SetLens(Mathf.Lerp(1f, t.CommandScale, w), lastIndoorRoom, c);
+            else view.SetLens(1f / t.CommandScale, -1, c);
         }
     }
 }

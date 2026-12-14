@@ -240,7 +240,7 @@ namespace StarStaker.Sim
             if (RogMain != null) { EyeVisibility(); StatusVisibility(); }
             // 人在内部世界里（ARC-R214）：敌方看不见外面的身体，不会把它当目标；自己一方照样看得见（半透明，告诉队友他在里面）
             // 躲在指挥室里的守方玩家也一样（ARC-R372）
-            if (InnerAway.Length > 0 || Terrain.CommandPart >= 0)
+            if (InnerAway.Length > 0 || Terrain.FortRooms.Length > 0)
                 for (int t = 0; t < Count; t++)
                     if (Untouchable(t)) for (int f = 0; f < Vis.Length; f++) if (Rules.IsHostile(f, E[t].Faction)) Vis[f][t] = false;
         }

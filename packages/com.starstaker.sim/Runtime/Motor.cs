@@ -98,9 +98,10 @@ namespace StarStaker.Sim
             if (side) { c.MoveZ = 0; s.Pos = new Vec2(s.Pos.X, course.PlaneZ); s.Vel = new Vec2(s.Vel.X, 0f); }
             Vec2 startPos = s.Pos;
             // 在指挥室里（ARC-R370 至 R373）：人变小（半径、速度按 CommandScale），只能走路——不能攻击、闪避、跳、用副武器（屋里完全安全，也不能从屋里往外打）
-            bool sheltered = terrain.InCommandRoom(s.Room, s.Pos);
+            int indoors = terrain.FortRoomAt(s.Room, s.Pos);   // 在哪一间设施的室内（ARC-R358：别的设施与指挥室一样进得去）
+            bool sheltered = indoors >= 0;
             // 到了大门口就已经是小个子（整个门洞的宽度都走得进去）；出了屋要等原样大小的身体放得下才变回去（挨着墙、门边时放不下：碰撞只会挡住不会推开，在那里变大就卡死了。2026-12-14 用户在 Unity 里“门口容易卡住”）
-            s.CommandSmall = sheltered || terrain.AtCommandDoor(s.Room, s.Pos) || (s.CommandSmall && Blocked(s.Room, s.Pos, s.Pos.X, s.Pos.Z, def.Radius, terrain, rules.Zones, faction, s.Y));
+            s.CommandSmall = sheltered || terrain.AtFortRoomDoor(s.Room, s.Pos) || (s.CommandSmall && Blocked(s.Room, s.Pos, s.Pos.X, s.Pos.Z, def.Radius, terrain, rules.Zones, faction, s.Y));
             float scale = s.CommandSmall ? terrain.CommandScale : 1f;
             if (sheltered) { c.Buttons = (byte)(c.Buttons & ~(InputCmd.Light | InputCmd.Heavy | InputCmd.Secondary | InputCmd.Dodge | InputCmd.Jump | InputCmd.LungeTarget)); c.Lunge = 0; }
             var res = new MotorResult();
@@ -464,7 +465,7 @@ namespace StarStaker.Sim
             if (around != null && around.Count > 0) around.Apply(ref s, startPos, terrain, rules, def, faction);
 
             // 从指挥室的大门走出来（ARC-R356、R369、R373）：出生、复活后第一次出来得到 SafeSec 的无敌，之后再进再出不再给
-            if (sheltered && !s.CommandOut && !terrain.InCommandRoom(s.Room, s.Pos)) { s.SafeLeft = Ticks(terrain.CommandSafeSec, hz); s.CommandOut = true; }
+            if (indoors >= 0 && indoors == terrain.CommandRoom && !s.CommandOut && !terrain.InCommandRoom(s.Room, s.Pos)) { s.SafeLeft = Ticks(terrain.CommandSafeSec, hz); s.CommandOut = true; }
             // 离开安全区即失去无敌，回来也不再获得（ARE-19）
             if (s.SafeLeft > 0 && !InsideOwnSafeZone(s.Room, s.Pos, rules.Zones, faction, terrain)) s.SafeLeft = 0;
 

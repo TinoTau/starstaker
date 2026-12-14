@@ -139,6 +139,8 @@ namespace StarStaker.P0c
         }
 
         /// <summary>自己此刻在指挥室里（ARC-R370、R371）：人变小，镜头拉近，屋顶不画；屋外照样看得见。</summary>
+        /// <summary>自己在哪一间设施的室内（Terrain.FortRooms 里的编号）；不在是 -1。指挥室是其中一间（InCommandRoom）。</summary>
+        int IndoorRoom { get { return core.Entity >= 0 && core.Alive && core.Terrain != null ? core.Terrain.FortRoomAt(core.Predicted.Room, core.Predicted.Pos) : -1; } }
         bool InCommandRoom { get { return core.Entity >= 0 && core.Alive && core.Terrain != null && core.Terrain.InCommandRoom(core.Predicted.Room, core.Predicted.Pos); } }
 
         /// <summary>指挥室还在时，画它里面的东西（复活点、储物箱、门槛）。</summary>
@@ -166,7 +168,7 @@ namespace StarStaker.P0c
         float CommandScaleOf(EntityKind kind, int faction, int room, Vec2 pos)
         {
             var t = core.Terrain;
-            return t != null && t.CommandPart >= 0 && kind == EntityKind.Player && faction == core.Rules.Pve.Defenders && t.InCommandRoom(room, pos) ? t.CommandScale : 1f;
+            return t != null && t.FortRooms.Length > 0 && kind == EntityKind.Player && faction == core.Rules.Pve.Defenders && t.FortRoomAt(room, pos) >= 0 ? t.CommandScale : 1f;
         }
 
         float[] visitHealth;
@@ -175,7 +177,7 @@ namespace StarStaker.P0c
         {
             var t = core.Terrain;
             if (visitHealth == null || visitHealth.Length != t.Fort.Units.Length) { visitHealth = new float[t.Fort.Units.Length]; for (int k = 0; k < visitHealth.Length; k++) visitHealth[k] = 1f; }
-            view.InsideCommandRoom = InCommandRoom && !CloseView;
+            view.InsideRoom = CloseView ? -1 : IndoorRoom;
             view.DrawFort(t, visitHealth);
             RenderCommandInside();
             RenderEntrances(visitHealth, null);

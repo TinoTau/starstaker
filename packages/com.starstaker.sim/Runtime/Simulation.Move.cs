@@ -44,7 +44,7 @@ namespace StarStaker.Sim
                     if ((!edged || (n2.Z > r && n2.Z < max - r)) && !Terrain.MoveBlocked(room, at1.X, at1.Z, n2.X, n2.Z, r, y)) E[i].M.Pos = n2;
                 }
                 if (solidCount > 0) SolidBlocksMove(i, from);
-                if (Terrain.CommandPart >= 0 && Terrain.CommandKeepsOut(room, E[i].M.Pos, r) && !Terrain.CommandKeepsOut(room, from, r)) E[i].M.Pos = from;   // 指挥室只有己方玩家本人进得去（ARC-R354）：土著、机器人挡在门外
+                if (Terrain.FortRooms.Length > 0 && Terrain.FortRoomKeepsOut(room, E[i].M.Pos, r) && !Terrain.FortRoomKeepsOut(room, from, r)) E[i].M.Pos = from;   // 指挥室只有己方玩家本人进得去（ARC-R354）：土著、机器人挡在门外
                 // 高度：会飞的保持在地面或水面以上 FlyHeight（不超过天花板）；地面单位站在地面上，走下可行走的坡时贴着地面，落差更大则按重力坠落
                 Vec2 at = E[i].M.Pos;
                 if (flying)
