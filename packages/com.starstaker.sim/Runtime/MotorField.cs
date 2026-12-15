@@ -14,6 +14,8 @@ namespace StarStaker.Sim
         public float Gravity;   // 引力范围（三角雷 B2）；0 为没有
         public float Y;         // 它立在多高的地面上
         public float Lift;      // 打得中的实体（能量站、真眼）：身体中心离它立的地面多高
+        public Vec2 Move; public float Rise;   // 首领身上的方块：这一个 tick 它横着挪了多少、顶面升了多少（站在上面的被带着走，ARC-R514）；别的是 0
+        public int Owner1;      // 首领身上的方块：是哪个实体的（实体号加 1；0 为不是谁的）——它自己不被自己的方块挡
         public float Top;       // 顶面的高度；0 为没有顶面（无限高，外面的对战场地一直是这样）。有顶面的：脚底高过它就不挡，还能站在上面（ARC-R104）
     }
 
@@ -87,7 +89,7 @@ namespace StarStaker.Sim
         public Obstacle[] Items = new Obstacle[32];
         public int Count;
 
-        public void Clear() { Count = 0; }
+        public void Clear() { Count = 0; Bodies = 0; }
 
         /// <summary>
         /// faction 一方从 a 到 b 的一击会不会被场上的实体挡下（屏障的折线、物理掩体的圆）。只问不记：不扣实体的护盾。
@@ -129,19 +131,84 @@ namespace StarStaker.Sim
             return best;
         }
         /// <summary>
-        /// 巨大化首领身上的方块挡人、能站上去（ARC-R497、R502 至 R505）：把它此刻的每个命中体积当成一根立在它脚下地面上的柱子（半径是那个球的半径，顶面是球顶），
-        /// 走不进去、脚底高过顶面就能站在上面——就是物理掩体已有的那两条规则，没有另写。它动了，柱子跟着动，人没有被带着走：站不住就掉下来（自然甩下来）。
-        /// 服务器按模拟里的姿势加，客户端按快照里的姿势加，用的是这同一个函数。
+        /// 巨大化首领身上的方块挡人、能站上去（ARC-R497、R502 至 R505、R513 至 R515）：把它此刻的每个命中体积当成一根柱子——半径是那个球的半径，
+        /// 底在球底、顶在球顶（按方块自己的高度算：够不着底的从它底下走得过去，ARC-R515）。走不进去、脚底高过顶面就能站在上面。
+        /// last 是上一个 tick 各柱子在哪（x、顶面、z；没有就不算挪动）：这一个 tick 挪了多少记在柱子上，站在上面的被带着走（Carry）。
+        /// 服务器按模拟里的姿势加；客户端按快照里的姿势加（不带 last：预测里不带着走，人的位置由服务器的结果带着）。
         /// </summary>
-        public void AddBody(PartVolume[] vols, Vec2 pos, float feetY, float facing, int room, int faction)
+        public void AddBody(PartVolume[] vols, Vec2 pos, float feetY, float facing, int room, int faction, int owner = -1, Vec3[] last = null, bool lastValid = false)
         {
             if (vols == null) return;
             for (int k = 0; k < vols.Length; k++)
             {
                 Vec2 c; float cy;
                 HitGeometry.VolumeCentre(in vols[k], pos, feetY, facing, out c, out cy);
-                Add(new Obstacle { Kind = SecondaryKind.Mine, Flags = ObjFlags.Solid | ObjFlags.Indestructible | ObjFlags.BodyOnly, Faction = faction, Room = room, Pos = c, Body = vols[k].Radius, Y = feetY, Top = cy + vols[k].Radius });
+                var o = new Obstacle { Kind = SecondaryKind.Mine, Flags = ObjFlags.Solid | ObjFlags.Indestructible | ObjFlags.BodyOnly, Faction = faction, Room = room, Pos = c, Body = vols[k].Radius, Y = cy - vols[k].Radius, Top = cy + vols[k].Radius, Owner1 = owner + 1 };
+                if (last != null)
+                {
+                    if (lastValid) { o.Move = new Vec2(c.X - last[k].X, c.Z - last[k].Z); o.Rise = o.Top - last[k].Y; }
+                    last[k] = new Vec3(c.X, o.Top, c.Z);
+                }
+                Add(o); Bodies++;
             }
+        }
+
+        public int Bodies;   // 里面有几根首领身上的柱子
+
+        /// <summary>首领身上的一根柱子挡不挡这一步（from 到 to；脚底在 y、身高 height）：在它顶上的、整个人在它底下的不挡；本来就在里面的让他走出去。玩家、小怪、机器人同一条（ARC-R513）。</summary>
+        static bool BodyStops(in Obstacle o, Vec2 from, Vec2 to, float y, float height)
+        {
+            if (y >= o.Top - Terrain.StepEps || y + height <= o.Y) return false;
+            float r2 = o.Body * o.Body;
+            return Vec2.DistSq(to, o.Pos) < r2 && Vec2.DistSq(from, o.Pos) >= r2;
+        }
+
+        /// <summary>
+        /// 在首领的方块底下往上跳会撞头（ARC-R520）：脚底在 y、身高 height 的人，头顶上最低的那块方块的底让他的脚底最高到哪；头顶上没有方块是正无穷。
+        /// 已经和方块叠在一起的（它压下来了）不算，让他走出去。和地形的顶棚是同一种算法（Terrain.Headroom），在 PlayerMotor 里取两者里低的。
+        /// </summary>
+        public float Headroom(int room, Vec2 pos, float y, float height)
+        {
+            float best = float.PositiveInfinity;
+            for (int k = 0; k < Count; k++)
+            {
+                if ((Items[k].Flags & ObjFlags.BodyOnly) == 0 || Items[k].Room != room || Items[k].Y < y + height - Terrain.StepEps) continue;
+                if (Vec2.DistSq(pos, Items[k].Pos) < Items[k].Body * Items[k].Body && Items[k].Y - height < best) best = Items[k].Y - height;
+            }
+            return best;
+        }
+
+        /// <summary>小怪、机器人这一步有没有撞上首领身上的方块（self 是它自己的实体号：首领不被自己的方块挡）。</summary>
+        public bool BodyStopsUnit(int room, Vec2 from, Vec2 to, float y, float height, int self)
+        {
+            for (int k = 0; k < Count; k++)
+                if ((Items[k].Flags & ObjFlags.BodyOnly) != 0 && Items[k].Room == room && Items[k].Owner1 != self + 1 && BodyStops(in Items[k], from, to, y, height)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// 站在首领的方块上被带着走（ARC-R514、R519）：上一个 tick 结束时脚底正落在某根柱子的顶面上（按它上一个 tick 的位置看），就跟着它这一个 tick 的挪动一起动；
+        /// 它这一下动得比 grip（每 tick 多少米）快，人带不住，留在原地——脚下没了就掉下来（ARC-R517：晃得快就带不住）。带过去的地方被地形挡着就不带。
+        /// 返回被抬高了多少。玩家、代打队友、机器人、小怪同一条。
+        /// </summary>
+        public float Carry(int room, ref Vec2 pos, ref float y, float radius, Terrain terrain, float grip, int self = -1)
+        {
+            if (Bodies == 0) return 0f;
+            int best = -1; float bestTop = float.NegativeInfinity;
+            for (int k = 0; k < Count; k++)
+            {
+                if ((Items[k].Flags & ObjFlags.BodyOnly) == 0 || Items[k].Room != room || Items[k].Owner1 == self + 1) continue;
+                float top = Items[k].Top - Items[k].Rise;
+                if (Math.Abs(y - top) > 2f * Terrain.StepEps || Vec2.DistSq(pos, Items[k].Pos - Items[k].Move) >= Items[k].Body * Items[k].Body || top <= bestTop) continue;
+                best = k; bestTop = top;
+            }
+            if (best < 0) return 0f;
+            Vec2 mv = Items[best].Move; float up = Items[best].Rise;
+            if (mv.LenSq + up * up > grip * grip) return 0f;
+            Vec2 to = pos + mv;
+            if (terrain.MoveBlocked(room, pos.X, pos.Z, to.X, to.Z, radius, y + up)) return 0f;
+            pos = to; y += up;
+            return up;
         }
 
         public void Add(in Obstacle o)
@@ -170,6 +237,12 @@ namespace StarStaker.Sim
             for (int k = 0; k < Count; k++)
             {
                 if (Items[k].Room != s.Room || (Items[k].Flags & ObjFlags.Solid) == 0 || !ObjectShape.Stops(rules, faction, Items[k].Faction, Items[k].Flags)) continue;
+                if ((Items[k].Flags & ObjFlags.BodyOnly) != 0)
+                {
+                    if (!BodyStops(in Items[k], from, s.Pos, s.Y, rules.HeightOf(def))) continue;
+                    s.Pos = from; s.Vel = new Vec2(0f, 0f);
+                    return;
+                }
                 if (Items[k].Top > 0f && s.Y >= Items[k].Top - Terrain.StepEps) continue; // 有顶面的掩体：人在它上面，不挡
                 bool inside = Items[k].Body > 0f && Vec2.DistSq(s.Pos, Items[k].Pos) < Items[k].Body * Items[k].Body;
                 bool wasInside = Items[k].Body > 0f && Vec2.DistSq(from, Items[k].Pos) < Items[k].Body * Items[k].Body;

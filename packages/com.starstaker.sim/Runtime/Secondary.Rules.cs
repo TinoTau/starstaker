@@ -125,13 +125,20 @@ namespace StarStaker.Sim
 
         /// <summary>这一刻会影响玩家移动的实体（物理掩体、引力雷），给玩家的运动用；没有时为空。</summary>
         public readonly MotorField Field = new MotorField();
+        Vec3[][] bodyLast; int[] bodyLastTick;   // 每只首领身上的柱子上一个 tick 在哪（带着站在上面的走，ARC-R514）
         void BuildField()
         {
             Field.Clear();
             for (int k = 0; k < BossCount; k++)   // 巨大化首领身上的方块（ARC-R497）
             {
                 int b = BossAt(k);
-                if (b >= 0 && E[b].Alive && E[b].Deployed && Rules.Units[E[b].Unit].Body != null) Field.AddBody(VolumesOf(b), E[b].M.Pos, E[b].M.Y, E[b].M.Facing, E[b].M.Room, E[b].Faction);
+                if (b < 0 || !E[b].Alive || !E[b].Deployed || Rules.Units[E[b].Unit].Body == null) continue;
+                var vols = VolumesOf(b);
+                if (bodyLast == null || bodyLast.Length != Count) { bodyLast = new Vec3[Count][]; bodyLastTick = new int[Count]; }
+                bool known = bodyLast[b] != null && bodyLast[b].Length == vols.Length && bodyLastTick[b] == Tick - 1;   // 上一个 tick 也摆过：才算得出这一个 tick 挪了多少
+                if (bodyLast[b] == null || bodyLast[b].Length != vols.Length) bodyLast[b] = new Vec3[vols.Length];
+                bodyLastTick[b] = Tick;
+                Field.AddBody(vols, E[b].M.Pos, E[b].M.Y, E[b].M.Facing, E[b].M.Room, E[b].Faction, b, bodyLast[b], known);
             }
             if (RogMain == null) return;
             for (int k = 0; k < ObjectCount; k++)

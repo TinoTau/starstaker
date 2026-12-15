@@ -200,41 +200,64 @@ namespace StarStaker.Sim.Tests
             }
         }
 
-        // ARC-R497、R502 至 R505：巨大化首领身上的方块挡玩家——走不进它的腿和身子；从上面落下来站在它背上；它挪走了人就掉下来；
-        // 小怪照旧被它的圆身体挡开；方块不挡打它的攻击
+        // ARC-R497、R502 至 R505、R513 至 R519：巨大化首领身上的方块挡人——走不进它的腿；够不着底的地方（肚子底下）走得过去；从上面落下来站在它背上；
+        // 它走，站在背上的被带着走；它一下动得太快，人带不住、掉下来；小怪、机器人也按方块挡（不再按圆身体挤开）；方块不挡打它的攻击
         [Fact]
-        public void TheGrownChiefsBlocksStopPlayersAndCanBeStoodOnUntilItMovesAway()
+        public void TheGrownChiefsBlocksStopBodiesByTheirOwnHeightAndCarryWhoeverStandsOnThem()
         {
             Log log; int boss;
             var s = BossFight(out log, out boss, Rifle);
             var r = s.Rules; int p = s.SlotEntity[0];
             s.E[boss].M.StaggerLeft = 0; r.Units[s.E[boss].Unit].Brain = UnitBrain.Inert;
-            var b = s.E[boss].M.Pos; float ground = s.E[boss].M.Y;
+            var b = s.E[boss].M.Pos; float ground = s.E[boss].M.Y, face = s.E[boss].M.Facing;
+            Func<float, float, Vec2> at = (fwd, side) => { Vec2 c; float cy; HitGeometry.VolumeCentre(new PartVolume { Forward = fwd, Side = side }, s.E[boss].M.Pos, ground, s.E[boss].M.Facing, out c, out cy); return c; };
+            Vec2 sideways = at(0f, 1f) - at(0f, 0f);   // 它的侧面朝哪
             Action<Vec2, int> walk = (dir, ticks) => { for (int k2 = 0; k2 < ticks; k2++) { s.SubmitInput(p, InputCmd.From(dir, 0f, 0), seq++, 0, -1f); s.Step(); } };
-            // 1. 从左边朝它的身子走：停在方块外面，走不进去（身子的方块半宽 1.5 米；原来的圆身体半径 3.2 米会把人挡在更外面）
-            Put(s, p, b.X + 1f, b.Z + 8f);
-            walk(new Vec2(0, -1), 90);
-            float side = s.E[p].M.Pos.Z - b.Z;
-            Assert.InRange(side, 1.0f, 3.0f);
-            // 2. 从它背上方落下来：站在背上（背高 4 米半上下），不掉到地上
-            Put(s, p, b.X + 1f, b.Z, 7f);
+            // 1. 从外侧朝它的前腿走（前腿在身前 2 米、侧面 1.7 米，半径 0.55 至 0.7）：停在腿外面，走不进去
+            var from1 = at(2f, 6.5f); Put(s, p, from1.X, from1.Z);
+            walk(sideways * -1f, 90);
+            float off = Vec2.Dot(s.E[p].M.Pos - at(2f, 1.7f), sideways);
+            Assert.InRange(off, 0.3f, 1.2f);
+            // 2. 从两条腿中间朝肚子底下走（胸的方块底在 1.9 米，人高 1.8 米）：按方块自己的高度算，走得过去（原来柱子立到地面，走不过去）
+            var from2 = at(0f, 6f); Put(s, p, from2.X, from2.Z);
+            walk(sideways * -1f, 120);
+            Assert.True(Vec2.Dot(s.E[p].M.Pos - at(0f, 0f), sideways) < -3f, "the player could not walk under the belly");
+            // 2b. 在肚子底下往上跳得再高也撞头（ARC-R520）：顶到胸的方块底为止，穿不进去、上不了背
+            var under = at(1f, 0f); Put(s, p, under.X, under.Z);
+            walk(new Vec2(0, 0), 5);
+            s.E[p].M.VelY = 15f; float peak = 0f;
+            for (int k2 = 0; k2 < 40; k2++) { walk(new Vec2(0, 0), 1); peak = Math.Max(peak, s.E[p].M.Y - ground); }
+            Assert.InRange(peak, 0.05f, 0.15f);   // 胸底 1.9 米减身高 1.8 米
+            // 3. 从它背上方落下来：站在背上（背高 4 米半上下），不掉到地上
+            var back = at(1f, 0f); Put(s, p, back.X, back.Z, 7f);
             walk(new Vec2(0, 0), 60);
             Assert.InRange(s.E[p].M.Y - ground, 3.8f, 5.2f);
-            Assert.Equal(b.X + 1f, s.E[p].M.Pos.X, 1);
             // 站在背上打它：照常打得中（方块不挡攻击）
             float hp = s.E[boss].Shield;
             s.Damage(p, 0, 0, boss, r.Weapons[MatchRuleSet.WeaponRifle], 50f, 0, 0, MatchRuleSet.PartChest);
             Assert.True(s.E[boss].Shield < hp);
-            // 3. 它挪走了：人没有被带着走，掉到地上（自然甩下来）
-            Put(s, boss, b.X + 30f, b.Z);
+            // 4. 它走起来（每 tick 0.1 米，每秒 3 米）：站在背上的被带着走，还在背上（ARC-R514；原来不带着走、掉到地上）
+            Vec2 was = s.E[p].M.Pos;
+            for (int k2 = 0; k2 < 30; k2++) { Put(s, boss, s.E[boss].M.Pos.X + 0.1f, s.E[boss].M.Pos.Z); walk(new Vec2(0, 0), 1); }
+            Assert.InRange(s.E[p].M.Pos.X - was.X, 2.7f, 3.1f);
+            Assert.InRange(s.E[p].M.Y - ground, 3.8f, 5.2f);
+            // 5. 它一下动得太快（比 GripSpeed 快）：人带不住，留在原地，掉到地上（ARC-R517）
+            was = s.E[p].M.Pos;
+            Put(s, boss, s.E[boss].M.Pos.X + 30f, s.E[boss].M.Pos.Z);
             walk(new Vec2(0, 0), 60);
             Assert.InRange(s.E[p].M.Y - ground, -0.2f, 0.3f);
-            Assert.Equal(b.X + 1f, s.E[p].M.Pos.X, 1);
-            // 4. 小怪照旧被它的圆身体挡开
-            var nb = s.E[boss].M.Pos;
-            int g = Native(s, r.Pve.NativeGrunt, nb.X + 1f, nb.Z + 1f, true);
+            Assert.Equal(was.X, s.E[p].M.Pos.X, 1);
+            // 6. 小怪也按方块挡（ARC-R513）：站在它的圆身体里面、方块外面的小怪不再被挤出去；朝腿里走的一步被挡，在它头顶上面的不挡，它自己不被自己挡
+            r.Units[r.Pve.NativeGrunt].Brain = UnitBrain.Inert;
+            var gp = at(0f, 2.9f);
+            int g = Native(s, r.Pve.NativeGrunt, gp.X, gp.Z, true);
             for (int k2 = 0; k2 < 10; k2++) s.Step();
-            Assert.True((s.E[g].M.Pos - nb).Len >= r.Units[s.E[boss].Unit].Radius + r.Units[r.Pve.NativeGrunt].Radius - 0.05f, "the grunt is inside the chief");
+            Assert.True((s.E[g].M.Pos - gp).Len < 0.2f, "the grunt was pushed out by the chief's round body");
+            float gh = r.HeightOf(r.Units[r.Pve.NativeGrunt]); ground = s.E[boss].M.Y;   // 它挪到了别处，脚下的地面高度可能不一样
+            Assert.True(s.Field.BodyStopsUnit(Terrain.MainRoom, at(2f, 3f), at(2f, 1.7f), ground, gh, g));
+            Assert.False(s.Field.BodyStopsUnit(Terrain.MainRoom, at(2f, 3f), at(2f, 1.7f), ground + 6f, gh, g));
+            Assert.False(s.Field.BodyStopsUnit(Terrain.MainRoom, at(2f, 3f), at(2f, 1.7f), ground, gh, boss));
+            Assert.False(s.Field.BodyStopsUnit(Terrain.MainRoom, at(0f, 3f), at(0f, 0f), ground, gh, g));   // 肚子底下：小怪也走得过去
         }
 
         // ARC-R508：在场的每一只首领各一条血条（小队里排第几、实体、血量）随对局状态发给客户端；死了的不发

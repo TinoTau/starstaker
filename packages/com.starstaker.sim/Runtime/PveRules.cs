@@ -294,6 +294,7 @@ namespace StarStaker.Sim
         public float HitStopBaseSec = 0.05f, HitStopPerDamage = 0.0012f, HitStopMinSec = 0.06f, HitStopMaxSec = 0.18f, HitStopArmourMul = 1.3f, HitStopVehicleMaxSec = 0.09f;
         public float TripSec = 4f, TripGrow = 1.5f;   // 占位：腿被打倒一次倒地几秒；之后这条腿的门槛乘这么多（ARC-R473）
         public float PartScale = 1f;          // 部位破坏、断裂要累计的量再乘这么多（平时是 1；测试情况里调小，几刀就破，好看护甲掉落与断尾）
+        public float GripSpeed = 8f;          // 占位：首领身上的方块一下动得比这快（米每秒），站在上面的带不住、留在原地（ARC-R517）；平常走路每秒 3 米、转身每秒 90 度带得住
         public float GroundedWithin = 0.4f;
         public float StrikeFromHeight = 4f;   // 占位：招式打不打得到，看从首领身体这么高的地方到目标之间有没有东西挡着（外墙 6 米高，挡得住）   // 占位：脚离地面不超过这么多算“踩在地上”（踩踏的震波只打这样的；跳起来躲得开）
     }

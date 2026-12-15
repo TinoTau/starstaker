@@ -20,6 +20,7 @@ namespace StarStaker.Sim
                 // 与玩家同一条通行规则（Terrain.MoveBlocked）；涉水减速也相同（WLD-87）。会飞的悬在地面以上，所以坡、水都碰不到它
                 float step = Dt * (!flying && Terrain.WaterLevel - E[i].M.Y > Rules.ShallowWaterDepth ? Rules.ShallowWaterSpeedFactor : 1f);
                 if (!flying && Terrain.Movers.Length > 0) Terrain.Carry(room, ref E[i].M.Pos, ref E[i].M.Y, r);   // 站在会动的方块体上：与玩家同一条规则（球面上的也是，ARC-R166）
+                if (!flying && Field.Bodies > 0) Field.Carry(room, ref E[i].M.Pos, ref E[i].M.Y, r, Terrain, Rules.Pve.Boss.GripSpeed * Dt, i);   // 站在首领的方块上：与玩家同一条（ARC-R519）
                 Vec2 from = E[i].M.Pos; float y = E[i].M.Y;
                 // 与玩家同一条走法（ARC-R166）：按房间的形状走一步（平地上就是加上位移）；顶着墙（方块体、球面上的弯方块）就沿墙面走，走不成再两个方向分开试。
                 // 关卡坐标里的场地有边（离边不到半径不走）；球面房间没有边
@@ -44,6 +45,7 @@ namespace StarStaker.Sim
                     if ((!edged || (n2.Z > r && n2.Z < max - r)) && !Terrain.MoveBlocked(room, at1.X, at1.Z, n2.X, n2.Z, r, y)) E[i].M.Pos = n2;
                 }
                 if (solidCount > 0) SolidBlocksMove(i, from);
+                if (Field.Bodies > 0 && Field.BodyStopsUnit(room, from, E[i].M.Pos, E[i].M.Y, Rules.HeightOf(def), i)) E[i].M.Pos = from;   // 首领身上的方块也挡小怪、机器人（ARC-R513）
                 if (Terrain.FortRooms.Length > 0 && Terrain.FortRoomKeepsOut(room, E[i].M.Pos, r, E[i].M.Y) && !Terrain.FortRoomKeepsOut(room, from, r, E[i].M.Y)) E[i].M.Pos = from;   // 指挥室只有己方玩家本人进得去（ARC-R354）：土著、机器人挡在门外
                 // 高度：会飞的保持在地面或水面以上 FlyHeight（不超过天花板）；地面单位站在地面上，走下可行走的坡时贴着地面，落差更大则按重力坠落
                 Vec2 at = E[i].M.Pos;
@@ -123,8 +125,8 @@ namespace StarStaker.Sim
             if (pi && pj) return;
             UnitDef di = Rules.Units[E[i].Unit], dj = Rules.Units[E[j].Unit];
             if (di.Immovable && dj.Immovable) return;
-            // 有方块体的首领对玩家不按一个圆挡：挡玩家的是它身上的方块（MotorField.AddBody，ARC-R497）；小怪、机器人、载具照旧被这个圆挡开（ARC-R502）
-            if ((pi && dj.Body != null) || (pj && di.Body != null)) return;
+            // 有方块体的首领不按一个圆挡：挡人的是它身上的方块（MotorField.AddBody，ARC-R497）；小怪、机器人、载具也一样（ARC-R513，原来照旧被这个圆挡开）
+            if (dj.Body != null || di.Body != null) return;
             bool solid = di.Immovable || dj.Immovable;
             // 正在归位的守卫（ARC-R115、R119）从玩家身上穿过去：横版里它绕不开、跳不过，不然路上站个人它就回不了岗位
             if ((pi || pj) && !solid && (E[i].Homing || E[j].Homing)) return;

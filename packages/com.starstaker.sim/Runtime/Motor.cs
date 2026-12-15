@@ -121,6 +121,7 @@ namespace StarStaker.Sim
             if (s.HangLeft > 0) s.HangLeft--;
             // 站在会动的方块体上：先被它带着走（位置、高度、起落点一起动，不算坠落也不算起跳）
             if (terrain.Movers.Length > 0) s.PeakY += terrain.Carry(s.Room, ref s.Pos, ref s.Y, def.Radius);   // 球面上的会动的方块体也是这一条（ARC-R166）
+            if (around != null && around.Bodies > 0) s.PeakY += around.Carry(s.Room, ref s.Pos, ref s.Y, def.Radius, terrain, rules.Pve.Boss.GripSpeed / rules.TickHz);   // 站在首领的方块上也被带着走（ARC-R514）
             bool onCover = around != null && around.Count > 0 && s.Y <= around.TopUnder(s.Room, s.Pos, s.Y) + GroundEps; // 站在物理掩体的顶面上
             bool grounded = onCover || s.Y <= terrain.Ground(s.Room, s.Pos.X, s.Pos.Z, def.Radius, s.Y) + GroundEps;
             bool onField = grounded && s.Y <= terrain.FieldHeight(s.Pos.X, s.Pos.Z) + GroundEps; // 站在地面（高度场）上，而不是掩体或顶棚上
@@ -423,6 +424,7 @@ namespace StarStaker.Sim
             else if (ny > Math.Min(rules.Ceiling, shape.Top)) { ny = Math.Min(rules.Ceiling, shape.Top); if (s.VelY > 0f) s.VelY = 0f; }   // 星球房间有自己的天花板（ARC-R168）
             // 头顶有顶棚：顶到板底为止
             float head = terrain.Headroom(s.Room, s.Pos.X, s.Pos.Z, r, s.Y);
+            if (around != null && around.Bodies > 0) head = Math.Min(head, around.Headroom(s.Room, s.Pos, s.Y, rules.HeightOf(def)));   // 首领的方块底下也撞头（ARC-R520）
             if (ny > head) { ny = head; if (s.VelY > 0f) s.VelY = 0f; }
             float ground = terrain.Ground(s.Room, s.Pos.X, s.Pos.Z, r, s.Y);
             if (around != null && around.Count > 0) { float coverTop = around.TopUnder(s.Room, s.Pos, s.Y); if (coverTop > ground) ground = coverTop; }
