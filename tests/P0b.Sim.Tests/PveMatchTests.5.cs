@@ -386,11 +386,12 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void TheOctagonIsUntouchedByThePveMatch()
         {
-            // 八角笼的规则集里没有 PvE 对局：没有堡垒、没有多出来的实体与阵营；快照里也没有对局状态段（WireTests 的读法读得完）
-            var r = MatchRuleSet.PublicArena();
-            Assert.False(r.Pve.Active); Assert.Equal(3, r.FactionCount);
+            // 不是 PvE 的对战规则集里没有 PvE 对局：没有堡垒、没有多出来的实体与阵营；快照里也没有对局状态段（WireTests 的读法读得完）
+            var r = MatchRuleSet.SphereArena();   // 原来用的是独立的八角笼（已删，STN-R28）；换成另一个没有 PvE、没有成长线的对战场地
+            Assert.False(r.Pve.Active); Assert.Equal(r.Factions.Length + 1, r.FactionCount);
             var s = new Simulation(r);
-            Assert.Equal(8, s.Count); Assert.False(s.Terrain.HasFort); Assert.Equal(PvePhase.None, s.Phase); Assert.Equal(-1, s.BossEntity);
+            int seats = 0; foreach (var f in r.Factions) seats += f.Players;
+            Assert.Equal(seats, s.Count); Assert.False(s.Terrain.HasFort); Assert.Equal(PvePhase.None, s.Phase); Assert.Equal(-1, s.BossEntity);
             for (int k = 0; k < 300; k++) s.Step();
             Assert.Equal(PvePhase.None, s.Phase); Assert.Equal(0, s.MatchTick);
             Assert.Equal(3, Proto.KindCount);

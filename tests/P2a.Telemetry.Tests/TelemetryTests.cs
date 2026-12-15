@@ -199,11 +199,11 @@ namespace StarStaker.Telemetry.Tests
             // 服务器重启之后，下一局是 PvP（八角笼，没有成长线）：进场用的就是存着的那把激光枪
             using (var store = new LoadoutStore(file))
             {
-                var arena = MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f });
+                var arena = MatchRuleSet.Create("station", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f });
                 var host = new ArenaHost(arena, 0);
                 int id = host.Connect(new Sink());
                 host.SetSavedLoadout(id, store.Load(who));
-                host.Receive(id, buf, new ClientCore().WriteHello(buf, 0, Proto.TierNone, "p"), 0);
+                host.Receive(id, buf, new ClientCore().WriteHello(buf, Proto.SideAuto, Proto.TierNone, "p"), 0);
                 Assert.Equal(MatchRuleSet.UnitLaser, host.Sim.E[host.GetSession(id).Entity].Unit);
                 // 再下一局是 PvE：整身都在
                 var host2 = new ArenaHost(pve, 0);

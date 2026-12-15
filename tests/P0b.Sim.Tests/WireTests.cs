@@ -87,7 +87,7 @@ namespace StarStaker.Sim.Tests
         {
             int types = Enum.GetValues(typeof(MatchEventType)).Length;
             Assert.Equal(types, new EventLog().CountByType.Length);
-            Assert.Equal(types, new ArenaHost(MatchRuleSet.PublicArena(), 0).EventCounts.Length);
+            Assert.Equal(types, new ArenaHost(MatchRuleSet.Station(), 0).EventCounts.Length);
         }
 
         [Fact]
@@ -293,10 +293,10 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void TerrainOfA768MetreMapArrivesInChunksAndIsIdentical()
         {
-            // 768 米场地的位图有 22 万字节，一条消息装不下：服务器分片发，客户端收齐后再换地形
+            // 768 米、摆得很密的场地的位图一条消息装不下：服务器分片发，客户端收齐后再换地形
             var t = new Terrain(768f);
             var rng = new Rng(5);
-            for (int k = 0; k < 20000; k++) t.Set(rng.Range(0, 768), rng.Range(0, 768), true);
+            for (int k = 0; k < 200000; k++) t.Set(rng.Range(0, 768), rng.Range(0, 768), true);   // 摆得够密：位图下发前会把成片的 0 压掉（v118），稀的压完一条消息就装下了
             var bits = t.PackBits();
             Assert.True(bits.Length > Proto.MaxMessage, "bitmap " + bits.Length);
             var buf = new byte[Proto.MaxMessage];

@@ -40,6 +40,7 @@ namespace StarStaker.Telemetry
             if (!have.Contains("autorepair")) using (var c = db.CreateCommand()) { c.CommandText = "ALTER TABLE zones ADD COLUMN autorepair INTEGER NOT NULL DEFAULT 0"; c.ExecuteNonQuery(); }
             if (!have.Contains("owed")) using (var c = db.CreateCommand()) { c.CommandText = "ALTER TABLE zones ADD COLUMN owed TEXT NOT NULL DEFAULT ''"; c.ExecuteNonQuery(); }
             CreateExchange();
+            CreateColony();
         }
 
         static void CheckKey(string player) { if (string.IsNullOrEmpty(player) || player.Length > LoadoutStore.KeyMax) throw new ArgumentException("player key is empty or longer than " + LoadoutStore.KeyMax); }

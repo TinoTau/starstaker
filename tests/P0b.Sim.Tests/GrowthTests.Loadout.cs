@@ -99,7 +99,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(WearResult.Ok, s.TryWear(p, Loadout.Parse("weapon:rifle:1-0-0;sec:mine"), out why));
             Assert.Equal(Rifle, s.E[p].Unit);
             // PvP：在己方安全区里换，主副武器与全部装备共享 60 秒冷却（R008.2、EQP-58）
-            var arena = new Simulation(MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
+            var arena = new Simulation(MatchRuleSet.Create("shell-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));   // 一种有己方安全区的 PvP：壳中斗（原来用的独立八角笼已删，STN-R28；空间站的笼子里不能换装备，ARE-12）
             int a = arena.JoinPlayer(0, Rifle);
             arena.Step();
             Assert.True(arena.CanSwitchHere(a));                                                       // 刚出生：在己方安全区里

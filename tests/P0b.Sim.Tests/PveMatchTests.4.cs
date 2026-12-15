@@ -178,7 +178,7 @@ namespace StarStaker.Sim.Tests
             Assert.True(PlayerMotor.Blocked(0, new Vec2(b + 0.2f, z), b - 0.2f, z, 0.45f, t, zones, 0, y)); // 往缓冲带里走：挡住
             Assert.True(PlayerMotor.Blocked(0, new Vec2(b - 2f, z), b - 2.5f, z, 0.45f, t, zones, 0, y));   // 已经在里面：不能更深
             Assert.False(PlayerMotor.Blocked(0, new Vec2(b - 2f, z), b - 1.5f, z, 0.45f, t, zones, 0, y));  // 但可以往外走
-            Assert.Equal(0f, MatchRuleSet.PublicArena().EdgeBuffer);                                      // 八角笼没有缓冲带
+            Assert.Equal(0f, MatchRuleSet.Station().EdgeBuffer);                                         // 空间站（八角笼在里面）没有缓冲带
         }
 
         [Fact]

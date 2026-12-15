@@ -74,6 +74,9 @@ namespace StarStaker.P0c
             int indoorNow = IndoorRoom;
             if (indoorNow >= 0) lastIndoorRoom = indoorNow;   // 出门以后镜头、透镜还要过渡一小会儿：记着刚才那一间
             commandZoom = Mathf.MoveTowards(commandZoom, indoorNow >= 0 ? 1f : 0f, Time.unscaledDeltaTime / CommandZoomSec);
+            // 从指挥室里离开这一局：还没连上下一处的那几帧没有场地；连上以后的场地（空间站）没有指挥室——都不按指挥室的比例缩
+            // （r367 只管了没有场地的那几帧；r383 在 Unity 里从指挥室点 leave 回空间站，这里仍报空引用：新场地没有指挥室的数值）
+            if (core.Terrain == null || core.Terrain.CommandBuilding < 0) commandZoom = 0f;
             float bodyScale = commandZoom > 0f ? Mathf.Lerp(1f, core.Terrain.CommandScale, Mathf.SmoothStep(0f, 1f, commandZoom)) : 1f;
             cam.nearClipPlane = Mathf.Lerp(0.3f, 0.05f, commandZoom);
             if (BoxView && viewMode == 2) viewMode = 1;   // 从别的玩法带着第一人称进了箱庭：换成第三人称
@@ -191,7 +194,7 @@ namespace StarStaker.P0c
                     view.Alpha = AwayInside(id) ? GhostAlpha : 1f;
                     var selfCar = core.Rules.UnitDefAt(e.Unit).Vehicle;
                     if (selfCar != null) DrawDriven(id, core.Unit, sp + HitCarShake(), core.Predicted.Facing, e.Faction, -1f, core.Predicted.DashLeft > 0, new Vector3(core.Predicted.DashDir.X, 0f, core.Predicted.DashDir.Z), core.Predicted.RocketJump && core.Predicted.VelY > 0f, core.Predicted.NoPower);   // 开着蓝图搭的载具：画车（ARC-R229），零件按机构此刻的位置（ARC-R270），移动组件动起来、火箭风扇（ARC-R289）
-                    else view.DrawPlayer(sp, core.Predicted.Facing, e.Faction, e.Unit, e.Golden, core.Predicted.SafeLeft > 0, core.Predicted.InvulnLeft > 0, -1f, true, radius, sPose);
+                    else view.DrawPlayer(sp, core.Predicted.Facing, e.Faction, e.Unit, e.Golden, core.Predicted.SafeLeft > 0, core.Predicted.InvulnLeft > 0, -1f, true, radius * StationBodyScale(e.Faction, e.Golden), sPose);
                     if (core.Predicted.Chute) view.DrawChute(sp, e.Faction);   // 降落伞（ARC-R245）；别人的在下面画（ARC-R289）
                     view.Alpha = 1f;
                     if (core.Predicted.WindLeft > 0 || core.Predicted.ChargeTicks > 0) view.DrawWindup(sp, radius);
@@ -224,7 +227,7 @@ namespace StarStaker.P0c
                 view.Alpha = AwayInside(id) ? GhostAlpha : 1f;   // 人在建筑的内部世界里：留在外面的身体半透明（ARC-R214）
                 var theirCar = core.Rules.UnitDefAt(e.Unit).Vehicle;
                 if (theirCar != null) { DrawDriven(id, e.Unit, ep, e.Facing, e.Faction, e.Shield01, e.RocketDash, Vector3.zero, e.RocketUp, e.NoPower); view.Alpha = 1f; continue; }   // 别人开着蓝图搭的载具：和自己的同一段画法（ARC-R289）
-                view.DrawPlayer(ep, e.Facing, e.Faction, e.Unit, e.Golden, e.Safe, e.Dodging, e.Shield01, false, radius,
+                view.DrawPlayer(ep, e.Facing, e.Faction, e.Unit, e.Golden, e.Safe, e.Dodging, e.Shield01, false, radius * StationBodyScale(e.Faction, e.Golden),
                     Animate(id, ep, e.Windup, false, 0f, false, false, false, e.Staggered, e.Dodging, e.Beam && e.BeamTarget != -2, clockMs));
                 view.Alpha = 1f;
                 if (e.Chute) view.DrawChute(ep, e.Faction);   // 别人的降落伞（ARC-R245、R289）
@@ -234,6 +237,8 @@ namespace StarStaker.P0c
             view.BodySize = 1f; view.LensSide = ArenaView.LensByPlace; view.LensRoom = -1;
 
             view.DrawIn(view.Room);
+            RenderStation();   // 空间站圆环中心的轮毂（V0.27.5）
+            RenderZoneShip();  // 产区里停在落点的运输船（STN-R33）
             if (core.Pve.Seen) RenderPve();
             else if (core.Terrain != null && core.Terrain.HasFort) RenderVisitFort();   // 闲逛（ARC-R216）：没有 PvE 对局，堡垒好好的，入口开着
             core.GetProjectiles(clockMs, projs);
@@ -378,7 +383,7 @@ namespace StarStaker.P0c
                     }
                     case MatchEventType.ZoneEvent: Feed(ZoneText(e.A, e.B)); break;
                     case MatchEventType.TerrainChanged: Feed("terrain changed: everyone back to the safe zone"); break;
-                    case MatchEventType.Removed: Feed(Name(e.A) + " held the gold edge two rounds in a row and was sent out"); break;
+                    case MatchEventType.Removed: Feed(Name(e.A) + (e.B == Simulation.RemovedToHall ? " held the gold edge two rounds in a row: out of the cage, golden and bigger for 10 minutes" : " held the gold edge two rounds in a row and was sent out")); break;
                     case MatchEventType.Explode:
                         blasts.Add(new Blast { Pos = new Vector3(e.X, e.P / 100f, e.Z), Radius = e.V, At = clockMs });
                         break;

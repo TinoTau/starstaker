@@ -211,7 +211,7 @@ namespace StarStaker.P0c
             string text = pending.ToString();
             bool changed = text != core.Worn && !(core.Worn.Length == 0 && text == "sec:" + (g.SecKind < 0 ? "none" : SetKeys[g.SecKind]));
             bool canApply = problem == null && changed && g.CanSwitch && g.SwitchTicks == 0;
-            string button = problem != null ? T("not allowed", "不合规") : !changed ? T("nothing to change", "没有改动") : !g.CanSwitch ? T("only inside the fortress", "只能在堡垒里换") : g.SwitchTicks > 0 ? T("wait ", "冷却 ") + Mathf.CeilToInt(g.SwitchTicks / (float)hz) + T(" s", " 秒") : T("APPLY", "换上");
+            string button = problem != null ? T("not allowed", "不合规") : !changed ? T("nothing to change", "没有改动") : !g.CanSwitch ? (InStation ? T("only at the storage box", "只能在储物箱旁换") : T("only inside the fortress", "只能在堡垒里换")) : g.SwitchTicks > 0 ? T("wait ", "冷却 ") + Mathf.CeilToInt(g.SwitchTicks / (float)hz) + T(" s", " 秒") : T("APPLY", "换上");
             var ar = new Rect(body.x + 16f, body.y + 478f, 268f, 34f);
             Panel(ar, canApply ? new Color(0.75f, 0.95f, 0.78f) : new Color(0.85f, 0.85f, 0.85f));
             GUI.Label(ar, button, inkCentre);
@@ -277,7 +277,7 @@ namespace StarStaker.P0c
             var box = new Rect(x0 + 570f, y0, 410f, 530f);
             Panel(box);
             GUI.Label(new Rect(box.x + 14f, box.y + 8f, 200f, 24f), T("ITEM BOX", "仓库"), inkBig);
-            GUI.Label(new Rect(box.x + 200f, box.y + 12f, 200f, 20f), g.CanSwitch ? T("in the fortress", "在堡垒里") : T("not activated out here: equip inside the fortress", "野外未充能激活：回堡垒才能装备"), ink);
+            GUI.Label(new Rect(box.x + 200f, box.y + 12f, 200f, 20f), InStation ? (g.CanSwitch ? T("at the storage box", "在储物箱旁") : T("change gear at the storage box in the public hall", "到公共大厅的储物箱旁才能换装备")) : g.CanSwitch ? T("in the fortress", "在堡垒里") : T("not activated out here: equip inside the fortress", "野外未充能激活：回堡垒才能装备"), ink);
             int[] tabs = { (int)GearSlot.Weapon, (int)GearSlot.Helmet, (int)GearSlot.Necklace, (int)GearSlot.Armor, (int)GearSlot.Gloves, (int)GearSlot.Legs, (int)GearSlot.Shoes };
             for (int t = 0; t < tabs.Length; t++)
             {

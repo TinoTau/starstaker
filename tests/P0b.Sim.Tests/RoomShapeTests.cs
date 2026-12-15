@@ -15,7 +15,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void EveryArenaRuleSetGivesExactlyOneRoomAndTheMatchTerrainHoldsIt()
         {
-            foreach (var r in new[] { MatchRuleSet.PublicArena(), MatchRuleSet.SphereArena(), MatchRuleSet.ShellArena() })
+            foreach (var r in new[] { MatchRuleSet.Station(), MatchRuleSet.SphereArena(), MatchRuleSet.ShellArena() })
             {
                 var rooms = r.MakeRooms();
                 Assert.Equal(1, rooms.Count);
@@ -102,7 +102,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void FieldObjectsInAnotherRoomNeitherStopAttacksNorCarryPeople()
         {
-            var rules = MatchRuleSet.PublicArena();
+            var rules = MatchRuleSet.Station();
             var f = new MotorField();
             // 一块有顶面、有实体的敌方掩体放在 1 号房间
             f.Add(new Obstacle { Kind = SecondaryKind.Barrier, Flags = ObjFlags.Solid, Faction = 1, Room = 1, Pos = new Vec2(10f, 10f), Facing = 0f, Width = 4f, Body = 1f, Top = 1f });

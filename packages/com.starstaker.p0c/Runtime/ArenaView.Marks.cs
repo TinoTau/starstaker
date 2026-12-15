@@ -82,6 +82,12 @@ namespace StarStaker.P0c
                 }
                 if (deploys) { float d = arm01 != null && w < arm01.Length ? Mathf.Clamp01(arm01[w]) : 0f; sink = (1f - d) * (s.Max.Y - s.Min.Y + 0.05f); }
                 int fr = i < t.FortRoomOfPart.Length ? t.FortRoomOfPart[i] : -1;
+                if (fr >= 0 && t.FortRooms[fr].Open)
+                {
+                    // 港口（STN-R40）：一座带斜坡的高台——台面、斜坡各按自己的朝向画（斜坡是斜的），台面上画停机坪的标志
+                    DrawPortDeck(t.FortRooms[fr], lean, col);
+                    continue;
+                }
                 if (fr >= 0)
                 {
                     // 功能设施（指挥室 ARC-R370，其余 ARC-R358）：画它的壳——四面墙、大门、屋顶（与挡人的是同一份）；看的人俯视着在这间屋里时不画屋顶

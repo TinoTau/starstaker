@@ -174,7 +174,7 @@ namespace StarStaker.Sim.Tests
 
             // 遗迹：成排的残墙，限高同八角笼（WLD-23），墙高过限高；出生点周围没有墙
             var rr = Zone(Landform.Ruins); var ruins = new Simulation(rr).Terrain;
-            Assert.Equal(MatchRuleSet.PublicArena().Ceiling, rr.Ceiling);
+            Assert.Equal(MatchRuleSet.OctagonCeiling, rr.Ceiling);
             Assert.True(ruins.Obstacles.Length > 100);
             Assert.True(ruins.CoverHeight > rr.Ceiling);
             foreach (var ob in ruins.Obstacles)

@@ -42,7 +42,14 @@ namespace StarStaker.P0c
         {
             CineStop(); bool test = localMatch != null;
             if (!test && outerQuery != null) { string back = outerQuery; outerQuery = null; StartTransit(false); NetClose(); ConnectTo(back, false); return; }   // 回外面：也走通道（ARC-R215）
-            if (!test) SaveStats(); NetClose(); phase = test ? localBack : driveBack ? Phase.Editor : Phase.Menu; status = ""; driveBack = false;   // 从载具编辑器去试开的：回编辑器
+            bool toStation = !test && !driveBack;   // 联网打完一局：回空间站（STN-R30）；试玩的回它来的地方，从载具编辑器去试开的回编辑器
+            if (!test) SaveStats(); NetClose(); phase = test ? localBack : driveBack ? Phase.Editor : Phase.Menu; status = ""; driveBack = false;
+            if (toStation)
+            {
+                // 回空间站的过场（STN-R38）：运输船从宇宙进机库，下船走进传送装置，传送到指挥室
+                BeginTravel(T("transport ship: back into the hangar... through the teleporter to the command bridge", "运输船：飞回空间站，驶入机库……走进传送装置，传送到指挥室"));
+                GoStation();
+            }   // 从载具编辑器去试开的：回编辑器
         }
 
         /// <summary>
@@ -186,7 +193,9 @@ namespace StarStaker.P0c
         void RenderVisitFort()
         {
             var t = core.Terrain;
-            if (visitHealth == null || visitHealth.Length != t.Fort.Units.Length) { visitHealth = new float[t.Fort.Units.Length]; for (int k = 0; k < visitHealth.Length; k++) visitHealth[k] = 1f; }
+            // 游历里没有战斗，每栋的耐久就是开局的（STN-R43：上一局打成废墟、还没修的，游历时画成废墟）
+            if (visitHealth == null || visitHealth.Length != t.Fort.Units.Length) visitHealth = new float[t.Fort.Units.Length];
+            for (int k = 0; k < visitHealth.Length; k++) visitHealth[k] = t.FortStartHealth != null ? t.FortStartHealth[k] : 1f;
             view.InsideRoom = CloseView ? -1 : IndoorRoom;
             // 闲逛时堡垒上的机关自己来回动（ARC-R389）：只是画面，按 tick 摆，看同一个产区的人看到的一样
             if (visitRigOf != t.Fort) { visitRigOf = t.Fort; visitRig = FortMechanisms.Rig(t.Fort); }

@@ -125,10 +125,10 @@ namespace StarStaker.Sim.Tests
 
         static Simulation Arena(out int a)
         {
-            var r = MatchRuleSet.PublicArena();
-            r.TerrainTemplates = new[] { "open" };
+            var r = Cage.Rules();
+            r.TerrainTemplates = new[] { StationLayout.TemplateOf("open") };
             var s = new Simulation(r);
-            a = s.JoinPlayer(0, MatchRuleSet.UnitHammer);
+            a = Cage.Join(s, Cage.Red, MatchRuleSet.UnitHammer);
             return s;
         }
 
@@ -176,7 +176,7 @@ namespace StarStaker.Sim.Tests
         public void RespawnUsesTheSameResetAsJoining() // ARE-04、ARE-18
         {
             int a; var s = Arena(out a);
-            int b = s.JoinPlayer(1, MatchRuleSet.UnitRifle);
+            int b = Cage.Join(s, Cage.Blue, MatchRuleSet.UnitRifle);
             s.Step();
             s.E[a].M.SafeLeft = 0;
             s.E[a].Shield = 1f;

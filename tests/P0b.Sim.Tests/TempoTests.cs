@@ -11,12 +11,10 @@ namespace StarStaker.Sim.Tests
 
         static Simulation Open(int unitA, float ax, float bx, out int a, out int b)
         {
-            var r = MatchRuleSet.PublicArena();
-            r.TerrainTemplates = new[] { "open" };
-            var s = new Simulation(r);
-            a = s.JoinPlayer(0, unitA); b = s.JoinPlayer(1, 0);
+            var s = new Simulation(Cage.Rules("open"));
+            a = Cage.Join(s, Cage.Red, unitA); b = Cage.Join(s, Cage.Blue, 0);
             s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
-            s.E[a].M.Pos = new Vec2(ax, 24.5f); s.E[b].M.Pos = new Vec2(bx, 24.5f);
+            s.E[a].M.Pos = Cage.At(ax, 24.5f); s.E[b].M.Pos = Cage.At(bx, 24.5f);
             s.Step(); s.Step();
             return s;
         }

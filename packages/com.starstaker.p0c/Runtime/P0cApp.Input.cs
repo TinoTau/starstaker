@@ -34,6 +34,8 @@ namespace StarStaker.P0c
                 if (kb.bKey.wasPressedThisFrame && core.Rules != null && core.Rules.Pve.Active && core.Entity >= 0) { int bn = core.WriteBeacon(sendBuf, core.Predicted.Pos); NetSend(sendBuf, bn); } // PvE：把信标放到自己脚下
                 // 交互键 G（ARC-R375）：在指挥室里，站在储物箱旁是存素材，站在传送门上是传送
                 if (kb.gKey.wasPressedThisFrame && InCommandRoom) { int gn = core.WriteInteract(sendBuf); NetSend(sendBuf, gn); }
+                if (InStation) StationKeys(kb);
+                if (CameByShip) ZoneShipKeys(kb);   // 产区里：船边按 G 回空间站，指挥室里按 G 开 PvE（STN-R35、R37）   // 空间站：走到功能物件跟前按 G；去向面板开着时按 1 至 4 选（V0.27.5）
                 if (kb.qKey.wasPressedThisFrame) flyDir = -1;
                 // 降落途中按空格：恢复飞行，重新升回飞行高度，而不是继续降到落地（ARN-41）。在地面上按空格同样直接起飞
                 if (kb.spaceKey.wasPressedThisFrame && core.Predicted.Flight >= MatchRuleSet.MaxFlight) flyDir = 1;
@@ -72,7 +74,7 @@ namespace StarStaker.P0c
             bool commanding = ReadCommandInput(kb, mouse, ts);
             bool close = CloseView && mouse != null && kb != null;
             bool choosing = ColumnAsksMe();   // 站在光柱图案里等着点图示（ARC-R425、R427）：放开鼠标让他点，这时不出手
-            bool wantLock = close && !showScore && !choosing;
+            bool wantLock = close && !showScore && !choosing && !stationLeaveOpen && !(InStation && gearOpen) && !zonePveOpen && !zoneShipOpen;   // 空间站里开着去向面板、换装备的界面：放开鼠标
             Cursor.lockState = wantLock ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = !wantLock;
             if (close)
@@ -191,7 +193,7 @@ namespace StarStaker.P0c
                 // 测试键（只在编辑器里有）：J 等于按住左键，K 等于按住右键。远程操作电脑做测试时按不住鼠标右键，蓄力重击只能这样测
                 if (kb != null && kb.jKey.isPressed && !gearOpen && !commanding) inButtons |= InputCmd.Light;
                 // 测试键 G：等于同时按住 D 和空格（往右边走边跳）。远程操作一次只能按住一个键，横版关卡里不这样过不了缺口
-                if (kb != null && kb.gKey.isPressed && !gearOpen && !commanding) { inMove = new Vec2(1f, 0f); inButtons |= InputCmd.Jump; }
+                if (kb != null && kb.gKey.isPressed && !gearOpen && !commanding && !InStation) { inMove = new Vec2(1f, 0f); inButtons |= InputCmd.Jump; }
                 if (kb != null && kb.kKey.isPressed && !arcWeapon && !gearOpen && !commanding) inButtons |= InputCmd.Heavy;
 #endif
             }

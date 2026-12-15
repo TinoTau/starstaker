@@ -68,7 +68,7 @@ static partial class Program
         }
     }
 
-    static async Task Serve(WebSocket ws, Room room, string who)
+    static async Task Serve(WebSocket ws, Room room, string who, bool lands, Vec2 land)
     {
         var host = room.Host;
         var box = new WsOutbox();
@@ -76,6 +76,7 @@ static partial class Program
         lock (gate)
         {
             id = host.Connect(box);
+            if (lands) host.SetArrival(id, land);   // 坐船来、自己挑了落点（STN-R50、R51）：他的船停在那，别人的船各在各处
             if (who != null)
             {
                 room.Players[id] = who;

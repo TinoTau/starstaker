@@ -12,12 +12,12 @@ namespace StarStaker.Sim.Tests
 
         static Simulation Open(int unitA, float ax, float bx, out int a, out int b)
         {
-            var r = MatchRuleSet.PublicArena().WithoutWindup();
-            r.TerrainTemplates = new[] { "open" };
+            var r = Cage.Rules().WithoutWindup();
+            r.TerrainTemplates = new[] { StationLayout.TemplateOf("open") };
             var s = new Simulation(r);
-            a = s.JoinPlayer(0, unitA); b = s.JoinPlayer(1, 0);
+            a = Cage.Join(s, Cage.Red, unitA); b = Cage.Join(s, Cage.Blue, 0);
             s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
-            s.E[a].M.Pos = new Vec2(ax, 24.5f); s.E[b].M.Pos = new Vec2(bx, 24.5f);
+            s.E[a].M.Pos = Cage.At(ax, 24.5f); s.E[b].M.Pos = Cage.At(bx, 24.5f);
             s.Step(); s.Step();
             return s;
         }
@@ -62,8 +62,8 @@ namespace StarStaker.Sim.Tests
         public void SweepingTheLaserOntoSomeoneElseBrieflyDoesNotLoseTheRamp() // EQP-56：不做锁定；0.5 秒内照回原目标，倍率不断
         {
             int a, b; var s = Open(MatchRuleSet.UnitLaser, 10f, 18f, out a, out b);
-            int other = s.JoinPlayer(1, 0);
-            s.E[other].M.SafeLeft = 0; s.E[other].M.Pos = new Vec2(10f, 32.5f); // 在出手者的侧面（+Z 方向 8 米）
+            int other = Cage.Join(s, Cage.Blue, 0);
+            s.E[other].M.SafeLeft = 0; s.E[other].M.Pos = Cage.At(10f, 32.5f); // 在出手者的侧面（+Z 方向 8 米）
             s.Step();
             s.E[b].Shield = 100000f; s.E[other].Shield = 100000f;
             var log = new EventLog(); s.Events = log;
@@ -127,10 +127,10 @@ namespace StarStaker.Sim.Tests
             var h = HitAmounts(log, b);
             float ramped = h[h.Count - 1]; int count = h.Count;
             Assert.True(ramped > 5f);
-            for (int z = 23; z <= 25; z++) s.Terrain.Set(14, z, true);       // 掩体挡在中间
+            for (int z = 23; z <= 25; z++) Cage.Set(s, 14, z, true);       // 掩体挡在中间
             for (int k = 0; k < (int)(blockedSec * 30); k++) { In(s, a, InputCmd.Light); s.Step(); }
             Assert.Equal(count, HitAmounts(log, b).Count);
-            for (int z = 23; z <= 25; z++) s.Terrain.Set(14, z, false);
+            for (int z = 23; z <= 25; z++) Cage.Set(s, 14, z, false);
             for (int k = 0; k < 6; k++) { In(s, a, InputCmd.Light); s.Step(); }
             h = HitAmounts(log, b);
             Assert.True(h.Count > count, "the beam did not come back");
@@ -182,12 +182,12 @@ namespace StarStaker.Sim.Tests
         public void LaserIsBlockedByCoverAndLimitedByRange()
         {
             int a, b; var s = Open(MatchRuleSet.UnitLaser, 10f, 18f, out a, out b);
-            for (int z = 23; z <= 25; z++) s.Terrain.Set(14, z, true);
+            for (int z = 23; z <= 25; z++) Cage.Set(s, 14, z, true);
             var log = new EventLog(); s.Events = log;
             for (int k = 0; k < 20; k++) { In(s, a, InputCmd.Light); s.Step(); }
             Assert.Empty(HitAmounts(log, b));
 
-            float range = MatchRuleSet.PublicArena().Weapons[MatchRuleSet.WeaponLaser].Range;
+            float range = MatchRuleSet.Station().Weapons[MatchRuleSet.WeaponLaser].Range;
             Assert.Equal(14f, range);                                        // 用户 2026-12-11：恢复 14 米（试过 18 米，穿上套装后偏强）
             s = Open(MatchRuleSet.UnitLaser, 10f, 10f + range + 1f, out a, out b); // 射程外 1 米：照不到
             log = new EventLog(); s.Events = log;
@@ -203,7 +203,7 @@ namespace StarStaker.Sim.Tests
         public void GrenadeLobsOverCoverAndHighArcHitsHarder() // GDD-02-R007.2、CMB-03
         {
             int a, b; var s = Open(MatchRuleSet.UnitGrenade, 10f, 18f, out a, out b);
-            for (int z = 23; z <= 25; z++) s.Terrain.Set(14, z, true);
+            for (int z = 23; z <= 25; z++) Cage.Set(s, 14, z, true);
             var w = s.Rules.Weapons[s.Rules.Units[MatchRuleSet.UnitGrenade].Weapon];
             var log = new EventLog(); s.Events = log;
             float hi = Ballistics.HighArc(w.ProjectileSpeed, w.ArcGravity, 8f, -s.Rules.SightHeight);
@@ -219,7 +219,7 @@ namespace StarStaker.Sim.Tests
         public void GrenadeExplodesOnCoverAndCoverShieldsWhoIsBehindIt()
         {
             int a, b; var s = Open(MatchRuleSet.UnitGrenade, 10f, 14.8f, out a, out b);
-            for (int z = 23; z <= 25; z++) s.Terrain.Set(13, z, true);
+            for (int z = 23; z <= 25; z++) Cage.Set(s, 13, z, true);
             var log = new EventLog(); s.Events = log;
             In(s, a, InputCmd.Light, 0f, false); s.Step();
             for (int k = 0; k < 60; k++) { In(s, a, 0); s.Step(); }
@@ -233,8 +233,8 @@ namespace StarStaker.Sim.Tests
         public void GrenadeDoesNotHurtTeammatesOrTheThrower() // CMB-09
         {
             int a, b; var s = Open(MatchRuleSet.UnitGrenade, 10f, 16f, out a, out b);
-            int mate = s.JoinPlayer(0, 0);
-            s.E[mate].M.SafeLeft = 0; s.E[mate].M.Pos = new Vec2(16.8f, 24.5f);
+            int mate = Cage.Join(s, Cage.Red, 0);
+            s.E[mate].M.SafeLeft = 0; s.E[mate].M.Pos = Cage.At(16.8f, 24.5f);
             s.Step();
             var w = s.Rules.Weapons[s.Rules.Units[MatchRuleSet.UnitGrenade].Weapon];
             var log = new EventLog(); s.Events = log;

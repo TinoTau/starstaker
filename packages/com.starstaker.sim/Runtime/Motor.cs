@@ -150,7 +150,8 @@ namespace StarStaker.Sim
             s.Facing = aim;
 
             // 闪避：冷却 6 秒，无敌 0.3 秒（GDD-01-R005.1、R005.2）
-            // 空中：没有飞行等级不能闪避；有则可以，并且闪避期间不受重力，横移一段（ARN-14）
+            // 空中：人跳起来、掉下去的半路上也能闪避（STN-R46 改掉了 ARN-14 的“没有飞行等级空中不能闪避”）：没有飞行等级时照样受重力（边闪边落），
+            // 有飞行等级时闪避期间不受重力，横移一段（ARN-14 的后半句没变）。载具的火箭冲刺照旧要站稳或浮着
             // 连段里的闪避：剑与锤在重击之后接闪避（正向衔接）不用等冷却（CMB-21）
             bool chainDodge = rules.ChainDodgeIgnoresCooldown && rules.Weapons[def.Weapon].Momentum && s.LastAct == ActHeavy && s.ChainLeft > 0 && s.WindLeft == 0;
             // 蓝图搭的载具：跳跃、闪避都靠火箭（ARC-R266、R281 至 R283）。火箭能转向，不看装在哪、朝哪（R282）；支数决定多快多远多高，三支到顶（R281）。
@@ -173,7 +174,7 @@ namespace StarStaker.Sim
                     res.Jumped = true;
                 }
             }
-            if ((c.Buttons & InputCmd.Dodge) != 0 && (s.DodgeCd == 0 || chainDodge) && (grounded || s.Flight > 0 || (rocket && def.OwnMobility && def.Mobility.Hover && !s.NoPower)) && !staggered)   // 浮空的载具浮着也算站稳（火箭冲刺） // 硬直期间不能主动闪避（GDD-01-R005.3）
+            if ((c.Buttons & InputCmd.Dodge) != 0 && (s.DodgeCd == 0 || chainDodge) && (!rocket || grounded || s.Flight > 0 || (def.OwnMobility && def.Mobility.Hover && !s.NoPower)) && !staggered)   // 浮空的载具浮着也算站稳（火箭冲刺） // 硬直期间不能主动闪避（GDD-01-R005.3）
             {
                 s.DashFloat = s.Flight > 0; s.DashVelY = 0f;
                 int inv = Ticks(rules.DodgeInvulnSec, hz);
@@ -421,7 +422,7 @@ namespace StarStaker.Sim
                 s.PeakY = ny; s.FlipInvert = c.MoveY != 0;
                 res.Flipped = true;
             }
-            else if (ny > Math.Min(rules.Ceiling, shape.Top)) { ny = Math.Min(rules.Ceiling, shape.Top); if (s.VelY > 0f) s.VelY = 0f; }   // 星球房间有自己的天花板（ARC-R168）
+            else if (ny > Math.Min(terrain.CeilingAt(s.Pos, rules.Ceiling), shape.Top)) { ny = Math.Min(terrain.CeilingAt(s.Pos, rules.Ceiling), shape.Top); if (s.VelY > 0f) s.VelY = 0f; }   // 星球房间有自己的天花板（ARC-R168）
             // 头顶有顶棚：顶到板底为止
             float head = terrain.Headroom(s.Room, s.Pos.X, s.Pos.Z, r, s.Y);
             if (around != null && around.Bodies > 0) head = Math.Min(head, around.Headroom(s.Room, s.Pos, s.Y, rules.HeightOf(def)));   // 首领的方块底下也撞头（ARC-R520）

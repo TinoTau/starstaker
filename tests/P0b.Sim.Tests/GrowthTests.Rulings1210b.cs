@@ -289,7 +289,7 @@ namespace StarStaker.Sim.Tests
         public void APvpMatchWithGrowthSendsEachPlayerTheirGrowthState()
         {
             // 开了局内成长的 PvP 对局（八角笼加 Growth.Enabled=true）：客户端从快照里读到自己的副武器、肉鸽等级、血瓶，和 PvE 一样（协议 38）
-            var rules = MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f,
+            var rules = MatchRuleSet.Create("arena-4v4", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f,
                 Tuning = new[] { "Growth.Enabled=true", "Growth.StartMainLevel=3" } });
             Assert.False(rules.Pve.Active);
             var host = new StarStaker.Sim.Net.ArenaHost(rules, 0);
@@ -315,7 +315,7 @@ namespace StarStaker.Sim.Tests
         public void AFlyingMeleeBotApproachesAboveMeleeReachAndComesDownToStrike()
         {
             // 满级飞行的近战代打（量“飞行对近战的作用”用）：靠近的路上飞在地面近战够不着的高度，到跟前降下来出手
-            var s = new Simulation(MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
+            var s = new Simulation(MatchRuleSet.Create("arena-4v4", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
             var r = s.Rules;
             int a = s.JoinPlayer(0, MatchRuleSet.UnitSword), b = s.JoinPlayer(1, MatchRuleSet.UnitSword);
             s.Step();
@@ -349,7 +349,7 @@ namespace StarStaker.Sim.Tests
         public void SmokeHidesATargetButABotStillShootsWhereItLastSawIt()
         {
             // 烟雾弹只挡视线、不是掩体（用户 2026-12-10 21:11）：烟不挡子弹；代打看不见目标以后朝最后看见的地方打，照样打得中
-            var s = new Simulation(MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
+            var s = new Simulation(MatchRuleSet.Create("arena-4v4", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
             int a = s.JoinPlayer(0, MatchRuleSet.UnitSword), b = s.JoinPlayer(1, Rifle);
             s.Step();
             float row = -1f;

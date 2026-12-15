@@ -68,7 +68,10 @@ namespace StarStaker.P0c
         public static readonly Color Red = new Color(0.90f, 0.25f, 0.22f), Blue = new Color(0.22f, 0.50f, 0.95f);
         // 四支队伍（ARN-37、ARN-38）：红、蓝、黄、绿。黄和绿的明暗与红蓝不同，色弱也能分开
         public static readonly Color Yellow = new Color(0.98f, 0.80f, 0.20f), Green = new Color(0.20f, 0.70f, 0.45f);
-        public static Color FactionColor(int f) { return f == 0 ? Red : f == 1 ? Blue : f == 2 ? Yellow : Green; }
+        /// <summary>空间站里 0 号阵营是访客（中性色），红蓝是 1、2 号：颜色往后错一位（P0cApp.Station.cs 每帧设）。别的玩法是 0。</summary>
+        public static int FactionShift;
+        static readonly Color Neutral = new Color(0.80f, 0.82f, 0.86f);
+        public static Color FactionColor(int f) { f -= FactionShift; return f < 0 ? Neutral : f == 0 ? Red : f == 1 ? Blue : f == 2 ? Yellow : Green; }
         static readonly Color Gold = new Color(1f, 0.82f, 0.15f), WallCol = new Color(0.55f, 0.58f, 0.62f), RimCol = new Color(0.16f, 0.17f, 0.20f), FloorCol = new Color(0.30f, 0.33f, 0.36f);
 
         public bool Ready { get { return lit != null; } }

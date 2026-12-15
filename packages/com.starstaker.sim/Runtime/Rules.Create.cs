@@ -132,43 +132,13 @@ namespace StarStaker.Sim
         // ---------- 规则集的身份：名字 + MatchParams。按名字取规则集只有这一个入口 ----------
         public static readonly string[] Names =
         {
-            "public-arena", "shell-arena", "mini-planet", "cylinder-arena", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "inner-side-test", "inner-puzzle-test", "inner-box-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots", "pve-infiltration-test", "zone-visit", "vehicle-yard", AirFortScene.RuleSet,
+            "shell-arena", "mini-planet", "cylinder-arena", "station", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "inner-side-test", "inner-puzzle-test", "inner-box-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots", "pve-infiltration-test", "zone-visit", "vehicle-yard", AirFortScene.RuleSet, LandingScene.RuinRules, LandingScene.FullRules,
         };
 
         /// <summary>按名字取规则集（各量取默认值）。不认识的名字直接报错。</summary>
         public static MatchRuleSet Create(string name)
         {
-            switch (name)
-            {
-                case "public-arena": return PublicArena();
-                case "shell-arena": return SphereArena();
-                case "mini-planet": return PlanetArena();
-                case "cylinder-arena": return ShellArena();
-                case "arena-4v4": return Arena();
-                case "squad-4v4": return Squad4v4();
-                case "solid-yard": return SolidYard();
-                case "inner-side-test": return InnerSideTest();
-                case "inner-box-test": return InnerLevel("inner-box-test", "box-test");   // 箱庭的第一张测试关（IW-007）
-                case "inner-puzzle-test": return InnerLevel("inner-puzzle-test", "puzzle-test");   // 箱子与能源光束的测试关（ARC-R73、R74）
-                case "dualship-4v4": return DualShip4v4();
-                case "arena-4v4v4v4": return ArenaFourWay();
-                case "raid-12v4": return Raid();
-                case "zone-4v4": return ZonePvp();
-                case "zone-4v4-200robots": return ZonePvpWorstCase();
-                case "zone-4v4-400robots": return ZoneDouble();
-                case "pve-zone": return PveZone();
-                case "pve-zone-400robots": return PveZoneStress();
-                case "pve-infiltration-test": return PveInfiltrationTest();
-                case "zone-visit": return ZoneVisit();
-                case AirFortScene.RuleSet: return AirFortTest();
-                case "vehicle-yard": return VehicleYard();
-                default:
-                    // 一份登记过的关卡蓝图的规则集（玩家搭的、试玩的）：名字里带着蓝图的名字，所以两端按名字造出来的是同一份。蓝图没登记过会报错
-                    if (name.StartsWith(InnerLevelPrefix, StringComparison.Ordinal)) return InnerLevel(name, name.Substring(InnerLevelPrefix.Length));
-                    // 试开玩家搭的载具（V1c，ARC-R229、R249）：试验场里多停一辆登记过的载具；名字里带着登记的名字（由内容算出来），两端造出来的是同一份
-                    if (name.StartsWith(VehicleYardPrefix, StringComparison.Ordinal)) return VehicleYard(name.Substring(VehicleYardPrefix.Length));
-                    throw new ArgumentException("unknown rule set '" + name + "'. Known rule sets: " + string.Join(", ", Names));
-            }
+            return Create(TemplateOf(name));   // 名字 → 模版（MatchTemplates.cs 的表）→ 搭战场（Battlefield.cs）
         }
 
         /// <summary>按名字和因局而变的量取规则集。服务器开局与客户端握手用的是这同一个函数。</summary>
@@ -365,29 +335,6 @@ namespace StarStaker.Sim
         /// 主动 PvE 的产区（PVE-02、PVE-05）：768 米，一个玩家阵营最多 4 人、随时加入；怪物是野怪阵营，开局数量由 MatchParams.Monsters 给（默认 0，刷怪在下一步）。
         /// 地形由地貌与种子生成。手感数值全部沿用默认值，也就是八角笼的数值（PVE-32）。
         /// </summary>
-        public static MatchRuleSet PveZone()
-        {
-            var r = Base("pve-zone", 768f);
-            r.LandformTerrain = true;
-            r.Landform = Landform.Plain; r.TerrainSeed = 1;
-            r.WallDensity = 0f;
-            r.DynamicJoin = true;
-            r.Monsters = 0;
-            r.NavCellSize = 2f;
-            r.EdgeBuffer = 6f;                  // 占位（PVE-53）
-            r.Factions = new[] { new FactionSetup { Players = 4 } };
-            // 主动 PvE 对局（PVE-01 起）：文明等级（MatchParams.CivLevel）大于 0 时开。机器人由车间持续生产、每满一舱自动投放（GDD-06-R036、R055）
-            r.Pve.Enabled = true;
-            var isles = r.Pve.Lands[(int)Landform.Archipelago];   // 群岛只在退潮连通的那一段出地面怪物（WLD-96）：时间窗取自潮汐的数值
-            isles.GroundFromSec = r.Land.TideLowSec; isles.GroundUntilSec = r.Land.TideLowSec + r.Land.TideHoldSec;
-            r.Pods.TotalUnits = 20;             // PVE-76（用户 2026-12-09 试玩后转正）：20 台。规则库 GDD-06-R001.2 写的是最多 50 台，本来就待产区尺寸测试后复核（CF-09）；这里是占位，规则库未改
-            r.Pods.ProduceEverySec = 8f;        // PVE-76：每 8 秒生产一台（原型 P1k 是 2 秒）
-            r.Growth.Enabled = true;            // 局内成长：肉鸽、副武器、素材（PVE-73 起）
-            r.Pods.StartCharges = 0; r.Pods.MaxCharges = 0; // PvE 没有“次数”：生产满一舱就发
-            r.Pods.PodUnitDefs = new[] { UnitRobotMelee, UnitRobotRanged };
-            r.ApplyLandform();
-            r.ApplyFortHealth();
-            return r;
-        }
+        public static MatchRuleSet PveZone() { return Create("pve-zone"); }
     }
 }

@@ -14,10 +14,10 @@ namespace StarStaker.Sim.Tests
 
         static Simulation Open(int unit, EntityKind targetKind, float dist, out int a, out int t, EventLog log)
         {
-            var r = MatchRuleSet.PublicArena();
-            r.TerrainTemplates = new[] { "open" };
+            var r = Cage.Rules();
+            r.TerrainTemplates = new[] { StationLayout.TemplateOf("open") };
             r.Monsters = 1;
-            r.Factions[1].HasPods = true; r.Pods.TotalUnits = 1; r.Pods.PodSize = 1;
+            r.Factions[Cage.Blue].HasPods = true; r.Pods.TotalUnits = 1; r.Pods.PodSize = 1;
             // 靶子不还手也不走动：野怪阵营不把别人当敌人（别人照样把它当敌人）；机器人用“维修”指令原地待命
             int n = r.FactionCount;
             r.Hostile = new bool[n, n];
@@ -25,13 +25,13 @@ namespace StarStaker.Sim.Tests
                 for (int y = 0; y < n; y++) r.Hostile[x, y] = x != y && x != r.WildFaction;
             var s = new Simulation(r);
             s.Events = log;
-            a = s.JoinPlayer(0, unit);
-            s.E[a].M.SafeLeft = 0; s.E[a].M.Pos = new Vec2(AttackerX, LineZ);
+            a = Cage.Join(s, Cage.Red, unit);
+            s.E[a].M.SafeLeft = 0; s.E[a].M.Pos = Cage.At(AttackerX, LineZ);
             t = -1;
             for (int i = 0; i < s.Count; i++) if (s.E[i].Kind == targetKind) { t = i; break; }
             Assert.True(t >= 0);
             s.E[t].Deployed = true; s.E[t].Alive = true; s.E[t].Order = RobotOrderKind.Repair;
-            s.E[t].M.Pos = new Vec2(AttackerX + dist, LineZ); s.E[t].OrderPos = s.E[t].M.Pos; s.E[t].Shield = 100000f;
+            s.E[t].M.Pos = Cage.At(AttackerX + dist, LineZ); s.E[t].OrderPos = s.E[t].M.Pos; s.E[t].Shield = 100000f;
             s.Step(); s.Step();
             return s;
         }

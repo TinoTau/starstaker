@@ -61,11 +61,20 @@ namespace StarStaker.Sim
             lx = dx * Box.AxisX.X + dz * Box.AxisX.Z; lz = dx * Box.AxisZ.X + dz * Box.AxisZ.Z;
         }
         /// <summary>在不在屋里（墙里面的净空；门洞不算）。</summary>
-        public bool Holds(Vec2 p) { float lx, lz; Local(p, out lx, out lz); return Math.Abs(lx) < InX && Math.Abs(lz) < InZ; }
+        public bool Holds(Vec2 p) { if (Open) return false; float lx, lz; Local(p, out lx, out lz); return Math.Abs(lx) < InX && Math.Abs(lz) < InZ; }
+        /// <summary>
+        /// 这座设施不是屋子，是一座露天的高台（港口，STN-R40）：没有墙、没有门、没有“屋里”——Holds、AtDoor 永远是 false。
+        /// Shell 是台面和斜坡两块；DeckY 是台面的高度；DeckHalfX 是台面沿自己 x 的半长（台面中心在自己坐标的 DeckX 处，斜坡在 +x 那一头）。
+        /// </summary>
+        public bool Open; public float DeckY, DeckX, DeckHalfX;
+        /// <summary>在不在这座高台上（台面或斜坡上，脚不低于台面往下 below 米）。</summary>
+        /// <summary>平面位置在不在台面的正上方（不算斜坡）。</summary>
+        public bool OverDeck(Vec2 p) { float lx, lz; Local(p, out lx, out lz); return Open && Math.Abs(lx - DeckX) <= DeckHalfX && Math.Abs(lz) <= Box.Half.Z; }
+        public bool OnDeck(Vec2 p, float y, float below) { float lx, lz; Local(p, out lx, out lz); return Open && Math.Abs(lx) <= Box.Half.X && Math.Abs(lz) <= Box.Half.Z && y >= DeckY - below; }
         /// <summary>半径 r 的身体站在 p 会不会碰到这间屋占的那块地（里面、墙、门洞）。</summary>
         public bool Touches(Vec2 p, float r) { float lx, lz; Local(p, out lx, out lz); return Math.Abs(lx) < Box.Half.X + r && Math.Abs(lz) < Box.Half.Z + r; }
         /// <summary>在不在大门口：门洞里（那一段墙厚），或者大门外沿往外 Porch 以内、正对着门洞。</summary>
-        public bool AtDoor(Vec2 p) { float lx, lz; Local(p, out lx, out lz); return lx >= InX && lx < Box.Half.X + Porch && Math.Abs(lz) < DoorHalf; }
+        public bool AtDoor(Vec2 p) { if (Open) return false; float lx, lz; Local(p, out lx, out lz); return lx >= InX && lx < Box.Half.X + Porch && Math.Abs(lz) < DoorHalf; }
     }
 
     public sealed partial class Terrain
@@ -123,10 +132,38 @@ namespace StarStaker.Sim
             CommandBox = cr.Point(c.BoxX, c.BoxZ);
         }
 
+        /// <summary>
+        /// 港口（STN-R40）：一座带斜坡的高台。台面是一整块（从零件的底到台面），占零件自己 -x 的那一大半；斜坡是一块斜着的薄板，在 +x 那一头，
+        /// 从地面升到台面。台面高度取 ZoneFort.PortDeckHeight（零件矮于它时取零件的高度）；斜坡水平长 ZoneFort.PortRampRun（零件短时取一半长）。
+        /// </summary>
+        FacilityRoom MakePortDeck(int i, CommandRoomRules c)
+        {
+            var p = Fort.Parts[i];
+            var b = Fort.Solids.Items[i];
+            float hx = b.Half.X, hy = b.Half.Y, hz = b.Half.Z;
+            float rise = Math.Min(ZoneFort.PortDeckHeight, hy * 2f), run = Math.Min(ZoneFort.PortRampRun, hx);
+            float deckHalf = hx - run * 0.5f, deckX = -run * 0.5f;
+            Func<float, float, float, Vec3> at = (lx, ly, lz) =>
+                new Vec3(b.Centre.X + b.AxisX.X * lx + b.AxisY.X * ly + b.AxisZ.X * lz, b.Centre.Y + b.AxisX.Y * lx + b.AxisY.Y * ly + b.AxisZ.Y * lz, b.Centre.Z + b.AxisX.Z * lx + b.AxisY.Z * ly + b.AxisZ.Z * lz);
+            float len = (float)Math.Sqrt(run * run + rise * rise) * 0.5f, deg = (float)(Math.Atan2(rise, run) * 180.0 / Math.PI), thin = 0.2f;
+            var room = new FacilityRoom { Part = i, Building = Fort.UnitOfSolid[i], Kind = p.Kind, Box = b, InX = hx, InZ = hz, DoorHalf = hz, Porch = c.DoorPorch,
+                Aloft = Fort.LiftGroup[i] >= 0 && FortLift[Fort.LiftGroup[i]] > 0f, FloorY = b.Centre.Y - hy, TopY = b.Centre.Y - hy + rise,
+                Open = true, DeckY = b.Centre.Y - hy + rise, DeckX = deckX, DeckHalfX = deckHalf };
+            room.Shell = new[]
+            {
+                Sim.Solid.Turned(at(deckX, -hy + rise * 0.5f, 0f), new Vec3(deckHalf, rise * 0.5f, hz), p.Yaw, p.Pitch, p.Roll),          // 台面
+                Sim.Solid.Turned(at(hx - run * 0.5f, -hy + rise * 0.5f - thin, 0f), new Vec3(len, thin, hz), p.Yaw, p.Pitch, p.Roll - deg),   // 斜坡：朝 -x 升高
+            };
+            room.Door = room.Point(hx, 0f);          // 斜坡脚
+            room.DoorOut = room.Point(hx + 1.5f, 0f);
+            return room;
+        }
+
         FacilityRoom MakeRoom(int i, CommandRoomRules c)
         {
             var p = Fort.Parts[i];
             var b = Fort.Solids.Items[i];
+            if (p.Kind == FacilityKind.Port) return MakePortDeck(i, c);
             float hx = b.Half.X, hy = b.Half.Y, hz = b.Half.Z, t = c.WallThick, dw = c.DoorHalfWidth, side = (hz - dw) * 0.5f;   // side：大门每一侧那段墙的半长（从门边到屋角）
             if (hz - t - dw <= 0f || hx <= t * 2f) throw new InvalidOperationException("the " + p.Kind + " facility is too small for its walls and door (half size " + hx + " x " + hz + ", wall " + t + ", door half width " + dw + ")");
             Func<float, float, float, float, float, float, Sim.Solid> piece = (lx, ly, lz, px, py, pz) =>

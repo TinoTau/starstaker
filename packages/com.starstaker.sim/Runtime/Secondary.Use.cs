@@ -96,7 +96,7 @@ namespace StarStaker.Sim
         {
             int q = SlotOf[i];
             var g = Rules.Growth;
-            if (Ended || SecKind[q] < 0 || Tick < secLockTick[q] || E[i].M.StaggerLeft > 0 || E[i].M.SafeLeft > 0 || Sheltered(i)) return;
+            if (Ended || SecKind[q] < 0 || Tick < secLockTick[q] || E[i].M.StaggerLeft > 0 || E[i].M.SafeLeft > 0 || Sheltered(i) || CageBystander(i)) return;   // 空间站：笼子外面不能用副武器（全站是安全区，STN-R16）
             // 场上有自己的、等着遥控的实体：这一下是引爆它（GDD-03-R006.4），不扔新的
             for (int k = 0; k < ObjectCount; k++)
             {

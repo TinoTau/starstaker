@@ -7,15 +7,18 @@ namespace StarStaker.Sim.Net
 {
     public sealed partial class ArenaHost
     {
+        /// <summary>坐船来、自己挑了落点的（SetArrival，STN-R50、R51）带着落点入场；别的照常。</summary>
+        int JoinSeat(Session s, int faction) { return s.Arrives ? Sim.JoinPlayer(faction, s.Unit, s.Arrive) : Sim.JoinPlayer(faction, s.Unit); }
+
         void Join(Session s, int faction)
         {
-            int e = Sim.JoinPlayer(faction, s.Unit);
+            int e = JoinSeat(s, faction);
             if (e < 0)
             {
                 // 席位被陪练机器人占着：让出一个（优先让出玩家想进的一方）
                 int pick = -1;
                 for (int i = 0; i < controllers.Count; i++) if (controllers[i].Seat >= 0 && (faction < 0 || controllers[i].View.Faction == faction)) { pick = i; break; }
-                if (pick >= 0) { Sim.LeavePlayer(controllers[pick].Seat); controllers.RemoveAt(pick); e = Sim.JoinPlayer(faction, s.Unit); }
+                if (pick >= 0) { Sim.LeavePlayer(controllers[pick].Seat); controllers.RemoveAt(pick); e = JoinSeat(s, faction); }
             }
             if (e < 0) { var w = new W(buf); w.U8(Proto.SFull); SendTo(s, w.N, 0); return; }
             s.Entity = e; s.Faction = Sim.E[e].Faction; s.Epoch++; s.LastInSeq = 0;
@@ -172,7 +175,7 @@ namespace StarStaker.Sim.Net
             // 被移出的玩家（ARE-21）：通知并转为场边观战；可以立刻再进（ARE-32）
             for (int k = 0; k < tickEvents.Count; k++)
             {
-                if (tickEvents[k].Type != MatchEventType.Removed) continue;
+                if (tickEvents[k].Type != MatchEventType.Removed || tickEvents[k].B == Simulation.RemovedToHall) continue;   // 空间站里被移出笼子的人还在站里，不断开
                 int ent = tickEvents[k].A;
                 for (int i = 0; i < sessionList.Count; i++)
                 {
@@ -191,6 +194,7 @@ namespace StarStaker.Sim.Net
             {
                 var s = sessionList[i];
                 if (!s.Hello) continue;
+                if (s.Entity >= 0) s.Faction = Sim.E[s.Entity].Faction;   // 空间站里进出八角笼会换阵营（STN-R15）：这名玩家看得见谁、指挥谁，都按他此刻的阵营
                 if (terrainChanged) SendTerrain(s, nowMs);
                 SendBagIfChanged(s, nowMs);
                 if (Sim.Tick % Rules.SnapshotEveryTicks == 0)
@@ -221,7 +225,15 @@ namespace StarStaker.Sim.Net
             for (int i = 0; i < controllers.Count; i++) if (controllers[i].Seat >= 0) sparring++;
             // 主动 PvE：陪练机器人是补位的，不算小队成员（PVE-63）。小队到齐、开战之后才补进来，否则它们先占了席位，对局在真人进场前就开战、真人反被拒之门外
             if (Rules.Pve.Active && Sim.Phase == PvePhase.None && humans < Rules.Pve.Party) return;
+            // 空间站：陪练在公共大厅的八角笼里打（红蓝轮着进）；走出了笼子、被移出了，就回自己那一方再进（ARE-32）
+            if (Rules.StationCage)
+                for (int i = 0; i < controllers.Count; i++)
+                {
+                    int seat = controllers[i].Seat;
+                    if (seat >= 0 && Sim.E[seat].Deployed && Sim.E[seat].Faction == StationLayout.Visitors) Sim.EnterCage(seat, controllers[i].View.Faction);
+                }
             int want = Math.Min(WantedBots, Sim.SlotEntity.Length - humans);
+            if (Rules.StationCage) want = Math.Min(want, StationLayout.CageSeats * 2);
             while (sparring < want)
             {
                 int unit = BotUnits[sparring % BotUnits.Length];
@@ -235,7 +247,9 @@ namespace StarStaker.Sim.Net
                     Sim.Wear(e, Rules.Equip.BotOutfit(unit, sec, pick.Range(0, 2), pick.Range(0, 5), pick.Range(0, 20)));
                 }
                 Sim.MarkBot(e);
-                controllers.Add(new Ctl { Seat = e, Brain = new BotIndividual(e, botDiff, 7919 * (e + 1) + Sim.Tick), View = new WorldView(Sim, Sim.E[e].Faction) });
+                int side = Sim.E[e].Faction;
+                if (Rules.StationCage) { side = StationLayout.Red + sparring % 2; Sim.EnterCage(e, side); }
+                controllers.Add(new Ctl { Seat = e, Brain = new BotIndividual(e, botDiff, 7919 * (e + 1) + Sim.Tick), View = new WorldView(Sim, side) });
                 sparring++;
             }
         }

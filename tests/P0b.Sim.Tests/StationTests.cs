@@ -1,0 +1,155 @@
+// 星系空间站（V0.27.5）的测试：布局的数、墙与门洞、两圈之间的通道、绕一圈回到原地、全站谁也伤不到谁。
+using System;
+using StarStaker.Sim;
+using Xunit;
+
+namespace StarStaker.Sim.Tests
+{
+    public class StationTests
+    {
+        static uint seq = 1;
+
+        static Simulation Open(out int a, out int b)
+        {
+            var s = new Simulation(MatchRuleSet.Create(StationLayout.Name));
+            a = s.JoinPlayer(0, 0); b = s.JoinPlayer(0, 0);
+            s.Step(); s.Step();
+            return s;
+        }
+
+        static void Walk(Simulation s, int e, Vec2 dir, int ticks)
+        {
+            for (int k = 0; k < ticks; k++) { s.SubmitInput(e, InputCmd.From(dir, 0f, 0, 0f), seq++, 0, -1f); s.Step(); }
+        }
+
+        // STN-R02、R05、R18：两圈各五间；每间放得下八角笼（48 米）；第一圈是机库、公共大厅、银行、拍卖行、指挥室；第二圈有两个制造中心和三间空房
+        [Fact]
+        public void TwoRingsOfFiveRoomsEachBigEnoughForTheOctagon()
+        {
+            float cage = StationLayout.CageSize;
+            Assert.True(StationLayout.RoomLen >= cage + 10f && StationLayout.RingWidth >= cage + 10f);
+            var first = new[] { StationRoomKind.Hangar, StationRoomKind.Hall, StationRoomKind.Bank, StationRoomKind.Auction, StationRoomKind.Bridge };
+            for (int k = 0; k < 5; k++) Assert.Equal(first[k], StationLayout.KindOf(0, k));
+            int forge = 0, works = 0, spare = 0;
+            for (int k = 0; k < 5; k++)
+            {
+                var kind = StationLayout.KindOf(1, k);
+                if (kind == StationRoomKind.Forge) forge++; else if (kind == StationRoomKind.RobotWorks) works++; else if (kind == StationRoomKind.Spare) spare++;
+            }
+            Assert.Equal(1, forge); Assert.Equal(1, works); Assert.Equal(3, spare);
+            int ring, room;
+            Assert.True(StationLayout.RoomAt(StationLayout.Centre(1, 3), out ring, out room)); Assert.Equal(1, ring); Assert.Equal(3, room);
+            Assert.False(StationLayout.RoomAt(new Vec2(StationLayout.RoomLen * 0.5f, StationLayout.RingMax(0) + 1f), out ring, out room));   // 两圈之间的通道里
+            var r = MatchRuleSet.Create(StationLayout.Name);
+            Assert.Equal(StationLayout.Circ, r.ShellCirc); Assert.Equal(StationLayout.Width, r.ShellWidth); Assert.Equal(StationLayout.Ceiling, r.Ceiling);
+        }
+
+        // STN-R01、R30：进站出现在指挥室；穿过门洞走到隔壁的公共大厅；不对着门洞的地方被隔墙挡住；沿着圆环一直走会绕回来
+        [Fact]
+        public void PlayersArriveInTheBridgeAndWalkFromRoomToRoomThroughTheDoorways()
+        {
+            int a, b; var s = Open(out a, out b);
+            int ring, room;
+            Assert.True(StationLayout.RoomAt(s.E[a].M.Pos, out ring, out room));
+            Assert.Equal(StationRoomKind.Bridge, StationLayout.KindOf(ring, room));   // STN-R30：进入游戏直接出现在指挥室
+            float mid = StationLayout.RingWidth * 0.5f;
+            // 对着门洞（圆环宽度的正中）往前走：进了公共大厅
+            s.E[a].M.Pos = new Vec2(StationLayout.RoomLen - 10f, mid);
+            Walk(s, a, new Vec2(1, 0), 120);
+            Assert.True(StationLayout.RoomAt(s.E[a].M.Pos, out ring, out room));
+            Assert.Equal(StationRoomKind.Hall, StationLayout.KindOf(ring, room));
+            // 不对着门洞：被隔墙挡在机库里
+            s.E[b].M.Pos = new Vec2(StationLayout.RoomLen - 10f, 10f);
+            Walk(s, b, new Vec2(1, 0), 120);
+            Assert.True(s.E[b].M.Pos.X < StationLayout.RoomLen - 0.3f, "walked through the partition wall");
+            // 绕一圈：从机库往回走（X 减小），穿过门洞到了第五间（指挥室）
+            s.E[b].M.Pos = new Vec2(10f, mid);
+            Walk(s, b, new Vec2(-1, 0), 120);
+            Assert.True(StationLayout.RoomAt(s.E[b].M.Pos, out ring, out room));
+            Assert.Equal(StationRoomKind.Bridge, StationLayout.KindOf(ring, room));
+        }
+
+        // STN-R18：两个圆环之间只有通道走得过去——从银行正中往第二圈走，到了装备制造中心；偏开通道的地方被挡住
+        [Fact]
+        public void TheSecondRingIsReachedOnlyThroughTheConnectingPassages()
+        {
+            int a, b; var s = Open(out a, out b);
+            var bank = StationLayout.Centre(0, 2);
+            s.E[a].M.Pos = new Vec2(bank.X, StationLayout.RingMax(0) - 6f);
+            Walk(s, a, new Vec2(0, 1), 150);
+            int ring, room;
+            Assert.True(StationLayout.RoomAt(s.E[a].M.Pos, out ring, out room));
+            Assert.Equal(1, ring); Assert.Equal(StationRoomKind.Forge, StationLayout.KindOf(ring, room));
+            s.E[b].M.Pos = new Vec2(bank.X + 20f, StationLayout.RingMax(0) - 6f);
+            Walk(s, b, new Vec2(0, 1), 150);
+            Assert.True(s.E[b].M.Pos.Z < StationLayout.RingMax(0), "walked through the wall between the rings");
+        }
+
+        // STN-R16：全站是安全区——站里的人互相伤不到
+        [Fact]
+        public void NobodyCanBeHurtAnywhereInTheStation()
+        {
+            int a, b; var s = Open(out a, out b);
+            s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
+            float before = s.E[b].Shield;
+            s.Damage(a, s.E[a].Faction, 0, b, s.Rules.Weapons[MatchRuleSet.WeaponRifle], 50f, 0, 0, -1);
+            Assert.Equal(before, s.E[b].Shield);
+            Assert.False(s.Rules.IsHostile(s.E[a].Faction, s.E[b].Faction));
+        }
+
+        // STN-R03、R09、R10、R14、R18：每间有功能的房里都摆了东西；机库停着不少于三艘运输船、挡人的东西占地不到一成（空旷）；
+        // 每件都在自己那间房里；门洞、通道、进站的地方没有被摆设堵住
+        [Fact]
+        public void EveryWorkingRoomIsFurnishedAndNothingBlocksTheDoorways()
+        {
+            var per = new System.Collections.Generic.Dictionary<StationRoomKind, int>();
+            int ships = 0; float hangarSolid = 0f;
+            foreach (var p in StationProps.All)
+            {
+                var kind = StationLayout.KindOf(p.Ring, p.Room);
+                int n; per.TryGetValue(kind, out n); per[kind] = n + 1;
+                if (p.Use == StationUse.Ship) { ships++; Assert.True(p.Functional && p.Solid); }
+                if (kind == StationRoomKind.Hangar && p.Solid) hangarSolid += 4f * p.HalfAlong * p.HalfBack;
+                Assert.True(Math.Abs(p.Along) + p.HalfAlong <= StationLayout.RoomLen * 0.5f - 1f, p.Name + " sticks out of its room along the ring");
+                Assert.True(Math.Abs(p.Back) + p.HalfBack <= StationLayout.RingWidth * 0.5f - 0.5f, p.Name + " sticks out of its room across the ring");
+                Assert.NotEqual(StationRoomKind.Spare, kind);   // 预留的空房先空着
+                if (p.Use != StationUse.None) Assert.True(p.Functional, p.Name);
+            }
+            foreach (var kind in new[] { StationRoomKind.Hangar, StationRoomKind.Hall, StationRoomKind.Bank, StationRoomKind.Auction, StationRoomKind.Bridge, StationRoomKind.Forge, StationRoomKind.RobotWorks })
+                Assert.True(per.ContainsKey(kind) && per[kind] >= 6, kind + " is not furnished");
+            Assert.True(ships >= 3, "the hangar should hold several transport ships");
+            Assert.True(hangarSolid < 0.1f * StationLayout.RoomLen * StationLayout.RingWidth, "the hangar is not spacious");
+            // 路都通：每间房里，从一道门洞到另一道门洞的那条线、从房间正中到通往另一圈的通道的那条线，都没有被堵
+            var t = new Simulation(MatchRuleSet.Create(StationLayout.Name)).Terrain;
+            for (int ring = 0; ring < StationLayout.Rings; ring++)
+                for (int k = 0; k < StationLayout.RoomsPerRing; k++)
+                {
+                    var c = StationLayout.Centre(ring, k);
+                    // 公共大厅：门洞正对着笼子的红门、蓝门，笼子里面有掩体（MAP-01），所以这一间只量门洞到笼门的那两段
+                    bool hall = StationLayout.KindOf(ring, k) == StationRoomKind.Hall;
+                    for (float d = -StationLayout.RoomLen * 0.5f; d <= StationLayout.RoomLen * 0.5f; d += 1f) if (!hall || Math.Abs(d) > StationLayout.CageSize * 0.5f) Assert.False(t.CircleBlocked(Terrain.MainRoom, c.X + d, c.Z, 0.4f), "door lane blocked in ring " + ring + " room " + k);
+                    float toOther = ring == 0 ? 1f : -1f;
+                    // 公共大厅的正中是八角笼（STN-R15）：那一间从笼子的围栏外面量起
+                    float from = StationLayout.KindOf(ring, k) == StationRoomKind.Hall ? StationLayout.CageSize * 0.5f + 1.5f : 0f;
+                    for (float d = from; d <= StationLayout.RingWidth * 0.5f + StationLayout.Gap * 0.5f; d += 1f) Assert.False(t.CircleBlocked(Terrain.MainRoom, c.X, c.Z + d * toOther, 0.4f), "passage lane blocked in ring " + ring + " room " + k);
+                }
+            Assert.False(t.CircleBlocked(Terrain.MainRoom, StationLayout.Arrival.X, StationLayout.Arrival.Z, 1f));
+        }
+
+        // STN-R06：走到运输船跟前才够得着它；挡人的摆设走不进去
+        [Fact]
+        public void TheTransportShipsAreSolidAndUsableOnlyFromCloseBy()
+        {
+            int a, b; var s = Open(out a, out b);
+            int ship = Array.FindIndex(StationProps.All, p => p.Use == StationUse.Ship);
+            var c = StationProps.All[ship].Centre; float edge = StationProps.All[ship].HalfBack;
+            Assert.Equal(-1, StationProps.UsableNear(StationLayout.Arrival, 3f));                       // 进站的地方不挨着任何功能物件
+            Assert.Equal(ship, StationProps.UsableNear(new Vec2(c.X, c.Z + edge + 2f), 3f));            // 走到船边 2 米
+            // 朝着船走：停在船外面
+            s.E[a].M.Pos = new Vec2(c.X, c.Z + edge + 6f);
+            Walk(s, a, new Vec2(0, -1), 90);
+            Assert.True(s.E[a].M.Pos.Z >= c.Z + edge - 0.1f, "walked into the transport ship");
+            Assert.Equal(ship, StationProps.UsableNear(s.E[a].M.Pos, 3f));
+        }
+    }
+}

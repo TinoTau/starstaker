@@ -10,7 +10,7 @@ namespace StarStaker.Sim.Net
     {
         public int Tick; public uint Ack, AckTime;
         public bool Own;                 // 后面带不带自己角色的状态（观战时不带）
-        public MotorState Motor; public float Focus01, Shield; public bool Alive; public int RespawnTicks;
+        public MotorState Motor; public float Focus01, Shield; public bool Alive; public int RespawnTicks, Faction;   // Faction：自己此刻的阵营（v114）
         public int RoundIndex, RoundTicksLeft, TerrainTicksLeft, TerrainIndex;
         public int InnerCheckpoint, InnerClearedBy;   // 内部关卡（v65）：全队开到的检查点（-1 起点）、按下停止按钮的人（-1 还没有）
         public bool InnerCoverUp;                     // v66：停止按钮的保护罩还在（终点区里有守卫，ARC-R206）

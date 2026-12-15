@@ -216,7 +216,7 @@ namespace StarStaker.Sim.Tests
             var rd = new R(w.B, 0, w.N); rd.U8();
             var h = Proto.ReadSnapshotHeader(ref rd, false, false, true);
             Assert.Equal(1, h.FortDoors);
-            Assert.True(s.Rules.HasFortress); Assert.False(MatchRuleSet.PublicArena().HasFortress);
+            Assert.True(s.Rules.HasFortress); Assert.False(MatchRuleSet.Station().HasFortress);
             // 能源设施被毁（断电）：门停在原样——开着的一直开着
             int energy = -1;
             for (int b = 0; b < t.FortBuildings; b++) if (t.Fort.Units[b].Kind == FacilityKind.Energy) energy = b;

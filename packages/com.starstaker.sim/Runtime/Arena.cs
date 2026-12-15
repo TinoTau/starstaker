@@ -31,36 +31,6 @@ namespace StarStaker.Sim
             }
         }
 
-        /// <summary>实体 i 出生、复活的地方；room 是那个地方所在的房间。</summary>
-        Vec2 SpawnPoint(int i, out int room)
-        {
-            room = Terrain.MainRoom; // 阵营与小队的出生点、安全区以外的出生点都在主房间（单房间玩法）
-            if (Rules.Inner.Enabled) { var mark = InnerMark(i); room = mark.Room; return mark.Pos; }   // 内部关卡：起点、检查点或能量站所在的房间
-            if (UsesCommandRoom(i) && Terrain.CommandRoomOpen) return CommandSpawn(i);   // 有指挥室的堡垒：守方在指挥室里出生、复活（ARC-R350、R351）
-            int f = E[i].Faction;
-            // 有安全区则在己方安全区内（ARE-04）
-            for (int z = 0; z < Rules.Zones.Count; z++)
-            {
-                var zv = Rules.Zones[z];
-                if ((zv.Flags & ZoneFlags.SafeZone) == 0 || zv.Owner != f) continue;
-                for (int k = 0; k < 32; k++)
-                {
-                    Vec2 p;
-                    if (zv.Radius > 0f)
-                    {
-                        // 圆形安全区：在圆内随机取一点
-                        float q = (zv.Radius - Rules.SafeSpawnMargin) * Rules.SafeSpawnRadiusFraction, py;
-                        Terrain.ShapeOf(zv.Room).FromLocal(zv.Center, 0f, new Vec2(rng.Range(-q, q), rng.Range(-q, q)), 0f, out p, out py);
-                    }
-                    else { float m = Rules.SafeSpawnMargin; p = new Vec2(rng.Range(zv.Min.X + m, zv.Max.X - m), rng.Range(zv.Min.Z + m, zv.Max.Z - m)); }
-                    if (!Terrain.CircleBlocked(zv.Room, p.X, p.Z, Rules.SafeSpawnClearRadius)) { room = zv.Room; return p; }
-                }
-            }
-            if (Rules.Squad.Active && SquadSpawns.Length > f && SquadSpawns[f] != null && SlotOf[i] >= 0)
-                return FindFree(room, SquadSpawns[f][SpawnChoice[SlotOf[i]]], Math.Min(Rules.SpawnSpread, Rules.Squad.SpawnClear - 1f)); // 自己选的那个出生点（SQD-11）
-            return FindFree(room, Rules.Factions[f].Spawn, Rules.SpawnSpread);
-        }
-
         /// <summary>
         /// 玩家战斗状态的唯一复位：入场、换地形、死亡复活都调它。护盾回满，重新获得安全区无敌（ARE-18、ARE-27）。
         /// 运动状态整个换成新的，只留位置、朝向与飞行等级（装备词条），所以 MotorState 以后加字段不用回来改这里。
@@ -80,6 +50,28 @@ namespace StarStaker.Sim
         /// 加入一个阵营的空席位（ARE-02：有空位即可加入，不强制人数平衡）。faction 为 -1 时进人少的一方。
         /// 返回实体编号；没有空位返回 -1。
         /// </summary>
+        /// <summary>
+        /// 坐船来的玩家自己挑的落点（STN-R50、R51）：按实体记，各有各的船。没挑的不在这张表里，船停在产区自动定的那一处。
+        /// 入场前记下（JoinPlayer 带落点的那个），离场时清掉。
+        /// </summary>
+        readonly System.Collections.Generic.Dictionary<int, Vec2> arrivePick = new System.Collections.Generic.Dictionary<int, Vec2>();
+        Vec2 joinPick; bool joinPicked;   // 正在入场的这一个人挑的落点（JoinPlayer 里用一下）
+
+        /// <summary>实体 i 的船停在哪（没挑落点、挑的地方落不了：产区自动定的那一处）。</summary>
+        public ShipSpot ShipOf(int i)
+        {
+            Vec2 pick;
+            return arrivePick.TryGetValue(i, out pick) ? Terrain.SpotFor(pick, true) : Terrain.SpotFor(default(Vec2), false);
+        }
+
+        /// <summary>坐船入场、自己挑了落点（产区里的坐标）。别的和 JoinPlayer(faction, unit) 一样。</summary>
+        public int JoinPlayer(int faction, int unit, Vec2 arrive)
+        {
+            joinPick = arrive; joinPicked = true;
+            try { return JoinPlayer(faction, unit); }
+            finally { joinPicked = false; }
+        }
+
         public int JoinPlayer(int faction, int unit)
         {
             if (faction < 0)
@@ -108,6 +100,7 @@ namespace StarStaker.Sim
                 E[i].Kills = E[i].Deaths = E[i].RoundKills = E[i].RoundDeaths = 0; // 再次进入重新统计（ARE-10）
                 E[i].Golden = false; prevRoundGolden[i] = false;
                 ResetPlayerCombatState(i);
+                if (joinPicked) arrivePick[i] = joinPick; else arrivePick.Remove(i);   // 这个席位上一个人挑的落点不留给下一个人
                 { int room; Vec2 at = SpawnPoint(i, out room); E[i].M = OnGround(E[i].M, room, at); }
                 if (Rules.Inner.Enabled)
                 {
@@ -150,6 +143,7 @@ namespace StarStaker.Sim
             for (int q = 0; q < SlotEntity.Length; q++)
             {
                 int i = SlotEntity[q];
+                if (CageBystander(i)) continue;   // 空间站：笼子外面的访客不参加金边的判定（被移出的人带着的金边另算，Simulation.Station.cs）
                 E[i].Golden = E[i].Deployed && max > 0 && E[i].RoundKills == max;
             }
         }
@@ -167,7 +161,8 @@ namespace StarStaker.Sim
                 bool golden = E[i].Deployed && E[i].Golden;
                 if (golden && prevRoundGolden[i] && Rules.RemoveOnConsecutiveGolden)
                 {
-                    // 强制移出按 ARE-10 处理。保留金边、体型增大等主城内的效果（ARE-22、ARE-23）由大厅实例负责，此处只发事件。
+                    if (Rules.StationCage) { CageSendOut(i); continue; }   // 空间站：移出笼子、人还在站里，带着金边与变大（ARE-22、23）
+                    // 强制移出按 ARE-10 处理。单独的八角笼这里只发事件（没有大厅可去）。
                     Emit(MatchEventType.Removed, i, RemovedConsecutiveGolden, E[i].M.Pos);
                     LeavePlayer(i);
                     continue;
@@ -206,7 +201,7 @@ namespace StarStaker.Sim
             for (int q = 0; q < SlotEntity.Length; q++)
             {
                 int i = SlotEntity[q];
-                if (!E[i].Deployed) continue;
+                if (!E[i].Deployed || CageBystander(i)) continue;   // 空间站：换的只是笼子里的掩体，笼子外面的人不动
                 // 全员满状态回到己方安全区；复活倒计时中的玩家取消倒计时，不计额外死亡（MAP-11）；视同复活，重新获得无敌（ARE-27）
                 E[i].Alive = true;
                 ResetPlayerCombatState(i);

@@ -155,6 +155,13 @@ namespace StarStaker.Sim
                 else throw new FormatException("line " + line + ": unknown entry '" + w[0] + "'");
             }
             if (!head) throw new FormatException("the text has no 'blueprint' line");
+            // 旧蓝图里的港口（6 米见方的屋子）直接更新成现在的高台（STN-R41）：底还在原来的高度，位置、朝向不动
+            for (int k = 0; k < parts.Count; k++)
+            {
+                var p = parts[k];
+                if (p.Class != PartClass.Facility || p.Kind != FacilityKind.Port || (p.Half.X == ZoneFort.PortHalf.X && p.Half.Y == ZoneFort.PortHalf.Y && p.Half.Z == ZoneFort.PortHalf.Z)) continue;
+                p.Pos = new Vec3(p.Pos.X, p.Pos.Y - p.Half.Y + ZoneFort.PortHalf.Y, p.Pos.Z); p.Half = ZoneFort.PortHalf; parts[k] = p;
+            }
             bp.Parts = parts.ToArray(); bp.Inner = inner.ToArray(); bp.Furniture = furn.ToArray();
             return bp;
         }

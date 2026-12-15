@@ -233,6 +233,27 @@ namespace StarStaker.Sim
         public int Players;         // 玩家席位数
         public bool HasPods;
         public Vec2 Spawn;
+        /// <summary>这一方的玩家出生、复活在哪（对局模版的“摆位”，TPL-R01；由搭战场的流程按地形和这一方的角色定，见 Battlefield.cs 的 PlaceStep、Placement.cs）。</summary>
+        public SidePlace Place;
+    }
+
+    /// <summary>
+    /// 摆位：一方的玩家放在哪（TPL-R01：“把对应的玩家或者土著放在对应的进攻或者防御位置上”）。括号里是放不了时退到哪。
+    /// </summary>
+    public enum SidePlace
+    {
+        /// <summary>这一方的出生点（FactionSetup.Spawn）附近的空位：对等的各方；没有堡垒的守方（产区的出生点）。</summary>
+        Spawn,
+        /// <summary>己方安全区里随机一处（ARE-04）：八角笼的红门蓝门、壳中斗和迷你星球的各队。（安全区里找不到空位：出生点）</summary>
+        SafeZone,
+        /// <summary>自己选的那个小队出生点（SQD-11）。（场地没有给：出生点）</summary>
+        SquadSpawn,
+        /// <summary>堡垒的指挥室里（ARC-R350、R351）：守方。（堡垒没有指挥室、指挥室不能用：出生点，也就是堡垒中心）</summary>
+        CommandRoom,
+        /// <summary>自己那艘运输船旁边（STN-R51 各有各的船）：访客；船停在港口高台上就在台面上。</summary>
+        OwnShip,
+        /// <summary>关卡的起点、检查点或能量站（内部世界）。</summary>
+        LevelMark,
     }
 
     /// <summary>

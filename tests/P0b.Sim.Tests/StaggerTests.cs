@@ -12,13 +12,13 @@ namespace StarStaker.Sim.Tests
 
         static Simulation Open(int unitA, float ax, float bx, out int a, out int b, EventLog log = null)
         {
-            var r = MatchRuleSet.PublicArena().WithoutWindup();
-            r.TerrainTemplates = new[] { "open" };
+            var r = Cage.Rules().WithoutWindup();
+            r.TerrainTemplates = new[] { StationLayout.TemplateOf("open") };
             var s = new Simulation(r);
             if (log != null) s.Events = log;
-            a = s.JoinPlayer(0, unitA); b = s.JoinPlayer(1, 0);
+            a = Cage.Join(s, Cage.Red, unitA); b = Cage.Join(s, Cage.Blue, 0);
             s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
-            s.E[a].M.Pos = new Vec2(ax, 24.5f); s.E[b].M.Pos = new Vec2(bx, 24.5f);
+            s.E[a].M.Pos = Cage.At(ax, 24.5f); s.E[b].M.Pos = Cage.At(bx, 24.5f);
             s.Step(); s.Step();
             return s;
         }
@@ -182,7 +182,7 @@ namespace StarStaker.Sim.Tests
             {
                 Finisher(s, a, b);
                 Run(s, a, b, 45, 0);
-                s.E[b].M.Pos = new Vec2(22f, 24.5f); s.E[b].Shield = 300f;
+                s.E[b].M.Pos = Cage.At(22f, 24.5f); s.E[b].Shield = 300f;
             }
             for (int i = 0; i < log.Recent.Count; i++) if (log.Recent[i].Type == MatchEventType.Stagger) secs.Add(log.Recent[i].V);
             Assert.Equal(5, secs.Count);
@@ -197,7 +197,7 @@ namespace StarStaker.Sim.Tests
             int a, b; var s = Open(MatchRuleSet.UnitHammer, 20f, 22f, out a, out b);
             Run(s, a, b, 1, InputCmd.Light); Run(s, a, b, 25, 0);
             Run(s, a, b, 40, InputCmd.Heavy); Spin(s, a, b);           // 大风车转完、重击的间隔过去
-            s.E[b].M.Pos = new Vec2(22f, 24.5f);
+            s.E[b].M.Pos = Cage.At(22f, 24.5f);
             float hp = Hp(s, b);
             In(s, a, 0); In(s, b, InputCmd.Dodge, 0f); s.Step(); // 对方先一步闪避
             Run(s, a, b, 1, InputCmd.Light); Run(s, a, b, 1, 0);
@@ -208,14 +208,14 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void LaserHeavySweepsEveryoneInFrontAndStaggers() // GDD-02-R006.3
         {
-            var r = MatchRuleSet.PublicArena().WithoutWindup();
-            r.TerrainTemplates = new[] { "open" };
+            var r = Cage.Rules().WithoutWindup();
+            r.TerrainTemplates = new[] { StationLayout.TemplateOf("open") };
             var s = new Simulation(r);
-            int a = s.JoinPlayer(0, MatchRuleSet.UnitLaser), b = s.JoinPlayer(1, 0), c = s.JoinPlayer(1, 0), d = s.JoinPlayer(1, 0);
+            int a = Cage.Join(s, Cage.Red, MatchRuleSet.UnitLaser), b = Cage.Join(s, Cage.Blue, 0), c = Cage.Join(s, Cage.Blue, 0), d = Cage.Join(s, Cage.Blue, 0);
             foreach (int e in new[] { a, b, c, d }) s.E[e].M.SafeLeft = 0;
-            s.E[a].M.Pos = new Vec2(20f, 24.5f);
-            s.E[b].M.Pos = new Vec2(24f, 23.6f); s.E[c].M.Pos = new Vec2(25f, 26f); // 面前左右各一个
-            s.E[d].M.Pos = new Vec2(15f, 24.5f);                               // 背后
+            s.E[a].M.Pos = Cage.At(20f, 24.5f);
+            s.E[b].M.Pos = Cage.At(24f, 23.6f); s.E[c].M.Pos = Cage.At(25f, 26f); // 面前左右各一个
+            s.E[d].M.Pos = Cage.At(15f, 24.5f);                               // 背后
             s.Step(); s.Step();
             float hb = Hp(s, b), hc = Hp(s, c), hd = Hp(s, d);
             foreach (int e in new[] { b, c, d }) In(s, e, 0);

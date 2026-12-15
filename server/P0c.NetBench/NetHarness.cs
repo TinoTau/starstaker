@@ -163,7 +163,9 @@ namespace StarStaker.NetBench
 
         public static TierResult Run(int tier, int clients, double seconds, int seed, int interpDelayMs = 66, float lagCompMs = -1f, bool datagram = false, bool projLead = true)
         {
-            var rules = Planet ? MatchRuleSet.PlanetArena() : Shell ? MatchRuleSet.SphereArena() : MatchRuleSet.PublicArena();
+            // 默认：空间站公共大厅的八角笼，基线条件——不穿装备、肉鸽 0 级（STN-R27；开关走 MatchParams 的 Tuning，客户端照样重建得出这份规则）
+            var rules = Planet ? MatchRuleSet.PlanetArena() : Shell ? MatchRuleSet.SphereArena()
+                : MatchRuleSet.Create(StationLayout.Name, new MatchParams { Seed = seed, DynamicJoin = true, LagCompMaxMs = MatchRuleSet.Station().LagCompMaxMs, Tuning = new[] { "StationCageBare=true" } });
             // 只改因局而变的量（MatchParams）：客户端按名字和这些量重建规则集。lagCompMs < 0：用规则集的默认值
             rules.Seed = seed;
             if (lagCompMs >= 0f) rules.LagCompMaxMs = lagCompMs;
@@ -189,8 +191,11 @@ namespace StarStaker.NetBench
                 bots[i].Core.Unreliable = datagram;
                 ids[i] = host.Connect(pipes[i]);
                 host.SetSavedLoadout(ids[i], rules.Equip.WeaponItem(Units[i % Units.Length]));
-                int n = bots[i].Core.WriteHello(buf, i % rules.Factions.Length, tier < 0 ? Proto.TierNone : tier, "bot" + i);
+                // 空间站：进站都是访客（不选边），再把它直接放进公共大厅的八角笼里，红蓝轮着来——压测量的是笼子里的对打
+                bool cage = rules.StationCage;
+                int n = bots[i].Core.WriteHello(buf, cage ? Proto.SideAuto : i % rules.Factions.Length, tier < 0 ? Proto.TierNone : tier, "bot" + i);
                 host.Receive(ids[i], buf, n, 0);
+                if (cage && host.GetSession(ids[i]).Entity >= 0) host.Sim.EnterCage(host.GetSession(ids[i]).Entity, StationLayout.Red + i % 2);
                 bots[i].NextTickAt = rng.Range(0f, (float)dt); // 各客户端的 tick 相位互不相同
             }
 
@@ -217,6 +222,12 @@ namespace StarStaker.NetBench
                     }
                     Vec2 mv; float aim; byte btn;
                     b.Think(now, out mv, out aim, out btn);
+                    // 空间站：走出了笼子、被移出了笼子的，自己朝自己那一方的门走回去（ARE-32 可以立刻再进）。不把它瞬移回去：瞬移会被记成一次大校正，那不是网络的问题
+                    if (rules.StationCage && c.Entity >= 0 && c.Alive && c.Faction == StationLayout.Visitors)
+                    {
+                        Vec2 home = rules.Factions[StationLayout.Red + i % 2].Spawn, d = home - c.Predicted.Pos;
+                        float len = d.Len; mv = len > 0.01f ? d * (1f / len) : new Vec2(0f, 0f); btn = 0;
+                    }
                     int n = c.Tick(now, mv, aim, btn, buf);
                     if (n > 0) host.Receive(ids[i], buf, n, now, datagram);
                     c.SampleRender(now, dt);

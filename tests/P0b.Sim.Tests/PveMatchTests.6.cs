@@ -424,7 +424,7 @@ namespace StarStaker.Sim.Tests
             var s = InfiltrationSim(InfiltrationMode.None, out log, out me);
             Assert.Empty(s.FortEntrance); Assert.False(s.EntranceOpen(0)); Assert.False(s.IsAway(me));
             Assert.Equal(InfiltrationMode.None, MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, CivLevel = 1, Party = 1, DynamicJoin = true }).Infiltration.Mode);
-            Assert.Equal(InfiltrationMode.None, MatchRuleSet.PublicArena().Infiltration.Mode);
+            Assert.Equal(InfiltrationMode.None, MatchRuleSet.Station().Infiltration.Mode);
             // 开着的时候：快照多一段，一人一行（饼图几成、在哪一栋里面），读回来对得上
             var s2 = InfiltrationSim(InfiltrationMode.Infiltrate, out log, out me);
             StandAt(s2, me, s2.FortEntrance[1]);

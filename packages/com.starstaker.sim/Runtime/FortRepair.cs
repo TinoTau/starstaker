@@ -33,24 +33,21 @@ namespace StarStaker.Sim
             float[] stock = ParseFloats(f.RepairStock, "Pve.Fort.RepairStock");
             if (stock.Length != 0 && stock.Length != mats) throw new ArgumentException("Pve.Fort.RepairStock lists " + stock.Length + " materials; the game has " + mats);
             for (int m = 0; m < stock.Length; m++) repairStock[m] = stock[m];
-            float[] health = ParseFloats(f.StartHealth, "Pve.Fort.StartHealth");
-            if (health.Length == 0) return;
-            if (health.Length != n) throw new ArgumentException("Pve.Fort.StartHealth lists " + health.Length + " buildings; the fortress has " + n);
-            float full = Rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield; int mask = Terrain.FortBuildingMask;
+            float[] health = Terrain.FortStartHealth;   // 条数、取值在场地那里查过；废墟的那几栋场地已经按废墟放了（Fortress.cs AdoptFort）
+            if (health == null) return;
+            float full = Rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield;
             for (int k = 0; k < n; k++)
             {
-                if (health[k] < 0f || health[k] > 1f) throw new ArgumentException("Pve.Fort.StartHealth: building " + k + " is at " + health[k] + "; health is 0 to 1");
                 int e = octFirst + k;
                 E[e].Shield = full * health[k];
                 // 上一局打成废墟、还没修的：开局就是废墟（不发“被毁”事件，不算这一局毁的；全是废墟时时间到算失败，见 TimeUp）
-                if (health[k] <= 0f) { E[e].Alive = false; FortDown[k] |= BuildingDown.Destroyed; mask &= ~(1 << k); }
+                if (health[k] <= 0f) { E[e].Alive = false; FortDown[k] |= BuildingDown.Destroyed; }
             }
-            Terrain.SetFortBuildings(mask);
             StepFortPower();   // 废墟不工作、不用电
         }
 
         /// <summary>规则集里的一串数（调参写错了是 ArgumentException，与别的调参错误一样）。</summary>
-        static float[] ParseFloats(string text, string what)
+        internal static float[] ParseFloats(string text, string what)
         {
             try { return FloatText.ParseList(text, what); }
             catch (FormatException e) { throw new ArgumentException(e.Message); }

@@ -157,9 +157,24 @@ namespace StarStaker.Sim
             for (int i = 0; i < Fort.Parts.Length; i++) if (Fort.Parts[i].Class == PartClass.Door) doors.Add(i);
             if (doors.Count > MaxFortDoors) throw new InvalidOperationException("the fortress has " + doors.Count + " doors; the 'doors open' mask holds " + MaxFortDoors);
             FortDoorPart = doors.ToArray(); FortDoorOpen = 0;   // 一开始都关着
+            // 上一局打成废墟、还没修的（ARC-R324，Pve.Fort.StartHealth）：这一局一开始就是废墟。放在场地这里定（服务器、客户端造场地是同一个函数）：
+            // PvE 和游历（STN-R43）都按它开局，运输船落在哪（港口是废墟就落空地，STN-R40）也看得到
+            FortStartHealth = f.StartHealth.Length == 0 ? null : Simulation.ParseFloats(f.StartHealth, "Pve.Fort.StartHealth");
+            int n = Fort.Units.Length, mask = (1 << n) - 1;
+            if (FortStartHealth != null)
+            {
+                if (FortStartHealth.Length != n) throw new ArgumentException("Pve.Fort.StartHealth lists " + FortStartHealth.Length + " buildings; the fortress has " + n);
+                for (int k = 0; k < n; k++)
+                {
+                    if (FortStartHealth[k] < 0f || FortStartHealth[k] > 1f) throw new ArgumentException("Pve.Fort.StartHealth: building " + k + " is at " + FortStartHealth[k] + "; health is 0 to 1");
+                    if (FortStartHealth[k] <= 0f) mask &= ~(1 << k);
+                }
+            }
             FortBuildingMask = -1; // 与任何有效的值都不同：下面这次一定重建
-            SetFortBuildings((1 << Fort.Units.Length) - 1);
+            SetFortBuildings(mask);
         }
+        /// <summary>每栋建筑开局的耐久（0 到 1；null 是全满）。</summary>
+        public float[] FortStartHealth;
 
         /// <summary>把障碍清单里落在方框（x0,z0）到（x1,z1）里的部分裁掉：与方框相交的长方体换成它在方框外面的几块。</summary>
         static Obstacle[] ClipObstacles(Obstacle[] list, float x0, float z0, float x1, float z1)

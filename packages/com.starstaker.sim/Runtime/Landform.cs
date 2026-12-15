@@ -253,6 +253,7 @@ namespace StarStaker.Sim
             else if (rules.HasFortress && Forts.IsZone(rules.Pve.Fort.Layout)) PlaceZoneFortress(Forts.Blueprint(rules.Pve.Fort.Layout), rules.Pve.Fort);   // 产区里立着的那一座（ARC-R316）
             else if (rules.HasFortress) PlaceFortress(Spawn, rules.Pve.Fort);
             if (rules.Squad.Active) LoadSquadGround(rules);
+            PlaceShip(rules);   // 坐运输船来的玩法：船停在哪（Terrain.Landing.cs）
         }
 
         /// <summary>

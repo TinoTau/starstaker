@@ -13,11 +13,11 @@ namespace StarStaker.Sim.Tests
     {
         static Simulation Arena(out int a, out int b)
         {
-            var r = MatchRuleSet.PublicArena();
-            r.TerrainTemplates = new[] { "open" };
+            var r = Cage.Rules();
+            r.TerrainTemplates = new[] { StationLayout.TemplateOf("open") };
             var s = new Simulation(r);
-            a = s.JoinPlayer(0, MatchRuleSet.UnitHammer);
-            b = s.JoinPlayer(1, MatchRuleSet.UnitRifle);
+            a = Cage.Join(s, Cage.Red, MatchRuleSet.UnitHammer);
+            b = Cage.Join(s, Cage.Blue, MatchRuleSet.UnitRifle);
             s.Step();
             return s;
         }

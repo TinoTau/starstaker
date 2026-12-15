@@ -282,60 +282,6 @@ namespace StarStaker.Sim
             MonstersAlive++;
         }
 
-        /// <summary>产区边界上的一点（WLD-46：怪物从荒野边界涌入）。3 级文明起成队：一段时间内集中在同一条边的同一段（PVE-10）。</summary>
-        Vec2 EdgePoint(float radius)
-        {
-            var p = Rules.Pve;
-            int side; float u;
-            float c = Rules.ArenaSize * 0.5f, half = c - p.SpawnEdgeInset - radius; // 身体整个在边界以内
-            if (p.Behaviour.Squads) { side = squadSide; u = squadAt + rng.Range(-p.SquadSpreadM, p.SquadSpreadM) / half; }
-            else { side = rng.Range(0, 4); u = rng.Range(-1f, 1f); }
-            return side == 0 ? new Vec2(c + u * half, c - half) : side == 1 ? new Vec2(c + u * half, c + half) : side == 2 ? new Vec2(c - half, c + u * half) : new Vec2(c + half, c + u * half);
-        }
-
-        /// <summary>
-        /// 地面怪物从哪里进来：边界上（EdgePoint）走得到堡垒的一点；有岛的地图（群岛）边界是海，改从别的岛上来（退潮时经沙脊连通，WLD-96）。
-        /// 试 SpawnTries 次都不行返回 false。
-        /// </summary>
-        bool GroundEntry(float radius, out Vec2 at)
-        {
-            var p = Rules.Pve;
-            at = new Vec2(0, 0);
-            for (int k = 0; k < p.SpawnTries; k++)
-            {
-                Vec2 edge = EdgePoint(radius);
-                if (p.SwarmEntryDist > 0f) { float ang = rng.Range(0f, 6.2831853f); edge = Terrain.FortCentre + new Vec2((float)Math.Cos(ang), (float)Math.Sin(ang)) * p.SwarmEntryDist; }   // 演示场景：在堡垒周围这么远的一圈上登场
-                if (Terrain.Islands.Length > 1)
-                {
-                    int isle = 1 + (p.Behaviour.Squads ? squadSide : rng.Range(0, Terrain.Islands.Length - 1)) % (Terrain.Islands.Length - 1);
-                    float r = Terrain.IslandRadius[isle] * 0.5f;
-                    edge = new Vec2(Terrain.Islands[isle].X + rng.Range(-r, r), Terrain.Islands[isle].Z + rng.Range(-r, r));
-                }
-                if (Terrain.CircleBlocked(Terrain.MainRoom, edge.X, edge.Z, radius) || !fortField.Reached(edge)) continue;
-                at = edge;
-                return true;
-            }
-            return false;
-        }
-
-        /// <summary>精英与首领从哪里登场：能走陆路就从边界来；没有陆路（群岛涨潮时）就在离堡垒 LandingDist、走得到的地方上岸；都不行落在堡垒旁。</summary>
-        Vec2 BigEntry(float radius, float near)
-        {
-            var p = Rules.Pve;
-            Vec2 at;
-            if (p.HeavyEntryDist > 0f) near = p.HeavyEntryDist; // 测试用的旋钮：给了它，精英与首领都在这么远处登场
-            if (near <= 0f && GroundEntry(radius, out at)) return at;
-            float dist = near > 0f ? near : p.LandingDist;
-            for (int k = 0; k < p.SpawnTries; k++)
-            {
-                float a = rng.Range(0f, 6.2831853f);
-                at = new Vec2(Terrain.FortCentre.X + (float)Math.Cos(a) * dist, Terrain.FortCentre.Z + (float)Math.Sin(a) * dist);
-                if (at.X > radius && at.Z > radius && at.X < Rules.ArenaSize - radius && at.Z < Rules.ArenaSize - radius
-                    && !Terrain.CircleBlocked(Terrain.MainRoom, at.X, at.Z, radius) && fortField.Reached(at)) return at;
-            }
-            return DefaultBeacon(p.Defenders);
-        }
-
         /// <summary>对局结束。Won：守方打死首领而胜；TimeUp：守到时间到，也是守方胜（PVE-58）；Lost：土著胜。土著与能源动物退场（PVE-01：首领撤退）。</summary>
         void EndMatch(PvePhase outcome)
         {

@@ -244,7 +244,7 @@ namespace StarStaker.Sim.Tests
             var none = Pve(Landform.Plain, 0);
             Assert.False(none.Pve.Active); Assert.False(new Simulation(none).Terrain.HasFort);
             Assert.Throws<ArgumentException>(() => Pve(Landform.Plain, 6));
-            Assert.Throws<ArgumentException>(() => MatchRuleSet.Create("public-arena", new MatchParams { CivLevel = 1 }));
+            Assert.Throws<ArgumentException>(() => MatchRuleSet.Create("station", new MatchParams { CivLevel = 1 }));
         }
 
         // ------------------------------------------------------------------ 节奏与结局（PVE-01）

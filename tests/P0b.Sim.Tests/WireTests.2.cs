@@ -13,7 +13,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void HandshakeProblemsGetAnExplicitRejectionTheClientCanShow()
         {
-            var host = new ArenaHost(MatchRuleSet.PublicArena(), 0);
+            var host = new ArenaHost(MatchRuleSet.Station(), 0);
             var buf = new byte[64];
 
             // 协议版本不符：以前服务器不回话，客户端永远等下去
@@ -68,7 +68,7 @@ namespace StarStaker.Sim.Tests
             // 正常的握手照常入场
             var ok = new Pipe(); int okId = host.Connect(ok);
             host.SetSavedLoadout(okId, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitHammer));
-            host.Receive(okId, buf, ok.Core.WriteHello(buf, 1, Proto.TierNone, "a name that is much longer than sixteen characters"), 0);
+            host.Receive(okId, buf, ok.Core.WriteHello(buf, Proto.SideAuto, Proto.TierNone, "a name that is much longer than sixteen characters"), 0);   // 空间站里所有人都是访客，不选边
             Assert.True(ok.Core.Welcomed); Assert.Equal(0, ok.Core.Rejected);
             Assert.True(ok.Core.Entity >= 0);
             Assert.Equal(Proto.MaxNameChars, host.GetSession(okId).Name.Length);
@@ -78,7 +78,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void ClientReadPathFailsLoudlyOnMessagesThatDoNotFitTheProtocol()
         {
-            var host = new ArenaHost(MatchRuleSet.PublicArena(), 3);
+            var host = new ArenaHost(MatchRuleSet.Station(), 3);
             var cap = new Capture(); int id = host.Connect(cap);
             var hello = new ClientCore(); var buf = new byte[64];
             host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
@@ -88,7 +88,9 @@ namespace StarStaker.Sim.Tests
             Assert.NotNull(welcome); Assert.NotNull(terrain); Assert.NotNull(snapshot);
 
             var c = new ClientCore();
-            c.OnMessage(welcome, welcome.Length, 0); c.OnMessage(terrain, terrain.Length, 0); c.OnMessage(snapshot, snapshot.Length, 0);
+            c.OnMessage(welcome, welcome.Length, 0);
+            foreach (var m in cap.Messages) if (m[0] == Proto.STerrain) c.OnMessage(m, m.Length, 0);   // 空间站的场地大，分成好几条发
+            c.OnMessage(snapshot, snapshot.Length, 0);
             Assert.True(c.Welcomed && c.Terrain != null && c.M.Snapshots == 1);
 
             // 每一种截短都报错，并说明消息类型与长度；多出一个字节也报错
@@ -112,7 +114,7 @@ namespace StarStaker.Sim.Tests
             Assert.Throws<ProtocolException>(() => new ClientCore().OnMessage(terrain, terrain.Length, 0));  // 握手之前的地形
 
             // 快照里的实体编号超出握手给出的总数：报错，不丢弃
-            var small = new ArenaHost(MatchRuleSet.PublicArena(), 0);   // 8 个实体
+            var small = new ArenaHost(MatchRuleSet.Arena(), 0);   // 实体比下面那一份少
             var big = new ArenaHost(MatchRuleSet.ArenaFourWay(), 0);    // 16 个实体，全部在场
             var scap = new Capture(); int sid = small.Connect(scap);
             small.SetSavedLoadout(sid, small.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
@@ -157,27 +159,27 @@ namespace StarStaker.Sim.Tests
             }
             // 不认识的名字是一个说清楚的错误
             var ex = Assert.Throws<ArgumentException>(() => MatchRuleSet.Create("no-such-rules"));
-            Assert.Contains("no-such-rules", ex.Message); Assert.Contains("public-arena", ex.Message);
+            Assert.Contains("no-such-rules", ex.Message); Assert.Contains("station", ex.Message);
         }
 
         [Fact]
         public void FirstDifferenceSeesEveryFieldIncludingTablesAndZones()
         {
-            Assert.Null(MatchRuleSet.FirstDifference(MatchRuleSet.PublicArena(), MatchRuleSet.PublicArena()));
-            var a = MatchRuleSet.PublicArena(); a.Gravity += 1f;
-            Assert.Contains("Gravity", MatchRuleSet.FirstDifference(a, MatchRuleSet.PublicArena()));
-            a = MatchRuleSet.PublicArena(); a.Weapons[MatchRuleSet.WeaponHammer].StaggerSec = 9f;
-            Assert.Contains("Weapons[" + MatchRuleSet.WeaponHammer + "].StaggerSec", MatchRuleSet.FirstDifference(a, MatchRuleSet.PublicArena()));
-            a = MatchRuleSet.PublicArena(); a.Units[MatchRuleSet.UnitMonster].Radius = 2f;
-            Assert.Contains("Units[" + MatchRuleSet.UnitMonster + "].Radius", MatchRuleSet.FirstDifference(a, MatchRuleSet.PublicArena()));
-            a = MatchRuleSet.PublicArena(); var z = a.Zones[1]; z.Max = new Vec2(47f, 29f); a.Zones[1] = z;
-            Assert.Contains("Zones[1].Max.X", MatchRuleSet.FirstDifference(a, MatchRuleSet.PublicArena()));
-            a = MatchRuleSet.PublicArena(); a.TerrainTemplates = new[] { "open" };
-            Assert.Contains("TerrainTemplates", MatchRuleSet.FirstDifference(a, MatchRuleSet.PublicArena()));
+            Assert.Null(MatchRuleSet.FirstDifference(MatchRuleSet.Station(), MatchRuleSet.Station()));
+            var a = MatchRuleSet.Station(); a.Gravity += 1f;
+            Assert.Contains("Gravity", MatchRuleSet.FirstDifference(a, MatchRuleSet.Station()));
+            a = MatchRuleSet.Station(); a.Weapons[MatchRuleSet.WeaponHammer].StaggerSec = 9f;
+            Assert.Contains("Weapons[" + MatchRuleSet.WeaponHammer + "].StaggerSec", MatchRuleSet.FirstDifference(a, MatchRuleSet.Station()));
+            a = MatchRuleSet.Station(); a.Units[MatchRuleSet.UnitMonster].Radius = 2f;
+            Assert.Contains("Units[" + MatchRuleSet.UnitMonster + "].Radius", MatchRuleSet.FirstDifference(a, MatchRuleSet.Station()));
+            a = MatchRuleSet.Station(); var z = a.Zones[1]; z.Max = new Vec2(47f, 29f); a.Zones[1] = z;
+            Assert.Contains("Zones[1].Max.X", MatchRuleSet.FirstDifference(a, MatchRuleSet.Station()));
+            a = MatchRuleSet.Station(); a.TerrainTemplates = new[] { "open" };
+            Assert.Contains("TerrainTemplates", MatchRuleSet.FirstDifference(a, MatchRuleSet.Station()));
             a = MatchRuleSet.ZonePvp(); a.Pods.PodUnitDefs = new[] { MatchRuleSet.UnitRobotRanged };
             Assert.Contains("Pods.PodUnitDefs", MatchRuleSet.FirstDifference(a, MatchRuleSet.ZonePvp()));
-            a = MatchRuleSet.PublicArena(); a.Hostile = new bool[3, 3];
-            Assert.Contains("Hostile", MatchRuleSet.FirstDifference(a, MatchRuleSet.PublicArena()));
+            a = MatchRuleSet.Station(); a.Hostile = new bool[3, 3];
+            Assert.Contains("Hostile", MatchRuleSet.FirstDifference(a, MatchRuleSet.Station()));
         }
 
         [Fact]
@@ -211,27 +213,27 @@ namespace StarStaker.Sim.Tests
         public void HostRefusesARuleSetTheClientCouldNotRebuild()
         {
             // 开局前改了 MatchParams 之外的字段：客户端按名字造不出这份规则集。以前是悄悄地两边不一致，现在不开局并指出是哪个字段
-            var r = MatchRuleSet.PublicArena(); r.Weapons[MatchRuleSet.WeaponRifle].Range = 28f;
+            var r = MatchRuleSet.Station(); r.Weapons[MatchRuleSet.WeaponRifle].Range = 28f;
             var ex = Assert.Throws<InvalidOperationException>(() => new ArenaHost(r, 0));
             Assert.Contains("Weapons[" + MatchRuleSet.WeaponRifle + "].Range", ex.Message);
-            r = MatchRuleSet.PublicArena(); r.Gravity = 10f;
+            r = MatchRuleSet.Station(); r.Gravity = 10f;
             Assert.Contains("Gravity", Assert.Throws<InvalidOperationException>(() => new ArenaHost(r, 0)).Message);
             // 没有登记名字的规则集同样不开局
-            r = MatchRuleSet.PublicArena(); r.Name = "my-arena";
+            r = MatchRuleSet.Station(); r.Name = "my-arena";
             Assert.Contains("my-arena", Assert.Throws<ArgumentException>(() => new ArenaHost(r, 0)).Message);
 
-            // 客户端收到不认识的规则集名字：报错，不拿默认的八角笼顶替
-            var host = new ArenaHost(MatchRuleSet.PublicArena(), 0);
+            // 客户端收到不认识的规则集名字：报错，不拿默认的规则集顶替
+            var host = new ArenaHost(MatchRuleSet.Station(), 0);
             var cap = new Capture(); var buf = new byte[64];
             int id = host.Connect(cap);
             host.SetSavedLoadout(id, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
             host.Receive(id, buf, new ClientCore().WriteHello(buf, Proto.SideSpectator, Proto.TierNone, "w"), 0);
             byte[] welcome = cap.Messages.Find(m => m[0] == Proto.SWelcome);
-            int at = Array.IndexOf(welcome, (byte)'p', 11); // 名字 "public-arena" 的第一个字母
-            Assert.Equal("public-arena", System.Text.Encoding.UTF8.GetString(welcome, at, 12));
+            int at = Array.IndexOf(welcome, (byte)'s', 11); // 名字 "station" 的第一个字母
+            Assert.Equal("station", System.Text.Encoding.UTF8.GetString(welcome, at, 7));
             welcome[at] = (byte)'x';
             var unknown = Assert.Throws<ArgumentException>(() => new ClientCore().OnMessage(welcome, welcome.Length, 0));
-            Assert.Contains("xublic-arena", unknown.Message);
+            Assert.Contains("xtation", unknown.Message);
         }
     }
 }

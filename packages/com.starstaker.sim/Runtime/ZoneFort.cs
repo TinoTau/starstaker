@@ -269,6 +269,23 @@ namespace StarStaker.Sim
             return new Vec2(centre.X, centre.Z - half - clear - SpawnRing);   // 不会走到这里：最外一圈已经在外包范围外面
         }
 
+        public const float LandingGap = 8f;      // 占位：运输船停在堡垒（或港口大门）外面这么远
+        public const float ShipHalfLong = 7f, ShipHalfWide = 3.5f, ShipHeight = 4.5f;   // 占位：停着的运输船多大（和空间站机库里的那几艘一样）
+        public const float ShipReach = 3f;
+        // 港口（STN-R40：一个带斜坡的高台，上面有停机坪的标志，运输船落在高台上）：台面多高、斜坡水平多长、零件多大（占位）。
+        // 台面要停得下整艘船、船旁边还站得下人；斜坡在零件自己 +x 的那一头
+        public const float PortDeckHeight = 1.5f, PortRampRun = 4f;
+        public static readonly Vec3 PortHalf = new Vec3(ShipHalfLong + 2f + PortRampRun * 0.5f, PortDeckHeight * 0.5f, ShipHalfWide + 3.5f);       // 占位：离船的边多近算“走到船边”
+
+        /// <summary>p 离停着的运输船够不够近（船边 ShipReach 米以内）。船跟着港口转过 yaw（弧度）；客户端的提示和按键用。</summary>
+        public static bool AtShip(Vec2 p, Vec2 ship, float yaw)
+        {
+            float c = (float)Math.Cos(yaw), s = (float)Math.Sin(yaw), rx = p.X - ship.X, rz = p.Z - ship.Z;
+            float lx = rx * c + rz * s, lz = -rx * s + rz * c;
+            float dx = Math.Max(0f, Math.Abs(lx) - ShipHalfLong), dz = Math.Max(0f, Math.Abs(lz) - ShipHalfWide);
+            return dx * dx + dz * dz <= ShipReach * ShipReach;
+        }
+
         public const float SpawnClear = 1.5f;   // 出生点四周离零件至少这么远（米，占位：比人的半径大一圈）
         const float SpawnRing = 2f;   // 找出生点时一圈往外挪多少（米，几何上的步长）
         static readonly float[] SpawnDirX = { 1f, 0.70710678f, 0f, -0.70710678f, -1f, -0.70710678f, 0f, 0.70710678f }, SpawnDirZ = { 0f, 0.70710678f, 1f, 0.70710678f, 0f, -0.70710678f, -1f, -0.70710678f };

@@ -74,7 +74,7 @@ static class Program
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
-        int matches = 20; double seconds = 300; string arena = "octagon"; string outDir = "results"; bool softened = false;
+        int matches = 20; double seconds = 300; string arena = "cage"; string outDir = "results"; bool softened = false;
         for (int i = 0; i < args.Length; i += 2)
         {
             if (args[i] == "--softened") { softened = true; i--; continue; } // 另外打印“谁削的血”两张表（默认不打印：基线比对用的输出不变）
@@ -89,27 +89,33 @@ static class Program
         double simSeconds = 0;
         for (int m = 0; m < matches; m++)
         {
-            // octagon、shell、planet 是三个老名字（每方 4 人，基线用）；别的按规则集的名字开（每方人数按规则集），名字不认识就报错。
+            // cage（空间站公共大厅的八角笼，默认）、shell、planet 是三个基线用的名字（每方 4 人，基线用）；别的按规则集的名字开（每方人数按规则集），名字不认识就报错。
             // 2026-12-10 之前别的名字会悄悄当成八角笼跑，结果看上去是那个模式的、其实不是
-            bool named = arena != "octagon" && arena != "shell" && arena != "planet";
-            var rules = arena == "shell" ? MatchRuleSet.SphereArena() : arena == "planet" ? MatchRuleSet.PlanetArena() : arena == "octagon" ? MatchRuleSet.PublicArena()
+            bool named = arena != "cage" && arena != "shell" && arena != "planet";
+            var rules = arena == "shell" ? MatchRuleSet.SphereArena() : arena == "planet" ? MatchRuleSet.PlanetArena() : arena == "cage" ? MatchRuleSet.Station()
                 : MatchRuleSet.Create(arena, new MatchParams { Seed = 1000 + m * 7919, DynamicJoin = true, LagCompMaxMs = 350f });
             rules.Seed = 1000 + m * 7919;
+            // 八角笼的基线（STN-R27）：就是空间站公共大厅里的那只笼子，代打不穿装备、肉鸽 0 级（不给笼子里的满级）。红蓝各 4 人直接放到笼子里各自的出生点
+            bool cage = arena == "cage";
+            if (cage) rules.StationCageBare = true;
             var sim = new Simulation(rules);
             var sink = new Sink { Sim = sim, S = stats };
             sim.Events = sink;
             var brains = new List<IController>(); var views = new List<WorldView>();
             var diff = new BotDifficulty();
             int n = 0;
-            for (int f = 0; f < rules.Factions.Length; f++)
+            var cageSide = new List<int>();   // 笼子基线：每个代打是哪一方（走出了笼子、被移出了，就放回自己那一方的出生点，ARE-32 可以立刻再进）
+            for (int f = 0; f < (cage ? 2 : rules.Factions.Length); f++)
                 for (int k = 0; k < (named ? rules.Factions[f].Players : 4); k++)
                 {
                     int u = (m + f * 2 + k) % Units.Length;
-                    int e = sim.JoinPlayer(f, Units[u]);
+                    int side = cage ? StationLayout.Red + f : f;
+                    int e = sim.JoinPlayer(cage ? StationLayout.Visitors : f, Units[u]);
                     if (e < 0) continue;
+                    if (cage) { sim.EnterCage(e, side); cageSide.Add(side); }
                     stats[u].Slots++;
                     brains.Add(new BotIndividual(e, diff, 7919 * (e + 1) + m * 31 + n++));
-                    views.Add(new WorldView(sim, f));
+                    views.Add(new WorldView(sim, side));
                 }
             // 有运兵舱的模式：和服务器一样，每一方有投放运兵舱的指挥和机器人的自动指挥（PVE-122）
             for (int f = 0; f < rules.Factions.Length; f++)
@@ -126,6 +132,7 @@ static class Program
             {
                 for (int i = 0; i < brains.Count; i++) brains[i].Think(views[i], sim);
                 sim.Step();
+                if (cage) for (int i = 0; i < cageSide.Count; i++) { int e = sim.SlotEntity[i]; if (sim.E[e].Deployed && sim.E[e].Faction == StationLayout.Visitors) sim.EnterCage(e, cageSide[i]); }
             }
             simSeconds += seconds;
         }

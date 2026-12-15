@@ -232,7 +232,7 @@ namespace StarStaker.Sim.Tests
             for (int k = 0; k < 60; k++) { s.SubmitInput(p, InputCmd.From(new Vec2(0f, 0f), 0f, InputCmd.Jump, 0f), seq++, 0, -1f); s.Step(); highest = Math.Max(highest, s.E[p].M.Y); }
             Assert.True(highest <= plate.Min.Y - s.Rules.BodyHeight + 0.01f, "the head went " + (highest + s.Rules.BodyHeight) + " m high through a plate whose underside is at " + plate.Min.Y);
             // 没有方块体的玩法不受影响
-            Assert.Null(new Simulation(MatchRuleSet.Create("public-arena")).Terrain.Solids);
+            Assert.Null(new Simulation(MatchRuleSet.Create("station")).Terrain.Solids);
         }
 
         // 粗筛只影响快慢：分格之后的回答与逐个去问每一块的回答相同

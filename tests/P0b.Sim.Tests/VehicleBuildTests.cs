@@ -74,9 +74,9 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void APvpMatchWithoutOwnFortressCannotBuildAndPvpCostsNothing()
         {
-            var r = MatchRuleSet.Create("public-arena");
+            var r = MatchRuleSet.Create("arena-4v4");
             Assert.Equal(0, Simulation.VehicleSlotCount(r));
-            var s = new Simulation(MatchRuleSet.Create("public-arena", r.Params));
+            var s = new Simulation(MatchRuleSet.Create("arena-4v4", r.Params));
             int p = Outdoors.Out(s, s.JoinPlayer(0, MatchRuleSet.UnitRifle)); s.Step();
             Assert.Equal(-1, s.BuildVehicle(p, s.Rules.AddVehicleUnit(Vehicles.Buggy())));
             foreach (int c in s.Rules.VehicleCost(Vehicles.Buggy())) Assert.Equal(0, c);

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
+using StarStaker.Sim;
 
 namespace StarStaker.P0c
 {
@@ -47,13 +48,14 @@ namespace StarStaker.P0c
                     continue;
                 }
                 DrawOne(sphere, Matrix4x4.TRS(b.Pos, Spin(b), Vector3.one * b.R * sphereK), Mat(b.Col));
-                if (b.Kind == BodyKind.GasGiant) // 环
+                if (b.Rings) // 土星的环
                     for (int k = 0; k < 48; k++)
                     {
                         var r2 = Quaternion.Euler(12f, k * 7.5f, 0f);
                         DrawOne(cube, Matrix4x4.TRS(b.Pos + r2 * Vector3.forward * b.R * 1.7f, r2, new Vector3(b.R * 0.24f, 1.5f, b.R * 0.35f)), Mat(new Color(0.70f, 0.62f, 0.50f)));
                     }
-                if (b.Zones != null && (cp - b.Pos).magnitude < b.R * 8f) DrawZones(b, i == orbitBody);
+                if (b.Zones != null && (cp - b.Pos).magnitude < b.R * 8f) DrawZones(b, i == orbitBody && mode != Mode.Low);
+                if (mode == Mode.Low && i == orbitBody) DrawLow(b);
             }
             if (mode == Mode.Space || mode == Mode.Warp)
             {
@@ -94,18 +96,43 @@ namespace StarStaker.P0c
                         DrawOne(cube, Matrix4x4.TRS(centre + r2 * Vector3.forward * (Patch * 0.5f + 0.6f) + d * 0.6f, r2, new Vector3(Patch + 2.4f, 1.2f, 1.2f)), goldMat);
                     }
                 if (!detailed) continue;
-                if (!z.Empty)
-                {
-                    // 有人建过的产区：每天更新一次的布局摘要（这里用种子编出来代替；玩家自己去过的产区“离开时更新成最新布局”（WLD-10）原来接单机产区原型，已随它删除）
-                    var rng = new System.Random(z.Seed);
-                    int n = 5 + rng.Next(8);
-                    for (int k = 0; k < n; k++)
-                    {
-                        float x = ((float)rng.NextDouble() - 0.5f) * Patch * 0.8f, zz = ((float)rng.NextDouble() - 0.5f) * Patch * 0.8f, sx = 1f + (float)rng.NextDouble() * 2f, h = 0.6f + (float)rng.NextDouble() * 2f;
-                        DrawOne(cube, Matrix4x4.TRS(centre + rot * new Vector3(x, 0.25f + h * 0.5f, zz), rot, new Vector3(sx, h, sx)), Mat(new Color(0.62f, 0.64f, 0.68f)));
-                    }
-                }
+                if (z.Layout != null) DrawLayout(z.Layout, centre, rot);
             }
+        }
+
+        const int LayoutGrid = 16;   // 轨道上的远眺图把产区分成 16×16 格（每格 48 米）
+        readonly Dictionary<Blueprint, float[]> layoutGrids = new Dictionary<Blueprint, float[]>();
+
+        /// <summary>
+        /// 轨道上看到的堡垒布局（WLD-05、09、54；STN-R48：“只需要模糊的远眺图就可以，但是不要太模糊，能让人看清楚产区建设程度，是刚刚开始建设，还是建设满了”）：
+        /// 照产区的真实比例画——把产区分成 16×16 格，有零件的格子立一个方块（越高的建筑方块越高）。刚开始建设的只有一两格，建满了的铺满整块地。
+        /// 产区多大取 PvE 产区的规则集（和落地用的是同一个数）。
+        /// </summary>
+        void DrawLayout(Blueprint bp, Vector3 centre, Quaternion rot)
+        {
+            float[] grid;
+            if (!layoutGrids.TryGetValue(bp, out grid))
+            {
+                grid = new float[LayoutGrid * LayoutGrid];
+                float size = ZoneState.Rules(Landform.Plain, 0).ArenaSize, cell = size / LayoutGrid;
+                foreach (var sd in Bake.Run(bp, new Vec3(0f, 0f, 0f)).Solids.Items)
+                {
+                    int x0 = Mathf.Clamp(Mathf.FloorToInt(sd.Min.X / cell), 0, LayoutGrid - 1), x1 = Mathf.Clamp(Mathf.FloorToInt(sd.Max.X / cell), 0, LayoutGrid - 1);
+                    int z0 = Mathf.Clamp(Mathf.FloorToInt(sd.Min.Z / cell), 0, LayoutGrid - 1), z1 = Mathf.Clamp(Mathf.FloorToInt(sd.Max.Z / cell), 0, LayoutGrid - 1);
+                    for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) grid[z * LayoutGrid + x] = Mathf.Max(grid[z * LayoutGrid + x], sd.Max.Y - sd.Min.Y);
+                }
+                layoutGrids[bp] = grid;
+            }
+            float step = Patch / LayoutGrid;
+            var grey = Mat(new Color(0.62f, 0.64f, 0.68f));
+            for (int z = 0; z < LayoutGrid; z++)
+                for (int x = 0; x < LayoutGrid; x++)
+                {
+                    float tall = grid[z * LayoutGrid + x];
+                    if (tall <= 0f) continue;
+                    float h = Mathf.Clamp(0.3f + tall * 0.08f, 0.4f, 2.5f);   // 高度夸大了：照比例一栋 4 米的屋子只有 0.07
+                    DrawOne(cube, Matrix4x4.TRS(centre + rot * new Vector3((x + 0.5f) * step - Patch * 0.5f, 0.25f + h * 0.5f, (z + 0.5f) * step - Patch * 0.5f), rot, new Vector3(step * 0.9f, h, step * 0.9f)), grey);
+                }
         }
 
         // ------------------------------------------------------------------ 界面
@@ -114,38 +141,41 @@ namespace StarStaker.P0c
             float s = Mathf.Max(1f, Screen.height / 720f);
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
             float w = Screen.width / s, h = Screen.height / s;
-            if (label == null) label = new GUIStyle(GUI.skin.label) { fontSize = 14, richText = true };
+            if (label == null) { label = new GUIStyle(GUI.skin.label) { fontSize = 14, richText = true }; if (TextFont != null) label.font = TextFont; }
             GUI.Box(new Rect(8f, 8f, 560f, 132f), "");
             float y = 12f;
-            string modeName = mode == Mode.Space ? "flying" : mode == Mode.Orbit ? "in orbit" : mode == Mode.Warp ? "SUBSPACE" : "crossing the wilderness";
-            Line(ref y, "<b>STAR SYSTEM</b>   " + modeName + "   time speed ([ ]): x" + TimeScales[timeIdx].ToString("0") + "   M: star map   T: fast travel");
+            string modeName = mode == Mode.Space ? L("flying", "飞行中") : mode == Mode.Low ? L("low altitude", "低空") : mode == Mode.Orbit ? L("in orbit", "在轨道上") : mode == Mode.Warp ? L("SUBSPACE", "亚空间") : L("crossing the wilderness", "飞越荒野");
+            Line(ref y, L("<b>SOLAR SYSTEM</b>   ", "<b>太阳系</b>   ") + modeName + L("   time speed ([ ]): x", "   时间流速（[ ]）：x") + TimeScales[timeIdx].ToString("0") + L("   M: star map   T: fast travel", "   M：星图   T：快速旅行"));
             if (mode == Mode.Space)
             {
                 float dist; int near = Nearest(out dist);
-                Line(ref y, "W forward, S back, mouse steer (click to lock, Esc to release), Shift x" + BoostMul.ToString("0") + " (test only)");
+                Line(ref y, L("W forward, S back, mouse steer (click to lock, Esc to release), Shift x", "W 前进，S 后退，鼠标转向（点一下画面锁定，Esc 松开），Shift x") + BoostMul.ToString("0") + L(" (test only)", "（测试用）"));
                 if (near >= 0)
                 {
                     var b = bodies[near];
-                    Line(ref y, "nearest: <b>" + b.Name + "</b>   " + dist.ToString("0") + " away   " + (dist / ShipSpeed).ToString("0") + " s at cruise speed");
-                    if (dist < b.R * 3f + 60f) Line(ref y, b.Colonizable ? "<b>O: enter orbit</b> (60 zones)" : Why(b));
+                    Line(ref y, L("nearest: <b>", "最近：<b>") + NameOf(b) + "</b>   " + L(dist.ToString("0") + " away   " + (dist / ShipSpeed).ToString("0") + " s at cruise speed", "距离 " + dist.ToString("0") + "   巡航 " + (dist / ShipSpeed).ToString("0") + " 秒"));
+                    if (CanDock) Line(ref y, L("<b>O: dock at the system station</b>", "<b>O：靠站（星系空间站）</b>"));
+                    else if (dist < b.R * 3f + 60f) Line(ref y, b.Colonizable ? L("<b>O: enter orbit</b> (60 zones)", "<b>O：进入轨道</b>（60 个产区）") : Why(b));
                     else Line(ref y, "");
                 }
-                Line(ref y, "there are no other ships out here, and no space combat");
+                Line(ref y, L("there are no other ships out here, and no space combat", "宇宙里看不到别人的飞船，也没有空间战斗"));
             }
+            else if (mode == Mode.Low) LowGui(ref y);
             else if (mode == Mode.Orbit)
             {
                 var b = bodies[orbitBody];
-                Line(ref y, "<b>" + b.Name + "</b>   radius " + b.R.ToString("0") + "   60 zones   one turn every 2 real hours");
-                Line(ref y, "mouse: look around the planet   <b>Enter: land on the aimed zone</b>   Backspace: leave orbit");
+                Line(ref y, "<b>" + NameOf(b) + "</b>   " + L("60 zones   civilisation level ", "60 个产区   文明等级 ") + ColonyWorld.CivLevelOf(b.Colony) + L("   one turn every 2 real hours", "   2 现实小时自转一圈"));
+                Line(ref y, L("mouse: look around   <b>Enter: land on the aimed zone</b>   H: my zone   N: next built zone   left right arrows: previous / next zone   L: down to low altitude   Backspace: leave orbit", "鼠标：绕着星球看   <b>回车：降落</b>   H：我的产区   N：下一个有建筑的   左右方向键：上一号下一号   L：降到低空   Backspace：离开轨道"));
                 if (selZone >= 0)
                 {
                     var z = b.Zones[selZone];
-                    Line(ref y, "zone " + (selZone + 1) + ": <b>" + LandNames[z.Landform] + "</b>   " + (z.Empty ? "nothing built" : "layout snapshot, refreshed once a day"));
+                    string who = WhoText(b.IdOf(selZone));
+                    Line(ref y, L("zone ", "产区 ") + (selZone + 1) + L(": <b>", "：<b>") + (TextFont != null ? LandNamesZh[z.Landform] : LandNames[z.Landform]) + "</b>   <b>" + who + "</b>   " + (z.Empty ? L("nothing built", "没有建筑") : L("rough layout", "大致布局")));
                 }
-                else Line(ref y, "aim the crosshair at a zone");
-                Line(ref y, "zone colours: green plain, sand desert, brown canyon, blue archipelago, grey ruins");
+                else Line(ref y, L("aim the crosshair at a zone", "把准星对准一个产区"));
+                Line(ref y, L("zone colours: green plain, sand desert, brown canyon, blue archipelago, grey ruins", "产区的颜色：绿 平原，沙黄 沙漠，棕 峡谷，蓝 群岛，灰 遗迹"));
             }
-            else Line(ref y, mode == Mode.Warp ? "in subspace nothing can be hit on the way" : "the flight over the wilderness stands in for loading");
+            else Line(ref y, mode == Mode.Warp ? L("in subspace nothing can be hit on the way", "亚空间里不会撞到沿途的星球") : L("the flight over the wilderness stands in for loading", "飞越荒野的这一段就是加载"));
 
             if (Cursor.lockState == CursorLockMode.Locked && mode == Mode.Orbit)
             {
@@ -157,8 +187,8 @@ namespace StarStaker.P0c
                 var list = TravelList();
                 GUI.Box(new Rect(w - 320f, 8f, 312f, 30f + list.Count * 20f), "");
                 float ty = 12f;
-                GUI.Label(new Rect(w - 312f, ty, 300f, 20f), "<b>FAST TRAVEL</b> (press the number)", label); ty += 22f;
-                for (int i = 0; i < list.Count; i++) { GUI.Label(new Rect(w - 312f, ty, 300f, 20f), ((i + 1) % 10) + "  " + bodies[list[i]].Name, label); ty += 20f; }
+                GUI.Label(new Rect(w - 312f, ty, 300f, 20f), L("<b>FAST TRAVEL</b> (press the number)", "<b>快速旅行</b>（按数字）"), label); ty += 22f;
+                for (int i = 0; i < list.Count; i++) { GUI.Label(new Rect(w - 312f, ty, 300f, 20f), ((i + 1) % 10) + "  " + NameOf(bodies[list[i]]), label); ty += 20f; }
             }
             if (showMap) DrawMap(w, h);
             if (msg.Length > 0 && Time.unscaledTime < msgUntil)
@@ -167,7 +197,7 @@ namespace StarStaker.P0c
                 GUI.Label(new Rect(14f, 144f, w - 28f, 24f), "<b>" + msg + "</b>", label);
                 GUI.color = Color.white;
             }
-            GUI.Label(new Rect(8f, h - 26f, w - 16f, 22f), "system layout, distances, orbital periods, ship speed and planet sizes here are placeholders, not rules", label);
+            GUI.Label(new Rect(8f, h - 26f, w - 16f, 22f), L("distances, orbital periods, ship speed and planet sizes here are placeholders, not rules", "这里的距离、公转周期、飞船速度、星球大小都是占位，不是规则"), label);
         }
 
         /// <summary>星图：俯视整个星系，位置与实际一致（WLD-33）。</summary>
@@ -191,14 +221,14 @@ namespace StarStaker.P0c
                 // 卫星离母星太近，在图上把间距放大才看得见
                 Vector3 p = b.Parent >= 0 ? bodies[b.Parent].Pos + (b.Pos - bodies[b.Parent].Pos).normalized * (14f / k) : b.Pos;
                 GUI.color = b.Col; GUI.DrawTexture(new Rect(cx + p.x * k - r, cy - p.z * k - r, r * 2f, r * 2f), dot);
-                if (b.Parent < 0) { GUI.color = Color.white; GUI.Label(new Rect(cx + p.x * k + 8f, cy - p.z * k - 10f, 200f, 20f), b.Name, label); }
+                if (b.Parent < 0) { GUI.color = Color.white; GUI.Label(new Rect(cx + p.x * k + 8f, cy - p.z * k - 10f, 200f, 20f), NameOf(b), label); }
             }
             Vector3 me = orbitBody >= 0 ? bodies[orbitBody].Pos : shipPos;
             GUI.color = new Color(0.3f, 1f, 0.4f);
             GUI.DrawTexture(new Rect(cx + me.x * k - 6f, cy - me.z * k - 1f, 12f, 2f), Texture2D.whiteTexture);
             GUI.DrawTexture(new Rect(cx + me.x * k - 1f, cy - me.z * k - 6f, 2f, 12f), Texture2D.whiteTexture);
             GUI.color = Color.white;
-            GUI.Label(new Rect(cx - size * 0.5f, cy + size * 0.5f - 14f, 400f, 20f), "green cross = you   M: close", label);
+            GUI.Label(new Rect(cx - size * 0.5f, cy + size * 0.5f - 14f, 400f, 20f), L("green cross = you   M: close", "绿色十字是你   M：关上"), label);
         }
 
         void Line(ref float y, string text)

@@ -37,8 +37,9 @@ namespace StarStaker.P0c
         static readonly Color[] LootColors = { new Color(0.95f, 0.95f, 0.95f), new Color(0.35f, 0.6f, 1f), new Color(0.72f, 0.4f, 1f), new Color(1f, 0.6f, 0.15f) };
         /// <summary>稀有程度（0 到 3）的颜色：地上的光柱与背包里的格子用同一份。</summary>
         public static Color LootColor(int rarity) { return LootColors[Mathf.Clamp(rarity, 0, LootColors.Length - 1)]; }
+        // 玩法的表。最后一项“space station”是进游戏就在的地方（STN-R30），不出现在运输船的去向里（Menu 里跳过）；八角笼不在这里——它就在空间站的公共大厅里（STN-R28）。
         // 六种玩法，两排各三个。原来还有一项“server default”（不带玩法、进服务器默认的那个房间）：服务器入口只剩一个之后它就是八角笼，留着只是多一个选项（2026-12-11 清掉）
-        static readonly string[] ModeNames = { "octagon", "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "inner world: side test", "inner world: puzzle test", "inner world: box test", "player level (co-op)", "zone visit (security test)", "vehicle yard", "air fortress falls (demo)" }, ModeKeys = { "octagon", "shell", "planet", "pve", "squad", "dualship", "solidyard", "innerside", "innerpuzzle", "innerbox", "level", "visit", "vehicleyard", "airfort" };
+        static readonly string[] ModeNames = { "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "inner world: side test", "inner world: puzzle test", "inner world: box test", "player level (co-op)", "zone visit (security test)", "vehicle yard", "air fortress falls (demo)", "landing test: port in ruins", "landing test: zone built full", "space station" }, ModeKeys = { "shell", "planet", "pve", "squad", "dualship", "solidyard", "innerside", "innerpuzzle", "innerbox", "level", "visit", "vehicleyard", "airfort", "landruin", "landfull", "station" };
         /// <summary>主动 PvE 的那几种（大厅里给地貌、文明等级这些选项）。</summary>
         static bool PveModeKey(string k) { return k == "pve"; }
         static bool InnerModeKey(string k) { return k == "innerside" || k == "innerpuzzle" || k == "innerbox" || k == "level"; }
@@ -342,6 +343,7 @@ namespace StarStaker.P0c
                 url = (WebEnv.Https ? "wss://" : "ws://") + WebEnv.Host + "/ws";
                 ParseQuery(WebEnv.Query);
             }
+            if (phase == Phase.Menu) GoStation();   // 进入游戏直接进空间站、出现在指挥室（STN-R30）；网页地址里带了自动进某个玩法的参数时照参数来
         }
 
         void ParseQuery(string q)

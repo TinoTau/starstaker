@@ -144,12 +144,17 @@ namespace StarStaker.Sim
         }
 
         public const float Tall = 1000f;
-        public float CoverHeight = 1f; // 掩体高度（占位）：跳得上去，站在地面上的人打不过去
+        public const float ArenaCoverHeight = 1f; // 八角笼掩体的高度（占位）：跳得上去，站在地面上的人打不过去
+        public float CoverHeight = ArenaCoverHeight; // 这张场地的掩体（墙）多高；空间站里是到顶的墙，只有八角笼里面的掩体还是 ArenaCoverHeight（CoverTop）
         /// <summary>
         /// 这一格掩体的顶面在多高：平地上就是 CoverHeight；有高度场时是这一格地面的高度再加 CoverHeight——掩体立在地面上，不是悬在海拔 CoverHeight 的地方
         /// （山丘上的掩体原来比地面还低、挡不住人；2026-12-11 小队用上地貌时改）。
         /// </summary>
-        public float CoverTop(int cx, int cz) { return H == null ? CoverHeight : FieldHeight(cx + 0.5f, cz + 0.5f) + CoverHeight; }
+        public float CoverTop(int cx, int cz)
+        {
+            if (stationCage && StationLayout.InCage(new Vec2(cx + 0.5f, cz + 0.5f))) return ArenaCoverHeight;   // 空间站：八角笼里的掩体和公共八角笼的一样矮（STN-R24）
+            return H == null ? CoverHeight : FieldHeight(cx + 0.5f, cz + 0.5f) + CoverHeight;
+        }
         /// <summary>格子顶面的高度：空地 0，掩体 CoverHeight，场地边界不可越过。</summary>
         public float Height(int cx, int cz)
         {

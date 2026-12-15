@@ -63,7 +63,8 @@ namespace StarStaker.Sim
             new VehiclePiece { Name = "beam 2 x 8 m", Class = PartClass.Wall, Half = new Vec3(4f, 0.5f, 1f) },
             };
             for (int k = 1; k < Facilities.All.Length; k++)   // 都是 6 米见方、4 米高（占位）
-                list.Add(new VehiclePiece { Name = Facilities.All[k].Name, Class = PartClass.Facility, Facility = Facilities.All[k].Kind, Half = new Vec3(3f, 2f, 3f) });
+                list.Add(new VehiclePiece { Name = Facilities.All[k].Name, Class = PartClass.Facility, Facility = Facilities.All[k].Kind,
+                    Half = Facilities.All[k].Kind == FacilityKind.Port ? ZoneFort.PortHalf : new Vec3(3f, 2f, 3f) });   // 港口是一座带斜坡的高台，要停得下运输船（STN-R40）
             list.AddRange(new[]
             {
             // 门（ARC-R307 另做一种门零件）：宽 4 米、与外墙一样高 6 米、厚 1 米（占位）。粘在墙的一头，填在两段墙中间留的口子里；总是立在地面上

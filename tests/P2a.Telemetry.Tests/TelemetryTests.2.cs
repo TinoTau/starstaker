@@ -16,9 +16,9 @@ namespace StarStaker.Telemetry.Tests
         {
             // 中途离开的人（自己退出，或连续两回合第一名在回合结束时被请出场，ARE-29 至 31）当场写下这一回合的记录。
             // 以前记录是回合结束时只给还在场的人写，被请出场的那个人——恰好是打得最好的——这一回合的数据就丢了
-            var p = MatchRuleSet.Create("public-arena").Params;
+            var p = MatchRuleSet.Create("station").Params;
             p.RoundSec = 20f; p.Seed = 3;
-            var rules = MatchRuleSet.Create("public-arena", p);
+            var rules = MatchRuleSet.Create("station", p);
             using (var store = new SqliteRecordStore(TempFile("t.db")))
             using (var rec = new Recorder(store))
             {
@@ -104,9 +104,9 @@ namespace StarStaker.Telemetry.Tests
         [Fact]
         public void PvpRoundsLeaveOneRecordPerRoundAndPerPlayer()
         {
-            var p = MatchRuleSet.Create("public-arena").Params;
+            var p = MatchRuleSet.Create("station").Params;
             p.RoundSec = 10f; p.Seed = 3;
-            var rules = MatchRuleSet.Create("public-arena", p);
+            var rules = MatchRuleSet.Create("station", p);
             using (var store = new SqliteRecordStore(TempFile("t.db")))
             using (var rec = new Recorder(store))
             {
@@ -228,6 +228,23 @@ namespace StarStaker.Telemetry.Tests
                 Assert.Null(store.Add(id, "speedy", "side", "guest:author", "level", "proof", now, out added));   // 再传一次：数据从零开始
                 var e = store.List()[0];
                 Assert.Equal(0, e.Plays); Assert.Equal(0, e.Clears); Assert.Equal(0, e.Likes); Assert.True(e.BestSec < 0);
+            }
+        }
+    
+        // STN-R51：殖民星球上哪个产区（星球 + 编号，TPL-R06）归谁——没有主人是 null；占下来以后归他；已经有主人的不换主人；一个人可以有好几个
+        [Fact]
+        public void ColonySlotsBelongToWhoeverTookThemFirst()
+        {
+            using (var zones = new EstateStore(TempFile("zones-colony.db"), 3))
+            {
+                Assert.Null(zones.ColonyOwner("Ganymede", 5));
+                zones.SetColonyOwner("Ganymede", 5, "guest:a"); zones.SetColonyOwner("Ganymede", 9, "guest:a"); zones.SetColonyOwner("Ganymede", 12, "guest:b");
+                zones.SetColonyOwner("Enceladus", 5, "guest:b");   // 另一颗星球上的同一个编号是另一个产区
+                Assert.Equal("guest:a", zones.ColonyOwner("Ganymede", 5)); Assert.Equal("guest:b", zones.ColonyOwner("Ganymede", 12)); Assert.Equal("guest:b", zones.ColonyOwner("Enceladus", 5));
+                Assert.Throws<InvalidOperationException>(() => zones.SetColonyOwner("Ganymede", 5, "guest:b"));
+                Assert.Equal("guest:a", zones.ColonyOwner("Ganymede", 5));
+                var all = zones.ColonyOwners();
+                Assert.Equal(4, all.Count); Assert.Equal("Enceladus", all[0].Planet); Assert.Equal(5, all[1].Number); Assert.Equal("guest:a", all[2].Owner);
             }
         }
     }

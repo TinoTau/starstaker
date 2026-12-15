@@ -72,7 +72,7 @@ namespace StarStaker.Sim.Net
             if (Terrain == null || Terrain.N != n) Terrain = new Terrain(n);
             Terrain.SetRooms(rooms); Terrain.ApplyRules(Rules);
             var main = rooms.Shape(Terrain.MainRoom); // 按模板生成的场地都在主房间
-            if (main.Shell) Terrain.CoverHeight = Terrain.RoofTop; // 壳体里的掩体比人高（ARN-30）
+            if (main.Shell) Terrain.UseShellTemplate(Rules.TerrainTemplates[TerrainIndex]); // 壳体里的掩体有多高：和服务器生成场地时用同一处
             if (main.Sphere) Terrain.LoadSphere(Terrain.MainRoom, Rules.TerrainTemplates[TerrainIndex], Rules.Zones); // 球壳的掩体两边用同一段代码、同一个模板名生成，不靠传输
             else Terrain.LoadBits(terrainRx);
             terrainRx = null;
@@ -153,6 +153,7 @@ namespace StarStaker.Sim.Net
                 Focus01 = h.Focus01;
                 Shield = h.Shield;
                 RespawnTicks = h.RespawnTicks;
+                Faction = h.Faction;   // 自己此刻的阵营跟着服务器走（空间站里进出八角笼会换，STN-R15）
                 if (Entity >= 0) Reconcile(h.Motor, h.Ack, h.AckTime, h.Alive, nowMs);
             }
             RoundIndex = h.RoundIndex; RoundTicksLeft = h.RoundTicksLeft;

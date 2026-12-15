@@ -32,6 +32,8 @@ static partial class Program
         public string Landlord;
         /// <summary>zone=mine 的 PvE 房间开局时产区里那一座的蓝图文本：结算时对得上才存损伤（ARC-R324）。</summary>
         public string ZoneLayout;
+        /// <summary>占领无主产区的那一局（mode=claim，STN-R51）：占的是第几号、谁登记的。别的房间是 -1、null。</summary>
+        public ZoneId ClaimSlot = ZoneId.None; public string ClaimBy;
         /// <summary>这个房间算坏了（ARC-R349）：取消它，房间里每条连接就断开，客户端自己退回大厅。默认房间坏了以后重开一局，所以取消完换一个新的。</summary>
         public CancellationTokenSource Broken = new CancellationTokenSource();
     }
@@ -77,6 +79,33 @@ static partial class Program
     }
 
     /// <summary>按查询串找到或创建房间。没有查询串：命令行的那一个。选项不对时抛 ArgumentException。调用方持有 gate。</summary>
+    /// <summary>
+    /// land=x,z：坐船来的玩家自己挑的落点（产区里的坐标，STN-R50）。它是这名玩家自己的事，不是房间的事（STN-R51：落点不同的两个人还在同一场游历里）。
+    /// 没给返回 false。
+    /// </summary>
+    static bool LandingPick(IQueryCollection q, out Vec2 at)
+    {
+        at = default(Vec2);
+        if (!q.ContainsKey("land")) return false;
+        string mode = q["mode"].ToString();
+        if (mode != "colony" && mode != "visit") throw new ArgumentException("land= goes with mode=colony or visit");
+        string[] xz = q["land"].ToString().Split(',');
+        float lx, lz; var inv = System.Globalization.CultureInfo.InvariantCulture;
+        if (xz.Length != 2 || !float.TryParse(xz[0], System.Globalization.NumberStyles.Float, inv, out lx) || !float.TryParse(xz[1], System.Globalization.NumberStyles.Float, inv, out lz) || !(lx >= 0f) || !(lz >= 0f) || lx > 100000f || lz > 100000f)
+            throw new ArgumentException("land= takes x,z: a point in the zone, in metres");
+        at = new Vec2(lx, lz);
+        return true;
+    }
+
+    /// <summary>mode=colony、mode=claim 的 planet= 和 number=：哪颗星球的第几号产区（1 到 60；TPL-R06，见 ColonyWorld）。</summary>
+    static ZoneId ColonyZoneOf(IQueryCollection q)
+    {
+        int number;
+        if (!q.ContainsKey("planet") || !q.ContainsKey("number") || !int.TryParse(q["number"].ToString(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out number))
+            throw new ArgumentException("a colony zone needs planet= (" + string.Join(", ", ColonyWorld.Planets) + ") and number=1 to " + ColonyWorld.Zones);
+        return ColonyWorld.Of(q["planet"].ToString(), number);
+    }
+
     static Room RoomFor(IQueryCollection q)
     {
         // player、token 说的是“谁”，不是“哪个房间”（见 IdentityOf）
@@ -85,7 +114,8 @@ static partial class Program
         if (roomOptions == 0) return rooms[0];
         if (!roomsEnabled) throw new ArgumentException("this server was started without --rooms; connect to /ws without a query");
         string mode = q["mode"].ToString();
-        if (mode != "octagon" && mode != "shell" && mode != "planet" && mode != "pve" && mode != "squad" && mode != "dualship" && mode != "solidyard" && mode != "vehicleyard" && mode != "innerside" && mode != "innerpuzzle" && mode != "innerbox" && mode != "level" && mode != "infiltration" && mode != "visit" && mode != "fortinner" && mode != "airfort") throw new ArgumentException("mode must be octagon, shell, planet, pve, squad, dualship, solidyard, vehicleyard, innerside, innerpuzzle, innerbox, level, infiltration, visit, fortinner or airfort, got '" + mode + "'");
+        var entry = MatchEntries.Find(mode);   // 入口 → 模版（MatchEntries、MatchTemplates）
+        if (entry == null || !entry.Room) throw new ArgumentException("mode must be one of " + MatchEntries.RoomKeys + ", got '" + mode + "'");
         if (mode == "fortinner") return FortInnerRoom(q);
         // 玩家传上来的关卡（ARC-R186）：按编号取出蓝图、登记成规则集（与客户端同一个 SolidLevels.Register），开一个合作闯关的房间
         string levelRules = null;
@@ -94,78 +124,52 @@ static partial class Program
             string id = q["level"].ToString();
             string text = levels.Blueprint(id);
             if (text == null) throw new ArgumentException("there is no uploaded level '" + id + "'");
-            levelRules = MatchRuleSet.InnerLevelPrefix + SolidLevels.Register(LevelBlueprint.Parse(text));
+            levelRules = SolidLevels.Register(LevelBlueprint.Parse(text));
         }
         else if (q.ContainsKey("level")) throw new ArgumentException("level= goes with mode=level");
         // 试开玩家存的载具（V1c，ARC-R249）：按编号取出蓝图、登记（与客户端同一个 Vehicles.Register），试验场里多停这一辆
-        string yardRules = null;
+        string yardVehicle = null;
         if (q.ContainsKey("vehicle"))
         {
             if (mode != "vehicleyard") throw new ArgumentException("vehicle= goes with mode=vehicleyard");
             string id = q["vehicle"].ToString();
             string text = vehicles.Blueprint(id);
             if (text == null) throw new ArgumentException("there is no saved vehicle '" + id + "'");
-            yardRules = MatchRuleSet.VehicleYardPrefix + Vehicles.Register(Blueprint.Parse(text), MatchRuleSet.Create("vehicle-yard").Vehicles);
+            yardVehicle = Vehicles.Register(Blueprint.Parse(text), MatchRuleSet.Create("vehicle-yard").Vehicles);
         }
-        // 玩家搭的堡垒（ARC-R303 建房时选）：按编号取出蓝图、登记（与客户端同一个 Forts.Register），规则集用 Pve.Fort.Layout 选它
-        string fortSet = null;
-        if (q.ContainsKey("fort"))
-        {
-            if (mode != "pve" && mode != "visit" && mode != "infiltration") throw new ArgumentException("fort= goes with mode=pve, visit or infiltration");   // 产区闲逛（安保测试）、渗透测试也能用玩家的堡垒：进它挂的内部关卡
-            string id = q["fort"].ToString();
-            string text = forts.Blueprint(id);
-            if (text == null) throw new ArgumentException("there is no saved fortress '" + id + "'");
-            fortSet = "Pve.Fort.Layout=" + Forts.Register(Blueprint.Parse(text), MatchRuleSet.Create("pve-zone"));
-        }
-        string landform = q.ContainsKey("landform") ? q["landform"].ToString() : null;
-        // 进自己的产区（ARC-R314 至 R318）：地貌、种子、立着的那一座都按存着的；与 fort=、landform= 不同时用
-        string landlord = null, zoneLayout = null; int zoneSeed = -1; var zoneSets = new List<string>();
-        if (q.ContainsKey("zone"))
-        {
-            if (q["zone"].ToString() != "mine") throw new ArgumentException("zone= takes 'mine' (your own zone)");
-            if (mode != "pve" && mode != "visit" && mode != "infiltration") throw new ArgumentException("zone= goes with mode=pve, visit or infiltration");
-            if (fortSet != null || landform != null) throw new ArgumentException("zone=mine brings its own fortress and landform: leave out fort= and landform=");
-            landlord = IdentityOf(q);
-            if (landlord == null) throw new ArgumentException("zone=mine needs who you are: player=... or token=...");
-            var z = ZoneOf(landlord);
-            if (z.Layout.Parts.Length == 0 && mode != "pve") throw new ArgumentException("your zone has no fortress yet: there is nothing to visit (place one first)");
-            landform = z.Landform.ToString().ToLowerInvariant(); zoneSeed = z.Seed; zoneLayout = z.Layout.ToText();
-            // PvE：上一局留下的损伤开局就在（ARC-R324），仓库里的素材带进对局给局内维修花（ARC-R329）
-            if (mode == "pve" && z.Layout.Parts.Length > 0)
-            {
-                var per = ZoneRepair.PerBuilding(z.Layout, z.Health);
-                if (per != null) zoneSets.Add("Pve.Fort.StartHealth=" + ZoneRepair.ListText(per));
-                // 带进去的是仓库里有的减去还欠着的零头（ARC-R333）
-                var stock = new float[z.Materials.Length];
-                for (int m = 0; m < stock.Length; m++) stock[m] = Math.Max(0f, z.Materials[m] - z.RepairOwed[m]);
-                zoneSets.Add("Pve.Fort.RepairStock=" + ZoneRepair.ListText(stock));
-                // 一局打完回大厅再开下一局：房间的规则集是开房时按产区定的（损伤、带进去的素材），自动再开一局会用过时的（Claude 先定）
-                zoneSets.Add("Pve.RematchAfterSec=0");
-            }
-            // 还没建堡垒的产区（ARC-R320 新产区没有初始堡垒）：没有堡垒地打，时间到算失败（ARC-R322）
-            fortSet = "Pve.Fort.Layout=" + (z.Layout.Parts.Length == 0 ? Forts.None : Forts.RegisterZone(z.Layout, ZoneState.Rules(z.Landform, z.Seed)));
-        }
+        // 四 产区数据：这一局用哪块地、上面立着什么（ZonePick.cs：自己的产区、自己存的一座堡垒、内置的那一座；星球上的产区和测试场景由模版自己带）
+        var zp = PickZone(q, entry);
+        string landform = zp.Landform, landlord = zp.Landlord, zoneLayout = zp.Layout, fortSet = zp.FortSet; int zoneSeed = zp.Seed; var zoneSets = zp.Sets;
         int civ = q.ContainsKey("civ") ? int.Parse(q["civ"].ToString(), CultureInfo.InvariantCulture) : -1;
+        // 占领无主产区的那一局（STN-R51、R52）：只有登记通过的人开得起来；文明等级是星球定的，不由玩家选
+        if (mode == "claim")
+        {
+            if (q.ContainsKey("civ")) throw new ArgumentException("mode=claim takes no civ=: the planet's civilisation level is fixed");
+            CheckClaim(ColonyZoneOf(q), IdentityOf(q));
+            civ = ColonyWorld.CivLevelOf(ColonyZoneOf(q));
+        }
         int bots = q.ContainsKey("bots") ? int.Parse(q["bots"].ToString(), CultureInfo.InvariantCulture) : -1;
         int party = q.ContainsKey("party") ? int.Parse(q["party"].ToString(), CultureInfo.InvariantCulture) : 1;
         var sets = new List<string>();
         // 调参候选文件（--tuning-file）对每个 PvE 房间生效，并且在开房间时重新读：改了文件，退出再进就是新数值，不用重启服务器
-        if ((mode == "pve" || mode == "infiltration") && tuningFile != null) sets.AddRange(MatchRuleSet.ParseTuning(File.ReadAllText(tuningFile)));
+        if (entry.ZonePve && tuningFile != null) sets.AddRange(MatchRuleSet.ParseTuning(File.ReadAllText(tuningFile)));
         foreach (string v in q["set"]) sets.Add(v);
         // 不是谁的产区（内置堡垒、fort= 选的那一座）：守方胜时地上没捡的也消失（ARC-R319）
-        if ((mode == "pve" || mode == "infiltration") && landlord == null) sets.Add("Pve.HasLandlord=false");
+        if (entry.ZonePve && landlord == null) sets.Add("Pve.HasLandlord=false");
         sets.AddRange(zoneSets);
         if (fortSet != null) sets.Add(fortSet);   // 放在最后：调参文件、set= 里的 Layout 都让给房间选的这一座
-        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set" && k != "player" && k != "token" && k != "level" && k != "vehicle" && k != "fort" && k != "zone") throw new ArgumentException("unknown room option '" + k + "'");
-        string key = mode + "|" + (levelRules ?? yardRules ?? "") + "|" + landform + "|" + zoneSeed + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
+        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set" && k != "player" && k != "token" && k != "level" && k != "vehicle" && k != "fort" && k != "zone" && k != "planet" && k != "number" && k != "land") throw new ArgumentException("unknown room option '" + k + "'");
+        string key = mode + "|" + (levelRules != null ? MatchRuleSet.InnerLevelPrefix + levelRules : yardVehicle != null ? MatchRuleSet.VehicleYardPrefix + yardVehicle : (mode == "colony" || mode == "claim" ? mode + ColonyZoneOf(q) : "")) + "|" + landform + "|" + zoneSeed + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
         foreach (var r in rooms) if (r.Key == key) return r;
         if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
-        var h = MakeHost(levelRules != null ? levelRules : yardRules != null ? yardRules : mode == "pve" ? "pve-zone" : mode == "infiltration" ? "pve-infiltration-test" : mode == "visit" ? "zone-visit" : mode == "airfort" ? AirFortScene.RuleSet /* 空中堡垒的演示场景（ARC-R434） */ : mode == "squad" ? "squad-4v4" : mode == "dualship" ? "dualship-4v4" : mode == "solidyard" ? "solid-yard" : mode == "vehicleyard" ? "vehicle-yard" : mode == "innerside" ? "inner-side-test" : mode == "innerpuzzle" ? "inner-puzzle-test" : mode == "innerbox" ? "inner-box-test" : mode, landform, zoneSeed, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
+        string ruleSet = entry.RuleSetFor(levelRules, yardVehicle, entry.Name == EntryName.PlanetVisit || entry.Name == EntryName.PlanetClaim ? ColonyZoneOf(q) : ZoneId.None);
+        var h = MakeHost(ruleSet, landform, zoneSeed, -1, civ, party, bots, sets.ToArray(), -1f, -1f, -1);
         if (h.Rules.TickHz != rooms[0].Host.Rules.TickHz) throw new ArgumentException("rule set '" + h.Rules.Name + "' ticks at " + h.Rules.TickHz + " Hz, the server loop at " + rooms[0].Host.Rules.TickHz);
         Console.WriteLine("room opened: " + key);
         var room = AddRoom(key, h);
         room.Landlord = landlord; room.ZoneLayout = mode == "pve" ? zoneLayout : null;
         if (mode == "level") HookLevelStats(room, q["level"].ToString());
+        if (mode == "claim") HookClaim(room, ColonyZoneOf(q), IdentityOf(q));
         return room;
     }
 

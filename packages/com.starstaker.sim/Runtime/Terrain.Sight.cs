@@ -53,6 +53,24 @@ namespace StarStaker.Sim
                 }
                 return true;
             }
+            if (stationCage)
+            {
+                // 空间站（STN-R27：站里的八角笼就是基线，要和平地上的八角笼一样）：视线贴着地面走——地面坐标里的直线、高度线性变化，
+                // 和星球、壳一样没有“地平线”，只有掩体和墙挡得住（ARC-R172）。真实空间里的直线会从弯的地面上方越过矮掩体，那样 1 米的掩体远了就挡不住人
+                float ddx = b.X - a.X, half = shape.Circ * 0.5f;
+                if (ddx > half) ddx -= shape.Circ; else if (ddx < -half) ddx += shape.Circ;   // 沿圆环取近的那一边
+                float ddz = b.Z - a.Z;
+                int count = (int)((float)Math.Sqrt(ddx * ddx + ddz * ddz) / 0.4f) + 1;
+                int fx = Wx((int)Math.Floor(a.X)), fz = (int)Math.Floor(a.Z), tx = Wx((int)Math.Floor(b.X)), tz = (int)Math.Floor(b.Z);
+                for (int i = 1; i < count; i++)
+                {
+                    float t = i / (float)count, y = ay + (by - ay) * t;
+                    int cx = Wx((int)Math.Floor(a.X + ddx * t)), cz = (int)Math.Floor(a.Z + ddz * t);
+                    if ((cx == fx && cz == fz) || (cx == tx && cz == tz)) continue;   // 起点和终点所在的格子不算
+                    if (BlocksSpan(cx, cz, y, y)) return false;
+                }
+                return true;
+            }
             float ax, ayw, az, bx, byw, bz;
             shape.ToWorld(a, ay, out ax, out ayw, out az); shape.ToWorld(b, by, out bx, out byw, out bz);
             float dx = bx - ax, dy = byw - ayw, dz = bz - az;
@@ -76,10 +94,24 @@ namespace StarStaker.Sim
         /// 壳体内壁的掩体（ARN-30）：比人高的柱子，顶上有一圈伸出去的顶棚。远远看得到，贴近可以躲，也挡得住空中的攻击；
         /// 一开始跳不上去。轴向两端是不可越过的端壁。
         /// </summary>
+        /// <summary>壳体场地里的掩体（墙）有多高，按模板：壳中斗的掩体比人高（ARN-30）；空间站的墙一直到顶。服务器生成场地、客户端收到场地时都问这一处。</summary>
+        public float ShellCoverHeight(string template) { return StationLayout.IsTemplate(template) ? StationLayout.Ceiling : RoofTop; }
+
+        /// <summary>
+        /// 壳体场地按哪张模板：定下墙高；是空间站的话，记下“公共大厅的八角笼里掩体是矮的、飞行限高照八角笼”（STN-R24，CoverTop、CeilingAt）。
+        /// 服务器生成场地（LoadShell）和客户端收到场地（ClientCore）都调这一处。
+        /// </summary>
+        public void UseShellTemplate(string template) { CoverHeight = ShellCoverHeight(template); stationCage = StationLayout.IsTemplate(template); }
+        bool stationCage;
+
+        /// <summary>这一处最高能飞到多高：空间站的八角笼里照八角笼的限高（ARE-05），别处就是规则里的顶高。</summary>
+        public float CeilingAt(Vec2 p, float ceiling) { return stationCage && StationLayout.InCage(p) ? Math.Min(ceiling, MatchRuleSet.OctagonCeiling) : ceiling; }
+
         void LoadShell(int room, string template, System.Collections.Generic.List<ZoneVolume> zones)
         {
+            UseShellTemplate(template);
+            if (StationLayout.IsTemplate(template)) { LoadStation(StationLayout.CageTemplate(template), zones); return; }   // 空间站：墙按 StationLayout 立（Terrain.Station.cs）
             Array.Clear(solid, 0, solid.Length);
-            CoverHeight = RoofTop;
             int w = (int)ShapeOf(room).Width;
             if (template != "open")
                 for (int u = 4; u < N - 1; u += 6)

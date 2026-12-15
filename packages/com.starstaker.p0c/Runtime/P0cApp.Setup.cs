@@ -139,6 +139,7 @@ namespace StarStaker.P0c
         {
             float dtf = Time.unscaledDeltaTime;
             clockMs += dtf * 1000.0;
+            if (InSpace) return;   // 在宇宙里、行星轨道上：每帧和画面都是星系场景的（P0cApp.Space.cs）
             TransitStep();   // 进出建筑的通道（ARC-R215）：连接中也要走，镜头在这里摆
             if (phase == Phase.Menu || phase == Phase.Lost) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; DrawIdle(); return; }
             if (phase == Phase.Editor) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; EditorUpdate(); return; }
@@ -154,7 +155,7 @@ namespace StarStaker.P0c
             }
             if (st == NetSocket.State.Open && !helloSent)
             {
-                int n = core.WriteHello(sendBuf, innerJoinPending ? Proto.SideSpectator : side, tier, SystemInfo.deviceName ?? "player");   // 内部关卡：先观战，播完闯入的镜头再进场
+                int n = core.WriteHello(sendBuf, innerJoinPending ? Proto.SideSpectator : lastQuery.StartsWith("?mode=station") ? (int)Proto.SideAuto : side, tier, SystemInfo.deviceName ?? "player");   // 内部关卡：先观战，播完闯入的镜头再进场
                 NetSend(sendBuf, n);
                 helloSent = true;
             }

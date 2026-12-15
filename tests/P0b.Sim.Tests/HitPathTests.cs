@@ -12,7 +12,7 @@ namespace StarStaker.Sim.Tests
     {
         static readonly Func<MatchRuleSet>[] AllRuleSets =
         {
-            MatchRuleSet.PublicArena, MatchRuleSet.SphereArena, MatchRuleSet.PlanetArena, MatchRuleSet.ShellArena,
+            MatchRuleSet.Station, MatchRuleSet.SphereArena, MatchRuleSet.PlanetArena, MatchRuleSet.ShellArena,
             MatchRuleSet.Arena, MatchRuleSet.ArenaFourWay, MatchRuleSet.Raid,
             () => MatchRuleSet.ZonePvp(), () => MatchRuleSet.ZonePvpWorstCase(), MatchRuleSet.ZoneDouble,
         };
@@ -20,7 +20,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void EveryRuleSetUsesTheOctagonHitPathAndItsNumbers()
         {
-            var oct = MatchRuleSet.PublicArena();
+            var oct = Cage.Rules();
             Assert.Equal(350f, oct.LagCompMaxMs);
             foreach (var make in AllRuleSets)
             {
@@ -118,7 +118,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void AimGeometryToleranceGrowsWithDistanceAndRespectsRange()
         {
-            var r = MatchRuleSet.PublicArena();
+            var r = Cage.Rules();
             var flat = ArenaShape.Flat;
             var dir = new Vec2(1, 0);
             float off;
@@ -143,7 +143,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void MeleeGeometryUsesTheArcReachAndVerticalRangeFromTheRuleSet()
         {
-            var r = MatchRuleSet.PublicArena();
+            var r = Cage.Rules();
             var flat = ArenaShape.Flat;
             var dir = new Vec2(1, 0);
             float d2;
@@ -162,7 +162,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void SegmentGeometryUsesBodySizeAndHitPadFromTheRuleSet()
         {
-            var r = MatchRuleSet.PublicArena();
+            var r = Cage.Rules();
             var flat = ArenaShape.Flat;
             float t;
             // 弹道从 (0,0) 飞到 (2,0)，高度 0.8；目标在 (1, 0.5)：半径 0.45 加余量 0.15，擦到
@@ -179,7 +179,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void BodyHeightIsOneRuleSetNumberUsedByBothTheHitVolumeAndTheTerrain() // M-10：身高只有一个定义
         {
-            var r = MatchRuleSet.PublicArena();
+            var r = Cage.Rules();
             Assert.Equal(1.8f, r.BodyHeight);
             Assert.Equal(0.8f, r.SightHeight);
             var flat = ArenaShape.Flat;
@@ -214,7 +214,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void DurationsThatUsedToBeTickCountsGiveTheSameTicksAt30Hz()
         {
-            var r = MatchRuleSet.PublicArena();
+            var r = Cage.Rules();
             Assert.Equal(30, r.TickHz);
             foreach (var w in r.Weapons)
             {
@@ -268,13 +268,13 @@ namespace StarStaker.Sim.Tests
             // 激光横扫在垂直方向够得着 2 米：把目标抬到 1.8 米高，默认扫得到；把武器的数值调成 1 米就扫不到
             foreach (bool narrowed in new[] { false, true })
             {
-                var r = MatchRuleSet.PublicArena();
-                r.TerrainTemplates = new[] { "open" };
+                var r = Cage.Rules();
+                r.TerrainTemplates = new[] { StationLayout.TemplateOf("open") };
                 if (narrowed) r.Weapons[MatchRuleSet.WeaponLaser].SweepVertical = 1f;
                 var s = new Simulation(r);
-                int a = s.JoinPlayer(0, MatchRuleSet.UnitLaser), b = s.JoinPlayer(1, MatchRuleSet.UnitRifle);
+                int a = Cage.Join(s, Cage.Red, MatchRuleSet.UnitLaser), b = Cage.Join(s, Cage.Blue, MatchRuleSet.UnitRifle);
                 s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
-                s.E[a].M.Pos = new Vec2(20f, 24.5f); s.E[b].M.Pos = new Vec2(24f, 24.5f);
+                s.E[a].M.Pos = Cage.At(20f, 24.5f); s.E[b].M.Pos = Cage.At(24f, 24.5f);
                 s.E[b].M.Flight = MatchRuleSet.MaxFlight; s.E[b].M.Hover = true; s.E[b].M.Y = 1.8f; s.E[b].M.PeakY = 1.8f;
                 float before = s.E[b].Shield;
                 var w = r.Weapons[MatchRuleSet.WeaponLaser];

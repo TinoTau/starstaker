@@ -11,7 +11,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void SwordAndRifleHaveTheSameBaseSpeed() // 停止攻击就能以相同的基本速度脱离
         {
-            var r = MatchRuleSet.PublicArena().WithoutWindup();
+            var r = Cage.Rules().WithoutWindup();
             r.Weapons[1].Range = 28f; // 这些测试写于步枪射程 28 米时，距离按那时的数值摆的
             Assert.Equal(r.Units[0].Speed, r.Units[1].Speed);
         }
@@ -29,12 +29,12 @@ namespace StarStaker.Sim.Tests
             int a, b;
             var s = Open(0, 0, 36f, 12f, out a, out b);
             float free = Travel(s, a, new Vec2(-1, 0), 0, 60);
-            s.E[a].M.Pos = new Vec2(36f, 24.5f);
+            s.E[a].M.Pos = Cage.At(36f, 24.5f);
             float firing = Travel(s, a, new Vec2(-1, 0), InputCmd.Light, 60);
             Assert.InRange(firing / free, 0.45f, 0.6f);
             // 停止攻击后恢复全速
             for (int k = 0; k < 15; k++) { In(s, a, new Vec2(0, 0), 0f, 0); s.Step(); }
-            s.E[a].M.Pos = new Vec2(36f, 24.5f);
+            s.E[a].M.Pos = Cage.At(36f, 24.5f);
             Assert.Equal(free, Travel(s, a, new Vec2(-1, 0), 0, 60), 2);
         }
 
@@ -71,7 +71,7 @@ namespace StarStaker.Sim.Tests
             s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), 0f, InputCmd.Light, 99f), seq++, 0, -1f); // 请求很远，上限 2.5 米
             s.Step();
             for (int k = 0; k < 6; k++) { In(s, a, new Vec2(0, 0), 0f, 0); s.Step(); }
-            Assert.Equal(10f + w.LungeMax, s.E[a].M.Pos.X, 1);
+            Assert.Equal(Cage.X(10f) + w.LungeMax, s.E[a].M.Pos.X, 1);
             // 重击不突进
             for (int k = 0; k < 30; k++) { In(s, a, new Vec2(0, 0), 0f, 0); s.Step(); }
             float x = s.E[a].M.Pos.X;
@@ -112,23 +112,23 @@ namespace StarStaker.Sim.Tests
         {
             int a, b;
             var s = Open(1, 0, 10f, 10f, out a, out b);
-            s.E[b].M.Pos = new Vec2(10f, 30f);
+            s.E[b].M.Pos = Cage.At(10f, 30f);
             In(s, a, new Vec2(1, 0), 0f, InputCmd.Dodge); In(s, b, new Vec2(1, 0), 0f, InputCmd.Dodge); s.Step();
             for (int k = 0; k < 8; k++) { In(s, a, new Vec2(0, 0), 0f, 0); In(s, b, new Vec2(0, 0), 0f, 0); s.Step(); }
-            float sword = s.E[a].M.Pos.X - 10f, rifle = s.E[b].M.Pos.X - 10f;
+            float sword = s.E[a].M.Pos.X - Cage.X(10f), rifle = s.E[b].M.Pos.X - Cage.X(10f);
             Assert.Equal(rifle * 1.6f, sword, 1);
         }
 
         [Fact]
-        public void BotsFightInThePublicArena()
+        public void BotsFightInTheCage()
         {
-            var s = new Simulation(MatchRuleSet.PublicArena().WithoutWindup());
+            var s = new Simulation(Cage.Rules().WithoutWindup());
             var log = new EventLog(); s.Events = log;
             var brains = new List<BotIndividual>(); var views = new List<WorldView>();
             for (int k = 0; k < 8; k++)
             {
-                int e = s.JoinPlayer(k % 2, k % 4 < 2 ? 0 : 1);
-                brains.Add(new BotIndividual(e, new BotDifficulty(), 100 + k)); views.Add(new WorldView(s, k % 2));
+                int e = Cage.Join(s, Cage.Red + k % 2, k % 4 < 2 ? 0 : 1);
+                brains.Add(new BotIndividual(e, new BotDifficulty(), 100 + k)); views.Add(new WorldView(s, Cage.Red + k % 2));
             }
             for (int k = 0; k < 30 * 120; k++)
             {

@@ -13,7 +13,7 @@ namespace StarStaker.Sim.Tests
         {
             // 第三批（EQP-59、GDD-03-R006.2、R018）：物理掩体挡玩家走路、屏障 B 四件对己方放行、引力雷拉玩家——经过真实的宿主与真实的客户端，
             // 客户端的移动预测和服务器走的是同一段代码（MotorField.Apply），所以不该被服务器拉回来
-            var rules = MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } });
+            var rules = MatchRuleSet.Create("arena-4v4", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } });
             var host = new StarStaker.Sim.Net.ArenaHost(rules, 0);
             var sim = host.Sim;
             var buf = new byte[1024];
@@ -110,7 +110,7 @@ namespace StarStaker.Sim.Tests
         public void TheOverheadEyeIsABodyInTheAirAndCoversAndGravityActOnPlayers()
         {
             // 两方玩家对打：八角笼里打开成长线。a 是红方，b 是蓝方
-            Func<Simulation> arena = () => new Simulation(MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
+            Func<Simulation> arena = () => new Simulation(MatchRuleSet.Create("arena-4v4", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
             var s = arena();
             var r = s.Rules;
             int a = Join(s, 0, Rifle), b = Join(s, 1, Rifle);
@@ -208,7 +208,7 @@ namespace StarStaker.Sim.Tests
         public void ABotBringsDownAnOverheadEyeByJumpingToStrikeItOrAimingUpAtIt(int unit)
         {
             // 代打的机器人会打高处的东西（EQP-32）：近战走到眼底下起跳、升到够得着再挥；远程自己抬枪。红方站着不动，头顶一只真眼
-            var s = new Simulation(MatchRuleSet.Create("public-arena", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
+            var s = new Simulation(MatchRuleSet.Create("arena-4v4", new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Growth.Enabled=true" } }));
             var r = s.Rules;
             int a = Join(s, 0, Rifle), b = Join(s, 1, unit);
             s.Step();

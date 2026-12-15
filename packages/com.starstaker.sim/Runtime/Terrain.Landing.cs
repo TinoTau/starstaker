@@ -1,0 +1,121 @@
+// 地形：运输船落在产区的哪里（V0.27.5 第十七节，STN-R33、R35；NPC-28、29、34，WLD-52）。
+// 有港口（一座带斜坡的高台，STN-R40）落在高台上；没有港口、港口被毁落在堡垒外面的空地上；堡垒把产区占满了又没有港口，落在产区边上那片沼泽或森林里。
+// 服务器和客户端造场地走的是同一个函数（LoadZone），所以两边算出来的落点一样，不用下发。
+using System;
+
+namespace StarStaker.Sim
+{
+    /// <summary>运输船落在了哪一种地方。</summary>
+    /// <summary>一艘停着的运输船：在哪、船身朝哪（弧度）、停的是哪一种地方。</summary>
+    public struct ShipSpot
+    {
+        public Vec2 Pos; public float Yaw; public ShipLandingKind Kind;
+        /// <summary>下船的地方：船身旁边一步（跟着船转）。</summary>
+        public Vec2 Doorstep { get { float d = ZoneFort.ShipHalfWide + 2f; return new Vec2(Pos.X - (float)Math.Sin(Yaw) * d, Pos.Z + (float)Math.Cos(Yaw) * d); } }
+        /// <summary>p 在不在船边（走到这里按 G 上船）。</summary>
+        public bool Near(Vec2 p) { return Kind != ShipLandingKind.None && ZoneFort.AtShip(p, Pos, Yaw); }
+    }
+
+    public enum ShipLandingKind : byte { None = 0, Port = 1, OpenGround = 2, Wild = 3 }
+
+    public sealed partial class Terrain
+    {
+        /// <summary>运输船停在哪（船身中心）、是哪一种落点；不是坐船来的玩法是 None。</summary>
+        public Vec2 ShipLanding; public ShipLandingKind ShipLandingKind;
+        /// <summary>船身朝哪（弧度；落在港口上时跟着高台转，别处是 0）。</summary>
+        public float ShipYaw;
+        /// <summary>p 在不在自动定的那艘船边（没挑落点的人的船）。挑了落点的人看 SpotFor(...).Near。</summary>
+        public bool AtShip(Vec2 p) { return SpotFor(default(Vec2), false).Near(p); }
+
+        /// <summary>港口那一间（FortRooms 里的编号）；没有港口、港口那栋已经被毁是 -1。有几座时是编号最小的一座。</summary>
+        public int PortRoom
+        {
+            get
+            {
+                for (int k = 0; k < FortRooms.Length; k++) if (FortRooms[k].Kind == FacilityKind.Port && FortBuildingAlive(FortRooms[k].Building)) return k;
+                return -1;
+            }
+        }
+
+        /// <summary>这一点在不在港口的高台上（台面或斜坡上；从港口也能上船走，STN-R35）。</summary>
+        public bool AtPort(int room, Vec2 p, float y)
+        {
+            int k = PortRoom;
+            return k >= 0 && room == MainRoom && FortRooms[k].OnDeck(p, y, ZoneFort.PortDeckHeight + 0.5f);   // 斜坡脚比台面低一整个台面的高度
+        }
+
+        /// <summary>整艘船停在 p 放不放得下：在地图里面、不在水里、不压着堡垒的任何零件和天然障碍、不在设施屋占的地上（下船的那一步也要空着）。</summary>
+        /// <summary>
+        /// 某一个玩家的船停在哪（STN-R51：两个玩家落在同一个产区还在同一场游历里，各有各的船，只看得到自己的）。
+        /// 没挑落点（picked 为 false）、挑的是港口的台面、或者挑的地方落不了：照这个产区自动定的那一处（港口、堡垒外空地、沼泽森林）；
+        /// 挑的是空地、整艘船放得下：就停在那。服务器定他出现在哪、客户端画他自己的船，用的是这同一个函数。
+        /// </summary>
+        public ShipSpot SpotFor(Vec2 pick, bool picked)
+        {
+            if (picked && LandingAt(pick) == ShipLandingKind.OpenGround) return new ShipSpot { Pos = pick, Yaw = 0f, Kind = ShipLandingKind.OpenGround };
+            return new ShipSpot { Pos = ShipLanding, Yaw = ShipYaw, Kind = ShipLandingKind };
+        }
+
+        /// <summary>
+        /// 玩家开着船想落在 p（STN-R49）：p 在港口的台面上 → 落在港口；整艘船在 p 放得下 → 落在这块空地；都不是 → None（这里落不了）。
+        /// 客户端低空飞行时用它标“能不能落”，服务器定落点用的是同一个函数。
+        /// </summary>
+        public ShipLandingKind LandingAt(Vec2 p)
+        {
+            int port = PortRoom;
+            if (port >= 0 && FortRooms[port].OverDeck(p)) return ShipLandingKind.Port;
+            return ShipFits(p) ? ShipLandingKind.OpenGround : ShipLandingKind.None;
+        }
+
+        bool ShipFits(Vec2 p)
+        {
+            float r = ZoneFort.ShipHalfLong, margin = r + 2f;
+            if (p.X < margin || p.Z < margin || p.X > Size - margin || p.Z > Size - margin) return false;
+            for (float dx = -r; dx <= r; dx += r * 0.5f)
+                for (float dz = -ZoneFort.ShipHalfWide - 2f; dz <= ZoneFort.ShipHalfWide + 2f; dz += ZoneFort.ShipHalfWide + 2f)
+                {
+                    var q = new Vec2(p.X + dx, p.Z + dz);
+                    if (WaterLevel != NoWater && FieldHeight(q.X, q.Z) < WaterLevel) return false;
+                    if (CircleBlocked(MainRoom, q.X, q.Z, 1.5f)) return false;
+                    for (int k = 0; k < FortRooms.Length; k++) if (FortRooms[k].Touches(q, 1.5f)) return false;
+                }
+            return true;
+        }
+
+        /// <summary>
+        /// 定下运输船的落点（造完场地、放完堡垒之后调）：
+        /// 一、有港口、台面停得下：落在高台的台面上（STN-R40；NPC-28：港口是主人和访客共用的）；港口被毁不算（旧蓝图里的小港口读进来时已经更新成高台，STN-R41）；
+        /// 二、堡垒外面的空地：外包范围外 LandingGap 处，东、北、西、南依次试，每个方向再往外退两次（NPC-29）；没有堡垒就在这张地图的出生点；
+        /// 三、都放不下（产区建满了）：产区边上那片不能建设的沼泽或森林的正中（NPC-34、WLD-52）。
+        /// </summary>
+        public void PlaceShip(MatchRuleSet rules)
+        {
+            ShipLanding = Spawn; ShipLandingKind = ShipLandingKind.None;
+            if (!rules.ArriveByShip) return;
+            ShipYaw = 0f;
+            int port = PortRoom;
+            if (port >= 0)
+            {
+                // 落在高台的台面正中，船身顺着高台（船头朝斜坡那一头）
+                var room = FortRooms[port];
+                ShipLanding = room.Point(room.DeckX, 0f); ShipYaw = (float)Math.Atan2(room.Box.AxisX.Z, room.Box.AxisX.X); ShipLandingKind = ShipLandingKind.Port;
+                return;
+            }
+            bool fort = rules.HasFortress && !Forts.IsNone(rules.Pve.Fort.Layout);
+            float x0, z0, x1, z1; ZoneFort.LandingPatch(rules, out x0, out z0, out x1, out z1);
+            if (!fort && ShipFits(Spawn)) { ShipLanding = Spawn; ShipLandingKind = ShipLandingKind.OpenGround; return; }
+            if (fort)
+                for (int back = 0; back < 3; back++)
+                    for (int k = 0; k < 4; k++)
+                    {
+                        float d = FortHalf + ZoneFort.LandingGap + ZoneFort.ShipHalfLong + back * 8f;
+                        var p = new Vec2(FortCentre.X + d * LandDirX[k], FortCentre.Z + d * LandDirZ[k]);
+                        if (p.X > x0 && p.X < x1 && p.Z > z0 && p.Z < z1) continue;   // 落进了产区边上那片沼泽森林：那不是“堡垒外面的空地”，留给下面第三条
+                        if (ShipFits(p)) { ShipLanding = p; ShipLandingKind = ShipLandingKind.OpenGround; return; }
+                    }
+            ShipLanding = new Vec2((x0 + x1) * 0.5f, (z0 + z1) * 0.5f); ShipLandingKind = ShipLandingKind.Wild;
+        }
+
+        static readonly float[] LandDirX = { 1f, 0f, -1f, 0f }, LandDirZ = { 0f, 1f, 0f, -1f };   // 东、北、西、南
+    }
+}

@@ -30,6 +30,8 @@ namespace StarStaker.Sim.Net
         public int Unit;
         /// <summary>这条连接是谁（服务器按登录或访客标识给的，SetSessionKey）；没有为 null。人进了建筑的内部世界、断开外面这条连接时，按它把身体停放着（ARC-R203）。</summary>
         public string Key;
+        /// <summary>坐船来时自己挑的落点（产区里的坐标，服务器按连接地址里的 land= 给的，SetArrival）；Arrives 为 false 是没挑。</summary>
+        public Vec2 Arrive; public bool Arrives;
         public readonly LinkEmulator Up, Down; // 可靠通道的上行（客户端到服务器）、下行
         public readonly LinkEmulator UpD, DownD; // 不可靠通道的上行、下行
         public uint LastInSeq;       // 已收下的最新输入序号（不可靠通道上每个包带多条输入，靠它去重）
@@ -204,7 +206,7 @@ namespace StarStaker.Sim.Net
                 for (int i = 0; i < sessionList.Count && !anyone; i++) anyone = sessionList[i].Entity >= 0;
                 // 所有玩家都已经退出（ARC-R332）：不结算，产区回到开打之前（房间空了几秒就关，这里管的是空着的时候刚好打完）。
                 // 各人背包里的在他退出时已经带走了（ARC-R364，LeaveMatch）
-                if (anyone) PveSettled(new PveSettlement { Carried = carried, LandlordCoins = Sim.LandlordCoins, Landlord = (int[])Sim.LandlordMaterials.Clone(), BuildingHealth = Sim.FortBuildingHealth(), RepairSpent = (float[])Sim.RepairSpent.Clone() });
+                if (anyone) PveSettled(new PveSettlement { DefendersWon = Sim.Phase == PvePhase.Won, Carried = carried, LandlordCoins = Sim.LandlordCoins, Landlord = (int[])Sim.LandlordMaterials.Clone(), BuildingHealth = Sim.FortBuildingHealth(), RepairSpent = (float[])Sim.RepairSpent.Clone() });
             }
         }
 
@@ -284,6 +286,8 @@ namespace StarStaker.Sim.Net
 
         /// <summary>这条连接是谁（服务器在连接建立后给）。</summary>
         public void SetSessionKey(int id, string key) { var s = GetSession(id); if (s != null) s.Key = key; }
+        /// <summary>这条连接的玩家坐船来时自己挑的落点（入场前给）。</summary>
+        public void SetArrival(int id, Vec2 at) { var s = GetSession(id); if (s != null) { s.Arrive = at; s.Arrives = true; } }
         /// <summary>停放着的身体有几个（房间里没有连接、但有人在内部世界里时，房间不能关）。</summary>
         public int ParkedCount { get { return parked.Count; } }
         /// <summary>key 这个人的身体停放在这一局、人在第几栋的内部世界里；不是返回 -1。服务器按它找到开哪一栋的内部房间。</summary>
@@ -362,6 +366,8 @@ namespace StarStaker.Sim.Net
 
     public sealed class PveSettlement
     {
+        /// <summary>守方赢了（打死了首领；没有堡垒的那种 PvE 也是打死首领算赢，ARC-R322）。占领无主产区的那一局看它（STN-R51）。</summary>
+        public bool DefendersWon;
         /// <summary>每人带出对局的东西：结束时还在场的、带着身份的玩家，身体停在内部世界里的也算（ARC-R314、R319）。</summary>
         public List<PveCarry> Carried = new List<PveCarry>();
         /// <summary>地上没捡的钱里按没捡的素材同一条规矩送给地主的（ARC-R345）。</summary>

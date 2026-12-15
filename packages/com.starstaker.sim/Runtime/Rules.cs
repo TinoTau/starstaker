@@ -100,6 +100,10 @@ namespace StarStaker.Sim
         public float NavRefreshSec = 0.5f;         // 目标在移动时，朝它的寻路场最多用这么久就重算
         public float WalkBodyHalfWidth = 0.5f;     // 判断“能不能走直线”时身体按这么宽算（玩家、机器人的半径约 0.45）：直线要连同两侧这么宽都走得通
         public float NavGoalReuseDist = 6f;        // 目标离某张寻路场的终点不超过这么远，就共用那一张（成百个单位追同一个目标只算一张）
+        /// <summary>坐运输船来的玩法（游历产区，STN-R33 起）：人出现在停着的运输船旁边，走回船边或港口才能离开。船停在哪由场地定（Terrain.ShipLanding，Terrain.Landing.cs）。</summary>
+        public bool ArriveByShip;
+        public bool StationCageBare;               // 基线对局用（STN-R27）：进笼子不给满级肉鸽——不穿装备、肉鸽 0 级的八角笼就是手感基线
+        public bool StationCage;                   // 空间站：访客走进公共大厅的八角笼就换成红方或蓝方，出来换回访客（STN-R15，Simulation.Station.cs）
         public bool RemoveOnConsecutiveGolden;     // 连续两回合金边者被移出（ARE-21、ARE-29）
         // ---- 命中判定（PVE-30、PVE-32）：所有规则集走同一条路径，就是八角笼的那一条；下面的默认值就是八角笼的数值 ----
         /// <summary>

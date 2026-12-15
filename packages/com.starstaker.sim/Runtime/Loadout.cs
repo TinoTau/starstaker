@@ -179,6 +179,7 @@ namespace StarStaker.Sim
                 for (int c = 0; c <= reached && c < course.Checkpoints.Length; c++) if (AtMark(player, course.Checkpoints[c], rr)) return true;
                 return false;
             }
+            if (Rules.StationCage) return CageBystander(player) && StationProps.Near(at, StationUse.Storage);   // 空间站：在笼子外面、站在公共大厅的储物箱跟前才能换；笼子里不能换（ARE-12、STN-R25）
             if (Rules.Pve.Active && Terrain.CommandPart >= 0) return AtCommandBox(player);   // 有指挥室的堡垒：站在储物箱旁才能换（EQP-31、EQP-58“后期会改成在指挥室切换”，ARC-R353）
             if (Rules.Pve.Active)
             {
@@ -199,7 +200,7 @@ namespace StarStaker.Sim
             int q = player >= 0 && player < SlotOf.Length ? SlotOf[player] : -1;
             if (RogMain == null || q < 0) { why = "not in a match with equipment"; return WearResult.NotInMatch; }
             if (IsDriving(player)) { why = "leave the vehicle before changing equipment"; return WearResult.NotInFort; }
-            if (!CanSwitchHere(player)) { why = Rules.Inner.Enabled ? "equipment can only be changed at the start or at a checkpoint you have reached" : "equipment can only be changed inside your fortress"; return WearResult.NotInFort; }
+            if (!CanSwitchHere(player)) { why = Rules.StationCage ? "equipment can only be changed at the storage box in the public hall, outside the cage" : Rules.Inner.Enabled ? "equipment can only be changed at the start or at a checkpoint you have reached" : "equipment can only be changed inside your fortress"; return WearResult.NotInFort; }
             if (Tick < SwitchReadyTick[q]) { why = "equipment was changed a moment ago; wait " + ((SwitchReadyTick[q] - Tick + Rules.TickHz - 1) / Rules.TickHz) + " s"; return WearResult.Cooldown; }
             if (lo.Items[(int)Slot.Weapon] == null) { why = "you need a main weapon: pick one before taking this one off"; return WearResult.Invalid; } // 手上的主武器就是武器格里的那一件实物（EQP-69）
             why = Rules.Equip.Check(lo, Rules.Growth);
@@ -207,7 +208,7 @@ namespace StarStaker.Sim
             why = "";
             Wear(player, lo);
             // PvE 里在堡垒中随时切换，PvP 里共享 60 秒冷却（EQP-58）
-            SwitchReadyTick[q] = Tick + Ticks(Rules.Pve.Active || Rules.Inner.Enabled ? Rules.Equip.SwitchCooldownPveSec : Rules.Equip.SwitchCooldownSec);
+            SwitchReadyTick[q] = Tick + Ticks(Rules.Pve.Active || Rules.Inner.Enabled || Rules.StationCage ? Rules.Equip.SwitchCooldownPveSec : Rules.Equip.SwitchCooldownSec);
             return WearResult.Ok;
         }
 

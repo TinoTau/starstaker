@@ -128,8 +128,8 @@ namespace StarStaker.Sim.Tests
         public void OnlyThePveZoneHasGrowthAndTheOctagonKeepsItsFeel()
         {
             foreach (string name in MatchRuleSet.Names)
-                Assert.Equal(name == "pve-zone" || name == "pve-infiltration-test" /* 渗透测试也是一局主动 PvE（ARC-R203） */ || name == "squad-4v4" || name == "dualship-4v4" || name.StartsWith("inner-"), MatchRuleSet.Create(name).Growth.Enabled); // 内部世界带得进副武器和套装效果（ARC-R104） // 战术小队（15 个升级道具，SQD-02）、双船（击杀机器人得道具，DSH-04）也有局内成长
-            var oct = new Simulation(MatchRuleSet.PublicArena());
+                Assert.Equal(name == "pve-zone" || name == "pve-infiltration-test" /* 渗透测试也是一局主动 PvE（ARC-R203） */ || name == "squad-4v4" || name == "dualship-4v4" || name.StartsWith("inner-") || name == "station" /* 空间站：八角笼里用个人装备（ARE-03、STN-R25） */, MatchRuleSet.Create(name).Growth.Enabled); // 内部世界带得进副武器和套装效果（ARC-R104） // 战术小队（15 个升级道具，SQD-02）、双船（击杀机器人得道具，DSH-04）也有局内成长
+            var oct = new Simulation(MatchRuleSet.SphereArena());   // 没有成长线的玩法（壳中斗）：这些都不存在
             Assert.False(oct.GrowthOn); Assert.Null(oct.Objects); Assert.Null(oct.MaterialsOf);
             Assert.Equal(0, oct.MainLevel(0, Rog.Speed));
             // 0 级的换算原样返回：没有成长的规则集里出手间隔、射程逐位不变

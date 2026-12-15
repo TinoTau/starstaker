@@ -17,10 +17,10 @@ namespace StarStaker.Sim.Tests
         /// <summary>passive：靶子不还手也不走动（野怪阵营不把别人当敌人；机器人用“维修”指令待命）。否则按正常敌对关系行动。</summary>
         static Simulation Open(int unit, EntityKind targetKind, float dist, bool passive, out int a, out int t, EventLog log)
         {
-            var r = MatchRuleSet.PublicArena();
-            r.TerrainTemplates = new[] { "open" };
+            var r = Cage.Rules();
+            r.TerrainTemplates = new[] { StationLayout.TemplateOf("open") };
             r.Monsters = 1;
-            r.Factions[1].HasPods = true; r.Pods.TotalUnits = 1; r.Pods.PodSize = 1;
+            r.Factions[Cage.Blue].HasPods = true; r.Pods.TotalUnits = 1; r.Pods.PodSize = 1;
             if (passive)
             {
                 int n = r.FactionCount;
@@ -30,8 +30,8 @@ namespace StarStaker.Sim.Tests
             }
             var s = new Simulation(r);
             s.Events = log;
-            a = s.JoinPlayer(0, unit);
-            s.E[a].M.SafeLeft = 0; s.E[a].M.Pos = new Vec2(AttackerX, LineZ);
+            a = Cage.Join(s, Cage.Red, unit);
+            s.E[a].M.SafeLeft = 0; s.E[a].M.Pos = Cage.At(AttackerX, LineZ);
             t = -1;
             for (int i = 0; i < s.Count; i++)
             {
@@ -42,7 +42,7 @@ namespace StarStaker.Sim.Tests
             Assert.True(t >= 0);
             s.E[t].Deployed = true; s.E[t].Alive = true;
             if (passive) s.E[t].Order = RobotOrderKind.Repair;
-            s.E[t].M.Pos = new Vec2(AttackerX + dist, LineZ); s.E[t].OrderPos = s.E[t].M.Pos; s.E[t].Shield = 100000f;
+            s.E[t].M.Pos = Cage.At(AttackerX + dist, LineZ); s.E[t].OrderPos = s.E[t].M.Pos; s.E[t].Shield = 100000f;
             s.Step(); s.Step();
             return s;
         }
@@ -170,7 +170,7 @@ namespace StarStaker.Sim.Tests
             Vec2 held = s.E[t].M.Pos;
             int nextAttack = s.E[t].NextAttackTick;
             int ticks = 1; // 观察到硬直的那个 tick，它已经没有行动
-            s.E[t].M.Pos = held = new Vec2(s.E[a].M.Pos.X + 1.5f, LineZ); // 挪到贴身：够得着也不许出手
+            s.E[t].M.Pos = held = new Vec2(s.E[a].M.Pos.X + 1.5f, Cage.Z(LineZ)); // 挪到贴身：够得着也不许出手
             float shield = s.E[a].Shield;
             while (s.E[t].M.StaggerLeft > 0)
             {
@@ -199,13 +199,13 @@ namespace StarStaker.Sim.Tests
             Simulation s;
             if (kind == EntityKind.Player)
             {
-                var r = MatchRuleSet.PublicArena();
-                r.TerrainTemplates = new[] { "open" };
+                var r = Cage.Rules();
+                r.TerrainTemplates = new[] { StationLayout.TemplateOf("open") };
                 s = new Simulation(r);
                 s.Events = log;
-                a = s.JoinPlayer(0, MatchRuleSet.UnitLaser); t = s.JoinPlayer(1, MatchRuleSet.UnitRifle);
+                a = Cage.Join(s, Cage.Red, MatchRuleSet.UnitLaser); t = Cage.Join(s, Cage.Blue, MatchRuleSet.UnitRifle);
                 s.E[a].M.SafeLeft = 0; s.E[t].M.SafeLeft = 0;
-                s.E[a].M.Pos = new Vec2(AttackerX, LineZ); s.E[t].M.Pos = new Vec2(AttackerX + 5f, LineZ);
+                s.E[a].M.Pos = Cage.At(AttackerX, LineZ); s.E[t].M.Pos = Cage.At(AttackerX + 5f, LineZ);
                 s.Step(); s.Step();
             }
             else s = Open(MatchRuleSet.UnitLaser, kind, 5f, true, out a, out t, log);
@@ -274,7 +274,7 @@ namespace StarStaker.Sim.Tests
                 var s = Open(MatchRuleSet.UnitLaser, kind, 8f, true, out a, out t, log);
                 Fire(s, a, 0, 0, 6);
                 float seen = s.Tick;                       // 出手者画面停在这个 tick
-                s.E[t].M.Pos = new Vec2(AttackerX + 8f, LineZ + 6f);
+                s.E[t].M.Pos = Cage.At(AttackerX + 8f, LineZ + 6f);
                 float before = s.E[t].Shield;
                 var w = s.Rules.Weapons[s.Rules.Units[MatchRuleSet.UnitLaser].Weapon];
                 int wind = s.Ticks(w.WindupSec);
@@ -301,7 +301,7 @@ namespace StarStaker.Sim.Tests
                 var s = Open(MatchRuleSet.UnitSword, kind, 2f, true, out a, out t, log);
                 Fire(s, a, 0, 0, 6);
                 float seen = s.Tick;
-                s.E[t].M.Pos = new Vec2(AttackerX + 2f, LineZ + 8f);
+                s.E[t].M.Pos = Cage.At(AttackerX + 2f, LineZ + 8f);
                 float before = s.E[t].Shield;
                 var w = s.Rules.Weapons[s.Rules.Units[MatchRuleSet.UnitSword].Weapon];
                 int wind = s.Ticks(w.WindupSec);

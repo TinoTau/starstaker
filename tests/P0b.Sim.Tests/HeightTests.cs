@@ -11,12 +11,12 @@ namespace StarStaker.Sim.Tests
 
         static Simulation Open(int unitA, int unitB, float ax, float bx, out int a, out int b)
         {
-            var r = MatchRuleSet.PublicArena().WithoutWindup();
-            r.TerrainTemplates = new[] { "open" };
+            var r = Cage.Rules().WithoutWindup();
+            r.TerrainTemplates = new[] { StationLayout.TemplateOf("open") };
             var s = new Simulation(r);
-            a = s.JoinPlayer(0, unitA); b = s.JoinPlayer(1, unitB);
+            a = Cage.Join(s, Cage.Red, unitA); b = Cage.Join(s, Cage.Blue, unitB);
             s.E[a].M.SafeLeft = 0; s.E[b].M.SafeLeft = 0;
-            s.E[a].M.Pos = new Vec2(ax, 24.5f); s.E[b].M.Pos = new Vec2(bx, 24.5f);
+            s.E[a].M.Pos = Cage.At(ax, 24.5f); s.E[b].M.Pos = Cage.At(bx, 24.5f);
             s.Step(); s.Step();
             return s;
         }
@@ -29,7 +29,7 @@ namespace StarStaker.Sim.Tests
 
         static void Cover(Simulation s, int x0, int x1)
         {
-            for (int x = x0; x <= x1; x++) for (int z = 23; z <= 25; z++) s.Terrain.Set(x, z, true);
+            for (int x = x0; x <= x1; x++) for (int z = 23; z <= 25; z++) Cage.Set(s, x, z, true);
         }
 
         static int Hits(EventLog log, int target)
@@ -58,12 +58,12 @@ namespace StarStaker.Sim.Tests
             int a, b; var s = Open(0, 0, 10f, 40f, out a, out b);
             Cover(s, 13, 14);
             for (int k = 0; k < 40; k++) { In(s, a, new Vec2(1, 0), 0); s.Step(); }
-            Assert.True(s.E[a].M.Pos.X < 13f, "walked into cover: " + s.E[a].M.Pos.X);
+            Assert.True(s.E[a].M.Pos.X < Cage.X(13f), "walked into cover: " + s.E[a].M.Pos.X);
             Assert.Equal(0f, s.E[a].M.Y);
             In(s, a, new Vec2(1, 0), InputCmd.Jump); s.Step();
             for (int k = 0; k < 14; k++) { In(s, a, new Vec2(1, 0), 0); s.Step(); }
             for (int k = 0; k < 20; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); }
-            Assert.InRange(s.E[a].M.Pos.X, 13f, 15f);
+            Assert.InRange(s.E[a].M.Pos.X, Cage.X(13f), Cage.X(15f));
             Assert.Equal(1f, s.E[a].M.Y, 3); // 站在掩体上
         }
 
@@ -76,7 +76,7 @@ namespace StarStaker.Sim.Tests
             In(s, a, new Vec2(0, 0), InputCmd.Light); s.Step();
             for (int k = 0; k < 30; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); }
             Assert.Equal(0, Hits(log, b));
-            s.E[a].M.Pos = new Vec2(14.5f, 24.5f); s.E[a].M.Y = 1f; s.E[a].M.PeakY = 1f;
+            s.E[a].M.Pos = Cage.At(14.5f, 24.5f); s.E[a].M.Y = 1f; s.E[a].M.PeakY = 1f;
             for (int k = 0; k < 3; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); }
             In(s, a, new Vec2(0, 0), InputCmd.Light); s.Step();
             for (int k = 0; k < 30; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); }
@@ -84,14 +84,19 @@ namespace StarStaker.Sim.Tests
         }
 
         [Fact]
-        public void NoAirDodgeWithoutFlightButFloatingDodgeWithIt() // ARN-14
+        public void AirDodgeFallsWithoutFlightAndFloatsWithIt() // STN-R46（跳起来也能闪避，改掉 ARN-14 的前半句）、ARN-14（有飞行等级时闪避不受重力）
         {
             int a, b; var s = Open(0, 0, 10f, 40f, out a, out b);
             In(s, a, new Vec2(0, 0), InputCmd.Jump); s.Step();
             for (int k = 0; k < 5; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); }
+            Assert.True(s.E[a].M.Y > 0.05f, "not in the air");
+            float fx = s.E[a].M.Pos.X, fv = s.E[a].M.VelY;
             In(s, a, new Vec2(1, 0), InputCmd.Dodge); s.Step();
-            Assert.Equal(0, s.E[a].M.DodgeCd);
-            Assert.Equal(0, s.E[a].M.InvulnLeft);
+            Assert.True(s.E[a].M.DodgeCd > 0);          // 没有飞行等级，跳在半空也闪避了
+            Assert.True(s.E[a].M.InvulnLeft > 0);
+            for (int k = 0; k < 6; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); }
+            Assert.True(s.E[a].M.Pos.X > fx + 1f);      // 横移了一段
+            Assert.True(s.E[a].M.VelY < fv - 0.5f, "gravity did not act during the dodge: " + fv + " -> " + s.E[a].M.VelY);   // 照样受重力（边闪边落）
 
             s = Open(0, 0, 10f, 40f, out a, out b);
             s.E[a].M.Flight = 1;
@@ -157,9 +162,9 @@ namespace StarStaker.Sim.Tests
             int c, d; var s3 = Open(0, 0, 10f, 40f, out c, out d);
             s3.E[c].M.Flight = 10;
             for (int k = 0; k < 90; k++) { In(s3, c, new Vec2(0, 0), 0, 1f); s3.Step(); }
-            Assert.Equal(s3.Rules.Ceiling, s3.E[c].M.Y, 3); // 满级升到天花板，也只到天花板
+            Assert.Equal(MatchRuleSet.OctagonCeiling, s3.E[c].M.Y, 3); // 满级升到天花板，也只到天花板
             for (int k = 0; k < 60; k++) { In(s3, c, new Vec2(0, 0), 0); s3.Step(); }
-            Assert.Equal(s3.Rules.Ceiling, s3.E[c].M.Y, 3); // 松手后停在原处
+            Assert.Equal(MatchRuleSet.OctagonCeiling, s3.E[c].M.Y, 3); // 松手后停在原处
             for (int k = 0; k < 20; k++) { In(s3, c, new Vec2(0, 0), 0, -1f); s3.Step(); }
             Assert.Equal(0f, s3.E[c].M.Y);                  // 俯冲回到地面
             Assert.Equal(s3.Rules.Units[0].MaxShield, s3.E[c].Shield);
@@ -181,14 +186,14 @@ namespace StarStaker.Sim.Tests
         public void SwordCannotReachAFlyerFromTheGroundEvenWithAJump() // ARN-17、ARN-18
         {
             int a, b; var s = Open(1, 0, 10f, 12f, out a, out b);
-            s.E[b].M.Flight = 10; s.E[b].M.Y = s.Rules.Ceiling;
+            s.E[b].M.Flight = 10; s.E[b].M.Y = MatchRuleSet.OctagonCeiling;
             var log = new EventLog(); s.Events = log;
             s.Step(); s.Step();
             byte atk = InputCmd.Light | InputCmd.LungeTarget;
             In(s, a, new Vec2(0, 0), atk, 0f, 2.5f, Up); s.Step(); // 在地面上：俯仰无效，只做横向
             for (int k = 0; k < 20; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); }
             Assert.Equal(0f, s.E[a].M.Y);
-            s.E[a].M.Pos = new Vec2(10f, 24.5f);
+            s.E[a].M.Pos = Cage.At(10f, 24.5f);
             In(s, a, new Vec2(0, 0), InputCmd.Jump); s.Step();
             for (int k = 0; k < 9; k++) { In(s, a, new Vec2(0, 0), 0); s.Step(); }
             In(s, a, new Vec2(0, 0), atk, 0f, 2.5f, Up); s.Step(); // 跳到最高点朝上突进：1.2 + 2.5 + 1.5 仍够不着天花板
@@ -202,7 +207,7 @@ namespace StarStaker.Sim.Tests
             // 3 级滞空的剑士跳到最高点再朝上突进，够得着天花板处的飞行者；2 级够不着（ARN-23、ARN-28）
             int a, b; var s = Open(1, 0, 10f, 12f, out a, out b);
             s.E[a].M.Flight = 3;
-            s.E[b].M.Flight = 10; s.E[b].M.Y = s.Rules.Ceiling;
+            s.E[b].M.Flight = 10; s.E[b].M.Y = MatchRuleSet.OctagonCeiling;
             var log = new EventLog(); s.Events = log;
             s.Step(); s.Step();
             In(s, a, new Vec2(0, 0), InputCmd.Jump); s.Step();
@@ -251,7 +256,7 @@ namespace StarStaker.Sim.Tests
         {
             int a, b; var s = Open(1, 0, 10f, 12f, out a, out b);
             s.E[a].M.Flight = 2;
-            s.E[b].M.Flight = 10; s.E[b].M.Y = s.Rules.Ceiling;
+            s.E[b].M.Flight = 10; s.E[b].M.Y = MatchRuleSet.OctagonCeiling;
             var log = new EventLog(); s.Events = log;
             s.Step(); s.Step();
             float peak = 0f;
@@ -289,7 +294,7 @@ namespace StarStaker.Sim.Tests
         public void ShootingFromTheAirHitsAGroundTarget()
         {
             int a, b; var s = Open(0, 0, 10f, 18f, out a, out b);
-            s.E[a].M.Flight = 10; s.E[a].M.Y = s.Rules.Ceiling; s.E[a].M.Hover = true;
+            s.E[a].M.Flight = 10; s.E[a].M.Y = MatchRuleSet.OctagonCeiling; s.E[a].M.Hover = true;
             var log = new EventLog(); s.Events = log;
             s.Step(); s.Step();
             In(s, a, new Vec2(0, 0), InputCmd.Light); s.Step();
@@ -310,11 +315,11 @@ namespace StarStaker.Sim.Tests
         {
             // 瞄得偏了、没有锁定：子弹也应该飞向瞄准点（地面），而不是水平飞过头顶
             int a, b; var s = Open(0, 0, 10f, 18f, out a, out b);
-            s.E[a].M.Flight = 10; s.E[a].M.Y = s.Rules.Ceiling; s.E[a].M.Hover = true;
-            s.E[b].M.Pos = new Vec2(18f, 26.6f); // 偏离瞄准线 2.1 米，超出弹性范围
+            s.E[a].M.Flight = 10; s.E[a].M.Y = MatchRuleSet.OctagonCeiling; s.E[a].M.Hover = true;
+            s.E[b].M.Pos = Cage.At(18f, 26.6f); // 偏离瞄准线 2.1 米，超出弹性范围
             var log = new EventLog(); s.Events = log;
             s.Step(); s.Step();
-            float pitch = (float)Math.Atan2(-s.Rules.Ceiling, 8f);
+            float pitch = (float)Math.Atan2(-MatchRuleSet.OctagonCeiling, 8f);
             s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), 0f, InputCmd.Light, 0f).WithVertical(0f, pitch, false), seq++, 0, -1f);
             s.Step();
             Assert.Equal(1, s.ProjCount);

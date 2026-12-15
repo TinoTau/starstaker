@@ -159,10 +159,15 @@ namespace StarStaker.Sim
             if (!LevelSpace(room)) return 0f;   // 球面的房间：地面就是球面（高度 0）
             float y;
             // 浮在空中的设施屋里（ARC-R398）：站在屋子的地板上（在屋里出生、复活的人落在这里，不是落到底下的地面）
-            if (HasFort && room == MainRoom && Fort.LiftGroups > 0)
+            // 港口高台的台面上（STN-R40）：站在台面上（坐船来的人出现在船旁边，船停在台面上）
+            if (HasFort && room == MainRoom)
             {
                 for (int k = 0; k < FortRooms.Length; k++)   // 出生、复活落在哪：只看平面位置（这时还没有高度）
-                    if (FortRooms[k].Aloft && FortBuildingAlive(FortRooms[k].Building) && FortRooms[k].Holds(new Vec2(x, z))) return FortRooms[k].FloorY;
+                {
+                    if (!FortBuildingAlive(FortRooms[k].Building)) continue;
+                    if (FortRooms[k].Aloft && FortRooms[k].Holds(new Vec2(x, z))) return FortRooms[k].FloorY;
+                    if (FortRooms[k].OverDeck(new Vec2(x, z))) return FortRooms[k].DeckY;
+                }
             }
             if (Course != null && Solids != null && Solids.GroundBelow(x, z, 1e4f, out y)) return y;
             return FieldHeight(x, z);

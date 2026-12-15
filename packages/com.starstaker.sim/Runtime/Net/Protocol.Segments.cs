@@ -369,6 +369,7 @@ namespace StarStaker.Sim.Net
                 h.Shield = r.F32();
                 h.Alive = r.U8() != 0;
                 h.RespawnTicks = r.U16();
+                h.Faction = r.U8();
             }
             h.RoundIndex = r.U16(); h.RoundTicksLeft = r.U16();
             uint tt = r.U32(); h.TerrainTicksLeft = tt == 0xFFFFFFFFu ? -1 : (int)tt;

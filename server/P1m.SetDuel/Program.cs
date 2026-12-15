@@ -1,7 +1,7 @@
 // 套装对决（V0.27.2，EQP-17）：在一个 PvP 规则集里，让一方（A）穿指定的一身装备，其余各方（B）穿另一身，机器人代打，量 A 的击杀占比。
 // 副武器、套装、属性、交叉特性只有穿实物装备这一条路（EQP-60）：--a-wear、--b-wear，写法见 Loadout.cs 开头；不给就什么都不穿。
 // 各方的主武器阵容相同（第 k 名玩家拿同一种主武器），A 是哪一方按局轮换，抵消出生点的差别。
-// 用法：dotnet run -c Release -- --mode public-arena --matches 20 --seconds 300 --a-wear "helmet:C:speed3:mine-A;armor:C:speed3:mine-A;weapon:rifle:1-0-0;sec:mine" --b-wear "weapon:rifle:1-0-0;sec:mine" [--set 路径=值]...
+// 用法：dotnet run -c Release -- --mode station --matches 20 --seconds 300 --a-wear "helmet:C:speed3:mine-A;armor:C:speed3:mine-A;weapon:rifle:1-0-0;sec:mine" --b-wear "weapon:rifle:1-0-0;sec:mine" [--set 路径=值]...
 // 输出一行：模式、A、B、A 每人击杀、B 每人击杀、A 每人死亡、B 每人死亡、A 击杀占比相对“各方均分”的倍数（1.00 为持平）、A 拿到最多击杀的局数。
 using System;
 using System.Collections.Generic;
@@ -40,7 +40,7 @@ static class Program
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
-        string mode = "public-arena"; int matches = 20; double seconds = 300; int only = -1; float huntEyes = 0f;
+        string mode = "station"; int matches = 20; double seconds = 300; int only = -1; float huntEyes = 0f;   // mode 默认：空间站公共大厅的八角笼（独立的八角笼已删，STN-R28）
         string[] wearA = new string[0], wearB = new string[0];
         int[] rogA = null, rogB = null;
         float aimError = -1f;
@@ -63,28 +63,34 @@ long laserPulses = 0, laserHits = 0, laserDodged = 0;
         for (int m = 0; m < matches; m++)
         {
             var rules = MatchRuleSet.Create(mode, new MatchParams { Seed = 1000 + m * 7919, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = sets.ToArray() });
+            if (rules.StationCage) rules.StationCageBare = true;
             var sim = new Simulation(rules);
             if (!sim.GrowthOn) throw new InvalidOperationException("rule set '" + mode + "' did not turn the growth line on");
-            factions = 0;
-            for (int f = 0; f < rules.Factions.Length; f++) if (rules.Factions[f].Players > 0) factions++;
+            // 每一方上几个人：照规则集的席位；空间站的席位都是访客的，对打的是笼子里的红、蓝各 4 人——肉鸽等级按命令行给的算，不给笼子里的满级（基线开关）
+            bool cage = rules.StationCage;
+            var plan = new int[rules.Factions.Length]; var seated = new List<int>();
+            for (int f = 0; f < plan.Length; f++) { plan[f] = cage ? (f == StationLayout.Visitors ? 0 : StationLayout.CageSeats) : rules.Factions[f].Players; if (plan[f] > 0) seated.Add(f); }
+            factions = seated.Count;
             var tally = new Tally { Sim = sim, Kills = new int[rules.Factions.Length], Deaths = new int[rules.Factions.Length] };
             sim.Events = tally;
-            int sideA = only >= 0 ? only : m % factions;
+            int sideA = seated[only >= 0 ? only : m % factions];
             tally.SideA = sideA;
             var brains = new List<IController>(); var views = new List<WorldView>(); var seats = new int[rules.Factions.Length];
             var diff = new BotDifficulty { UseGrowth = true, HuntEyesRange = huntEyes };
             if (aimError >= 0f) diff.AimErrorRad = aimError;
             int n = 0;
+            var cageSeat = new List<int>(); var cageSide = new List<int>();   // 笼子里的代打和各自那一方：走出去了、被移出了就放回去（ARE-32）
             for (int f = 0; f < rules.Factions.Length; f++)
-                for (int k = 0; k < rules.Factions[f].Players; k++)
+                for (int k = 0; k < plan[f]; k++)
                 {
                     string[] wears = f == sideA ? wearA : wearB;
                     Loadout wear = wears.Length > 0 ? Loadout.Parse(wears[k % wears.Length]) : null;
-                    int e = sim.JoinPlayer(f, wear != null && wear.Items[(int)Slot.Weapon] != null ? wear.Items[(int)Slot.Weapon].Unit : Units[(m + k) % Units.Length]);
+                    int e = sim.JoinPlayer(cage ? StationLayout.Visitors : f, wear != null && wear.Items[(int)Slot.Weapon] != null ? wear.Items[(int)Slot.Weapon].Unit : Units[(m + k) % Units.Length]);
                     if (e < 0) break;
                     if (wear != null) sim.Wear(e, wear);
                     int[] rog = f == sideA ? rogA : rogB;
                     if (rog != null) for (int d = 0; d < Rog.Dims; d++) sim.RogMain[sim.SlotOf[e]][d] = (byte)rog[d];
+                    if (cage) { sim.EnterCage(e, f); cageSeat.Add(e); cageSide.Add(f); }
                     seats[f]++;
                     brains.Add(new BotIndividual(e, diff, 7919 * (e + 1) + m * 31 + n++));
                     views.Add(new WorldView(sim, f));
@@ -108,6 +114,7 @@ long laserPulses = 0, laserHits = 0, laserDodged = 0;
             {
                 for (int i = 0; i < brains.Count; i++) brains[i].Think(views[i], sim);
                 sim.Step();
+                for (int i = 0; i < cageSeat.Count; i++) if (sim.E[cageSeat[i]].Deployed && sim.E[cageSeat[i]].Faction == StationLayout.Visitors) sim.EnterCage(cageSeat[i], cageSide[i]);
                 // A 方激光这一 tick 发了几束（持续照射的脉冲；横扫不算）：脉冲序号变了就是发了一束
                 for (int i = 0; i < laserA.Count; i++) { uint now = sim.E[laserA[i]].LastPulseSeq; if (now != lastPulse[i]) { lastPulse[i] = now; if (sim.E[laserA[i]].BeamTarget != -2) laserPulses++; } }
             }

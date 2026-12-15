@@ -1,6 +1,6 @@
 // 八角笼服务器（P0c）。一个进程一个八角笼实例：
 //   /ws           对局的 WebSocket。带 --rooms 启动时可以加查询串选一个房间，不必重启服务器换玩法：
-//                 /ws?mode=octagon|shell|planet|vehicleyard|pve[&landform=plain..][&civ=1..5][&bots=N][&party=N][&set=路径=数值][&fort=编号]...
+//                 /ws?mode=station|shell|planet|vehicleyard|pve[&landform=plain..][&civ=1..5][&bots=N][&party=N][&set=路径=数值][&fort=编号]...
 //                 同样的查询串进同一个房间；房间在第一个人连上时创建，空了 RoomIdleSec 秒后关掉。不带查询串进命令行指定的那一个
 //   /status       运行状态（JSON）
 //   /p0c-result   客户端上传测量结果（POST），存到 results/
@@ -74,13 +74,14 @@ static partial class Program
     static double Now { get { return clock.Elapsed.TotalMilliseconds; } }
 
     /// <summary>
-    /// 按场地与选项开一个对局宿主（命令行的那一个、--rooms 的每个房间共用）。arena：octagon、shell、planet、cylinder，或规则集的名字。
+    /// 按场地与选项开一个对局宿主（命令行的那一个、--rooms 的每个房间共用）。arena：shell、planet、cylinder，或规则集的名字（station 是空间站）。
     /// 负数、null 表示“没给”：用规则集的默认。选项不合规则集时抛 ArgumentException 并说明原因。
     /// </summary>
     static ArenaHost MakeHost(string arena, string landform, int terrainSeed, int monsters, int civ, int party, int bots, string[] tuning, float lagComp, float roundSec, int roundsPerTerrain)
     {
-        // 四个场地的词各对应一个规则集；别的取值就是规则集的名字，不认识的名字由 MatchRuleSet.Create 报错并列出认识的
-        string ruleSet = arena == "octagon" ? "public-arena" : arena == "shell" ? "shell-arena" : arena == "planet" ? "mini-planet" : arena == "cylinder" ? "cylinder-arena" : arena;
+        // 入口的词各对应一个规则集；别的取值就是规则集的名字，不认识的名字由 MatchRuleSet.Create 报错并列出认识的
+        var word = MatchEntries.Find(arena);   // 入口的词（shell、planet、cylinder、station……）各对应一个规则集，见 MatchEntries
+        string ruleSet = word != null && word.Name == EntryName.Fixed ? word.RuleSet : arena;
         var p = MatchRuleSet.Create(ruleSet).Params;
         if (lagComp >= 0f) p.LagCompMaxMs = lagComp;
         if (roundSec > 0) p.RoundSec = roundSec;
@@ -108,7 +109,7 @@ static partial class Program
         var botTuning = new List<string>(); var tuning = new List<string>();
         string dataDir = "data", group = "default"; int keepDays = 90;
         bool botsGiven = false; int port = 8080, bots = 7; float lagComp = -1f /* 小于 0：用规则集的默认值 */, roundSec = -1; int roundsPerTerrain = -1;
-        string www = null, results = "results", arena = "octagon", landform = null; int terrainSeed = -1, monsters = -1, civ = -1, party = 1;
+        string www = null, results = "results", arena = "station", landform = null; int terrainSeed = -1, monsters = -1, civ = -1, party = 1;
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i], v = i + 1 < args.Length ? args[i + 1] : null;
@@ -121,7 +122,7 @@ static partial class Program
             else if (a == "--round") { roundSec = float.Parse(v, CultureInfo.InvariantCulture); i++; }
             else if (a == "--rounds-per-terrain") { roundsPerTerrain = int.Parse(v); i++; }
             else if (a == "--www") { www = v; i++; }
-            else if (a == "--arena") { arena = v; i++; } // octagon（默认）、shell（壳中斗：球壳）、planet（迷你星球）、cylinder（最初的圆筒原型），或规则集的名字（例如 pve-zone）
+            else if (a == "--arena") { arena = v; i++; } // station（默认：空间站，八角笼在它的公共大厅里）、shell（壳中斗：球壳）、planet（迷你星球）、cylinder（最初的圆筒原型），或规则集的名字（例如 pve-zone）
             else if (a == "--landform") { landform = v; i++; }        // 产区的地貌：flat、plain、desert、canyon、archipelago、ruins
             else if (a == "--terrain-seed") { terrainSeed = int.Parse(v); i++; }
             else if (a == "--monsters") { monsters = int.Parse(v); i++; }
@@ -137,7 +138,7 @@ static partial class Program
             {
                 Console.WriteLine("StarStaker.Server [--port 8080] [--bots 7] [--www <网页构建目录>] [--lagcomp 300]");
                 Console.WriteLine("                  [--round 180] [--rounds-per-terrain 10] [--results results]");
-                Console.WriteLine("                  [--arena octagon|shell|planet|cylinder|<规则集名字>] [--landform plain] [--terrain-seed 1] [--monsters 0] [--civ 1] [--party 1] [--set 路径=数值]... [--bot 字段=数值]...");
+                Console.WriteLine("                  [--arena station|shell|planet|cylinder|<规则集名字>] [--landform plain] [--terrain-seed 1] [--monsters 0] [--civ 1] [--party 1] [--set 路径=数值]... [--bot 字段=数值]...");
                 Console.WriteLine("  --arena  场地。四个词之外的取值当作规则集的名字（" + string.Join("、", MatchRuleSet.Names) + "）；不认识的名字报错。");
                 Console.WriteLine("  --landform、--terrain-seed  产区（pve-zone）的地貌与地图种子：flat、plain、desert、canyon、archipelago、ruins。");
                 Console.WriteLine("  --civ    文明等级 1 到 5：在 pve-zone 上开一局主动 PvE（默认 1）；0 为不开对局。例：--arena pve-zone --landform canyon --civ 3");
@@ -211,8 +212,8 @@ static partial class Program
             if (path == "/ws")
             {
                 if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
-                Room room; string who;
-                try { who = IdentityOf(ctx.Request.Query); lock (gate) room = RoomFor(ctx.Request.Query); }
+                Room room; string who; Vec2 land; bool lands;
+                try { who = IdentityOf(ctx.Request.Query); lands = LandingPick(ctx.Request.Query, out land); lock (gate) room = RoomFor(ctx.Request.Query); }
                 catch (Exception e) when (e is ArgumentException || e is FormatException || e is InvalidOperationException)
                 {
                     Console.WriteLine("room refused (" + ctx.Request.QueryString + "): " + e.Message);
@@ -220,7 +221,7 @@ static partial class Program
                     try { File.AppendAllText(Path.Combine(dataDir, "room-refusals.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " " + ctx.Request.QueryString + " : " + e.Message + "\n"); } catch (IOException) { }
                     ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync(e.Message); return;
                 }
-                using (var ws = await ctx.WebSockets.AcceptWebSocketAsync()) await Serve(ws, room, who);
+                using (var ws = await ctx.WebSockets.AcceptWebSocketAsync()) await Serve(ws, room, who, lands, land);
                 return;
             }
             if (path == "/shutdown")

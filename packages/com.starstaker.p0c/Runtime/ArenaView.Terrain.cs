@@ -224,20 +224,35 @@ namespace StarStaker.P0c
             var wv = new List<Vector3>(); var wn = new List<Vector3>(); var wi = new List<int>();
             var rv = new List<Vector3>(); var rn = new List<Vector3>(); var ri = new List<int>();
             int n = t.N, w = (int)shape.Width;
+            bool station = IsStation(shape);
+            var sv = new List<Vector3>(); var sn = new List<Vector3>(); var si = new List<int>();   // 空间站：八角笼的护盾
+            var tv = new List<Vector3>(); var tn = new List<Vector3>(); var ti = new List<int>();   // 空间站：顶上的梁
             for (int x = 0; x < n; x++)
             {
                 for (int z = 0; z < w; z++)
                 {
-                    AddBox(fv, fn, fi, new Vector3(x + 0.5f, -0.1f, z + 0.5f), new Vector3(1f, 0.2f, 1f));
+                    if (station && StationWindowCell(rv, rn, ri, x, z)) continue;   // 空间站两圈之间的那一段：朝外的是大窗框，中间是太空（ArenaView.Station.cs）
+                    // 地面：空间站很大，圆环里的地面每一列铺一整条（轴向是直的），只有通道里一格一格铺；别的圆筒场地一格一格铺
+                    if (!station || StationLayout.InGap(z)) AddBox(fv, fn, fi, new Vector3(x + 0.5f, -0.1f, z + 0.5f), new Vector3(1f, 0.2f, 1f));
                     int k = t.Kind(x, z);
-                    if (k == 1) AddBox(wv, wn, wi, new Vector3(x + 0.5f, t.CoverHeight * 0.5f, z + 0.5f), new Vector3(1f, t.CoverHeight, 1f));              // 柱子
+                    if (k == 1 && station && StationLayout.CageWallCell(x, z)) { AddCageShield(sv, sn, si, x, z); continue; }   // 八角笼的围栏：一圈护盾，半透明（STN-R31；另一张网格，ArenaView.Station.cs）
+                    if (k == 1 && station && StarStaker.Sim.Terrain.StationPropAt(x, z)) continue;   // 空间站里摆设占的格子不按墙画（摆设另画，ArenaView.Station.cs）
+                    if (k == 1) { float top = t.CoverTop(x, z); AddBox(wv, wn, wi, new Vector3(x + 0.5f, top * 0.5f, z + 0.5f), new Vector3(1f, top, 1f)); }   // 柱子、墙（空间站八角笼里的掩体是矮的）
                     else if (k == 3) AddBox(wv, wn, wi, new Vector3(x + 0.5f, (t.RoofBottom + t.RoofTop) * 0.5f, z + 0.5f), new Vector3(1f, t.RoofTop - t.RoofBottom, 1f)); // 顶棚
                 }
                 // 轴向两端的端壁
+                if (station)
+                {
+                    for (int ring = 0; ring < StationLayout.Rings; ring++)
+                        AddBox(fv, fn, fi, new Vector3(x + 0.5f, -0.1f, (StationLayout.RingMin(ring) + StationLayout.RingMax(ring)) * 0.5f), new Vector3(1f, 0.2f, StationLayout.RingWidth));
+                    AddWindowFrame(rv, rn, ri, x, -0.5f, x % WindowBay == 0); AddWindowFrame(rv, rn, ri, x, w + 0.5f, x % WindowBay == 0); continue;
+                }
                 AddBox(rv, rn, ri, new Vector3(x + 0.5f, 2f, -0.5f), new Vector3(1f, 4f, 1f));
                 AddBox(rv, rn, ri, new Vector3(x + 0.5f, 2f, w + 0.5f), new Vector3(1f, 4f, 1f));
             }
-            Bend(fv, fn); Bend(wv, wn); Bend(rv, rn);
+            if (station) AddStationRoof(tv, tn, ti, n);   // 顶上的梁另放一张网格：俯视时不画（STN-R31）
+            Bend(fv, fn); Bend(wv, wn); Bend(rv, rn); Bend(sv, sn); Bend(tv, tn);
+            stationShield = ToMesh(stationShield, sv, sn, si); stationRoof = ToMesh(stationRoof, tv, tn, ti);
             floor = ToMesh(floor, fv, fn, fi);
             walls = ToMesh(walls, wv, wn, wi);
             rim = ToMesh(rim, rv, rn, ri);

@@ -1,0 +1,180 @@
+// 空间站与产区之间坐运输船来回（V0.27.5 第十六节，STN-R33 至 R38；WLD-04、48、49、61、62）。第一步：最短的一条路——
+// 机库上船 → 过场 → 落在自己产区堡垒外面的空地上（游历）；走回船边按 G → 过场 → 回空间站的指挥室。
+// 从空间站直接开主动 PvE 对局：过场之后出现在指挥室里开战；人在自己产区的指挥室里也能开。
+// 过场现在只是一块写着字的黑幕加一艘飞过去的方块船（占位，美术以后再做）；宇宙、轨道、选星球是后面几步。
+using StarStaker.Sim;
+using UnityEngine;
+
+namespace StarStaker.P0c
+{
+    public sealed partial class P0cApp
+    {
+        const float TravelMinSec = 2.5f;   // 占位：过场最短放多久（连得快也不一闪而过，WLD-14 的做法）
+        string travelNote;                 // 正在放的过场上写的字；null 是没在放
+        float travelStart, travelUntil;
+
+        /// <summary>开始一段过场：从现在起到连上新房间、且至少放满 TravelMinSec 为止。</summary>
+        void BeginTravel(string note) { travelNote = note; travelStart = Time.realtimeSinceStartup; travelUntil = travelStart + TravelMinSec; }
+
+        /// <summary>过场还在放（连接中，或者还没放满最短时长）。放完自己收掉。</summary>
+        bool Travelling
+        {
+            get
+            {
+                if (travelNote == null) return false;
+                if (travelJoining) return true;   // 还在取产区的数据（这时候还没开始连）：过场照样放着
+                if (phase == Phase.Menu || phase == Phase.Lost || phase == Phase.Editor) { travelNote = null; return false; }   // 没连上：不挡着出错的提示
+                if (phase == Phase.Connecting || Time.realtimeSinceStartup < travelUntil) return true;
+                travelNote = null; return false;
+            }
+        }
+
+        /// <summary>过场的画面：黑幕、一行字、一艘从左飞到右的方块船。</summary>
+        void TravelOverlay(float w, float h)
+        {
+            ClayStyles();
+            var old = GUI.color;
+            GUI.color = new Color(0.02f, 0.03f, 0.06f, 1f); GUI.DrawTexture(new Rect(0f, 0f, w, h), Texture2D.whiteTexture);
+            float t = Mathf.Repeat((Time.realtimeSinceStartup - travelStart) / TravelMinSec, 1f);
+            GUI.color = new Color(0.60f, 0.68f, 0.80f, 1f); GUI.DrawTexture(new Rect(w * (0.1f + 0.8f * t) - 30f, h * 0.5f - 8f, 60f, 16f), Texture2D.whiteTexture);
+            GUI.color = new Color(0.45f, 0.85f, 1f, 1f); GUI.DrawTexture(new Rect(w * (0.1f + 0.8f * t) - 46f, h * 0.5f - 3f, 14f, 6f), Texture2D.whiteTexture);
+            GUI.color = old;
+            var r = new Rect(w * 0.5f - 300f, h * 0.5f + 40f, 600f, 34f);
+            Panel(r); GUI.Label(r, travelNote, inkCentre);
+        }
+
+        /// <summary>
+        /// 从空间站的运输船去自己的产区（去向面板最上面的两个按钮）：modeKey 是 visit（落在产区里游历、经营）或 pve（直接开一局主动 PvE，STN-R37）。
+        /// 断开空间站，照“我的产区”那条路连（JoinMyZone）。
+        /// </summary>
+        void FlyToMyZone(string modeKey)
+        {
+            LeaveStationQuietly();
+            BeginTravel(modeKey == "pve"
+                ? T("transport ship: through subspace to the sky above your zone... teleporting into the command room", "运输船：穿过亚空间，抵达产区上空……传送进指挥室")
+                : T("transport ship: leaving the hangar... through subspace... landing in your zone", "运输船：离开机库……穿过亚空间……降落在产区"));
+            mode = System.Array.IndexOf(ModeKeys, modeKey); pveZone = true; playingLevel = null; joinMsg = "";
+            landedSlot = ColonyWorld.MyZone;   // 自己的产区在木卫三上（占位：第几号见 ColonyWorld）
+            StartCoroutine(FlyJoin());
+        }
+
+        bool travelJoining;   // 去产区：取产区数据的那一小段（取完了开始连，或者没取到回到出错的提示）
+        System.Collections.IEnumerator FlyJoin() { travelJoining = true; yield return JoinMyZone(); travelJoining = false; }
+
+        /// <summary>这一局是坐运输船来的（游历产区）：船停在 Terrain.ShipLanding，走回船边或港口才能走（STN-R35）。</summary>
+        bool CameByShip { get { return core.Rules != null && core.Rules.ArriveByShip && core.Terrain != null && core.Terrain.ShipLandingKind != ShipLandingKind.None; } }
+        /// <summary>自己的那艘船停在哪（STN-R51：各有各的船，只看得到自己的）：低空飞行时自己挑了落点就按挑的，否则是产区自动定的那一处。和服务器用的是同一个函数。</summary>
+        ShipSpot MyShip { get { return core.Terrain.SpotFor(new Vec2(landAt.x, landAt.y), landAt.x >= 0f); } }
+        bool AtZoneShip { get { return CameByShip && core.Entity >= 0 && core.Alive && MyShip.Near(core.Predicted.Pos); } }
+        bool AtZonePort { get { return CameByShip && core.Entity >= 0 && core.Alive && core.Terrain.AtPort(core.Predicted.Room, core.Predicted.Pos, core.Predicted.Y); } }
+
+        /// <summary>人在自己产区的指挥室里、没站在储物箱和传送门跟前：可以在这里开一局主动 PvE（STN-R37）。</summary>
+        bool CanStartPveHere { get { return CameByShip && pveZone && InCommandRoom && CommandHint() == null; } }
+
+        /// <summary>每帧：画停在落点的运输船（占位方块，和机库里的一样）。</summary>
+        void RenderZoneShip()
+        {
+            if (!CameByShip || core.Terrain == null) return;
+            var ship = MyShip; Vec2 at = ship.Pos;
+            float y = ship.Kind == ShipLandingKind.Port ? core.Terrain.FortRooms[core.Terrain.PortRoom].DeckY : GroundY(at.X, at.Z);   // 落在港口：停在高台的台面上
+            view.DrawParkedShip(new Vector3(at.X, y, at.Z), ship.Yaw, ship.Kind == ShipLandingKind.Wild);   // 落在沼泽森林里的沾着泥浆和树枝（NPC-34）
+        }
+
+        bool zonePveOpen;   // 指挥室里“开启主动 PvE 对局”的选择面板开着
+        bool zoneShipOpen;  // 进了运输船：选去哪的面板开着（STN-R40）
+
+        /// <summary>
+        /// 产区里的交互键 G：站在运输船边、或在港口里——坐船回空间站（STN-R35、R38）；
+        /// 在指挥室里——打开“开启主动 PvE 对局”的选择面板（STN-R37、R39），面板开着时 1 至 5 选文明等级、Z X C 选代打队友、回车开始、G 或 Esc 关上。
+        /// </summary>
+        void ZoneShipKeys(UnityEngine.InputSystem.Keyboard kb)
+        {
+            if (zonePveOpen)
+            {
+                if (!CanStartPveHere || kb.gKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame) { zonePveOpen = false; return; }
+                if (kb.digit1Key.wasPressedThisFrame) pveCiv = 1; else if (kb.digit2Key.wasPressedThisFrame) pveCiv = 2; else if (kb.digit3Key.wasPressedThisFrame) pveCiv = 3;
+                else if (kb.digit4Key.wasPressedThisFrame) pveCiv = 4; else if (kb.digit5Key.wasPressedThisFrame) pveCiv = 5;
+                if (kb.zKey.wasPressedThisFrame) pveMates = 0; else if (kb.xKey.wasPressedThisFrame) pveMates = 1; else if (kb.cKey.wasPressedThisFrame) pveMates = 3;
+                if (kb.enterKey.wasPressedThisFrame) StartZonePve();
+                return;
+            }
+            if (zoneShipOpen)
+            {
+                // 在运输船里（STN-R40）：1 低空、2 进入行星轨道、3 快速回到空间站；G 或 Esc 下船
+                if (!(AtZoneShip || AtZonePort) || kb.gKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame) { zoneShipOpen = false; return; }
+                if (kb.digit1Key.wasPressedThisFrame && landedSlot.Valid) { zoneShipOpen = false; SpaceFromZone(true); return; }
+                if (kb.digit2Key.wasPressedThisFrame) { zoneShipOpen = false; SpaceFromZone(); return; }
+                if (kb.digit3Key.wasPressedThisFrame) { zoneShipOpen = false; LeaveMatch(); }
+                if (kb.digit4Key.wasPressedThisFrame && CanClaimHere) { zoneShipOpen = false; StartCoroutine(ClaimZone()); }
+                return;
+            }
+            if (!kb.gKey.wasPressedThisFrame) return;
+            if (AtZoneShip || AtZonePort) zoneShipOpen = true;   // 按 G 是进入运输船，再选去哪（STN-R40）
+            else if (CanStartPveHere) zonePveOpen = true;
+        }
+
+        /// <summary>从自己产区的指挥室开一局主动 PvE（按面板里选的文明等级、代打队友）：断开游历，照“我的产区开 PvE”那条路连。</summary>
+        void StartZonePve()
+        {
+            zonePveOpen = false;
+            SaveStats(); NetClose(); phase = Phase.Menu; status = "";
+            BeginTravel(T("command room: starting a PvE match in your zone", "指挥室：在自己的产区开启主动 PvE 对局"));
+            mode = System.Array.IndexOf(ModeKeys, "pve"); pveZone = true; pveCase = 0; playingLevel = null; joinMsg = "";
+            StartCoroutine(FlyJoin());
+        }
+
+        /// <summary>产区里的提示与面板：走到船边、在港口里、站在指挥室里能做什么；指挥室里开 PvE 的选择面板。</summary>
+        void ZoneShipHud(float w, float h)
+        {
+            if (!CameByShip) return;
+            ClayStyles();
+            if (zonePveOpen && CanStartPveHere)
+            {
+                var box = new Rect(w * 0.5f - 230f, h * 0.5f - 120f, 460f, 240f);
+                Panel(box);
+                GUI.Label(new Rect(box.x, box.y + 8f, box.width, 24f), T("start a PvE match in your zone", "在自己的产区开启主动 PvE 对局"), inkCentre);
+                GUI.Label(new Rect(box.x + 20f, box.y + 40f, 200f, 22f), T("civilisation level (keys 1-5)", "文明等级（按 1 至 5）"), ink);
+                for (int k = 1; k <= 5; k++)
+                    if (GUI.Toggle(new Rect(box.x + 20f + (k - 1) * 84f, box.y + 64f, 80f, 30f), pveCiv == k, (pveCiv == k ? "● " : "") + T("civ ", "文明 ") + k, GUI.skin.button) && pveCiv != k) pveCiv = k;
+                GUI.Label(new Rect(box.x + 20f, box.y + 104f, 300f, 22f), T("bot teammates (keys Z X C)", "代打队友（按 Z、X、C）"), ink);
+                string[] names = { T("alone", "一个人"), T("1 bot", "1 个代打"), T("3 bots", "3 个代打") }; int[] counts = { 0, 1, 3 };
+                for (int k = 0; k < 3; k++)
+                    if (GUI.Toggle(new Rect(box.x + 20f + k * 140f, box.y + 128f, 136f, 30f), pveMates == counts[k], (pveMates == counts[k] ? "● " : "") + names[k], GUI.skin.button) && pveMates != counts[k]) pveMates = counts[k];
+                if (GUI.Button(new Rect(box.x + 20f, box.y + 180f, 270f, 40f), T("START (Enter)", "开始（回车）"))) StartZonePve();
+                if (GUI.Button(new Rect(box.x + 300f, box.y + 180f, 140f, 40f), T("cancel (G / Esc)", "取消（G 或 Esc）"))) zonePveOpen = false;
+                return;
+            }
+            if (zoneShipOpen && (AtZoneShip || AtZonePort))
+            {
+                bool claim = CanClaimHere;
+                var box = new Rect(w * 0.5f - 230f, h * 0.5f - 130f, 460f, claim ? 308f : 260f);
+                Panel(box);
+                GUI.Label(new Rect(box.x, box.y + 8f, box.width, 24f), T("in the transport ship: where to?", "运输船里：去哪里？"), inkCentre);
+                float bx = box.x + 30f, bw = box.width - 60f, by = box.y + 44f;
+                // 低空（STN-R40、R49）：自己开着船贴着地表飞，飞越荒野去邻近的产区，找空地或者港口降落。只在木卫三上的产区有（测试场景不在星球上）
+                if (!landedSlot.Valid) GUI.Label(new Rect(bx, by, bw, 40f), T("1  low altitude: this test scene is not on a planet", "1  低空：这个测试场景不在星球上"), inkCentre);
+                else if (GUI.Button(new Rect(bx, by, bw, 40f), T("1  low altitude: fly over the wilds to a neighbouring zone", "1  低空：自己开船飞越荒野，去邻近的产区"))) { zoneShipOpen = false; SpaceFromZone(true); return; }
+                if (GUI.Button(new Rect(bx, by + 48f, bw, 40f), T("2  planetary orbit: fly over the zones and pick one to land on", "2  进入行星轨道：高空飞越多个产区，挑一个降落"))) { zoneShipOpen = false; SpaceFromZone(); return; }
+                if (GUI.Button(new Rect(bx, by + 96f, bw, 40f), T("3  back to the space station", "3  快速回到空间站"))) { zoneShipOpen = false; LeaveMatch(); return; }
+                // 无主产区（STN-R51）：不能直接占领，在船边向空间站登记
+                if (claim && GUI.Button(new Rect(bx, by + 144f, bw, 40f), T("4  register with the station: claim this empty zone", "4  向空间站登记：占领这个无主产区"))) { zoneShipOpen = false; StartCoroutine(ClaimZone()); return; }
+                if (GUI.Button(new Rect(bx, by + (claim ? 192f : 144f), bw, 40f), T("leave the ship (G / Esc)", "下船（G 或 Esc）"))) zoneShipOpen = false;
+                return;
+            }
+            if (zoneNotice.Length > 0 && Time.realtimeSinceStartup < zoneNoticeUntil)
+            {
+                var note = new Rect(w * 0.5f - 330f, 70f, 660f, 34f);
+                Panel(note); GUI.Label(note, zoneNotice, inkCentre);
+            }
+            var mine = MyShip.Kind;
+            string where = mine == ShipLandingKind.Port ? T(" (parked on the port deck)", "（停在港口的高台上）")
+                : mine == ShipLandingKind.Wild ? T(" (the zone is built up: parked in the swamp at its edge)", "（产区建满了：停在边上的沼泽森林里）") : "";
+            string tip = AtZoneShip ? T("G: board the transport ship", "G：进入运输船") + where
+                : AtZonePort ? T("port: G boards the transport ship", "港口：G 进入运输船")
+                : CanStartPveHere ? T("G: start a PvE match here (choose the settings)", "G：在这里开启主动 PvE 对局（先选设置）") : null;
+            if (tip == null) return;
+            var r = new Rect(w * 0.5f - 260f, h - 190f, 520f, 30f);
+            Panel(r); GUI.Label(r, tip, inkCentre);
+        }
+    }
+}
