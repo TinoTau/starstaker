@@ -234,6 +234,7 @@ namespace StarStaker.Sim.Net
                     int sec = pick.Range(0, (int)SecondaryKind.Station + 1);
                     Sim.Wear(e, Rules.Equip.BotOutfit(unit, sec, pick.Range(0, 2), pick.Range(0, 5), pick.Range(0, 20)));
                 }
+                Sim.MarkBot(e);
                 controllers.Add(new Ctl { Seat = e, Brain = new BotIndividual(e, botDiff, 7919 * (e + 1) + Sim.Tick), View = new WorldView(Sim, Sim.E[e].Faction) });
                 sparring++;
             }

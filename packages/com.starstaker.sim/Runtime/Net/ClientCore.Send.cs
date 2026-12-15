@@ -50,6 +50,14 @@ namespace StarStaker.Sim.Net
         public MotorField FieldNow()
         {
             field.Clear();
+            // 巨大化首领身上的方块（ARC-R497）：按最近一张快照里它的位置、朝向、姿势摆，和服务器用同一个函数
+            if (Pve.Seen && Pve.BossId != null)
+                for (int k = 0; k < Pve.Bosses; k++)
+                {
+                    RemoteEntity be; bool starved;
+                    if (!GetRemote(Pve.BossId[k], (double)Pve.BossTick, out be, out starved) || !be.Alive) continue;
+                    field.AddBody(VolumesOf(Pve.BossId[k], be.Unit, Pve.BossTick), be.Pos, be.Y, be.Facing, be.Room, be.Faction);
+                }
             if (!Growth.Seen || Growth.Obj == null) return field;
             for (int k = 0; k < Growth.Objects; k++)
             {

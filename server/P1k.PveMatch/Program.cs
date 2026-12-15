@@ -120,7 +120,7 @@ static partial class Program
     static BotDifficulty Profile(string bots, MatchRuleSet rules)
     {
         var d = new BotDifficulty { Pathfind = true, RoamSpread = rules.Pve.Fort.HalfSize + ArenaHost.SparringPatrolOutside }; // 没有目标时绕着堡垒巡逻
-        d.LeashRange = d.RoamSpread + ArenaHost.SparringLeashOutside;                                                          // 与对局里的机器人队友相同：不追出去太远
+        d.LeashRange = ArenaHost.PveBotLeash(rules);                                                                       // 与对局里的机器人队友相同：不追出去太远
         d.UseGrowth = true;                                                                                                    // 两种打法都用手上的元素与副武器：有没有由对局的数值覆盖定（Growth.DefaultSecondary、Growth.StartMainLevel）
         if (bots == "skilled") { d.EvadeWindupRange = SkilledEvadeRange; d.FocusEliteRange = FocusElites; return d; }
         if (bots != "mindless") throw new ArgumentException("--bots must be skilled or mindless, got " + bots);
@@ -196,6 +196,7 @@ static partial class Program
         int limit = (int)(rules.Pve.MatchSec * rules.TickHz) + rules.TickHz * 5, bossFirstHit = -1;
         for (int t = 1; t <= limit && !sim.Ended; t++)
         {
+            limit = Math.Max(limit, sim.MatchTotalTicks + rules.TickHz * 5);   // 首领巨大化时对局补了时间（ARC-R472）：跟着打完
             if (ProbeEverySec > 0 && t % (ProbeEverySec * rules.TickHz) == 0) Probe(sim, rules, t / rules.TickHz);
             long a = Stopwatch.GetTimestamp();
             host.Tick(t * dt);

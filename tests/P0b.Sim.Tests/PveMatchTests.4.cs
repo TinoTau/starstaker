@@ -159,7 +159,7 @@ namespace StarStaker.Sim.Tests
             Assert.True(gap(p, boss) >= br + r.Units[s.E[p].Unit].Radius - 0.01f, "player is inside the chief: " + gap(p, boss));
             Assert.True(gap(m2, boss) >= br + r.Units[r.Pve.NativeGrunt].Radius - 0.01f, "monster is inside the chief: " + gap(m2, boss));
             // 悬停在首领头顶之上的玩家碰不到它
-            Put(s, p, x + 2f, c.Z, r.Units[s.E[boss].Unit].Height + 1f); s.E[p].M.Hover = true; Vec2 above = s.E[p].M.Pos;
+            Put(s, p, x + 2f, c.Z, r.HeightOf(r.Units[s.E[boss].Unit]) + 1f); s.E[p].M.Hover = true; Vec2 above = s.E[p].M.Pos;   // 没巨大化的首领没有单独的身高，用通用的（ARC-R459）
             s.Step();
             Assert.Equal(above.X, s.E[p].M.Pos.X);
         }
@@ -313,7 +313,7 @@ namespace StarStaker.Sim.Tests
 
         static Simulation BossFight(out Log log, out int boss, params int[] units)
         {
-            var r = Quiet(Pve(Landform.Desert, 1));
+            var r = Giant(Quiet(Pve(Landform.Desert, 1)));   // 部位只有巨大化以后的首领有（ARC-R464）
             var s = Start(r, out log, units);
             var c = s.Terrain.FortCentre;
             boss = Boss(s, c.X + 80f, c.Z, true);
@@ -347,8 +347,9 @@ namespace StarStaker.Sim.Tests
             var drop = log.Of(MatchEventType.MaterialDrop);
             Assert.Single(drop); Assert.Equal(p, drop[0].A); Assert.Equal(MatchRuleSet.MatCrest, drop[0].C); Assert.Equal(MatchRuleSet.PartHead, drop[0].D);
             Assert.Equal(1, s.PartsBroken); Assert.Equal(0, s.PartsSevered);
-            // 部位的事件位置就是那个部位（头在 8 米多高处，朝向前方半米）
-            Assert.Equal(s.E[boss].M.Pos.X + 0.5f, broke[0].X, 2);
+            // 部位的事件位置就是那个部位（头的主方块在身体前方，四脚形态下是 4 米，ARC-R462；原来两脚站立时是半米）
+            var chief = s.Rules.Units[s.E[boss].Unit].Body;
+            Assert.Equal(s.E[boss].M.Pos.X + chief.Blocks[chief.MainBlock[MatchRuleSet.PartHead]].Centre.X, broke[0].X, 2);
             // 首领的血量打空了，部位状态不影响死亡；部位不会因为总血量低而自己破
             Assert.Equal(PartState.Intact, s.Parts[boss][MatchRuleSet.PartChest].Stage);
         }

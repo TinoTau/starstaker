@@ -19,18 +19,21 @@ namespace StarStaker.Sim.Tests
             var rifle = W(s, MatchRuleSet.WeaponRifle);
             var c = s.Terrain.FortCentre;
             s.E[boss].M.StaggerLeft = 0;
+            foreach (var pd in s.Rules.Units[s.E[boss].Unit].Parts) pd.TripFraction = 0f;   // 这一条看的是破坏以后的数值变化：不让打腿把它打倒（腿部倒地另有测试，ARC-R473）
             Put(s, p, c.X + 80f + 3.5f, c.Z);                       // 玩家贴着首领站：首领出手打他
-            // 完好时：一拳 60，走路每秒 3 米
+            // 完好时：贴着站的人挨的是踩踏（ARC-R455；首领的出手伤害 60 × 踩踏的 1.3），走路每秒 3 米
+            float stomp = 60f * s.Rules.Units[s.E[boss].Unit].Body.Moves[BossBodies.MoveStomp].DamageMul;
+            Assert.Equal(78f, stomp, 3);
             float before = 300f; s.E[p].Shield = before;
             double hitAt = -1;
             for (int k = 0; k < 90 && hitAt < 0; k++) { s.Step(); if (s.E[p].Shield < before - 30f) hitAt = before - s.E[p].Shield; }
-            Assert.InRange(hitAt, 59.5, 60.5);
+            Assert.InRange(hitAt, stomp - 0.5, stomp + 0.5);
             // 两只手的护甲都破了：出手伤害 0.8 × 0.8
             s.Damage(p, 0, 0, boss, rifle, 900f, 0, 0, MatchRuleSet.PartHandL);
             s.Damage(p, 0, 0, boss, rifle, 900f, 0, 0, MatchRuleSet.PartHandR);
             s.E[p].Shield = 300f; hitAt = -1;
-            for (int k = 0; k < 90 && hitAt < 0; k++) { float sh = s.E[p].Shield; s.Step(); if (s.E[p].Shield < sh - 20f) hitAt = sh - s.E[p].Shield; }
-            Assert.InRange(hitAt, 60 * 0.64 - 0.5, 60 * 0.64 + 0.5);
+            for (int k = 0; k < 150 && hitAt < 0; k++) { float sh = s.E[p].Shield; s.Step(); if (s.E[p].Shield < sh - 20f) hitAt = sh - s.E[p].Shield; }   // 上一招收完（1.5 秒）再出下一招（前摇 1.2 秒，ARC-R454）
+            Assert.InRange(hitAt, stomp * 0.64 - 0.5, stomp * 0.64 + 0.5);
             // 打已经破坏的部位有加成（PVE-93，任何部位都一样；倍率在这里写定为 1.5，默认值是 1.3）；打还完好的部位不变
             s.Rules.Pve.BrokenPartDamageMul = 1.5f;
             s.Damage(p, 0, 0, boss, rifle, 900f, 0, 0, MatchRuleSet.PartChest);
@@ -41,7 +44,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(hp - 250f, s.E[boss].Shield);
             // 脚的护甲破一只：移速 0.8；玩家走远，首领追
             Put(s, p, c.X + 80f + 18f, c.Z);
-            Run(s, 0.5);
+            Run(s, 2.5);                                            // 等这一招收完（ARC-R454），它才迈步
             Assert.Equal(3f, s.E[boss].M.Vel.Len, 3);
             s.Damage(p, 0, 0, boss, rifle, 900f, 0, 0, MatchRuleSet.PartFootL);
             Run(s, 0.1);
@@ -68,34 +71,37 @@ namespace StarStaker.Sim.Tests
         {
             Log log; int boss;
             var s = BossFight(out log, out boss, Sword, Rifle, Rifle, Sword);
+            // 这里看的是站直时各部位在哪：不用硬直按住它（硬直时它是跪倒的姿势，ARC-R452），改成让它不动、不出手
+            s.E[boss].M.StaggerLeft = 0; s.Rules.Units[s.E[boss].Unit].Brain = UnitBrain.Inert;
             var b = s.E[boss].M.Pos;                               // 首领朝东（朝向 0）：左手、左脚在北（+z），尾巴在西
             int front = s.SlotEntity[0], shooter = s.SlotEntity[1], auto = s.SlotEntity[2], behind = s.SlotEntity[3];
             var parts = s.Parts[boss];
-            // 1. 单手剑，站在左前方的地面上朝左脚砍：累计在左脚上
-            Put(s, front, b.X + 4.6f, b.Z + 1.5f);
-            Press(s, front, 3.14159265f, InputCmd.Light, 40);
+            // 1. 单手剑，站在左后腿（左脚）外侧的地面上朝它砍：累计在左脚上（四脚形态，ARC-R462：左后腿在身后 2 米、左边 1.7 米）
+            Put(s, front, b.X - 1.8f, b.Z + 4.1f);
+            Press(s, front, -1.5707963f, InputCmd.Light, 40);
             Assert.True(parts[MatchRuleSet.PartFootL].BreakDamage >= 40f, "left foot took " + parts[MatchRuleSet.PartFootL].BreakDamage);
             for (int k = 0; k < 7; k++) if (k != MatchRuleSet.PartFootL) Assert.Equal(0f, parts[k].BreakDamage);
             float body = 15000f - s.E[boss].Shield;
             Assert.Equal(parts[MatchRuleSet.PartFootL].BreakDamage, body);          // 同一笔伤害：总血量与部位各记一次
             Put(s, front, b.X + 300f, b.Z);
             // 2. 单手剑从背后砍：尾巴
-            Put(s, behind, b.X - 6f, b.Z);
+            Put(s, behind, b.X - 10.6f, b.Z);                       // 尾尖在身后 9 米多
             Press(s, behind, 0f, InputCmd.Light, 40);
             Assert.True(parts[MatchRuleSet.PartTail].BreakDamage >= 40f);
             Assert.Equal(0f, parts[MatchRuleSet.PartHead].BreakDamage); Assert.Equal(0f, parts[MatchRuleSet.PartChest].BreakDamage);
             Put(s, behind, b.X - 300f, b.Z);
-            // 3. 步枪自己取俯仰，从正前方 14 米处瞄头（8.2 米高）：只有头在累计。站在地面的近战够不着头
+            // 3. 步枪自己取俯仰，从正前方 14 米处瞄头（头的主方块在前方 4 米、3.7 米高）：只有头在累计
             Put(s, shooter, b.X + 14f, b.Z);
-            float pitch = (float)Math.Atan2(8.2f - s.Rules.SightHeight, 14f - 0.5f);
+            float pitch = (float)Math.Atan2(3.9f - s.Rules.SightHeight, 14f - 5f);
             Press(s, shooter, 3.14159265f, InputCmd.Light, 60, pitch);
             Assert.True(parts[MatchRuleSet.PartHead].BreakDamage >= 28f, "head took " + parts[MatchRuleSet.PartHead].BreakDamage);
             Assert.Equal(0f, parts[MatchRuleSet.PartChest].BreakDamage);
-            // 压低枪口瞄胸（5 米高）：胸
-            float chest = (float)Math.Atan2(5f - s.Rules.SightHeight, 14f);
-            Press(s, shooter, 3.14159265f, 0, 20, chest);            // 松开一会儿：还在路上的那几发先落到头上
+            // 换到身体左侧 14 米处、从前后腿之间瞄身子（3.5 米高）：胸
+            float chest = (float)Math.Atan2(3.5f - s.Rules.SightHeight, 14f - 1.5f);
+            Press(s, shooter, 3.14159265f, 0, 20, pitch);            // 松开一会儿：还在路上的那几发先落到头上
             float head0 = parts[MatchRuleSet.PartHead].BreakDamage;
-            Press(s, shooter, 3.14159265f, InputCmd.Light, 60, chest);
+            Put(s, shooter, b.X + 0.2f, b.Z + 14f);
+            Press(s, shooter, -1.5707963f, InputCmd.Light, 60, chest);
             Assert.True(parts[MatchRuleSet.PartChest].BreakDamage >= 28f);
             Assert.Equal(head0, parts[MatchRuleSet.PartHead].BreakDamage);
             Put(s, shooter, b.X + 300f, b.Z + 50f);
@@ -108,6 +114,7 @@ namespace StarStaker.Sim.Tests
             // 5. 机器人的攻击只扣首领的血，不计入任何部位（PVE-62）
             int rb = s.Pods[0].First; Put(s, rb, b.X + 4.2f, b.Z - 1.5f);
             s.E[rb].Unit = MatchRuleSet.UnitRobotMelee; s.E[rb].Order = RobotOrderKind.Move; s.E[rb].OrderPos = s.E[rb].M.Pos;
+            s.E[rb].PlayerOrdered = true;   // 玩家派它来的：没有指令的机器人不追到离信标这么远（ARC-R469）
             Put(s, auto, b.X + 300f, b.Z - 50f);
             float footBefore = parts[MatchRuleSet.PartFootR].BreakDamage, bodyBefore = s.E[s.BossEntity].Shield;
             Run(s, 4);
@@ -131,7 +138,7 @@ namespace StarStaker.Sim.Tests
                 Run(s, 0.5);
                 int sawAt = s.Tick;                                // 这个 tick 结束时首领还在 A
                 Put(s, boss, a.X, a.Z + 12f);
-                float pitch = (float)Math.Atan2(5f - s.Rules.SightHeight, 14f);
+                float pitch = (float)Math.Atan2(1.7f - s.Rules.SightHeight, 14f - 4f);   // 首领被按着（趴在地上，四脚形态 ARC-R462）：瞄它趴下来的头
                 for (int k = 0; k < 8; k++)
                 {
                     s.SubmitInput(p, InputCmd.From(new Vec2(0, 0), 3.14159265f, InputCmd.Light).WithVertical(0f, pitch, false), seq++, 0, compensated ? sawAt : -1f);
@@ -236,7 +243,7 @@ namespace StarStaker.Sim.Tests
                 Assert.Equal(BuildingDown.Destroyed, c.Pve.FortDown[gone] & BuildingDown.Destroyed);
                 Assert.Equal((int)host.Sim.PowerSupply, c.Pve.PowerSupply); Assert.Equal((int)host.Sim.PowerDemand, c.Pve.PowerDemand);
                 for (int o = 0; o < host.Sim.Terrain.FortBuildings; o++) Assert.InRange(c.Pve.FortBuilding01[o], host.Sim.E[host.Sim.FortBuildingEntity(o)].Shield / WallFull - 0.03f, host.Sim.E[host.Sim.FortBuildingEntity(o)].Shield / WallFull + 0.005f);
-                Assert.Equal(7, c.Pve.PartStage.Length); Assert.Equal(-1, c.Pve.Boss);
+                Assert.Equal(0, c.Pve.PartStage.Length); Assert.Equal(-1, c.Pve.Boss);   // 没巨大化的首领没有部位（ARC-R464；原来是 7）
                 Assert.InRange(c.Pve.Monsters, host.Sim.MonstersAlive - 8, host.Sim.MonstersAlive);
                 Assert.Equal(host.Sim.Beacon[0].X, c.Pve.Beacon.X, 1);
             }
@@ -253,7 +260,7 @@ namespace StarStaker.Sim.Tests
         public void ClientsSeeTheBossItsPartsAndTheResult()
         {
             // 真实的宿主与真实的客户端；规则集用默认数值（宿主要求它与名字、MatchParams 完全一致），靠直接改模拟的状态把对局推到首领战
-            var r = Pve(Landform.Desert, 1);
+            var r = PveGiant(Landform.Desert, 1);   // 首领一出场就是巨大化以后的（部位只有它有，ARC-R464）
             var host = new ArenaHost(r, 0);
             var pipe = new Pipe();
             int id = host.Connect(pipe);

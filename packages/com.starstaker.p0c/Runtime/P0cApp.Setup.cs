@@ -241,6 +241,7 @@ namespace StarStaker.P0c
             swingTimer = Mathf.Max(0f, swingTimer - dtf);
             finisherTimer = Mathf.Max(0f, finisherTimer - dtf);
             hitFlash = Mathf.Max(0f, hitFlash - dtf);
+            HitStopStep(dtf);
             noteTimer = Mathf.Max(0f, noteTimer - dtf);
             feedTimer -= dtf;
             if (feedTimer <= 0f && feed.Count > 0) { feed.RemoveAt(0); feedTimer = 3f; }

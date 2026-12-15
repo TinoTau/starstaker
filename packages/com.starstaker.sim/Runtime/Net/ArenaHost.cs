@@ -62,8 +62,9 @@ namespace StarStaker.Sim.Net
         /// <summary>这台服务器上机器人玩家的打法参数（PVE-49：调 AI 的唯一入口）。服务器启动参数 --bot 字段=数值 改的就是它。</summary>
         public BotDifficulty BotTuning { get { return botDiff; } }
         public int WantedBots;
-        public const float SparringLeashOutside = 40f;  // PvE 里的机器人队友不追出巡逻范围以外这么远（占位）
         public const float SparringEvadeRange = 4f;     // PvE 里的机器人队友：这么近的范围里有怪在近战前摇就走开（占位，与自动测试的“有操作”打法相同）
+        /// <summary>PvE 里代打队友的追踪范围：与没有指令的机器人同一个数（ARC-R469），从堡垒中心量。</summary>
+        public static float PveBotLeash(MatchRuleSet rules) { return rules.Pve.Fort.HalfSize + rules.Pve.RobotLeashOutside; }
         public const float SparringPatrolOutside = 12f; // 守堡垒的陪练机器人巡逻到围墙外这么远（占位）
 
         readonly List<MatchEvent> tickEvents = new List<MatchEvent>(64);
@@ -91,7 +92,7 @@ namespace StarStaker.Sim.Net
             WantedBots = bots;
             // 产区（生成出来的地形）里的陪练机器人绕开墙、深水与崖壁走；守堡垒的对局里它们绕着堡垒巡逻
             botDiff.Pathfind = rules.LandformTerrain || rules.Squad.Active; // 战术小队：目标（旗、对方的船）在随机墙的另一头，直走会顶在墙上
-            if (rules.Pve.Active) { botDiff.RoamSpread = rules.Pve.Fort.HalfSize + SparringPatrolOutside; botDiff.EvadeWindupRange = SparringEvadeRange; botDiff.LeashRange = botDiff.RoamSpread + SparringLeashOutside; botDiff.UseGrowth = true; }
+            if (rules.Pve.Active) { botDiff.RoamSpread = rules.Pve.Fort.HalfSize + SparringPatrolOutside; botDiff.EvadeWindupRange = SparringEvadeRange; botDiff.LeashRange = PveBotLeash(rules); botDiff.UseGrowth = true; }   // 代打队友与机器人同一个追踪范围（ARC-R469）
             StartSimulation();
         }
 

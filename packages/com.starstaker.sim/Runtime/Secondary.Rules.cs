@@ -128,6 +128,11 @@ namespace StarStaker.Sim
         void BuildField()
         {
             Field.Clear();
+            for (int k = 0; k < BossCount; k++)   // 巨大化首领身上的方块（ARC-R497）
+            {
+                int b = BossAt(k);
+                if (b >= 0 && E[b].Alive && E[b].Deployed && Rules.Units[E[b].Unit].Body != null) Field.AddBody(VolumesOf(b), E[b].M.Pos, E[b].M.Y, E[b].M.Facing, E[b].M.Room, E[b].Faction);
+            }
             if (RogMain == null) return;
             for (int k = 0; k < ObjectCount; k++)
                 Field.Add(new Obstacle { Kind = Objects[k].Kind, Flags = Objects[k].Flags, Faction = Objects[k].Faction, Room = Objects[k].Room, Pos = Objects[k].Pos, Facing = Objects[k].Facing, Width = Objects[k].Width, Arc = Objects[k].Arc, Body = Objects[k].Body, Gravity = Objects[k].Gravity, Y = Objects[k].Y, Lift = Objects[k].Lift, Top = ObjectShape.TopOf(Rules, Objects[k].Kind, Objects[k].Y, Objects[k].Body) });

@@ -24,7 +24,7 @@ namespace StarStaker.Sim
                     E[i].M.Vel = new Vec2(0, 0); E[i].M.VelY = 0f;
                     continue;
                 }
-                if (E[i].M.StaggerLeft > 0) { E[i].M.StaggerLeft--; E[i].M.Vel = new Vec2(0, 0); E[i].M.WindLeft = 0; E[i].WindTargetPlus1 = 0; continue; } // 硬直打断前摇
+                if (E[i].M.StaggerLeft > 0) { if (Rules.Units[E[i].Unit].Body != null) BossStaggered(i); E[i].M.StaggerLeft--; E[i].M.Vel = new Vec2(0, 0); E[i].M.WindLeft = 0; E[i].WindTargetPlus1 = 0; continue; } // 硬直打断前摇、打断首领的招式
                 if (E[i].WindTargetPlus1 > 0)
                 {
                     // 近战前摇（PVE-67：看得见、躲得开）：原地站住；前摇走完时目标还在够得着的范围里才打中，走开了就落空
@@ -38,6 +38,8 @@ namespace StarStaker.Sim
                     continue;
                 }
                 var def = Rules.Units[E[i].Unit];
+                if (E[i].GrowTick > 0) { E[i].M.Vel = new Vec2(0, 0); continue; }   // 变身读条：站着不动、不出手（ARC-R475）
+                if (def.Body != null && BossMoveStep(i, def.Body)) continue;   // 首领正在出招（ARC-R452）：原地把这一招走完
                 if (def.Brain == UnitBrain.Inert) continue; // 运输船：不动、不索敌、不出手
                 if (E[i].Jumping) { E[i].M.Vel = E[i].JumpVel; continue; } // 跳在空中的机器人：按起跳时定好的水平速度飞，落地之前不索敌、不出手、不转向
                 if (def.Brain == UnitBrain.Animal) { AnimalBrain(i, def); continue; }
@@ -55,11 +57,13 @@ namespace StarStaker.Sim
                     {
                         // 先打视野里的玩家；没有玩家就不找单位（下面会去拆墙）；堡垒的墙都没了才打别的（机器人）
                         E[i].Target = NearestHostilePlayer(E[i].M.Room, E[i].M.Pos, def.SightRange, f);
+                        // 隔着堡垒的墙够不着的玩家不算（2026-12-15 Unity 里看到：首领盯着墙里的人站着不动、也不拆墙）：当作没看到，去拆墙
+                        if (E[i].Target >= 0 && Terrain.FortSolidHit(E[i].M.Pos, E[i].M.Y + Rules.SightHeight, E[E[i].Target].M.Pos, E[E[i].Target].M.Y + Rules.SightHeight) >= 0) E[i].Target = -1;
                         if (E[i].Target < 0 && Terrain.FortBuildingMask == 0) E[i].Target = NearestHostile(E[i].M.Room, E[i].M.Pos, def.AggroRange, f, f, true);
                     }
                     else
                     {
-                        E[i].Target = NearestHostile(E[i].M.Room, E[i].M.Pos, def.AggroRange, f, f, GroundMelee(E[i].Unit));
+                        E[i].Target = E[i].Kind == EntityKind.Robot ? NearestHostileForRobot(i, E[i].M.Pos, def.AggroRange) : NearestHostile(E[i].M.Room, E[i].M.Pos, def.AggroRange, f, f, GroundMelee(E[i].Unit));
                     }
                     if (E[i].Squad != 0) SquadChase(i);
                     // 奉命去某处（移动指令）的机器人不追出离那一点 RobotLeashDist 以外：否则会被引得越走越远，丢下要守的地方
@@ -96,6 +100,15 @@ namespace StarStaker.Sim
                     Vec2 to = Toward(i, E[t].M.Pos);
                     float d = to.Len;
                     bool los = Terrain.Los(E[i].M.Room, E[i].M.Pos, E[i].M.Y + Rules.SightHeight, E[t].M.Pos, E[t].M.Y + Rules.SightHeight);
+                    if (def.Body != null)
+                    {
+                        // 首领（ARC-R452）：不是“够得着就打一下”，而是慢慢转身、按目标在身体的哪个方位选一招；没有合适的招就接着靠近
+                        BossTurn(i, def.Body, (float)Math.Atan2(to.Z, to.X));
+                        if (los && !Terrain.BandsApart(BandOf(i), BandOf(t)) && BossPickMove(i, def.Body, t)) continue;
+                        if (d > def.Body.Moves[BossBodies.MoveStomp].MaxDist * 0.8f) desired = SteerTo(i, E[t].M.Pos);
+                        E[i].M.Vel = desired * (def.Speed * Rules.Equip.SpeedMul(AttrOf(i, Attr.Speed)) * PartMul(i, PartEffect.SpeedMul));
+                        continue;
+                    }
                     E[i].M.Facing = (float)Math.Atan2(to.Z, to.X);
                     // 近战还要在纵向够得着（与玩家的近战同一个数 MeleeVertical）：头顶上飞着的目标打不到
                     float range = w.Range * Rules.Growth.RangeMul(NpcRog(i, Rog.Range));
@@ -107,7 +120,7 @@ namespace StarStaker.Sim
                     {
                         // 有部位的目标：近战够不够得着、打在哪个部位，与玩家的近战同一个函数（HitGeometry.MeleeUnit）
                         float pd2;
-                        reach = HitGeometry.MeleeUnit(Rules, Terrain.ShapeOf(E[i].M.Room), E[i].M.Pos, E[i].M.Y, d > 1e-4f ? to * (1f / d) : to, range, Rules.Units[E[t].Unit], SizeOf(t), E[t].M.Pos, E[t].M.Y, E[t].M.Facing, out pd2, out part);
+                        reach = HitGeometry.MeleeUnit(Rules, Terrain.ShapeOf(E[i].M.Room), E[i].M.Pos, E[i].M.Y, d > 1e-4f ? to * (1f / d) : to, range, Rules.Units[E[t].Unit], SizeOf(t), VolumesOf(t), E[t].M.Pos, E[t].M.Y, E[t].M.Facing, out pd2, out part);
                     }
                     // 隔着高度分带打不到的目标（WLD-80）不出手，继续靠近：找路下到谷底或上到崖顶
                     if (reach && los && !Terrain.BandsApart(BandOf(i), BandOf(t))) Attack(i, t, w, def.Weapon, part);

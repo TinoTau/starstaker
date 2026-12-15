@@ -188,6 +188,7 @@ namespace StarStaker.Sim
         public float HurricaneEdgeSpread = 8f; // 被吹到边缘的落点散布在这么大的范围里（避开深水与崖壁）
         public float LandingSpread = 4f;       // 被洪水冲到出口、能源动物出现时，落点同样在这么大的范围里找空地
         public float SiegeReach = 0.8f;        // 近战拆墙：武器距离加身体半径之外再放宽这么多（墙格是 1 米见方，量到格子中心）
+        public BossRules Boss = new BossRules();
         public float BrokenPartDamageMul = 1.3f; // PVE-93、PVE-96：打已经被破坏的部位的伤害倍率。用户定在 1.25 到 1.35 之间（参照《怪物猎人》），取中间的 1.3
         /// <summary>
         /// 首领的护盾随小队人数变（PVE-97：四人打得最快，人少则削弱血量）：一人、两人、三人时是四人的多少倍；单位表里写的是四人的血量。默认都是 1（不变），候选值在 tuning/pve-candidate.txt。
@@ -210,16 +211,20 @@ namespace StarStaker.Sim
         /// <summary>这一局里单位 unit 的护盾倍率。</summary>
         public float PartyShield(int unit)
         {
-            if (!Active || unit != NativeBoss) return 1f;
+            if (!Active || !IsBoss(unit)) return 1f;
             return Party <= 1 ? BossShieldMul1 : Party == 2 ? BossShieldMul2 : Party == 3 ? BossShieldMul3 : 1f;
         }
         /// <summary>首领在离堡垒这么远的地方登场（PVE-101、PVE-106：用户 2026-12-10“boss刷新位置再近一点，给玩家更多攻击时间”）。40 米是占位；0：从地图边界走进来。</summary>
         public float BossEntryDist = 40f;
+        /// <summary>没有玩家指令的 PvE 机器人的追踪范围（ARC-R469）：只打离己方信标“堡垒半边长 + 这么多”以内的目标。占位 30 米；0：不限。</summary>
+        public float RobotLeashOutside = 30f;
         public float PartHitSlack = 0.5f;      // 范围攻击（爆炸、横扫、机器人与怪物的近战）记到哪个部位：离攻击点最近、且不超过“部位半径 + 这么多”的那个
         public int StateEverySnapshots = 6;    // 对局状态（时钟、象限耐久、首领部位等）每这么多次快照带一次（每秒 5 次）
 
         public int NativeGrunt = MatchRuleSet.UnitNativeGrunt, NativeFlyer = MatchRuleSet.UnitNativeFlyer, NativeShooter = MatchRuleSet.UnitNativeShooter,
-                   NativeElite = MatchRuleSet.UnitNativeElite, NativeBoss = MatchRuleSet.UnitNativeBoss;
+                   NativeElite = MatchRuleSet.UnitNativeElite, NativeBoss = MatchRuleSet.UnitNativeBoss, NativeBossGiant = MatchRuleSet.UnitNativeBossGiant;
+        /// <summary>是不是首领（没巨大化的和巨大化以后的都算，ARC-R461）。</summary>
+        public bool IsBoss(int unit) { return unit == NativeBoss || unit == NativeBossGiant; }
 
         /// <summary>文明 0 到 5 级（0 级是占位，不开对局）。</summary>
         public CivBehaviour[] Civ =
@@ -276,5 +281,20 @@ namespace StarStaker.Sim
         // 破顶（遗迹，WLD-117）：第 10 分钟顶部破裂，飞行怪物从破口涌入；落石砸伤破口下面的所有单位（落石是自行决定的占位）
         // 破顶的时刻就是 Lands 里遗迹的 FlyersFromSec（一个数，不写两遍）
         public float RoofBreakRadius = 12f;         // 破顶特效的范围（只用于显示，PVE-60）
+    }
+    /// <summary>首领动作模组里不跟着哪一种首领走的数（ARC-R452）。招式自己的数在 BossBody 上。</summary>
+    public sealed class BossRules
+    {
+        // 巨大化（ARC-R461、R472、R474 至 R477）：血量降到 GrowAt 开始读条 GrowCastSec 秒；打断要 GrowHitsBase + GrowHitsPerPlayer × 人数 次；巨大化时剩余时间补足到 GrowMatchSec。GrowAt = 0：不巨大化
+        public float GrowAt = 0.1f, GrowCastSec = 5f, GrowHitGapSec = 0.25f, GrowMatchSec = 480f;
+        public float GrowPushbackSec = 0.5f;   // 占位：读条中被玩家命中一次回退这么多秒（ARC-R484）
+        public int GrowHitsBase = 2, GrowHitsPerPlayer = 2;
+        public int GrowMax = 3;   // 首领小队里最多这么多只巨大化：最后剩下的这么多只才有巨大化的能力（ARC-R498）
+        // 卡肉（ARC-R458、R471，数值占位，沿用第一百六十五节画面卡肉的那几个数）。HitStopMaxSec = 0：不卡
+        public float HitStopBaseSec = 0.05f, HitStopPerDamage = 0.0012f, HitStopMinSec = 0.06f, HitStopMaxSec = 0.18f, HitStopArmourMul = 1.3f, HitStopVehicleMaxSec = 0.09f;
+        public float TripSec = 4f, TripGrow = 1.5f;   // 占位：腿被打倒一次倒地几秒；之后这条腿的门槛乘这么多（ARC-R473）
+        public float PartScale = 1f;          // 部位破坏、断裂要累计的量再乘这么多（平时是 1；测试情况里调小，几刀就破，好看护甲掉落与断尾）
+        public float GroundedWithin = 0.4f;
+        public float StrikeFromHeight = 4f;   // 占位：招式打不打得到，看从首领身体这么高的地方到目标之间有没有东西挡着（外墙 6 米高，挡得住）   // 占位：脚离地面不超过这么多算“踩在地上”（踩踏的震波只打这样的；跳起来躲得开）
     }
 }

@@ -238,7 +238,7 @@ namespace StarStaker.Sim.Tests
                 int pn = rd.U16(); for (int k = 0; k < pn; k++) Proto.ReadProjectile(ref rd, r.ArenaSize);
                 Assert.Equal(0, rd.U16());
                 var pve = new PveView(); var g = new GrowthView();
-                Assert.True(Proto.ReadPve(ref rd, r.ArenaSize, ref pve));
+                Assert.True(Proto.ReadPve(ref rd, r.ArenaSize, 0, ref pve));
                 Proto.ReadGrowth(ref rd, r.ArenaSize, ref g);
                 rd.Done();
                 Assert.Equal(viewer >= 0, g.Own);

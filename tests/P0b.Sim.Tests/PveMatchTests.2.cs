@@ -385,7 +385,7 @@ namespace StarStaker.Sim.Tests
             for (int party = 1; party <= 4; party++)
             {
                 var r = Quiet(MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Desert, TerrainSeed = 1, CivLevel = 2, Party = party, DynamicJoin = true, LagCompMaxMs = 350f,
-                    Tuning = new[] { "Pve.BossShieldMul1=0.4", "Pve.BossShieldMul2=0.6", "Pve.BossShieldMul3=0.8", "Pve.BossEntryDist=60" } }));
+                    Tuning = new[] { "Pve.BossShieldMul1=0.4", "Pve.BossShieldMul2=0.6", "Pve.BossShieldMul3=0.8", "Pve.BossEntryDist=60", GiantTuning } }));   // 后半段测部位门槛：首领用巨大化以后的
                 r.Pve.MatchSec = 100f; r.Pve.EliteEverySec = 5f; r.Pve.BossLastSec = 80f;
                 Log log;
                 var s = Start(r, out log, Array.ConvertAll(new int[party], _ => Rifle));

@@ -153,8 +153,18 @@ namespace StarStaker.Sim
             int best = -1; float bestD = range * range;
             for (int j = 0; j < Count; j++)
             {
-                if (E[j].M.Room != room || E[j].WindTargetPlus1 == 0 || !E[j].Alive || !Rules.IsHostile(faction, E[j].Faction)) continue;
+                if (E[j].M.Room != room || !E[j].Alive || !Rules.IsHostile(faction, E[j].Faction)) continue;
                 float d = (E[j].M.Pos - p).LenSq;
+                // 巨大化的首领出招（ARC-R501：代打队友躲招）：前摇、生效期间，这一招够得着的距离以内都算（招式自己的 MaxDist，不看 range）
+                if (E[j].BossMove != 0)
+                {
+                    var body = Rules.Units[E[j].Unit].Body; float k;
+                    if (body == null || body.PhaseOf(E[j].BossMove - 1, Tick - E[j].BossMoveTick, Rules.TickHz, out k) == BossPhase.Recover) continue;
+                    float reach = body.Moves[E[j].BossMove - 1].MaxDist + 1f;
+                    if (d < reach * reach && (best < 0 || d < bestD)) { bestD = d; best = j; }
+                    continue;
+                }
+                if (E[j].WindTargetPlus1 == 0) continue;
                 if (d < bestD) { bestD = d; best = j; }
             }
             return best;
@@ -176,6 +186,20 @@ namespace StarStaker.Sim
                 bestD = d; best = j;
             }
             return best;
+        }
+
+        // 机器人的追踪范围（ARC-R469）：没有玩家指令的 PvE 机器人只找离己方信标（没有指令的机器人就是绕着它铺开的，PVE-122）Fort.HalfSize + Pve.RobotLeashOutside 以内的目标，
+        // 这样玩家可以把首领带到远处自己打。玩家亲自下了指令的机器人照指令走。指挥 AI（RobotCommander）找敌人用的也是这一个函数。
+        Vec2 leashC; float leashRSq;
+        /// <summary>离 p 不超过 range、robot 这台机器人可以去打的最近的敌人（带追踪范围）。</summary>
+        public int NearestHostileForRobot(int robot, Vec2 p, float range)
+        {
+            int f = E[robot].Faction;
+            bool leashed = Rules.Pve.Active && Terrain.HasFort && Rules.Pve.RobotLeashOutside > 0f && E[robot].Kind == EntityKind.Robot && f == Rules.Pve.Defenders && !E[robot].PlayerOrdered;
+            if (leashed) { float r = Rules.Pve.Fort.HalfSize + Rules.Pve.RobotLeashOutside; leashC = Beacon[f]; leashRSq = r * r; }
+            int t = NearestHostile(E[robot].M.Room, p, range, f, f, GroundMelee(E[robot].Unit));
+            leashRSq = 0f;
+            return t;
         }
 
         /// <summary>同上；skipFlyers 为真时不算天生会飞的单位（UnitDef.FlyHeight 大于 0，它们不会落地）：地面上的近战单位索敌时用它，否则会追着头顶够不着的目标满图跑。</summary>
@@ -216,6 +240,7 @@ namespace StarStaker.Sim
                     if (E[j].M.Room != room || !E[j].Alive || !Rules.IsHostile(faction, E[j].Faction)) continue;
                     if (vis != null && !vis[j]) continue;
                     if (skipFlyers && Rules.Units[E[j].Unit].FlyHeight > 0f) continue;
+                    if (leashRSq > 0f && Vec2.DistSq(leashC, E[j].M.Pos) > leashRSq) continue;   // 没有指令的 PvE 机器人不找追踪范围以外的（ARC-R469）
                     float d = Vec2.DistSq(p, E[j].M.Pos);
                     if (d < best && smokeCount > 0 && SmokeHides(faction, room, p, E[j].M.Pos)) continue; // 隔着烟看不见（GDD-03-R009.1）
                     if (d < best) { best = d; bi = j; }

@@ -195,7 +195,7 @@ namespace StarStaker.Sim.Net
                 // 有箱子的关卡：上面刚把箱子放回服务器说的位置，把还没确认的输入重放一遍（重放里自己推的那几下又推回去），预测才与箱子对得上
                 if (Terrain != null && Terrain.FreeCount > 0 && Entity >= 0 && Alive && haveReplay) Replay(replayFrom, replayAck);
             }
-            if (Rules.Pve.Active) { if (Proto.ReadPve(ref r, Rules.ArenaSize, ref Pve) && Rules.Growth.Enabled) Proto.ReadGrowth(ref r, Rules.ArenaSize, ref Growth); }
+            if (Rules.Pve.Active) { if (Proto.ReadPve(ref r, Rules.ArenaSize, tick, ref Pve) && Rules.Growth.Enabled) Proto.ReadGrowth(ref r, Rules.ArenaSize, ref Growth); }
             else if (Rules.Growth.Enabled && r.U8() != 0) Proto.ReadGrowth(ref r, Rules.ArenaSize, ref Growth);   // 开了成长的 PvP 对局（协议 38）
             r.Done();
         }

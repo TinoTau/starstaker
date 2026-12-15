@@ -87,6 +87,7 @@ namespace StarStaker.P0c
         ArenaView.Pose Animate(int id, Vector3 pos, bool wind, bool known, float known01, bool knownHeavy, bool fired, bool firedHeavy, bool stagger, bool dodging, bool beam, double clockMs)
         {
             float dt = Mathf.Max(1e-4f, Time.unscaledDeltaTime);
+            float swingDt = known && HitStopped ? 0f : dt;   // 卡肉（ARC-R456）：自己的挥砍这一帧定住
             float speed = 0f;
             if (animSeen[id]) speed = core.OwnShape.Delta(new Vec2(animLast[id].x, animLast[id].z), new Vec2(pos.x, pos.z)).Len / dt;
             if (speed > 30f) speed = 0f; // 重生或传送
@@ -97,7 +98,7 @@ namespace StarStaker.P0c
             // 出手：自己的以预测结果为准；别人的按“前摇刚结束，而且不是被硬直或闪避打断”来判断
             bool swingNow = known ? fired : (animWasWind[id] && !wind && !stagger && !dodging);
             if (swingNow) { animSwingT[id] = 0.28f; if (known) animHeavy[id] = firedHeavy; }
-            animSwingT[id] = Mathf.Max(0f, animSwingT[id] - dt);
+            animSwingT[id] = Mathf.Max(0f, animSwingT[id] - swingDt);
             animWasWind[id] = wind;
             var pose = new ArenaView.Pose { Move01 = animMove[id], Phase = animPhase[id], Time = (float)(clockMs * 0.001), Heavy = animHeavy[id], Stagger = stagger, Air = pos.y > 0.2f && !dodging };
             if (wind) pose.Wind01 = known ? known01 : Mathf.Clamp01(animWindT[id] / (animHeavy[id] ? 1.2f : 0.2f));
@@ -370,7 +371,7 @@ namespace StarStaker.P0c
     /// </summary>
     public static class PveTestCases
     {
-        public static readonly string[] Names = { "normal (15 min)", "chief at once", "chief alone", "elite every 30 s", "event within 20 s", "no monsters", "heavy swarm", "fortress x10", "fortress weak", "short (3 min)", "short swarm (3 min)", "free vehicles, no monsters", "free vehicles, with monsters", "free vehicles, chief at once", "weak elites only (coins)" };
+        public static readonly string[] Names = { "normal (15 min)", "chief at once", "chief alone", "elite every 30 s", "event within 20 s", "no monsters", "heavy swarm", "fortress x10", "fortress weak", "short (3 min)", "short swarm (3 min)", "free vehicles, no monsters", "free vehicles, with monsters", "free vehicles, chief at once", "weak elites only (coins)", "chief duel (tough chief, brittle parts)", "chief dummy (harmless, brittle parts)", "chief cast (small, harmless, 30 s cast)" };
         public static readonly string[] Sets =
         {
             "",
@@ -388,6 +389,9 @@ namespace StarStaker.P0c
             "Vehicles.BuildCostScale=0 Pve.Animals.FirstSec=20",
             "Vehicles.BuildCostScale=0 Pve.MatchSec=310 Pve.BossLastSec=300 Pve.HeavyEntryDist=70 Pve.EliteEverySec=30",   // 测试用：造载具不花素材，首领马上来、精英 30 秒一个：变形以后用锯齿打首领小队（ARC-R285）   // 测试用：造载具不花素材，照常来怪，能源动物 20 秒就出现：试攻击组件、铁笼（ARC-R264 至 R269）
             "Pve.SpawnBasePerSec=0 Pve.SpawnRampPerMin=0 Pve.EliteEverySec=20 Pve.Animals.FirstSec=100000 Units.native-elite.MaxShield=30",   // 测试用：只来一碰就倒的精英，看它掉的一堆钱和捡钱（ARC-R345）
+            "Pve.MatchSec=910 Pve.BossLastSec=900 Pve.HeavyEntryDist=70 Pve.SpawnBasePerSec=0 Pve.SpawnRampPerMin=0 Pve.EliteEverySec=100000 Pve.NativeBoss=18 Units.native-chief-giant.MaxShield=300000 Pve.Boss.PartScale=0.01",   // 测试用：只有首领、马上来、血厚 20 倍（堡垒和机器人打不死它），部位几刀就破：练三招、看护甲掉落与断尾（ARC-R452）
+            "Pve.MatchSec=910 Pve.BossLastSec=900 Pve.HeavyEntryDist=70 Pve.SpawnBasePerSec=0 Pve.SpawnRampPerMin=0 Pve.EliteEverySec=100000 Pve.NativeBoss=18 Units.native-chief-giant.MaxShield=300000 Pve.Boss.PartScale=0.01 Weapons.boss-fist.Damage=1",   // 测试用：同上，首领的每一下只有 1 点伤害：站着看动作、卡肉、护甲掉落、断尾
+            "Pve.MatchSec=910 Pve.BossLastSec=900 Pve.HeavyEntryDist=70 Pve.SpawnBasePerSec=0 Pve.SpawnRampPerMin=0 Pve.EliteEverySec=100000 Units.native-chief.MaxShield=3000 Units.native-chief-giant.MaxShield=300000 Pve.Boss.GrowCastSec=30 Pve.Boss.PartScale=0.01 Weapons.boss-fist.Damage=1",   // 测试用：从没巨大化的首领打起，血薄（很快到 10%）、读条拉长到 30 秒、打人只有 1 点：看头顶的读条、打断与回退，或者放它巨大化（ARC-R475、R484）
         };
     }
 }

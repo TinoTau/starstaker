@@ -122,6 +122,7 @@ namespace StarStaker.P0c
                 cam.fieldOfView = 50f;
             }
 
+            cam.transform.position += HitCamShake();   // 卡肉时镜头震一下（ARC-R456）
             CineCamera();
             if (CloseView && viewMode == 2 && Driving && transit == null && cine == null) view.DrawCockpit(cam);   // 驾驶舱的窗框（ARC-R234、R238）
             DrawCommandMarkers();
@@ -189,7 +190,7 @@ namespace StarStaker.P0c
                     selfFired = false;
                     view.Alpha = AwayInside(id) ? GhostAlpha : 1f;
                     var selfCar = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Vehicle;
-                    if (selfCar != null) DrawDriven(id, core.Unit, sp, core.Predicted.Facing, e.Faction, -1f, core.Predicted.DashLeft > 0, new Vector3(core.Predicted.DashDir.X, 0f, core.Predicted.DashDir.Z), core.Predicted.RocketJump && core.Predicted.VelY > 0f, core.Predicted.NoPower);   // 开着蓝图搭的载具：画车（ARC-R229），零件按机构此刻的位置（ARC-R270），移动组件动起来、火箭风扇（ARC-R289）
+                    if (selfCar != null) DrawDriven(id, core.Unit, sp + HitCarShake(), core.Predicted.Facing, e.Faction, -1f, core.Predicted.DashLeft > 0, new Vector3(core.Predicted.DashDir.X, 0f, core.Predicted.DashDir.Z), core.Predicted.RocketJump && core.Predicted.VelY > 0f, core.Predicted.NoPower);   // 开着蓝图搭的载具：画车（ARC-R229），零件按机构此刻的位置（ARC-R270），移动组件动起来、火箭风扇（ARC-R289）
                     else view.DrawPlayer(sp, core.Predicted.Facing, e.Faction, e.Unit, e.Golden, core.Predicted.SafeLeft > 0, core.Predicted.InvulnLeft > 0, -1f, true, radius, sPose);
                     if (core.Predicted.Chute) view.DrawChute(sp, e.Faction);   // 降落伞（ARC-R245）；别人的在下面画（ARC-R289）
                     view.Alpha = 1f;
@@ -210,9 +211,9 @@ namespace StarStaker.P0c
                         else view.DrawVehicle(unitPos, e.Facing, PosedVehicle(id, e.Unit, false), e.Faction, e.Shield01);
                         continue;
                     }
-                    view.DrawUnit(unitPos, e.Facing, e.Kind, e.Faction, e.Unit, e.Shield01, radius);
-                    if (core.Pve.Seen && id == core.Pve.Boss) view.DrawParts(unitPos, e.Facing, core.Rules.Units[e.Unit].Parts, core.Pve.PartStage); // 首领的部位：完好、已破坏、已断裂各一种颜色
+                    if (!DrawBossBody(id, in e, unitPos)) view.DrawUnit(unitPos, e.Facing, e.Kind, e.Faction, e.Unit, e.Shield01, radius);   // 首领是方块体（ARC-R452）：按姿势一块一块画，护甲、断尾都在里面
                     if (e.Staggered) view.DrawStun(unitPos, (float)clockMs);
+                    DrawGrowBar(id, in e, unitPos);
                     continue;
                 }
                 LeapFor(id, new Vector3(e.Pos.X, e.Y, e.Pos.Z), e.Unit, e.Faction);
@@ -330,6 +331,8 @@ namespace StarStaker.P0c
                         else if (e.A == (int)PvePhase.Swarm && e.B > 0) Feed(e.B > 1 ? "an ELITE SQUAD has entered the zone" : "an ELITE has entered the zone");
                         break;
                     case MatchEventType.PartBroken: Feed("chief part BROKEN: " + PartName(e.B, e.C)); break;
+                    case MatchEventType.BossHit: BossHitSeen(e.A, e.B, (int)e.C - 1, e.D, new Vector3(e.X, e.P * 0.01f, e.Z)); break;   // 卡肉的画面（ARC-R496）
+                    case MatchEventType.BossGrow: Feed(e.B == 0 ? "the chief is TRANSFORMING" : e.B == 1 ? "the chief has GROWN" : "transformation INTERRUPTED"); break;
                     case MatchEventType.PartSevered: Feed("chief part SEVERED: " + PartName(e.B, e.C)); break;
                     case MatchEventType.MaterialDrop: if (e.D != 255) Feed(T("the chief dropped ", "首领掉了 ") + ((int)e.C < core.Rules.Materials.Length ? core.Rules.Materials[(int)e.C] : "material")); break; // 只报首领部位掉的（落在地上，谁捡归谁）；小怪掉的太多
                     case MatchEventType.LootRefused:

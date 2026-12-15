@@ -95,6 +95,7 @@ namespace StarStaker.Sim
         public float MaxShieldFraction;   // 大于 0：伤害不是固定数，而是目标最大护盾的这个比例（三角雷固定 33%，GDD-01-R009.3）
         public float HeavyShieldFraction; // 同上，但目标是精英、首领（UnitDef.Heavy）时用这个比例（EQP-07：三角雷对它们 10%，因为可以有好几名玩家同时扔）
         public float StructureShieldFraction; // 同上，但目标是运输船、建筑时用这个比例（SQD-08，用户 2026-12-11：“三角雷百分比伤害对运输船和建筑伤害都降低为3%，不能让玩家依赖”）
+        public float SeverMul = 1f;       // 记到“断裂”累计上的量乘这么多（载具的锯齿大幅加快断尾，ARC-R466）
         public bool Severs;               // 这把武器的伤害能否计入部位的“断裂”（PVE-18、19）：单手剑、步枪、激光器能；锤子、榴弹炮只能造成“破坏”
     }
 
@@ -117,6 +118,8 @@ namespace StarStaker.Sim
         public float Height;       // 身体有多高（米），只用于判断“一个在天上一个在地上碰不碰得到”。0：用规则集的 BodyHeight
         /// <summary>可破坏部位（PVE-17 至 26）：有部位的单位，命中判定按部位的体积来（打中哪个部位由命中几何决定），没有的按身体。</summary>
         public PartDef[] Parts = new PartDef[0];
+        /// <summary>有部位的单位的方块体与动作模组（ARC-R452、BOSS-R01）：部位的体积、招式都在这里；有部位就一定有它。</summary>
+        public BossBody Body;
         /// <summary>坐得进去开的（ARC-R95 内部世界的车、ARC-R229 蓝图搭的载具）：停着时是场上一个不动的单位，玩家坐进去就换成它。客户端按这个认“正在开车”（驾驶舱视角）。</summary>
         public bool Drivable;
         /// <summary>蓝图搭的载具（ARC-R229）：它的蓝图（客户端按零件画）。内部世界的占位小车没有蓝图（null）。</summary>
@@ -146,6 +149,7 @@ namespace StarStaker.Sim
         public const byte Intact = 0, Broken = 1, Severed = 2;
         public float BreakDamage, SeverDamage;
         public byte Stage;
+        public float TripDamage; public byte TripCount;   // 腿（ARC-R473）：这条腿累计挨了多少、已经把首领打倒过几次（门槛逐次升高）
     }
 
     /// <summary>部位被破坏之后，单位身上发生什么变化（数值在 PartDef 的 BreakValue 里）。断裂没有这类效果（PVE-44）。</summary>
@@ -160,18 +164,18 @@ namespace StarStaker.Sim
 
     /// <summary>
     /// 一个可破坏部位的定义（PVE-24：写在单位定义上，首领、精英、以后任何单位用同一套）。
-    /// 体积是一个球：球心在单位自己的坐标系里（Forward 沿朝向，Side 向左，Up 离脚底的高度），半径 Radius。
+    /// 体积不写在这里：由单位的方块体（UnitDef.Body）按此刻的姿势摆出来（BossBody.Place），首领出招时部位跟着动（ARC-R452）。
     /// 破坏：打在这个部位上的任何伤害都累计，累计到“总血量 × BreakFraction”即被破坏。
     /// 断裂：SeverFraction 大于 0 的部位在被破坏之后，再累计“总血量 × SeverFraction”的可断裂伤害（WeaponDef.Severs）即断裂；等于 0 的永远不会断（手、脚，PVE-26）。
     /// </summary>
     public sealed class PartDef
     {
         public string Name;
-        public float Forward, Side, Up, Radius;
         public float BreakFraction;
         public float SeverFraction;
         public float SeverLength;      // 断裂时断掉这个部位的多长一截（0 到 1，只用于显示）；断裂不改变单位的动作与数值（PVE-44）
         public PartEffect BreakEffect; public float BreakValue;
+        public float TripFraction;     // 大于 0：这是一条腿——累计伤害到总血量的这个比例，首领倒地一次（ARC-R473）；之后这条腿的门槛乘 BossRules.TripGrow
         public int BreakMaterial = -1, SeverMaterial = -1; // 破坏、断裂时掉落的材料（MatchRuleSet.Materials 的序号）；-1 为不掉
     }
 

@@ -132,6 +132,8 @@ namespace StarStaker.Sim
         VehicleFire = 46,      // 车上的一件攻击组件开火（ARC-R269 各自瞄准、轮流开火）：A=开车的玩家 B=那件零件在蓝图里的下标 C=打的目标实体。激光炮出手即中（客户端画一道光），火炮另有弹道
         VehicleCage = 47,      // 铁笼（ARC-R268）：A=开车的玩家 B=那件零件的下标 C=0 扔出去（前摇开始）、1 落下套住了、2 落下没套住 D=套的那只动物；X、Z 是落点
         VehicleRefused = 44,  // 造不了（ARC-R251 至 R255）：A=玩家 B=原因（VehicleRefusal）
+        BossHit = 52,         // 卡肉的那一下（ARC-R458、R496）：玩家的近战、载具的锯齿打中了巨大化的首领。A=出手的玩家 B=首领 C=部位序号加 1（0 为没打在部位上） D=出手的人停几个 tick P=打中处的高度（厘米） V=伤害 X、Z=打中处。所有人都收得到（画迸出来的碎屑）
+        BossGrow = 51,        // 首领的巨大化（ARC-R475）：A=首领 B=0 开始读条（C=打断要几次）、1 巨大化了、2 被打断了（C=打断它的玩家）
         Stored = 49,          // 把背包里的素材存进了指挥室的储物箱（ARC-R363）：A=玩家 C=存了几份
         PortalUsed = 50,      // 从指挥室的传送门到了载具旁（ARC-R30）：A=玩家 B=第几扇（载具名额） X、Z=落在哪
         CommandRoomDoor = 48, // 守方玩家进、出指挥室的室内（ARC-R354）：A=玩家 B=1 进去、0 出来（出来时得到无敌，ARC-R356） X、Z=他到了哪
@@ -229,6 +231,7 @@ namespace StarStaker.Sim
     {
         public void Apply(Simulation s, ref DamageCtx c)
         {
+            if (s.BossOpen(c.Target)) c.Amount *= s.Rules.Units[s.E[c.Target].Unit].Body.OpeningMul;   // 收招是破绽（BOSS-P04）：这时打中哪里都有加成
             if (c.Part < 0) return;
             if (s.Parts[c.Target][c.Part].Stage >= PartState.Broken) c.Amount *= s.Rules.Pve.BrokenPartDamageMul;
         }

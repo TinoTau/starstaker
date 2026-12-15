@@ -123,6 +123,8 @@ namespace StarStaker.Sim
             if (pi && pj) return;
             UnitDef di = Rules.Units[E[i].Unit], dj = Rules.Units[E[j].Unit];
             if (di.Immovable && dj.Immovable) return;
+            // 有方块体的首领对玩家不按一个圆挡：挡玩家的是它身上的方块（MotorField.AddBody，ARC-R497）；小怪、机器人、载具照旧被这个圆挡开（ARC-R502）
+            if ((pi && dj.Body != null) || (pj && di.Body != null)) return;
             bool solid = di.Immovable || dj.Immovable;
             // 正在归位的守卫（ARC-R115、R119）从玩家身上穿过去：横版里它绕不开、跳不过，不然路上站个人它就回不了岗位
             if ((pi || pj) && !solid && (E[i].Homing || E[j].Homing)) return;
@@ -178,9 +180,7 @@ namespace StarStaker.Sim
                     Vec2 aimAt = E[t].M.Pos; float aimY = E[t].M.Y + Rules.SightHeight, aimRadius = Rules.Units[E[t].Unit].Radius;
                     if (Proj[p].Part >= 0)
                     {
-                        var part = Rules.Units[E[t].Unit].Parts[Proj[p].Part];
-                        HitGeometry.PartCentre(part, E[t].M.Pos, E[t].M.Y, E[t].M.Facing, out aimAt, out aimY);
-                        aimRadius = part.Radius;
+                        PartCentreOf(t, Proj[p].Part, out aimAt, out aimY, out aimRadius);
                     }
                     if (Tick >= Proj[p].DieTick || !E[t].Alive || !E[t].Deployed || E[t].M.Room != room) { gone = true; EmitHit(Proj[p].Owner, t, Proj[p].ShotSeq, Proj[p].Id, HitVerdict.TargetGone, 0f); }
                     else if (!Terrain.Los(room, a, Proj[p].Y, aimAt, aimY)) { gone = true; EmitHit(Proj[p].Owner, t, Proj[p].ShotSeq, Proj[p].Id, HitVerdict.Blocked, 0f); }
@@ -219,11 +219,13 @@ namespace StarStaker.Sim
                 {
                     float pym = (pya + pyb) * 0.5f;
                     int part;
-                    int hit = SegmentHit(room, a, b, Proj[p].Faction, pym, out part);
+                    float hitT;
+                    int hit = SegmentHit(room, a, b, Proj[p].Faction, pym, out part, out hitT);
                     if (hit >= 0)
                     {
                         if (arc) { Explode(p, E[hit].M.Pos, E[hit].M.Y + Rules.SightHeight); Proj[p] = Proj[--ProjCount]; continue; }
                         int owner = Proj[p].Owner;
+                        Proj[p].Y = pya + (pyb - pya) * hitT;   // 碰到它的那一点的高度：算不算打在头上按这个高度（原来用这一步起点的高度，仰着打高个子时差得多，ARC-R481）
                         ProjectileHit(p, hit, part);
                         dead = true;
                     }
@@ -251,10 +253,10 @@ namespace StarStaker.Sim
         /// 没有锁定的弹道（没瞄中的直射弹道、榴弹、机器人与怪物的射击）这一小段擦到了谁：按各实体此刻的位置判，取最靠前的。
         /// 几何在 HitGeometry.Segment，客户端预测用的是同一个函数。平面场地用空间网格筛候选；弯曲场地的地面坐标不连续，逐个实体判。
         /// </summary>
-        int SegmentHit(int room, Vec2 a, Vec2 b, int faction, float y, out int part)
+        int SegmentHit(int room, Vec2 a, Vec2 b, int faction, float y, out int part, out float bestT)
         {
             part = -1;
-            int best = -1; float bestT = 2f;
+            int best = -1; bestT = 2f;
             var shape = Terrain.ShapeOf(room);
             if (shape.Shell)
             {
@@ -262,7 +264,7 @@ namespace StarStaker.Sim
                 {
                     if (!E[j].Alive || !E[j].Deployed || E[j].M.Room != room || !Rules.IsHostile(faction, E[j].Faction)) continue;
                     float t;
-                    if (HitGeometry.Segment(Rules, shape, a, b, y, E[j].M.Pos, E[j].M.Y, Rules.Units[E[j].Unit].Radius * SizeOf(j), out t) && t < bestT) { bestT = t; best = j; }
+                    if (HitGeometry.Segment(Rules, shape, a, b, y, E[j].M.Pos, E[j].M.Y, Rules.Units[E[j].Unit].Radius * SizeOf(j), Rules.HeightOf(Rules.Units[E[j].Unit]), out t) && t < bestT) { bestT = t; best = j; }
                 }
                 return best;
             }
@@ -278,7 +280,7 @@ namespace StarStaker.Sim
                     int j = cellItems[k];
                     if (!E[j].Alive || E[j].M.Room != room || !Rules.IsHostile(faction, E[j].Faction)) continue;
                     float t; int hitPart;
-                    if (HitGeometry.SegmentUnit(Rules, shape, a, b, y, Rules.Units[E[j].Unit], SizeOf(j), E[j].M.Pos, E[j].M.Y, E[j].M.Facing, out t, out hitPart) && t < bestT) { bestT = t; best = j; part = hitPart; }
+                    if (HitGeometry.SegmentUnit(Rules, shape, a, b, y, Rules.Units[E[j].Unit], SizeOf(j), VolumesOf(j), E[j].M.Pos, E[j].M.Y, E[j].M.Facing, out t, out hitPart) && t < bestT) { bestT = t; best = j; part = hitPart; }
                 }
             }
             return best;

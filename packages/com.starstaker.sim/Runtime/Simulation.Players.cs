@@ -179,6 +179,7 @@ namespace StarStaker.Sim
                 if (lockOn >= 0 && !c.AutoPitch && AimsAtObject(i, dir, pitch, range)) lockOn = -1; // 自己抬枪瞄着真眼：不吸附到人身上
                 if (lockOn >= 0) { Proj[ProjCount - 1].Lock = lockOn; Proj[ProjCount - 1].Part = (sbyte)lockPart; Proj[ProjCount - 1].DieTick = Tick + Ticks(Rules.LockedShotLifeMul * range / w.ProjectileSpeed) + Ticks(Rules.LockedShotGraceSec); }
                 if (lockOn >= 0 && HeadAim(i, lockOn, c.AutoPitch, pitch)) Proj[ProjCount - 1].Head = true;
+                Proj[ProjCount - 1].Manual = !c.AutoPitch;   // 自己抬枪瞄的：打在首领的头上算爆头（ARC-R487）
                 if (growth) CrossOnProjectile(i, res, w, 0f);
             }
         }

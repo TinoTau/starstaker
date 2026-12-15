@@ -168,10 +168,11 @@ namespace StarStaker.P0c
             Row(24f, ref y, 220f, T("monsters", "怪物"), pv.Monsters.ToString());
             Row(24f, ref y, 220f, T("robots", "机器人"), pv.Robots + " / " + rules.Pods.TotalUnits + "   pod " + pv.PodWaiting);
 
-            // ---- 顶部居中：堡垒的八个象限；首领在场时加血条与部位 ----
-            bool boss = pv.Boss >= 0;
+            // ---- 顶部居中：堡垒的八个象限；首领在场时每只一条血条 ----
+            const float BossBarStep = 40f;   // 每条首领血条（名字一行、条一行）占多高
+            int bars = pv.BarId == null ? 0 : pv.Bars;
             float cx = w * 0.5f - 260f;
-            Panel(new Rect(cx, 12f, 520f, boss ? 112f : 54f));
+            Panel(new Rect(cx, 12f, 520f, 54f + bars * BossBarStep));
             int standing = 0;
             for (int k = 0; k < pv.FortBuilding01.Length; k++) if (pv.FortBuilding01[k] > 0f) standing++;
             GUI.Label(new Rect(cx + 14f, 18f, 220f, 20f), T("fortress buildings  ", "堡垒建筑  ") + standing + " / " + pv.FortBuilding01.Length, inkBold);
@@ -194,20 +195,13 @@ namespace StarStaker.P0c
                 }
                 if (tag.Length > 0) GUI.Label(new Rect(r.x + 2f, 38f, slot + 30f, 18f), tag, ink);   // 叠在这一格的耐久条上
             }
-            if (boss)
+            // 在场的每一只首领一条血条，标着它的名字（ARC-R508；名字见 ChiefName）。不显示部位的进度（ARC-R507：按怪物猎人的来，看护甲掉没掉、尾巴断没断）
+            for (int k = 0; k < bars; k++)
             {
-                GUI.Label(new Rect(cx + 14f, 58f, 200f, 20f), T("chief  ", "首领  ") + Mathf.RoundToInt(pv.Boss01 * 100f) + "%", inkBold);
-                Fill(new Rect(cx + 14f, 80f, 492f, 12f), ClayGrey);
-                Fill(new Rect(cx + 14f, 80f, 492f * Mathf.Clamp01(pv.Boss01), 12f), ClayRed);
-                var parts = rules.Units[rules.Pve.NativeBoss].Parts;
-                float pw = 492f / Mathf.Max(1, parts.Length);
-                for (int k = 0; k < parts.Length && k < pv.PartStage.Length; k++)
-                {
-                    // 白：完好（按进度变黄）；橙：已破坏；红：已断裂
-                    Color pc = pv.PartStage[k] == PartState.Severed ? ClayRed : pv.PartStage[k] == PartState.Broken ? new Color(0.88f, 0.47f, 0.17f) : Color.Lerp(Color.white, ClayAmber, pv.Part01[k]);
-                    Fill(new Rect(cx + 14f + k * pw, 96f, pw - 4f, 8f), Ink);
-                    Fill(new Rect(cx + 15f + k * pw, 97f, pw - 6f, 6f), pc);
-                }
+                float by = 58f + k * BossBarStep;
+                GUI.Label(new Rect(cx + 14f, by, 300f, 20f), ChiefName(pv.BarIndex[k]) + "   " + Mathf.RoundToInt(pv.Bar01[k] * 100f) + "%", inkBold);
+                Fill(new Rect(cx + 14f, by + 22f, 492f, 12f), ClayGrey);
+                Fill(new Rect(cx + 14f, by + 22f, 492f * Mathf.Clamp01(pv.Bar01[k]), 12f), ClayRed);
             }
 
             // ---- 右上：战果 ----
@@ -223,6 +217,7 @@ namespace StarStaker.P0c
 
             // ---- 屏幕边缘：画面外的精英、首领、能源动物 ----
             if (Event.current.type == EventType.Repaint) EdgeMarks(w, h);
+            if (Event.current.type == EventType.Repaint) ChiefNames(w, h);
 
             // ---- 底部居中：护盾与带按键的格子 ----
             HudBar(w, h);
@@ -304,7 +299,7 @@ namespace StarStaker.P0c
             {
                 RemoteEntity e;
                 if (id == core.Entity || !core.GetRemote(id, clockMs, out e) || !e.Alive || e.Hidden || view.OtherRoom(e.Room)) continue;   // 别的房间里的不标（人在指挥室的室内时看不到外面）
-                bool chief = e.Unit == rules.Pve.NativeBoss, elite = e.Unit == rules.Pve.NativeElite, animal = e.Unit == MatchRuleSet.UnitAnimalLow || e.Unit == MatchRuleSet.UnitAnimalHigh;
+                bool chief = rules.Pve.IsBoss(e.Unit), elite = e.Unit == rules.Pve.NativeElite, animal = e.Unit == MatchRuleSet.UnitAnimalLow || e.Unit == MatchRuleSet.UnitAnimalHigh;
                 if (!chief && !elite && !animal) continue;
                 Vector3 sp = cam.WorldToScreenPoint(view.ToWorld(e.Room, new Vector3(e.Pos.X, e.Y + 1f, e.Pos.Z)));
                 float gx = sp.x / scale, gy = h - sp.y / scale;
@@ -354,7 +349,7 @@ namespace StarStaker.P0c
             {
                 RemoteEntity e;
                 if (id == core.Entity || !core.GetRemote(id, clockMs, out e) || !e.Alive || e.Hidden) continue;
-                bool chief = e.Unit == rules.Pve.NativeBoss, elite = e.Unit == rules.Pve.NativeElite, animal = e.Unit == MatchRuleSet.UnitAnimalLow || e.Unit == MatchRuleSet.UnitAnimalHigh;
+                bool chief = rules.Pve.IsBoss(e.Unit), elite = e.Unit == rules.Pve.NativeElite, animal = e.Unit == MatchRuleSet.UnitAnimalLow || e.Unit == MatchRuleSet.UnitAnimalHigh;
                 if (animal) Dot(r, mid, px, t.FortCentre, e.Pos, 6f, new Color(1f, 0.81f, 0.29f));
                 else if (e.Faction == core.Faction) { if (e.Kind == EntityKind.Player) Dot(r, mid, px, t.FortCentre, e.Pos, 6f, new Color(0.6f, 0.8f, 1f)); }
                 else Dot(r, mid, px, t.FortCentre, e.Pos, chief ? 10f : elite ? 7f : 3f, new Color(1f, 0.42f, 0.36f));

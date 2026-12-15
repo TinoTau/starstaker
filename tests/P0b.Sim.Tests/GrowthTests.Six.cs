@@ -48,8 +48,8 @@ namespace StarStaker.Sim.Tests
             var def = r.Units[Elite]; Vec2 c = s.E[t].M.Pos; float y = s.E[t].M.Y + r.SightHeight, off = def.Radius * 0.85f;
             Vec2 a = new Vec2(c.X - 5f, c.Z + off), b = new Vec2(c.X + 5f, c.Z + off);
             float at; int part;
-            Assert.True(HitGeometry.SegmentUnit(r, s.Terrain.ShapeOf(0), a, b, y, def, 1f, c, s.E[t].M.Y, 0f, out at, out part));
-            Assert.False(HitGeometry.SegmentUnit(r, s.Terrain.ShapeOf(0), a, b, y, def, s.SizeOf(t), c, s.E[t].M.Y, 0f, out at, out part));
+            Assert.True(HitGeometry.SegmentUnit(r, s.Terrain.ShapeOf(0), a, b, y, def, 1f, null, c, s.E[t].M.Y, 0f, out at, out part));
+            Assert.False(HitGeometry.SegmentUnit(r, s.Terrain.ShapeOf(0), a, b, y, def, s.SizeOf(t), null, c, s.E[t].M.Y, 0f, out at, out part));
         }
 
         [Fact]
@@ -81,7 +81,7 @@ namespace StarStaker.Sim.Tests
                 int pn = rd.U16(); for (int k = 0; k < pn; k++) StarStaker.Sim.Net.Proto.ReadProjectile(ref rd, r.ArenaSize);
                 rd.U16();
                 var pve = new StarStaker.Sim.Net.PveView(); var g = new StarStaker.Sim.Net.GrowthView();
-                StarStaker.Sim.Net.Proto.ReadPve(ref rd, r.ArenaSize, ref pve);
+                StarStaker.Sim.Net.Proto.ReadPve(ref rd, r.ArenaSize, 0, ref pve);
                 StarStaker.Sim.Net.Proto.ReadGrowth(ref rd, r.ArenaSize, ref g);
                 rd.Done();
                 int seen = 0; for (int k = 0; k < g.Objects; k++) if (g.Obj[k].Kind == SecondaryKind.Afterimage) seen++;

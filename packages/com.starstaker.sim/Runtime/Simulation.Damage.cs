@@ -27,7 +27,7 @@ namespace StarStaker.Sim
         int PartNear(int target, Vec2 p, float y)
         {
             if (Parts[target] == null) return -1;
-            return HitGeometry.NearestPart(Rules.Units[E[target].Unit], E[target].M.Pos, E[target].M.Y, E[target].M.Facing, p, y, Rules.Pve.PartHitSlack);
+            return HitGeometry.NearestPart(VolumesOf(target), E[target].M.Pos, E[target].M.Y, E[target].M.Facing, p, y, Rules.Pve.PartHitSlack);
         }
 
         /// <summary>实体 i 身上所有已经生效的部位效果里，种类为 effect 的倍率连乘；没有部位的单位是 1。</summary>
@@ -53,16 +53,17 @@ namespace StarStaker.Sim
             var def = Rules.Units[E[target].Unit];
             var pd = def.Parts[part];
             bool severed;
+            if (pd.TripFraction > 0f) TripLeg(source, target, part, amount, pd);   // 腿：累计到门槛就倒地（ARC-R473），与破坏是两本账
             if (Parts[target][part].Stage == PartState.Intact)
             {
                 Parts[target][part].BreakDamage += amount;
-                if (Parts[target][part].BreakDamage < pd.BreakFraction * MaxShieldOf(target)) return;
+                if (Parts[target][part].BreakDamage < PartBreakAt(target, part)) return;
                 Parts[target][part].Stage = PartState.Broken; severed = false;
             }
             else if (Parts[target][part].Stage == PartState.Broken && pd.SeverFraction > 0f && w.Severs)
             {
-                Parts[target][part].SeverDamage += amount;
-                if (Parts[target][part].SeverDamage < pd.SeverFraction * MaxShieldOf(target)) return;
+                Parts[target][part].SeverDamage += amount * w.SeverMul;
+                if (Parts[target][part].SeverDamage < PartSeverAt(target, part)) return;
                 Parts[target][part].Stage = PartState.Severed; severed = true;
             }
             else return;
@@ -70,8 +71,8 @@ namespace StarStaker.Sim
             if (severed) PartsSevered++; else PartsBroken++;
             if (Events != null)
             {
-                Vec2 c; float cy;
-                HitGeometry.PartCentre(pd, E[target].M.Pos, E[target].M.Y, E[target].M.Facing, out c, out cy);
+                Vec2 c; float cy, cr;
+                PartCentreOf(target, part, out c, out cy, out cr);
                 var e = new MatchEvent { Tick = Tick, Type = severed ? MatchEventType.PartSevered : MatchEventType.PartBroken, A = source, B = target, C = part, D = material < 0 ? 255 : material, X = c.X, Z = c.Z };
                 Events.OnEvent(in e);
                 if (material >= 0) { e.Type = MatchEventType.MaterialDrop; e.C = material; e.D = part; Events.OnEvent(in e); }
@@ -79,8 +80,8 @@ namespace StarStaker.Sim
             if (material >= 0 && Pickups != null)
             {
                 // 部位掉的素材也是落在地上的实物（PVE-128），落在那个部位的位置
-                Vec2 pc; float pcy;
-                HitGeometry.PartCentre(pd, E[target].M.Pos, E[target].M.Y, E[target].M.Facing, out pc, out pcy);
+                Vec2 pc; float pcy, pcr;
+                PartCentreOf(target, part, out pc, out pcy, out pcr);
                 DropMaterialAt(E[target].M.Room, pc, material);
             }
             if (!severed && pd.BreakEffect == PartEffect.Stagger) Stagger(source, target, pd.BreakValue);
@@ -110,6 +111,7 @@ namespace StarStaker.Sim
             if (!E[target].Alive) return;
             if (Untouchable(target)) return;   // 人在内部世界里（外面的身体，ARC-R214）、躲在指挥室里（ARC-R372）：什么伤害都不算
             if (MatchOver) return;   // 分出胜负之后不再有伤害（SQD-12）：结算画面出来以后场上不再死人
+            if (E[target].GrowTick > 0) { GrowHit(source, target); EmitHit(source, target, shotSeq, projId, HitVerdict.SafeZone, 0f); return; }   // 变身读条：无敌，玩家的命中只算次数（ARC-R475）
             var c = new DamageCtx { Source = source, SourceFaction = sourceFaction, SourceBand = sourceBand, Target = target, Amount = amount, Class = w.Class, Flags = w.Flags, Part = part };
             for (int s = 0; s < DamageStages.Length; s++)
             {
@@ -139,12 +141,18 @@ namespace StarStaker.Sim
             }
             else if (RogMain != null && source >= 0 && w.Class == DamageClass.Melee && E[source].Kind == EntityKind.Monster) Lifesteal(source, c.Amount); // 土著近战的追踪同样是吸能（PVE-110）
             EmitHit(source, target, shotSeq, projId, HitVerdict.Hit, c.Amount);
+            HitStop(source, target, w, c.Amount, part);   // 卡肉（ARC-R458）：先看这一下打的部位护甲还在不在，再记到部位上
             if (part >= 0 && source >= 0 && E[source].Kind == EntityKind.Player) HitPart(source, target, part, c.Amount, w); // 只有玩家的攻击计入部位（PVE-62）
+            if (source >= 0) GrowCheck(target);   // 没巨大化的首领到了濒死线：开始读条，这一下打不死它（ARC-R474）。环境的伤害（沙虫，PVE-58 咬死首领就结束）不触发
             if (E[target].Shield > 0f) return;
             Die(source, sourceFaction, target);
         }
 
         bool lastDamageHit;
+
+        /// <summary>单位 target 的部位 part 累计到多少被破坏、破坏以后再累计到多少断裂：它满血的一个比例（PVE-22），再乘 Pve.Boss.PartScale。界面上的进度条也按这两个数。</summary>
+        public float PartBreakAt(int target, int part) { return Rules.Units[E[target].Unit].Parts[part].BreakFraction * MaxShieldOf(target) * Rules.Pve.Boss.PartScale; }
+        public float PartSeverAt(int target, int part) { return Rules.Units[E[target].Unit].Parts[part].SeverFraction * MaxShieldOf(target) * Rules.Pve.Boss.PartScale; }
 
         /// <summary>坠落伤害：不经过伤害管线（无敌挡不住摔），没有来源。</summary>
         void FallDamage(int target, float amount)

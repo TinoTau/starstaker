@@ -18,6 +18,7 @@ namespace StarStaker.Sim
         public static void ApplyPending(ref MotorState s, uint seq)
         {
             if (s.PendStagger > 0 && seq >= s.PendStaggerSeq) { s.StaggerLeft = s.PendStagger; s.PendStagger = 0; }
+            if (s.PendStop > 0 && seq >= s.PendStopSeq) { s.StopLeft = s.PendStop; s.PendStop = 0; }   // 卡肉同理（ARC-R458）
         }
 
         public const byte ActDodge = 1, ActLight = 2, ActHeavy = 3;
@@ -111,9 +112,11 @@ namespace StarStaker.Sim
             if (s.DodgeCd > 0) s.DodgeCd--;
             if (s.InvulnLeft > 0) s.InvulnLeft--;
             if (s.DashLeft > 0) s.DashLeft--;
-            if (s.AttackCd > 0) s.AttackCd--;
+            // 卡肉（ARC-R458、R489）：打中首领以后的这几个 tick，攻击动作停在半路——出手间隔、出手后的停顿、连段与大风车的计时都不走；别的照常
+            bool stop = s.StopLeft > 0; if (stop) s.StopLeft--;
+            if (s.AttackCd > 0 && !stop) s.AttackCd--;
             if (s.SafeLeft > 0) s.SafeLeft--;
-            if (s.StallLeft > 0) s.StallLeft--;
+            if (s.StallLeft > 0 && !stop) s.StallLeft--;
             if (s.LungeCd > 0) s.LungeCd--;
             if (s.HangLeft > 0) s.HangLeft--;
             // 站在会动的方块体上：先被它带着走（位置、高度、起落点一起动，不算坠落也不算起跳）
@@ -124,7 +127,7 @@ namespace StarStaker.Sim
             bool onFort = grounded && OnOwnAirFort(terrain, rules, faction, s.Room, s.Pos, s.Y);   // 站在自己一方浮着的堡垒上：走到边上停住（ARC-R422，FortEdge.cs）
             bool staggered = s.StaggerLeft > 0;
             if (staggered) { s.StaggerLeft--; s.ChargeTicks = 0; }
-            if (s.SpinLeft == 0 && s.ChainLeft > 0 && --s.ChainLeft == 0) { s.Momentum = 0; s.LastAct = 0; } // 大风车转着的时候连招不计时：转完才接得上下一下
+            if (s.SpinLeft == 0 && s.ChainLeft > 0 && !stop && --s.ChainLeft == 0) { s.Momentum = 0; s.LastAct = 0; } // 大风车转着的时候连招不计时：转完才接得上下一下
             bool combo = rules.Weapons[def.Weapon].Momentum;
 
             // 血瓶（EQP-33）：没有冷却，按下就喝；喝的全程不能出手、闪避、起跳、用副武器，只能慢慢走；前摇走完的那一刻回血，再过后摇才能做别的。
@@ -194,8 +197,7 @@ namespace StarStaker.Sim
                 if (staggered) s.SpinLeft = 0;
                 else
                 {
-                    s.SpinLeft--;
-                    if (s.SpinLeft % Math.Max(1, Ticks(w.SpinHitEverySec, hz)) == 0) res.SpinHit = true;
+                    if (!stop) { s.SpinLeft--; if (s.SpinLeft % Math.Max(1, Ticks(w.SpinHitEverySec, hz)) == 0) res.SpinHit = true; }   // 卡肉时大风车停在半圈上
                     c.Buttons &= unchecked((byte)~(InputCmd.Light | InputCmd.Heavy | InputCmd.Secondary));
                 }
             }

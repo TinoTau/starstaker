@@ -35,6 +35,15 @@ namespace StarStaker.Sim.Tests
         /// <summary>精英的满血量（规则集里的默认值，PVE-90 改过一次）：同样不在测试里写死。</summary>
         static readonly float EliteFull = MatchRuleSet.Create("pve-zone").Units[MatchRuleSet.UnitNativeElite].MaxShield;
 
+        /// <summary>这一局的首领一出场就是巨大化以后的那一只（方块体、有部位，ARC-R461、R464）：测部位与招式的测试用它。</summary>
+        static MatchRuleSet Giant(MatchRuleSet r) { r.Pve.NativeBoss = r.Pve.NativeBossGiant; return r; }
+        /// <summary>同上，写成调参（真实的宿主要求规则集与名字、MatchParams 完全一致）。</summary>
+        const string GiantTuning = "Pve.NativeBoss=18";
+        static MatchRuleSet PveGiant(Landform lf, int civ)
+        {
+            return MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = lf, TerrainSeed = 1, CivLevel = civ, Party = civ > 0 ? 1 : 0, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { GiantTuning } });
+        }
+
         static MatchRuleSet Quiet(MatchRuleSet r)
         {
             r.Pve.SpawnBasePerSec = 0f; r.Pve.SpawnRampPerMin = 0f;
@@ -200,7 +209,8 @@ namespace StarStaker.Sim.Tests
             Assert.True(r.Weapons[MatchRuleSet.WeaponSword].Severs && r.Weapons[MatchRuleSet.WeaponRifle].Severs && r.Weapons[MatchRuleSet.WeaponLaser].Severs);
             Assert.False(r.Weapons[MatchRuleSet.WeaponHammer].Severs || r.Weapons[MatchRuleSet.WeaponGrenade].Severs);
             // 首领：头、胸壳、双手、双脚、尾巴；手脚永远不会断裂（PVE-21、26）；肉鸽技能与副武器是有名字的空位（PVE-15）
-            var boss = r.Units[r.Pve.NativeBoss];
+            var boss = r.Units[r.Pve.NativeBossGiant];   // 部位在巨大化以后的首领身上（ARC-R464）
+            Assert.Empty(r.Units[r.Pve.NativeBoss].Parts); Assert.Null(r.Units[r.Pve.NativeBoss].Body);
             Assert.Equal(7, boss.Parts.Length);
             foreach (int k in new[] { MatchRuleSet.PartHandL, MatchRuleSet.PartHandR, MatchRuleSet.PartFootL, MatchRuleSet.PartFootR, MatchRuleSet.PartHead, MatchRuleSet.PartChest })
                 Assert.Equal(0f, boss.Parts[k].SeverFraction);
@@ -311,6 +321,7 @@ namespace StarStaker.Sim.Tests
         public void AtCivilisationFiveTheChiefComesAsASquadAndAllOfThemMustFall(int civ, int squad) // PVE-105
         {
             var r = Quiet(Pve(Landform.Plain, civ));
+            r.Pve.Boss.GrowAt = 0f;   // 这一条测的是“首领都倒下才算赢”：不让它们变身（巨大化另有测试，ARC-R475）
             r.Pve.MatchSec = 60f; r.Pve.BossLastSec = 30f; r.Pve.BossEntryDist = 0f;
             if (civ >= r.Pve.BossSquadFromCiv) r.Pve.BossSquad = squad;
             Log log;
@@ -341,6 +352,7 @@ namespace StarStaker.Sim.Tests
         public void KillingTheBossEndsTheMatchAtOnceAsAWin()
         {
             var r = Quiet(Pve(Landform.Plain, 1));
+            r.Pve.Boss.GrowAt = 0f;   // 这一条测的是打死首领的结算：不让它变身（巨大化另有测试，ARC-R475）
             r.Pve.MatchSec = 60f; r.Pve.BossLastSec = 30f;
             Log log;
             var s = Start(r, out log);

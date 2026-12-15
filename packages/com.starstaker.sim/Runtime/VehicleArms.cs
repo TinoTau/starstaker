@@ -130,7 +130,7 @@ namespace StarStaker.Sim
             int t = NearestHostile(room, at, w.Range, faction, visFaction);
             if (t < 0) return -1;
             float ty = E[t].M.Y + Rules.SightHeight;   // 瞄身体中心（与机器人、怪物出手同一个高度）
-            float amount = w.Damage * (Rules.Pve.Active && E[t].Unit == Rules.Pve.NativeBoss ? bossMul : 1f);
+            float amount = w.Damage * (Rules.Pve.Active && Rules.Pve.IsBoss(E[t].Unit) ? bossMul : 1f);
             if (kind == VehicleKind.Laser)
             {
                 if (!Terrain.Los(room, at, ay, E[t].M.Pos, ty)) return -1;   // 光照不过墙：这件让给下一件
@@ -157,7 +157,7 @@ namespace StarStaker.Sim
                 var u = Rules.Units[E[j].Unit];
                 float r = reach + u.Radius, h = Rules.HeightOf(u);
                 if (Vec2.DistSq(at, E[j].M.Pos) > r * r || ay < E[j].M.Y - reach || ay > E[j].M.Y + h + reach) continue;
-                Damage(source, E[source].Faction, 0, j, saw, amount, 0, 0, -1);
+                Damage(source, E[source].Faction, 0, j, saw, amount, 0, 0, PartNear(j, at, ay));   // 锯到哪个部位就记在哪个部位上（ARC-R466；只有玩家开的车算，见 Damage 里“只有玩家的攻击计入部位”）
             }
         }
 
@@ -316,7 +316,7 @@ namespace StarStaker.Sim
                     if (j == i || !HostileBody(j, room, E[i].Faction)) continue;
                     if (E[j].Kind != EntityKind.Monster && E[j].Kind != EntityKind.Robot) continue;
                     var u = Rules.Units[E[j].Unit];
-                    if (u.Immovable || E[j].Unit == Rules.Pve.NativeElite || E[j].Unit == Rules.Pve.NativeBoss) continue;
+                    if (u.Immovable || E[j].Unit == Rules.Pve.NativeElite || Rules.Pve.IsBoss(E[j].Unit)) continue;
                     if (!InFan(at, ay, dir, cosA, reach2, E[j].M.Pos, E[j].M.Y)) continue;
                     Vec2 np = E[j].M.Pos + dir * step;
                     if (!Terrain.CircleBlocked(room, np.X, np.Z, u.Radius)) E[j].M.Pos = np;

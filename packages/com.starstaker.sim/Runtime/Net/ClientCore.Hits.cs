@@ -169,7 +169,7 @@ namespace StarStaker.Sim.Net
                 if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || e.Room != Predicted.Room || !Rules.IsHostile(Faction, e.Faction)) continue;
                 float off;
                 int part; Vec2 aimPos; float aimY;
-                if (!HitGeometry.AimUnit(Rules, OwnShape, a, ay, dir, cp, sp, autoPitch, range, Rules.Units[e.Unit], e.Size, null, e.Pos, e.Y, e.Facing, out off, out part, out aimPos, out aimY) || off >= bestOff) continue;
+                if (!HitGeometry.AimUnit(Rules, OwnShape, a, ay, dir, cp, sp, autoPitch, range, Rules.Units[e.Unit], e.Size, VolumesOf(id, e.Unit, rt), null, e.Pos, e.Y, e.Facing, out off, out part, out aimPos, out aimY) || off >= bestOff) continue;
                 if (!Terrain.Los(Predicted.Room, a, ay, aimPos, aimY)) continue;
                 bestOff = off; best = id;
             }
@@ -191,7 +191,7 @@ namespace StarStaker.Sim.Net
                 if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || e.Room != Predicted.Room || !Rules.IsHostile(Faction, e.Faction)) continue;
                 float d2;
                 int part;
-                if (!HitGeometry.MeleeUnit(Rules, OwnShape, from, fromY, dir, range, Rules.Units[e.Unit], e.Size, e.Pos, e.Y, e.Facing, out d2, out part)) continue;
+                if (!HitGeometry.MeleeUnit(Rules, OwnShape, from, fromY, dir, range, Rules.Units[e.Unit], e.Size, VolumesOf(id, e.Unit, rt), e.Pos, e.Y, e.Facing, out d2, out part)) continue;
                 if (!Terrain.Los(Predicted.Room, from, fromY + Rules.SightHeight, e.Pos, e.Y + Rules.SightHeight)) continue;
                 if (d2 < bestD) { bestD = d2; best = id; }
             }
@@ -236,7 +236,7 @@ namespace StarStaker.Sim.Net
                             RemoteEntity e; bool st; float t;
                             if (id == Entity || !GetRemote(id, rt, out e, out st) || !e.Alive || e.Hidden || e.Room != g.Room || !Rules.IsHostile(Faction, e.Faction)) continue;
                             int part;
-                            if (HitGeometry.SegmentUnit(Rules, shape, a, b, gym, Rules.Units[e.Unit], e.Size, e.Pos, e.Y, e.Facing, out t, out part)) { g.Hit = id; g.Done = true; }
+                            if (HitGeometry.SegmentUnit(Rules, shape, a, b, gym, Rules.Units[e.Unit], e.Size, VolumesOf(id, e.Unit, rt), e.Pos, e.Y, e.Facing, out t, out part)) { g.Hit = id; g.Done = true; }
                         }
                         shape.Carry(a, b, ref g.Vel, ref g.VelY);
                         g.Pos = b; g.Y = gyb;
@@ -269,5 +269,41 @@ namespace StarStaker.Sim.Net
             for (int i = 0; i < ghosts.Count; i++) if (!ghosts[i].Done && !ghosts[i].Melee) { dst.Add(ghosts[i].Pos); heights.Add(ghosts[i].Y); }
             return dst.Count;
         }
+
+        // ---- 首领的方块体（ARC-R452）：姿势随快照下发，画面与预测的命中体积都按它摆 ----
+        readonly System.Collections.Generic.Dictionary<int, BossBody.Work> bossWork = new System.Collections.Generic.Dictionary<int, BossBody.Work>();
+
+        /// <summary>首领 id 在第 tick 个 tick（画面此刻显示的那个 tick）是什么姿势：最近一张快照里的姿势按差的 tick 数挪过去；不在名单里、那一招那时还没开始，都是站着。</summary>
+        public BossPose BossPoseAt(int id, double tick)
+        {
+            for (int k = 0; k < Pve.Bosses; k++)
+            {
+                if (Pve.BossId[k] != id) continue;
+                var p = Pve.BossPose[k];
+                if (p.Kind == BossPose.Idle) return p;
+                p.Ticks += (int)Math.Round(tick - Pve.BossTick);
+                return p.Ticks < 0 ? new BossPose() : p;
+            }
+            return new BossPose();
+        }
+
+        /// <summary>首领 id 各部位的阶段（PartState 的阶段）；不在名单里都算完好。</summary>
+        public int BossStage(int id, int part)
+        {
+            for (int k = 0; k < Pve.Bosses; k++) if (Pve.BossId[k] == id) return (Pve.BossStages[k] >> (2 * part)) & 3;
+            return PartState.Intact;
+        }
+
+        /// <summary>首领 id 在第 tick 个 tick 摆好的方块与命中体积（身体坐标）；单位没有方块体返回 null。</summary>
+        public BossBody.Work BossPlaced(int id, int unit, double tick)
+        {
+            var body = Rules.Units[unit].Body;
+            if (body == null) return null;
+            BossBody.Work w;
+            if (!bossWork.TryGetValue(id, out w)) { w = new BossBody.Work(body); bossWork[id] = w; }
+            return body.Place(BossPoseAt(id, tick), Rules.TickHz, w);
+        }
+
+        PartVolume[] VolumesOf(int id, int unit, double tick) { var w = BossPlaced(id, unit, tick); return w == null ? null : w.Volumes; }
     }
 }

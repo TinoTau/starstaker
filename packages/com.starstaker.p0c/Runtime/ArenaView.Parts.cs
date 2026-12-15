@@ -125,6 +125,7 @@ namespace StarStaker.P0c
         /// <summary>每一帧由宿主写入：相机的朝向（头顶的条正对着它），和看的人自己的阵营（分己方、敌方的颜色；观战时是 -1）。</summary>
         public Quaternion BarFacing = Quaternion.identity;
         public int ViewerFaction = -1;
+        public const float ChiefBarAbove = 0.95f, ChiefBarWidth = 2.0f, ChiefNameAbove = 0.55f;   // 没巨大化的首领头顶血条的高度与宽度；变身的读条紧贴在它下面、一样宽（ARC-R486）
         static readonly Color BarFriendly = new Color(0.35f, 0.85f, 0.4f), BarHostile = new Color(0.92f, 0.3f, 0.3f), BarBack = new Color(0.1f, 0.1f, 0.1f);
 
         /// <summary>
@@ -150,18 +151,21 @@ namespace StarStaker.P0c
             Color body = monster ? new Color(0.62f, 0.30f, 0.78f) : Color.Lerp(FactionColor(faction), new Color(0.5f, 0.5f, 0.5f), 0.35f);
             float d = radius * 2f, h = ship ? 3f : monster ? 1.2f : unit == MatchRuleSet.UnitRobotRanged ? 1.6f : 1.3f;
             float wide = d; // 身体的横向宽度（飞行怪物是扁的）
+            bool crest = false;
             // PvE 的土著与能源动物：各有一个占位的形状与颜色，一眼分得出（等美术定稿）
             if (unit == MatchRuleSet.UnitNativeFlyer) { body = new Color(0.45f, 0.75f, 0.95f); h = 0.5f; wide = d * 1.6f; }
             else if (unit == MatchRuleSet.UnitNativeShooter) { body = new Color(0.85f, 0.45f, 0.75f); h = 1.7f; d *= 0.7f; wide = d; }
-            else if (unit == MatchRuleSet.UnitNativeElite) { body = new Color(0.95f, 0.75f, 0.2f); h = 3.2f; }
-            else if (unit == MatchRuleSet.UnitNativeBoss) { body = new Color(0.75f, 0.18f, 0.18f); h = 9f; d = radius * 1.2f; wide = d; }
+            else if (unit == MatchRuleSet.UnitNativeElite) { body = new Color(0.95f, 0.75f, 0.2f); h = 3.6f; }
+            else if (unit == MatchRuleSet.UnitNativeBoss) { body = new Color(0.75f, 0.18f, 0.18f); h = 3.6f; crest = true; }   // 没巨大化的首领：和精英一样大，红色、带头冠（ARC-R459，占位）
+            else if (unit == MatchRuleSet.UnitNativeBossGiant) { body = new Color(0.75f, 0.18f, 0.18f); h = 9f; d = radius * 1.2f; wide = d; }
             else if (unit == MatchRuleSet.UnitAnimalLow) { body = new Color(0.3f, 0.85f, 0.55f); h = 0.9f; }
             else if (unit == MatchRuleSet.UnitAnimalHigh) { body = new Color(1f, 0.85f, 0.3f); h = 1.2f; }
             float yaw = -facing * Mathf.Rad2Deg;
             Draw(box, lit, Trs(p + Vector3.up * (h * 0.5f), yaw, new Vector3(d, h, wide)), body);
             // 朝向：正面伸出的一小块
             Draw(box, lit, Trs(p + Vector3.up * (h * 0.7f), yaw, Vector3.one) * Matrix4x4.TRS(new Vector3(radius, 0, 0), Quaternion.identity, new Vector3(d * 0.5f, 0.18f, 0.18f)), new Color(0.14f, 0.15f, 0.18f));
-            DrawBar(p + Vector3.up * (h + 0.35f), 1.0f, shield01, faction);
+            if (crest) Draw(box, lit, Trs(p + Vector3.up * (h + 0.3f), yaw, new Vector3(d * 0.25f, 0.6f, d * 0.9f)), new Color(0.95f, 0.78f, 0.2f));   // 头冠
+            DrawBar(p + Vector3.up * (h + (crest ? ChiefBarAbove : 0.35f)), crest ? ChiefBarWidth : 1.0f, shield01, faction);
         }
 
         /// <summary>

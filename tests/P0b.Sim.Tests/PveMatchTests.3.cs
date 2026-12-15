@@ -146,6 +146,7 @@ namespace StarStaker.Sim.Tests
             int g = Native(s, r.Pve.NativeElite, s.E[a].M.Pos.X + 3f, s.E[a].M.Pos.Z + 60f);
             Put(s, g, s.E[a].M.Pos.X + 3f, s.E[a].M.Pos.Z);
             int rb = s.Pods[0].First; Put(s, rb, s.E[a].M.Pos.X - 3f, s.E[a].M.Pos.Z); s.E[rb].Order = RobotOrderKind.Move; s.E[rb].OrderPos = s.E[rb].M.Pos;
+            s.E[rb].PlayerOrdered = true;   // 玩家派它来的：没有指令的机器人不追到离信标这么远（ARC-R469）
             s.E[g].M.StaggerLeft = 0;
             Run(s, 3);
             Assert.Equal(100f, s.E[a].Shield);

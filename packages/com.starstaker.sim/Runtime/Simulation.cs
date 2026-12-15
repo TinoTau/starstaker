@@ -53,6 +53,9 @@ namespace StarStaker.Sim
         public bool OrderByPlayer, JumpRefused;
         public bool PlayerOrdered;  // 玩家给它下过指令：之后指挥 AI 不再改它的指令（PVE-121）
         public Vec2 CarryFrom, CarryTo; public int CarryStartTick, CarryEndTick; // 机器人、怪物被飓风或水卷走的那一段：从哪到哪、哪两个 tick 之间（PVE-61）
+        public bool Bot;   // 代打队友（服务器接了机器人玩家的玩家角色）：不算玩家，算机器人——打断不了首领的变身读条（ARC-R486）
+        public int GrowTick, GrowHitTick; public byte GrowHits, GrowNeed; public bool GrowDone;   // 首领的巨大化读条（ARC-R475）：从哪个 tick 开始读（0 没在读）、挨了几次、要几次、这一局不会再变（巨大化过了或被打断了）；GrowHitTick 记在出手的玩家身上（上一次算数是哪个 tick）
+        public byte BossMove; public int BossMoveTick, BossNextMoveTick, BossDownTick, BossDownSeen;   // 有方块体的首领（ARC-R452）：正在出第几招（BossBody.Moves 的序号加 1，0 是没在出招）、从哪个 tick 开始的、下一招最早什么时候、从哪个 tick 起跪倒（硬直）
         public int WindTargetPlus1, WindPart;          // 机器人、怪物的近战前摇（M.WindLeft 在走）打算打谁（编号加 1，0 为没有在前摇）、打在哪个部位
         public Vec2 LastDry;                           // 最近一次脚下不是深水时站的位置（PVE-55：被水漫过时送回这里）
         public int ObjTarget;                          // 机器人、怪物正在打的副武器实体（FieldObject.Id；0 为没有）
@@ -68,7 +71,7 @@ namespace StarStaker.Sim
         public float Y, VelY;
         public bool Arc; public float Blast; // 抛射弹：受重力，落点爆炸
         public bool Derived;                 // 派生出来的弹道（残影打的、标靶派生的）：结算时不再触发肉鸽 6 级效果
-        public float StaggerSec, FlightFull; public int BornTick; public bool QuickDodge; public bool Head; // Head：出手时瞄的是头（锁定的弹道追的是身体中心，所以记在这里）
+        public float StaggerSec, FlightFull; public int BornTick; public bool QuickDodge; public bool Manual; public bool Head; // Head：出手时瞄的是头（锁定的弹道追的是身体中心，所以记在这里）
         // 交叉特性记在弹道上的：命中带硬直、飞满这么久增伤到顶、命中后闪避快速冷却
         public int Owner;
         public byte Faction;
@@ -281,7 +284,7 @@ namespace StarStaker.Sim
             {
                 ms = Math.Max(ms, rules.Units[u].SightRange);
                 reach = Math.Max(reach, rules.Units[u].Radius);
-                foreach (var part in rules.Units[u].Parts) reach = Math.Max(reach, (float)Math.Sqrt(part.Forward * part.Forward + part.Side * part.Side) + part.Radius);
+                if (rules.Units[u].Body != null) reach = Math.Max(reach, rules.Units[u].Body.Bound + 1.5f);   // 方块体出招时手、尾巴伸得比站直时远一些
             }
             maxSight = ms;
             segmentPad = Math.Max(SegmentPadMin, reach + rules.ProjectileHitPad);

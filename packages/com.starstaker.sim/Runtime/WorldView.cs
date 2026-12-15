@@ -27,7 +27,7 @@ namespace StarStaker.Sim
         /// <summary>room 号房间里从 from 看 to 是不是被烟挡着。</summary>
         public bool SmokeBlocksSight(int room, Vec2 from, Vec2 to) { return s.SmokeBlocksSight(Faction, room, from, to); }
         /// <summary>己方单位 e 够得着的、看得见的最近敌人（地面近战单位不算天生会飞的目标，与它自己找目标同一个判断）；没有返回 -1。</summary>
-        public int NearestHostileFor(int e, float range) { return s.NearestHostile(s.E[e].M.Room, s.E[e].M.Pos, range, Faction, Faction, s.GroundMelee(s.E[e].Unit)); }
+        public int NearestHostileFor(int e, float range) { return s.NearestHostileForRobot(e, s.E[e].M.Pos, range); }
         /// <summary>看得见（烟也算）、离 p 不超过 range 的敌方近战单位里最近的一个；没有返回 -1。</summary>
         public int NearestVisibleMeleeHostile(int room, Vec2 p, float range)
         {
@@ -55,6 +55,8 @@ namespace StarStaker.Sim
             return best;
         }
         public int NearestWindingHostile(int room, Vec2 p, float range) { return s.NearestWindingHostile(room, p, range, Faction); }
+        /// <summary>这只首领正在读条变身（ARC-R475）：代打队友这时停手（ARC-R501）。</summary>
+        public bool Growing(int e) { return e >= 0 && s.Growing(e); }
         public int EntityCount { get { return s.Count; } }
         public int PodCharges { get { return Faction < s.Pods.Length ? s.Pods[Faction].Charges : 0; } }
         public int PodUnitsRemaining { get { return Faction < s.Pods.Length ? s.Pods[Faction].Remaining : 0; } }
@@ -123,6 +125,8 @@ namespace StarStaker.Sim
 
         /// <summary>看得见的单位 e 各部位的状态；它没有部位（或看不见）返回 null。</summary>
         public PartState[] PartsOf(int e) { return CanSee(e) ? s.Parts[e] : null; }
+        /// <summary>看得见的单位 e 的部位 part 此刻在哪（它的方块体按此刻的姿势摆出来的那一处，ARC-R452）。</summary>
+        public void PartCentre(int e, int part, out Vec2 c, out float cy) { float r; s.PartCentreOf(e, part, out c, out cy, out r); }
         public Vec2 Rally { get { return s.Rally[Faction]; } }
         /// <summary>己方的信标（运兵舱的落点）；没有信标的对局里是集合点。</summary>
         public Vec2 Beacon { get { return s.Beacon != null ? s.Beacon[Faction] : s.Rally[Faction]; } }

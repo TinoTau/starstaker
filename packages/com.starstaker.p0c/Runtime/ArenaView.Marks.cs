@@ -1,4 +1,4 @@
-// 画面：降落伞、弹道、标记等小件（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：DrawChute、PartColor、DrawParts、DrawFort、DrawProjectile、DrawWindup、DrawStun、DrawBeam、DrawBlast、DrawOccluded……
+// 画面：降落伞、弹道、标记等小件（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：DrawChute、PartColor、DrawFort、DrawProjectile、DrawWindup、DrawStun、DrawBeam、DrawBlast、DrawOccluded……
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -32,31 +32,6 @@ namespace StarStaker.P0c
 
         static readonly Color[] VehiclePartCol = { new Color(0.55f, 0.56f, 0.6f), new Color(0.3f, 0.45f, 0.75f), new Color(0.12f, 0.12f, 0.13f), new Color(0.4f, 0.36f, 0.3f), new Color(0.2f, 0.2f, 0.18f), new Color(0.35f, 0.8f, 0.9f), new Color(0.95f, 0.55f, 0.15f), new Color(0.9f, 0.75f, 0.2f), new Color(0.22f, 0.24f, 0.28f), new Color(0.85f, 0.25f, 0.65f), new Color(0.82f, 0.82f, 0.85f), new Color(0.55f, 0.45f, 0.3f), new Color(0.85f, 0.2f, 0.15f), new Color(0.75f, 0.9f, 0.95f) };   // 火炮、激光炮、锯齿、铁笼、火箭、风扇（占位）
 
-        /// <summary>
-        /// 带部位的单位（首领）：每个部位在它的位置上画一个方块（位置的算法与命中判定是同一个函数 HitGeometry.PartCentre）。
-        /// 完好是浅色，已破坏是橙色并缩小，已断裂的不画。stage 为 null（还没收到对局状态）时都按完好画。
-        /// </summary>
-        public void DrawParts(Vector3 p, float facing, PartDef[] parts, byte[] stage)
-        {
-            float yaw = -facing * Mathf.Rad2Deg;
-            for (int k = 0; k < parts.Length; k++)
-            {
-                int st = stage != null && k < stage.Length ? stage[k] : PartState.Intact;
-                Vec2 c; float cy;
-                HitGeometry.PartCentre(parts[k], new Vec2(p.x, p.z), p.y, facing, out c, out cy);
-                if (st == PartState.Severed)
-                {
-                    // 断裂（PVE-44）：只断掉一小截（PartDef.SeverLength），剩下的照画但短一截，朝外的一端画一块暗红的断口。占位画法
-                    float keep = parts[k].Radius * 1.1f * (1f - parts[k].SeverLength);
-                    Vector3 at = new Vector3(c.X, cy, c.Z), outward = new Vector3(c.X - p.x, 0f, c.Z - p.z).normalized;
-                    Draw(box, lit, Trs(at - outward * (parts[k].Radius * parts[k].SeverLength * 0.5f), yaw, new Vector3(keep, keep, keep)), new Color(0.7f, 0.4f, 0.15f));
-                    Draw(box, lit, Trs(at + outward * (keep * 0.5f - parts[k].Radius * parts[k].SeverLength * 0.5f), yaw, new Vector3(keep * 0.6f, keep * 0.6f, keep * 0.6f)), new Color(0.6f, 0.05f, 0.05f));
-                    continue;
-                }
-                float size = parts[k].Radius * (st == PartState.Broken ? 1.1f : 1.5f);
-                Draw(box, lit, Trs(new Vector3(c.X, cy, c.Z), yaw, new Vector3(size, size, size)), st == PartState.Broken ? new Color(1f, 0.55f, 0.15f) : new Color(0.9f, 0.82f, 0.7f));
-            }
-        }
 
         /// <summary>
         /// 堡垒的围墙（ARC-R40、R41）：每一栋外墙按它定型出来的方块体画（与挡人的是同一份数据）。

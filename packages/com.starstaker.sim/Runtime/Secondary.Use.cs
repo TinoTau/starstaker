@@ -54,7 +54,7 @@ namespace StarStaker.Sim
             OverheadReadyTick[e][0] = OverheadReadyTick[e][1] = 0;
             var p = Rules.Pve;
             if (RogMain == null || p.CivLevel < p.NpcSecondaryFromCiv) return;
-            if (E[e].Unit != p.NativeElite && E[e].Unit != p.NativeBoss) return;
+            if (E[e].Unit != p.NativeElite && !p.IsBoss(E[e].Unit)) return;
             var kind = NpcSecChoices[growthRng.Range(0, NpcSecChoices.Length)];
             var set = NpcSetChoices[growthRng.Range(0, NpcSetChoices.Length)];
             NpcSecKind[e] = (sbyte)kind; NpcSecTraits[e] = Rules.Growth.TraitsFor(kind, set[0], set[1]);

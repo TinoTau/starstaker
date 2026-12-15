@@ -236,7 +236,7 @@ namespace StarStaker.Sim
                 if (SlotOf[owner] >= 0) CrossUsed(owner, extra);
             }
             // 爆头（EQP-48）：锁定的弹道看出手时瞄的是不是头；没锁定的看它打中时的高度。只算玩家打出的、没有部位的目标
-            if (CanHeadshot(owner, target) && (Proj[p].Lock >= 0 ? Proj[p].Head : InHead(target, Proj[p].Y))) { amount *= Rules.HeadshotMul; E[owner].Headshots++; }
+            if (Parts[target] != null ? PartHeadshot(owner, target, part, Proj[p].Manual) : CanHeadshot(owner, target) && (Proj[p].Lock >= 0 ? Proj[p].Head : InHead(target, Proj[p].Y))) { amount *= Rules.HeadshotMul; E[owner].Headshots++; }
             Damage(owner, Proj[p].Faction, Proj[p].Band, target, Rules.Weapons[Proj[p].Weapon], amount, Proj[p].ShotSeq, Proj[p].Id, part);
             sixMuted = muted;
             if (lastDamageHit && Proj[p].StaggerSec > 0f) { Stagger(owner, target, Proj[p].StaggerSec); if (SlotOf[owner] >= 0) CrossUsed(owner, 0f); }

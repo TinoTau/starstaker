@@ -50,7 +50,7 @@ namespace StarStaker.Sim
             // 聚焦的倍率只给聚焦目标；宽限以内照到的别人（准星扫过去、或原目标被挡住）按基础伤害算，也不抢走聚焦
             bool onFocus = t == E[i].FocusTarget;
             float f = onFocus && w.FocusSec > 0f ? Math.Min(1f, E[i].FocusTicks / (w.FocusSec * Rules.TickHz)) : 0f;
-            if (HeadAim(i, t, c.AutoPitch, pitch)) { amount *= Rules.HeadshotMul; E[i].Headshots++; }
+            if (HeadAim(i, t, c.AutoPitch, pitch) || PartHeadshot(i, t, part, !c.AutoPitch)) { amount *= Rules.HeadshotMul; E[i].Headshots++; }
             if (Tick <= E[i].MicroTrackUntil) amount *= w.MicroTrackMul;
             Damage(i, E[i].Faction, BandOf(i), t, w, amount * (1f + (w.FocusMaxMul - 1f) * f), seq, 0, part);
             if (!onFocus) return;
@@ -100,6 +100,12 @@ namespace StarStaker.Sim
         /// 硬直不是立刻开始，而是从目标稍后的一个输入序号开始：这段提前量大约是他的网络往返时间，
         /// 这样他的客户端能在同一个序号上自己停下来，不会出现“先走出去再被拉回来”（NET-01）。
         /// </summary>
+        /// <summary>已经判定、要让这个人从哪个输入序号起生效的事（硬直、卡肉）提前几个 tick 约定：按他的画面落后多少算，这样他的预测不被拉回。不是玩家为 0。</summary>
+        int PendLead(int e)
+        {
+            return E[e].ViewLag < 0f ? 0 : Math.Max(Ticks(Rules.StaggerLeadMinSec), Math.Min(Ticks(Rules.StaggerLeadMaxSec), (int)Math.Ceiling(E[e].ViewLag * Rules.StaggerLeadViewLagMul) + Ticks(Rules.StaggerLeadMarginSec)));
+        }
+
         void Stagger(int source, int target, float baseSec)
         {
             if (!E[target].Alive) return;
@@ -119,9 +125,8 @@ namespace StarStaker.Sim
                 E[target].StaggerCount = 0;
                 E[target].StaggerImmuneUntil = Tick + ticks + Ticks(Rules.StaggerImmuneSec);
             }
-            int lead = E[target].ViewLag < 0f ? 0 : Math.Max(Ticks(Rules.StaggerLeadMinSec), Math.Min(Ticks(Rules.StaggerLeadMaxSec), (int)Math.Ceiling(E[target].ViewLag * Rules.StaggerLeadViewLagMul) + Ticks(Rules.StaggerLeadMarginSec)));
             E[target].M.PendStagger = ticks;
-            E[target].M.PendStaggerSeq = ActionSeq(target) + (uint)lead + 1u;
+            E[target].M.PendStaggerSeq = ActionSeq(target) + (uint)PendLead(target) + 1u;
             EmitStagger(source, target, sec);
         }
 
@@ -247,6 +252,7 @@ namespace StarStaker.Sim
                 posHist[i][h] = E[i].M.Pos; yHist[i][h] = E[i].M.Y; roomHist[i][h] = E[i].M.Room;
                 aliveHist[i][h] = E[i].Alive && E[i].Deployed;
             }
+            RecordBossHistory(h);
         }
 
         /// <summary>
@@ -267,7 +273,8 @@ namespace StarStaker.Sim
                 Vec2 p; float py;
                 if (!PastPos(j, room, rewind, out p, out py)) continue;
                 float off, aimY; int k; Vec2 aimPos;
-                if (!HitGeometry.AimUnit(Rules, shape, a, ay, dir, cp, sp, autoPitch, range, Rules.Units[E[j].Unit], SizeOf(j), Parts[j], p, py, E[j].M.Facing, tolMul, out off, out k, out aimPos, out aimY) || off >= bestOff) continue;
+                float jf; var jv = PastVolumesOf(j, rewind, out jf);   // 首领当时的姿势与朝向（ARC-R499）
+                if (!HitGeometry.AimUnit(Rules, shape, a, ay, dir, cp, sp, autoPitch, range, Rules.Units[E[j].Unit], SizeOf(j), jv, Parts[j], p, py, jf, tolMul, out off, out k, out aimPos, out aimY) || off >= bestOff) continue;
                 if (!Terrain.Los(room, a, ay, aimPos, aimY)) continue;
                 bestOff = off; best = j; part = k;
             }
@@ -289,7 +296,8 @@ namespace StarStaker.Sim
                 Vec2 p; float py;
                 if (!PastPos(j, room, rewind, out p, out py)) continue;
                 float d2; int k;
-                if (!HitGeometry.MeleeUnit(Rules, shape, from, fromY, dir, range, Rules.Units[E[j].Unit], SizeOf(j), p, py, E[j].M.Facing, out d2, out k)) continue;
+                float jf; var jv = PastVolumesOf(j, rewind, out jf);
+                if (!HitGeometry.MeleeUnit(Rules, shape, from, fromY, dir, range, Rules.Units[E[j].Unit], SizeOf(j), jv, p, py, jf, out d2, out k)) continue;
                 if (!Terrain.Los(room, from, fromY + Rules.SightHeight, p, py + Rules.SightHeight)) continue;
                 if (d2 < bestD) { bestD = d2; best = j; part = k; }
             }
@@ -314,7 +322,8 @@ namespace StarStaker.Sim
                 Vec2 d = !around || toward.LenSq < 1e-6f ? dir : toward.Normalized;
                 if (narrow && toward.LenSq > Rules.MeleePointBlank * Rules.MeleePointBlank && (toward.X * dir.X + toward.Z * dir.Z) < arcCos * toward.Len) continue;
                 float d2; int part;
-                if (!HitGeometry.MeleeUnit(Rules, shape, from, fromY, d, reach, Rules.Units[E[j].Unit], SizeOf(j), p, py, E[j].M.Facing, out d2, out part)) continue;
+                float jf; var jv = PastVolumesOf(j, rewind, out jf);
+                if (!HitGeometry.MeleeUnit(Rules, shape, from, fromY, d, reach, Rules.Units[E[j].Unit], SizeOf(j), jv, p, py, jf, out d2, out part)) continue;
                 if (!Terrain.Los(room, from, fromY + Rules.SightHeight, p, py + Rules.SightHeight)) continue;
                 Damage(i, E[i].Faction, BandOf(i), j, w, amount, seq, 0, part);
                 if (!lastDamageHit) continue;
@@ -328,7 +337,7 @@ namespace StarStaker.Sim
         /// <summary>玩家抬枪瞄的那条线在目标身上落在头的高度（EQP-48）。自动俯仰（俯视、触屏）不算；有部位的目标（首领）按部位算，不在这里。</summary>
         bool HeadAim(int i, int t, bool autoPitch, float pitch)
         {
-            if (autoPitch || t < 0 || !CanHeadshot(i, t)) return false;
+            if (autoPitch || t < 0 || !CanHeadshot(i, t) || Parts[t] != null) return false;   // 有部位的按部位算（PartHeadshot）
             float d = Toward(i, E[t].M.Pos).Len;
             return InHead(t, E[i].M.Y + Rules.SightHeight + (float)Math.Tan(pitch) * d);
         }
@@ -337,12 +346,14 @@ namespace StarStaker.Sim
         /// i 打 t 有没有爆头这回事：玩家打没有部位的目标，而且主武器的追踪等级是 0（ROG-08，用户 2026-12-10：“爆头确实和追踪冲突，也就是让玩家自己选择，
         /// 如果升级了追踪等级，就无法进行爆头操作了”）。能量站的增益把追踪抬到 1 级的那段时间也算升了级。
         /// </summary>
-        bool CanHeadshot(int i, int t) { return E[i].Kind == EntityKind.Player && Parts[t] == null && MainLevel(i, Rog.Track) == 0; }
+        bool CanHeadshot(int i, int t) { return E[i].Kind == EntityKind.Player && MainLevel(i, Rog.Track) == 0; }
+        /// <summary>有部位的目标（巨大化的首领）：自己抬枪瞄、打在头这个部位上就是爆头（ARC-R487“爆头对首领和精英都有效”）。</summary>
+        bool PartHeadshot(int i, int t, int part, bool manual) { return manual && Parts[t] != null && part == MatchRuleSet.PartHead && CanHeadshot(i, t); }
 
         /// <summary>高度 y 在实体 t 身上是不是头：身高的 HeadFromFrac 以上、头顶再往上 HeadAbove 以内。</summary>
         bool InHead(int t, float y)
         {
-            float h = Rules.Units[E[t].Unit].Height > 0f ? Rules.Units[E[t].Unit].Height : Rules.BodyHeight;
+            float h = Rules.HeightOf(Rules.Units[E[t].Unit]);
             float rel = y - E[t].M.Y;
             return rel >= h * Rules.HeadFromFrac && rel <= h + Rules.HeadAbove;
         }

@@ -57,7 +57,7 @@ namespace StarStaker.Sim
             // 载具的攻击组件（ARC-R264、R269、R271）：各自瞄准、轮流开火；冷却就是装弹或冷却的时间。伤害不高（用户 2026-12-13 20:31“伤害不用很高，让用户体验到边开边打就可以了”）。全部占位
             w[WeaponVehicleCannon] = new WeaponDef { Name = "vehicle-cannon", Class = DamageClass.Ranged, Damage = 8f, Range = 18f, CooldownSec = 2f, ProjectileSpeed = 22f };
             w[WeaponVehicleLaser]  = new WeaponDef { Name = "vehicle-laser",  Class = DamageClass.Ranged, Damage = 5f, Range = 15f, CooldownSec = 1.5f };   // 出手即中（画面上是一道光）
-            w[WeaponVehicleSaw]    = new WeaponDef { Name = "vehicle-saw",    Class = DamageClass.Melee,  Damage = 6f, CooldownSec = 0.5f };                 // 碰着就扣，一直碰着每隔冷却再扣
+            w[WeaponVehicleSaw]    = new WeaponDef { Name = "vehicle-saw",    Class = DamageClass.Melee,  Damage = 6f, CooldownSec = 0.5f, Severs = true, SeverMul = 3f /* 锯齿大幅加快断尾（ARC-R466，占位） */ };                 // 碰着就扣，一直碰着每隔冷却再扣
             w[WeaponVehicleStomp]  = new WeaponDef { Name = "vehicle-stomp",  Class = DamageClass.Fixed };   // 火箭跳落下来砸人（ARC-R283）：伤害按载具大小，VehicleRules.StompDamage
             w[WeaponMarkShot]    = new WeaponDef { Name = "mark-shot", Class = DamageClass.Ranged, Range = 30f, ProjectileSpeed = 40f, Tracer = true }; // 永久标靶的派生弹道（肉鸽远程追踪 6 级）：伤害是目标最大护盾的 1%（SixRules.MarkDamage）；射程、弹速占位
             w[WeaponTriMine]     = new WeaponDef { Name = "tri-mine",     Class = DamageClass.Fixed, MaxShieldFraction = 0.33f, HeavyShieldFraction = 0.10f, StructureShieldFraction = 0.03f, BlastRadius = 5f };
@@ -80,8 +80,11 @@ namespace StarStaker.Sim
             u[UnitNativeGrunt]   = new UnitDef { Name = "native-grunt",   MaxShield = 60f,    Speed = 4.5f, Radius = 0.6f, SightRange = 25f, AggroRange = 20f, Weapon = WeaponNativeClaw };
             u[UnitNativeFlyer]   = new UnitDef { Name = "native-flyer",   MaxShield = 40f,    Speed = 6f,   Radius = 0.6f, SightRange = 25f, AggroRange = 20f, Weapon = WeaponNativeDart, FlyHeight = 10f };
             u[UnitNativeShooter] = new UnitDef { Name = "native-shooter", MaxShield = 45f,    Speed = 4.5f, Radius = 0.6f, SightRange = 25f, AggroRange = 20f, Weapon = WeaponNativeSling };
-            u[UnitNativeElite]   = new UnitDef { Name = "native-elite",   MaxShield = 1100f /* PVE-90：用户 2026-12-09 22:53“精英血量 1100写进默认值吧”；原为 1500 */,  Speed = 4f,   Radius = 1.3f, SightRange = 30f, AggroRange = 20f, Weapon = WeaponEliteMaul, HuntsPlayers = true, Heavy = true };
-            u[UnitNativeBoss]    = new UnitDef { Name = "native-chief",   MaxShield = 15000f, Speed = 3f,   Radius = 3.2f, SightRange = 40f, AggroRange = 20f, Weapon = WeaponBossFist, Immovable = true, Heavy = true, Height = 9f, Parts = ChiefParts() };
+            u[UnitNativeElite]   = new UnitDef { Name = "native-elite",   MaxShield = 1100f /* PVE-90：用户 2026-12-09 22:53“精英血量 1100写进默认值吧”；原为 1500 */,  Speed = 4f,   Radius = 1.2f, SightRange = 30f, AggroRange = 20f, Weapon = WeaponEliteMaul, HuntsPlayers = true, Heavy = true, Height = 3.6f };
+            // 精英和没巨大化的首领只比小怪大一倍（ARC-R459：小怪半径 0.6、身高 1.8）；首领先打玩家（ARC-R468，与精英同一个开关 HuntsPlayers）
+            u[UnitNativeBoss]    = new UnitDef { Name = "native-chief",   MaxShield = 15000f, Speed = 3f,   Radius = 1.2f, SightRange = 40f, AggroRange = 20f, Weapon = WeaponBossFist, HuntsPlayers = true, Immovable = true, Heavy = true, Height = 3.6f };
+            // 巨大化以后的首领（ARC-R461、R462、R464）：方块体、每个部位分别受伤害、动作模组
+            u[UnitNativeBossGiant] = new UnitDef { Name = "native-chief-giant", MaxShield = 15000f, Speed = 3f, Radius = 3.2f, SightRange = 40f, AggroRange = 20f, Weapon = WeaponBossFist, HuntsPlayers = true, Immovable = true, Heavy = true, Height = 5f /* 四脚着地（ARC-R462）：背高 4 米半 */, Parts = ChiefParts(), Body = BossBodies.Chief() };
             // 能源动物（SPC-18 至 21）：低级每秒 5 米，走路追得上；高级每秒 9 米，要靠飞行、闪避或移速加成
             u[UnitAnimalLow]     = new UnitDef { Name = "energy-animal",      MaxShield = 100f, Speed = 5f, Radius = 0.6f, SightRange = 25f, Weapon = WeaponNone, Brain = UnitBrain.Animal };
             u[UnitAnimalHigh]    = new UnitDef { Name = "energy-animal-high", MaxShield = 100f, Speed = 9f, Radius = 0.7f, SightRange = 25f, Weapon = WeaponNone, Brain = UnitBrain.Animal };
@@ -97,10 +100,12 @@ namespace StarStaker.Sim
         // ---- 首领的部位（PVE-21、22、26；全部占位）----
         public const float PartBreakFraction = 0.06f;  // 破坏：累计伤害达到总血量的 6%（PVE-20 的换算）
         public const float PartSeverFraction = 0.09f;  // 断裂：破坏之后再累计总血量 9% 的可断裂伤害
+        public const float PartTripFraction = 0.03f;   // 腿：累计到总血量的 3% 倒地一次（ARC-R473，占位）
         public const float PartSeverLength = 1f / 3f;  // 断裂只断掉约三分之一（PVE-44）
         public const int PartHead = 0, PartChest = 1, PartHandL = 2, PartHandR = 3, PartFootL = 4, PartFootR = 5, PartTail = 6;
 
         /// <summary>
+        /// 部位的体积在它的方块体上（BossBodies.Chief，ARC-R452）；这里是破坏、断裂的规矩。
         /// 巨大化的土著首领（PVE-23），约 9 米高：头、胸壳、双手、双脚只可破坏（手脚是护甲损坏，PVE-26）；尾巴可破坏、可断裂（造型有尾巴，PVE-22）。
         /// 破坏、断裂之后的变化（占位）：头被破坏当场硬直 3 秒；胸壳没有单独的效果（原来的“露出弱点 1.5 倍”已经变成所有部位通用的加成，PVE-93）；每只手破了出手伤害乘 0.8；每只脚破了移速乘 0.8；
         /// 尾巴破坏掉鳞，可断裂；断裂只断一小截、只有视觉变化，不改动作与数值（PVE-44）。可断裂的只有尾巴和翅膀，这个造型没有翅膀。每次破坏、断裂掉一份材料。
@@ -108,13 +113,13 @@ namespace StarStaker.Sim
         static PartDef[] ChiefParts()
         {
             var p = new PartDef[7];
-            p[PartHead]  = new PartDef { Name = "head",       Forward = 0.5f,  Side = 0f,    Up = 8.2f, Radius = 1.3f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.Stagger,   BreakValue = 3f,   BreakMaterial = MatCrest };
-            p[PartChest] = new PartDef { Name = "chest-shell", Forward = 0f,   Side = 0f,    Up = 5f,   Radius = 2.5f, BreakFraction = PartBreakFraction, BreakMaterial = MatShell };
-            p[PartHandL] = new PartDef { Name = "hand-left",  Forward = 1.5f,  Side = 3f,    Up = 4.2f, Radius = 1.2f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.DamageMul, BreakValue = 0.8f, BreakMaterial = MatClaw };
-            p[PartHandR] = new PartDef { Name = "hand-right", Forward = 1.5f,  Side = -3f,   Up = 4.2f, Radius = 1.2f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.DamageMul, BreakValue = 0.8f, BreakMaterial = MatClaw };
-            p[PartFootL] = new PartDef { Name = "foot-left",  Forward = 1.6f,  Side = 1.5f,  Up = 0.9f, Radius = 1.5f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.SpeedMul,  BreakValue = 0.8f, BreakMaterial = MatGreave };
-            p[PartFootR] = new PartDef { Name = "foot-right", Forward = 1.6f,  Side = -1.5f, Up = 0.9f, Radius = 1.5f, BreakFraction = PartBreakFraction, BreakEffect = PartEffect.SpeedMul,  BreakValue = 0.8f, BreakMaterial = MatGreave };
-            p[PartTail]  = new PartDef { Name = "tail",       Forward = -3.2f, Side = 0f,    Up = 1.6f, Radius = 1.4f, BreakFraction = PartBreakFraction, BreakMaterial = MatTailScale,
+            p[PartHead]  = new PartDef { Name = "head",        BreakFraction = PartBreakFraction, BreakEffect = PartEffect.Stagger,   BreakValue = 3f,   BreakMaterial = MatCrest };
+            p[PartChest] = new PartDef { Name = "chest-shell", BreakFraction = PartBreakFraction, BreakMaterial = MatShell };
+            p[PartHandL] = new PartDef { Name = "hand-left", TripFraction = PartTripFraction,   BreakFraction = PartBreakFraction, BreakEffect = PartEffect.DamageMul, BreakValue = 0.8f, BreakMaterial = MatClaw };
+            p[PartHandR] = new PartDef { Name = "hand-right", TripFraction = PartTripFraction,  BreakFraction = PartBreakFraction, BreakEffect = PartEffect.DamageMul, BreakValue = 0.8f, BreakMaterial = MatClaw };
+            p[PartFootL] = new PartDef { Name = "foot-left", TripFraction = PartTripFraction,   BreakFraction = PartBreakFraction, BreakEffect = PartEffect.SpeedMul,  BreakValue = 0.8f, BreakMaterial = MatGreave };
+            p[PartFootR] = new PartDef { Name = "foot-right", TripFraction = PartTripFraction,  BreakFraction = PartBreakFraction, BreakEffect = PartEffect.SpeedMul,  BreakValue = 0.8f, BreakMaterial = MatGreave };
+            p[PartTail]  = new PartDef { Name = "tail",        BreakFraction = PartBreakFraction, BreakMaterial = MatTailScale,
                                          SeverFraction = PartSeverFraction, SeverLength = PartSeverLength, SeverMaterial = MatTail };
             return p;
         }

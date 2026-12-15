@@ -23,6 +23,8 @@ namespace StarStaker.Sim
                 return bossFirst;
             }
         }
+        /// <summary>首领小队里第 k 只的实体（没开 PvE、k 出界为 -1）。</summary>
+        public int BossAt(int k) { return bossFirst >= 0 && k >= 0 && k < BossCount ? bossFirst + k : -1; }
         public bool IsBoss(int e) { return bossFirst >= 0 && e >= bossFirst && e < bossFirst + BossCount; }
         public int BossesAlive { get { int n = 0; if (bossFirst >= 0) for (int k = 0; k < BossCount; k++) if (E[bossFirst + k].Alive) n++; return n; } }
         bool bossesOut;   // 首领登场了没有
@@ -60,7 +62,7 @@ namespace StarStaker.Sim
         AnimalState[] animals;
         bool[] displaced; Vec2[] displaceTo;  // 按席位：被卷走、冲走的玩家，过一会儿出现在哪里
 
-        public int MatchTicksLeft { get { return Math.Max(0, Ticks(Rules.Pve.MatchSec) - MatchTick); } }
+        public int MatchTicksLeft { get { return Math.Max(0, MatchTotalTicks - MatchTick); } }
         /// <summary>主动 PvE 开战之后不再接受加入（PVE-51）。别的对局、还没开战的 PvE 都是开着的。</summary>
         public bool JoinClosed { get { return Rules.Pve.Active && Phase != PvePhase.None; } }
         public bool MatchRunning { get { return Phase == PvePhase.Swarm || Phase == PvePhase.Boss; } }
@@ -196,6 +198,7 @@ namespace StarStaker.Sim
                 EmitPhase(n, first);
             }
             StepZoneEvent(t);
+            StepBossGrow();   // 首领的变身读条走完就巨大化（ARC-R475）
             StepFortPower();
             StepFortFloat();  // 空中堡垒的坠落与升回（ARC-R403、R406）
             StepFortArms();   // 堡垒上的攻击组件（ARC-R296 至 R298；原来占位的炮台 StepTurrets 删掉了）
@@ -205,7 +208,7 @@ namespace StarStaker.Sim
                 nextAnimalTick = MatchTick + Ticks(rng.Range(p.Animals.EveryMinSec, p.Animals.EveryMaxSec));
                 SpawnAnimal();
             }
-            if (MatchRunning && MatchTick >= Ticks(p.MatchSec)) TimeUp();
+            if (MatchRunning && MatchTick >= MatchTotalTicks) TimeUp();
         }
 
         void EmitPhase(int count, int entity)
@@ -351,6 +354,7 @@ namespace StarStaker.Sim
         void TimeUp()
         {
             var p = Rules.Pve;
+            if (anyGrown) { EndMatch(PvePhase.TimeUp); return; }   // 巨大化以后超时：首领直接逃跑，玩家胜利（ARC-R472）
             // 产区里还没有堡垒（ARC-R320 新产区没有初始堡垒）：谈不上守住，时间到算失败；打死首领仍算赢（ARC-R322）
             // 开局时每栋都是上一局留下、还没修的废墟（ARC-R324）：同样没有堡垒可守
             if (!Terrain.HasFort || Terrain.FortBuildingMask == 0) { EndMatch(PvePhase.Lost); return; }

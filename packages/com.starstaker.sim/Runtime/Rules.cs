@@ -186,7 +186,7 @@ namespace StarStaker.Sim
         public const int WeaponSword = 0, WeaponRifle = 1, WeaponClaw = 2, WeaponBolter = 3, WeaponLaser = 4, WeaponGrenade = 5, WeaponHammer = 6,
                          WeaponNativeClaw = 7, WeaponNativeDart = 8, WeaponNativeSling = 9, WeaponEliteMaul = 10, WeaponBossFist = 11, WeaponNone = 12, WeaponEnvironment = 13, WeaponTriMine = 14, WeaponMarkShot = 15, WeaponTrapShooter = 16, WeaponTrapSpikes = 17, WeaponTrapBar = 18, WeaponVehicleCannon = 19, WeaponVehicleLaser = 20, WeaponVehicleSaw = 21, WeaponVehicleStomp = 22, WeaponCount = 23;   // 原来 14 号是外墙上占位的炮台 fort-turret：ARC-R298 换成堡垒上的攻击组件，删掉了
         public const int UnitRifle = 0, UnitSword = 1, UnitMonster = 2, UnitRobotMelee = 3, UnitRobotRanged = 4, UnitLaser = 5, UnitGrenade = 6, UnitHammer = 7,
-                         UnitNativeGrunt = 8, UnitNativeFlyer = 9, UnitNativeShooter = 10, UnitNativeElite = 11, UnitNativeBoss = 12, UnitAnimalLow = 13, UnitAnimalHigh = 14, UnitFortBuilding = 15, UnitShip = 16, UnitCar = 17, UnitCount = 18;
+                         UnitNativeGrunt = 8, UnitNativeFlyer = 9, UnitNativeShooter = 10, UnitNativeElite = 11, UnitNativeBoss = 12, UnitAnimalLow = 13, UnitAnimalHigh = 14, UnitFortBuilding = 15, UnitShip = 16, UnitCar = 17, UnitNativeBossGiant = 18, UnitCount = 19;   // 18：巨大化以后的首领（ARC-R461、R464）——方块体、部位、动作模组都在它身上；12 是没巨大化的首领
         /// <summary>玩家入场时可选的单位：步枪、剑、激光枪、榴弹炮、双手锤（CMB-08：目前只在入场时选）。陪练机器人也按这个次序轮换。</summary>
         public static readonly int[] PlayerUnits = { UnitRifle, UnitSword, UnitLaser, UnitGrenade, UnitHammer };
         public static bool IsPlayerUnit(int u) { return Array.IndexOf(PlayerUnits, u) >= 0; }

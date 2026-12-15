@@ -16,7 +16,7 @@ namespace StarStaker.Sim.Tests
             var s = AtSix(Rifle, Rog.Speed, out log, out p, out r);          // 追踪 0 级
             int t = Native(s, p, Elite, 6f); s.E[t].Shield = 1e7f;
             float h = r.Units[Elite].Height > 0f ? r.Units[Elite].Height : r.BodyHeight;
-            float head = (float)Math.Atan2(h * 0.9f - r.SightHeight, 6f);
+            float head = (float)Math.Atan2(h * 0.9f - r.SightHeight, 6f - r.Units[Elite].Radius);   // 瞄的是子弹碰到它身体表面时的高度（精英现在 3.6 米高，ARC-R481：仰角大了，到身体中心的距离不能再当成一样）
             Action shoot = () =>
             {
                 s.SubmitInput(p, InputCmd.From(new Vec2(0, 0), 0f, InputCmd.Light).WithVertical(0f, head, false), seq++, 0, -1f); s.Step();

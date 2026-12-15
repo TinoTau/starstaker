@@ -30,6 +30,7 @@ namespace StarStaker.Sim
         public bool NoPower;           // 开着的载具断了电（ARC-R274、R277：堡垒的电先给堡垒，剩下的才给载具）：开不动，浮空的慢慢落地（同降落伞的下落，不摔伤）。服务器每 tick 定，跟着运动状态发给客户端
         public float DashVelY;         // 空中突进的纵向速度（ARN-28）；闪避为 0
         public int StaggerLeft;        // 硬直：不能移动、出手、闪避（GDD-01-R005.3、R007）
+        public int StopLeft, PendStop; public uint PendStopSeq;   // 卡肉（ARC-R458、R471、R489）：打中巨大化首领以后，攻击动作停在半路这么多 tick——出手间隔、出手后的停顿、连段与大风车的计时不走，别的照常；Pend* 同硬直：从约定的输入序号起生效
         public int PendStagger; public uint PendStaggerSeq; // 已经判定、还没开始的硬直：从这个输入序号起生效（让被打的人的画面不被拉回）
         public int GlideLeft;          // 主动闪避收尾的滑行还剩多久（CMB-28）
         public int WindLeft;           // 前摇还剩多久；到 0 时出手（CMB-21）
@@ -69,6 +70,7 @@ namespace StarStaker.Sim
                 && a.Heat == b.Heat && a.Ammo == b.Ammo && a.CommandOut == b.CommandOut && a.CommandSmall == b.CommandSmall
                 && a.VelY == b.VelY && a.PeakY == b.PeakY && a.Flight == b.Flight && a.Hover == b.Hover && a.Chute == b.Chute && a.NoPower == b.NoPower && a.RocketJump == b.RocketJump && a.FromFort == b.FromFort && a.DashVelY == b.DashVelY
                 && a.StaggerLeft == b.StaggerLeft && a.PendStagger == b.PendStagger && a.PendStaggerSeq == b.PendStaggerSeq
+                && a.StopLeft == b.StopLeft && a.PendStop == b.PendStop && a.PendStopSeq == b.PendStopSeq
                 && a.GlideLeft == b.GlideLeft
                 && a.WindLeft == b.WindLeft && a.WindHeavy == b.WindHeavy
                 && a.WindLunge == b.WindLunge && a.WindLungePitch == b.WindLungePitch && a.WindLungeTarget == b.WindLungeTarget

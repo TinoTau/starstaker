@@ -72,6 +72,29 @@ namespace StarStaker.Sim.Net
 
         static void WritePve(ref W w, Simulation sim, bool full)
         {
+            // 每一只在场的首领此刻的姿势与各部位的阶段（v101，ARC-R452）：每张快照都带——画面按它摆方块体、掉护甲，预测按它算命中体积
+            int bossAt = w.N, bosses = 0; w.U8(0);
+            for (int k = 0; k < sim.BossCount; k++)
+            {
+                int b = sim.BossAt(k);
+                if (b < 0 || !sim.E[b].Alive || sim.Parts[b] == null) continue;
+                var pose = sim.BossPoseOf(b);
+                int stages = 0;
+                for (int q = 0; q < sim.Parts[b].Length && q < 8; q++) stages |= sim.Parts[b][q].Stage << (2 * q);
+                w.U16(b); w.U8(pose.Kind); w.U8(Math.Min(255, pose.Ticks)); w.U16(stages);
+                bosses++;
+            }
+            w.PatchU8(bossAt, bosses);
+            // 正在读条变身的首领（v103，ARC-R475、R476）：读条走了几成、挨了几次、要几次——画面按它画头顶的读条
+            int growAt = w.N, grows = 0; w.U8(0);
+            for (int k = 0; k < sim.BossCount; k++)
+            {
+                int b = sim.BossAt(k);
+                if (b < 0 || !sim.E[b].Alive || !sim.Growing(b)) continue;
+                w.U16(b); w.U8((int)(255f * sim.Grow01(b))); w.U8(sim.E[b].GrowHits); w.U8(sim.E[b].GrowNeed);
+                grows++;
+            }
+            w.PatchU8(growAt, grows);
             w.U8(full ? 1 : 0);
             if (!full) return;
             var rules = sim.Rules;
@@ -96,14 +119,25 @@ namespace StarStaker.Sim.Net
             var bossDef = rules.Units[sim.E[boss].Unit];
             float bossFull = sim.MaxShieldOf(boss); // 首领的护盾随人数变（PVE-97）
             w.U16(bossHere ? boss : NoEntity); w.U16(bossHere ? (int)(65535f * sim.E[boss].Shield / bossFull) : 0);
-            w.U8(bossDef.Parts.Length);
-            for (int k = 0; k < bossDef.Parts.Length; k++)
+            int partN = bossDef.Parts != null && sim.Parts[boss] != null ? bossDef.Parts.Length : 0;   // 没巨大化的首领没有部位（ARC-R464）
+            w.U8(partN);
+            for (int k = 0; k < partN; k++)
             {
                 var st = sim.Parts[boss][k];
-                float done = st.Stage == PartState.Intact ? st.BreakDamage / (bossDef.Parts[k].BreakFraction * bossFull)
-                           : st.Stage == PartState.Broken && bossDef.Parts[k].SeverFraction > 0f ? st.SeverDamage / (bossDef.Parts[k].SeverFraction * bossFull) : 0f;
+                float done = st.Stage == PartState.Intact ? st.BreakDamage / sim.PartBreakAt(boss, k)
+                           : st.Stage == PartState.Broken && bossDef.Parts[k].SeverFraction > 0f ? st.SeverDamage / sim.PartSeverAt(boss, k) : 0f;
                 w.U8((st.Stage << 6) | (int)Math.Min(63f, 63f * done));
             }
+            // 在场的每一只首领各一条血条（v108，ARC-R508）：它在首领小队里排第几（界面上的名字按这个编号）、实体、血量比例
+            int barsAt = w.N, bars = 0; w.U8(0);
+            for (int k = 0; k < sim.BossCount; k++)
+            {
+                int b = sim.BossAt(k);
+                if (b < 0 || !sim.E[b].Alive || !sim.E[b].Deployed) continue;
+                w.U8(k); w.U16(b); w.U16((int)(65535f * Math.Max(0f, Math.Min(1f, sim.E[b].Shield / sim.MaxShieldOf(b)))));
+                bars++;
+            }
+            w.PatchU8(barsAt, bars);
             int countAt = w.N; w.U8(0);
             int n = 0;
             for (int i = sim.AnimalFirst; i < sim.AnimalFirst + sim.AnimalSlots; i++)
@@ -282,8 +316,16 @@ namespace StarStaker.Sim.Net
         }
 
         /// <summary>读 PvE 对局状态段。这一次没带内容时 v 原样不动，返回 false。</summary>
-        public static bool ReadPve(ref R r, float arenaSize, ref PveView v)
+        public static bool ReadPve(ref R r, float arenaSize, int tick, ref PveView v)
         {
+            int bosses = r.U8();
+            if (v.BossId == null || v.BossId.Length < bosses) { v.BossId = new int[bosses]; v.BossPose = new BossPose[bosses]; v.BossStages = new int[bosses]; }
+            v.Bosses = bosses; v.BossTick = tick;
+            for (int k = 0; k < bosses; k++) { v.BossId[k] = r.U16(); v.BossPose[k] = new BossPose { Kind = (byte)r.U8(), Ticks = r.U8() }; v.BossStages[k] = r.U16(); }
+            int grows = r.U8();
+            if (v.GrowId == null || v.GrowId.Length < grows) { v.GrowId = new int[grows]; v.Grow01 = new float[grows]; v.GrowHits = new int[grows]; v.GrowNeed = new int[grows]; }
+            v.Grows = grows;
+            for (int k = 0; k < grows; k++) { v.GrowId[k] = r.U16(); v.Grow01[k] = r.U8() / 255f; v.GrowHits[k] = r.U8(); v.GrowNeed[k] = r.U8(); }
             if (r.U8() == 0) return false;
             v.Phase = (PvePhase)r.U8(); v.TicksLeft = r.U16(); v.Monsters = r.U16(); v.Kills = r.U16();
             v.Elites = r.U8(); v.Captured = r.U8(); v.Robots = r.U8(); v.PodWaiting = r.U8();
@@ -303,6 +345,10 @@ namespace StarStaker.Sim.Net
             int parts = r.U8();
             if (v.PartStage == null || v.PartStage.Length != parts) { v.PartStage = new byte[parts]; v.Part01 = new float[parts]; }
             for (int k = 0; k < parts; k++) { int b = r.U8(); v.PartStage[k] = (byte)(b >> 6); v.Part01[k] = (b & 63) / 63f; }
+            int bars = r.U8();
+            if (v.BarId == null || v.BarId.Length < bars) { v.BarIndex = new int[bars]; v.BarId = new int[bars]; v.Bar01 = new float[bars]; }
+            v.Bars = bars;
+            for (int k = 0; k < bars; k++) { v.BarIndex[k] = r.U8(); v.BarId[k] = r.U16(); v.Bar01[k] = r.U16() / 65535f; }
             v.Animals = r.U8();
             if (v.AnimalId == null || v.AnimalId.Length < v.Animals) { v.AnimalId = new int[v.Animals]; v.Animal01 = new float[v.Animals]; }
             for (int k = 0; k < v.Animals; k++) { v.AnimalId[k] = r.U16(); v.Animal01[k] = r.U8() / 255f; }

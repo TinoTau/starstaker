@@ -244,7 +244,7 @@ namespace StarStaker.Sim
 
         /// <summary>吸能（近战的追踪维度，GDD-04-R002.1）：造成的伤害按比例回到自己的护盾。</summary>
         /// <summary>土著此刻的肉鸽等级（三个维度相同；不是土著、或 1、2 级文明为 0）。玩家的见 MainLevel。</summary>
-        int NativeRog(int i) { return RogMain != null && E[i].Kind == EntityKind.Monster && E[i].Faction == Rules.WildFaction ? Rules.Pve.NativeRog : 0; }
+        int NativeRog(int i) { return RogMain != null && E[i].Kind == EntityKind.Monster && E[i].Faction == Rules.WildFaction && E[i].Unit != Rules.Pve.NativeBossGiant ? Rules.Pve.NativeRog : 0; }   // 巨大化以后的首领不再用肉鸽（ARC-R461）
 
         /// <summary>
         /// 非玩家单位的武器在某个肉鸽维度上的等级：土著三个维度相同（NativeRog）；机器人随机一个维度 3 级，其余 0

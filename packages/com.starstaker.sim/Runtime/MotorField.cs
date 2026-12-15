@@ -103,7 +103,7 @@ namespace StarStaker.Sim
         {
             for (int k = 0; k < Count; k++)
             {
-                if (Items[k].Room != room) continue;
+                if (Items[k].Room != room || (Items[k].Flags & ObjFlags.BodyOnly) != 0) continue;
                 if (!float.IsNaN(ya) && (Items[k].Flags & ObjFlags.Hittable) != 0 && (Items[k].Flags & ObjFlags.Hidden) == 0 && Items[k].Kind != SecondaryKind.Barrier
                     && rules.IsHostile(faction, Items[k].Faction) && ObjectShape.SegSphere(a, ya, b, yb, Items[k].Pos, Items[k].Y + Items[k].Lift, rules.Growth.ObjectBodyRadius)) return true;
                 if (ObjectShape.Crosses(rules, Items[k].Kind, Items[k].Pos, Items[k].Facing, Items[k].Width, Items[k].Arc, Items[k].Body, a, b)
@@ -128,6 +128,22 @@ namespace StarStaker.Sim
             }
             return best;
         }
+        /// <summary>
+        /// 巨大化首领身上的方块挡人、能站上去（ARC-R497、R502 至 R505）：把它此刻的每个命中体积当成一根立在它脚下地面上的柱子（半径是那个球的半径，顶面是球顶），
+        /// 走不进去、脚底高过顶面就能站在上面——就是物理掩体已有的那两条规则，没有另写。它动了，柱子跟着动，人没有被带着走：站不住就掉下来（自然甩下来）。
+        /// 服务器按模拟里的姿势加，客户端按快照里的姿势加，用的是这同一个函数。
+        /// </summary>
+        public void AddBody(PartVolume[] vols, Vec2 pos, float feetY, float facing, int room, int faction)
+        {
+            if (vols == null) return;
+            for (int k = 0; k < vols.Length; k++)
+            {
+                Vec2 c; float cy;
+                HitGeometry.VolumeCentre(in vols[k], pos, feetY, facing, out c, out cy);
+                Add(new Obstacle { Kind = SecondaryKind.Mine, Flags = ObjFlags.Solid | ObjFlags.Indestructible | ObjFlags.BodyOnly, Faction = faction, Room = room, Pos = c, Body = vols[k].Radius, Y = feetY, Top = cy + vols[k].Radius });
+            }
+        }
+
         public void Add(in Obstacle o)
         {
             if ((o.Flags & (ObjFlags.Solid | ObjFlags.Hittable)) == 0 && o.Gravity <= 0f && o.Kind != SecondaryKind.Barrier) return; // 既不挡路、不拉人，也不挡攻击（屏障）、打不中的不用记

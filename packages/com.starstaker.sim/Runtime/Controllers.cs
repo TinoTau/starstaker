@@ -142,7 +142,7 @@ namespace StarStaker.Sim
                         if (state != null && !HitGeometry.PartFinished(parts[c], in state[c])) { pick = c; break; }
                     }
                     Vec2 centre; float centreY;
-                    HitGeometry.PartCentre(parts[pick], t.M.Pos, t.M.Y, t.M.Facing, out centre, out centreY);
+                    v.PartCentre(target, pick, out centre, out centreY);
                     Vec2 toPart = shape.Delta(me.M.Pos, centre);
                     aim = (float)Math.Atan2(toPart.Z, toPart.X) + aimError;
                     pitch = (float)Math.Atan2(centreY - (me.M.Y + v.Rules.SightHeight), toPart.Len);
@@ -192,7 +192,11 @@ namespace StarStaker.Sim
             {
                 Entity threat;
                 int wi = v.NearestWindingHostile(room, me.M.Pos, diff.EvadeWindupRange);
-                if (wi >= 0 && v.TryGet(wi, out threat)) { Vec2 away = me.M.Pos - threat.M.Pos; if (away.LenSq > 1e-6f) move = away.Normalized; }
+                if (wi >= 0 && v.TryGet(wi, out threat))
+                {
+                    Vec2 away = me.M.Pos - threat.M.Pos; if (away.LenSq > 1e-6f) move = away.Normalized;
+                    if (v.Rules.Units[threat.Unit].Body != null) buttons |= InputCmd.Dodge;   // 首领的招：用闪避躲（ARC-R506“躲招就是闪避”，现有的闪避，没有另加动作）
+                }
             }
             if (diff.UseGrowth && v.GrowthOn)
             {
@@ -297,6 +301,8 @@ namespace StarStaker.Sim
             // 站在浮着的己方堡垒上（出生、复活都在上面的指挥室里）：走到边上会被拦住（ARC-R422），所以去最近一处光柱上面那一头站着，下到地面再说（ARC-R400）
             Vec2 wayDown;
             if (indoors < 0 && v.WayDownFromAirFort(entity, out wayDown)) { Vec2 d = wayDown - me.M.Pos; move = d.LenSq > 0.04f ? d.Normalized : new Vec2(0f, 0f); lunge = 0f; vert = 0f; buttons = (byte)(buttons & ~(InputCmd.Jump | InputCmd.Dodge)); }
+            // 首领读条变身时停手（ARC-R501）：代打队友打断不了读条，由真人决定要不要打断
+            if (v.Growing(target)) { buttons = (byte)(buttons & ~(InputCmd.Light | InputCmd.Heavy | InputCmd.Secondary)); lunge = 0f; }
             var cmd = InputCmd.From(move, aim, buttons, lunge);
             if (ownPitch) cmd = cmd.WithVertical(0f, pitch, false);
             else if (vert != 0f) cmd = cmd.WithVertical(vert, 0f, true);
