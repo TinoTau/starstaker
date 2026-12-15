@@ -199,6 +199,8 @@ namespace StarStaker.Sim
         /// 每栋外墙的耐久（ARC-R44）：堡垒的总耐久（Pve.FortHealth）除以建筑的总数，平均分。建筑数取自围墙的蓝图定型的结果。
         /// 调参（Pve.FortHealth、Pve.Fort.*）套用之后调一次；服务器与客户端走同一个 Create，所以算出来的是同一个数。
         /// </summary>
+        /// <summary>单位表里的第 unit 种；编号越界时夹到表的两头（客户端画快照里的东西时用：协议里的编号不该越界，越界也不该崩）。</summary>
+        public UnitDef UnitDefAt(int unit) { return Units[Math.Max(0, Math.Min(Units.Length - 1, unit))]; }
         /// <summary>一个单位的身体有多高：自己定了就用自己的（载具），没定的按人的身高。</summary>
         public float HeightOf(UnitDef u) { return u.Height > 0f ? u.Height : BodyHeight; }
 

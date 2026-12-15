@@ -31,7 +31,7 @@ namespace StarStaker.P0c
             {
                 RemoteEntity e;
                 if (!core.GetRemote(pv.BarId[k], clockMs, out e) || !e.Alive || e.Hidden || view.OtherRoom(e.Room)) continue;
-                var def = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)];
+                var def = core.Rules.UnitDefAt(e.Unit);
                 float up = core.Rules.HeightOf(def) + ArenaView.ChiefBarAbove + ArenaView.ChiefNameAbove;   // 血条再往上一点
                 Vector3 sp = cam.WorldToScreenPoint(view.ToWorld(e.Room, new Vector3(e.Pos.X, e.Y + up, e.Pos.Z)));
                 if (sp.z <= 0f) continue;
@@ -47,7 +47,7 @@ namespace StarStaker.P0c
             for (int k = 0; k < pv.Grows; k++)
             {
                 if (pv.GrowId[k] != id) continue;
-                float h = core.Rules.HeightOf(core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)]);
+                float h = core.Rules.HeightOf(core.Rules.UnitDefAt(e.Unit));
                 view.DrawGrowBar(at + Vector3.up * (h + ArenaView.ChiefBarAbove), ArenaView.ChiefBarWidth, pv.Grow01[k], pv.GrowHits[k], pv.GrowNeed[k]);
                 return;
             }
@@ -56,7 +56,7 @@ namespace StarStaker.P0c
         /// <summary>画一只有方块体的单位（首领）。返回 false：这个单位没有方块体（照原来的画法）。</summary>
         bool DrawBossBody(int id, in RemoteEntity e, Vector3 at)
         {
-            var def = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)];
+            var def = core.Rules.UnitDefAt(e.Unit);
             if (def.Body == null) return false;
             var body = def.Body;
             double tick = core.RenderTick(clockMs);
@@ -99,7 +99,6 @@ namespace StarStaker.P0c
             if (body.PhaseOf(move, pose.Ticks, hz, out k) != BossPhase.Windup) return;
             var m = body.Moves[move];
             int w = BossBody.TicksOf(m.WindupSec, hz), a = BossBody.TicksOf(m.ActiveSec, hz);
-            float cos = Mathf.Cos(e.Facing), sin = Mathf.Sin(e.Facing);
             for (int t = m.ImpactOnly ? w + a - 1 : w; t < w + a; t += 2)
             {
                 var vols = body.Place(new BossPose { Kind = pose.Kind, Ticks = t }, hz, seen.Sweep).Volumes;
@@ -107,8 +106,9 @@ namespace StarStaker.P0c
                 {
                     if ((m.Strike & (1 << vols[v].Part)) == 0) continue;
                     if (!m.GroundOnly && vols[v].Up - vols[v].Radius - m.Reach > core.Rules.BodyHeight) continue;   // 这一截从人头顶上过去，打不到地面上的人
-                    float x = at.x + cos * vols[v].Forward - sin * vols[v].Side, z = at.z + sin * vols[v].Forward + cos * vols[v].Side;
-                    view.DrawTelegraph(new Vector3(x, GroundY(x, z), z), vols[v].Radius + m.Reach, k);
+                    Vec2 c; float cy;
+                    HitGeometry.VolumeCentre(in vols[v], new Vec2(at.x, at.z), 0f, e.Facing, out c, out cy);   // 和模拟里判定用的是同一个换算
+                    view.DrawTelegraph(new Vector3(c.X, GroundY(c.X, c.Z), c.Z), vols[v].Radius + m.Reach, k);
                 }
             }
         }

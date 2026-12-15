@@ -1,3 +1,4 @@
+// 主武器的交叉特性（特性项链，GDD-02-R009 至 R028）：五种主武器、交叉特性的数值（CrossRules）与各条特性的结算。
 using System;
 using System.Collections.Generic;
 

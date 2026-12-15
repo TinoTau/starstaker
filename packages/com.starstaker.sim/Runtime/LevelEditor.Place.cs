@@ -225,16 +225,15 @@ namespace StarStaker.Sim
         {
             var it = Find(id); if (it == null || !Turns(it.Kind)) return;
             if (!Side && it.Kind == EditKind.Wind) return;   // 箱庭里气流只朝上吹（ARC-R138“气流是纵向方向”）
-            if (on && it.Kind == EditKind.Mirror) it.RollOn = Wrap(it.RollOn + RotateStep); else it.Roll = Wrap(it.Roll + RotateStep);
+            if (on && it.Kind == EditKind.Mirror) it.RollOn = Angles.WrapDeg(it.RollOn + RotateStep); else it.Roll = Angles.WrapDeg(it.Roll + RotateStep);
         }
         /// <summary>箱庭里把发射器、镜子的水平朝向定到任意一个角度（ARC-R138：解谜用的激光发射器和镜子“不限角度”）。on：定的是镜子通了之后的。横版里没有这回事。</summary>
         public void SetYaw(int id, float deg, bool on = false)
         {
             var it = Find(id); if (it == null || Side || (it.Kind != EditKind.Emitter && it.Kind != EditKind.Mirror)) return;
-            if (on && it.Kind == EditKind.Mirror) it.YawOn = Wrap(deg); else it.Yaw = Wrap(deg);
+            if (on && it.Kind == EditKind.Mirror) it.YawOn = Angles.WrapDeg(deg); else it.Yaw = Angles.WrapDeg(deg);
         }
 
-        static float Wrap(float deg) { while (deg > 180f) deg -= 360f; while (deg <= -180f) deg += 360f; return deg; }
 
         /// <summary>删掉一件；读它的那些线一起断掉。</summary>
         public void Remove(int id)

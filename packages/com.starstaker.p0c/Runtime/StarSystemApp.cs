@@ -14,7 +14,7 @@ namespace StarStaker.P0c
     public sealed partial class StarSystemApp : MonoBehaviour
     {
         enum BodyKind { Colony, GasGiant, Extreme, TooSmall, DecorMoon, ColonyMoon, Station }
-        enum Mode { Space, Orbit, Warp, TransitDown, TransitUp, InZone }
+        enum Mode { Space, Orbit, Warp, TransitDown, TransitUp }
         struct Zone { public Vector3 Dir; public int Landform; public float Spin; public int Seed; public bool Empty; }
         sealed class Body
         {
@@ -46,7 +46,6 @@ namespace StarStaker.P0c
         Mesh sphere, cube; float sphereK = 2f;
         Material baseMat, starMat, lineMat, shipMat, whiteMat, goldMat, stationMat;
         readonly Dictionary<int, Material> colorMats = new Dictionary<int, Material>();
-        ZoneTestApp zoneApp;
         Texture2D dot; GUIStyle label;
         string msg = ""; float msgUntil;
 

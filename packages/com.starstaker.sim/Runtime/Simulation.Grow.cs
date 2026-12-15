@@ -1,3 +1,4 @@
+// 首领的巨大化：濒死读条、玩家打断、变成巨大化以后的单位、补时（ARC-R461、R472 至 R479、R498）。成员：Growing、Grow01、GrowHitsNeeded、CanGrow、GrowCheck、GrowHit、StepBossGrow、GrowIntoTheOpen、Grow。
 using System;
 
 namespace StarStaker.Sim
@@ -34,9 +35,7 @@ namespace StarStaker.Sim
             var p = Rules.Pve;
             if (!(p.Active && p.Boss.GrowAt > 0f && E[i].Unit == p.NativeBoss && p.NativeBossGiant != p.NativeBoss && E[i].Kind == EntityKind.Monster && !E[i].GrowDone && !Growing(i))) return false;
             // 首领小队（5 级文明）：只有最后 GrowMax 只有巨大化的能力，多出来的直接被打死（ARC-R498）
-            int alive = 0;
-            for (int k = 0; k < BossCount; k++) { int b = BossAt(k); if (b >= 0 && E[b].Alive) alive++; }
-            return alive <= p.Boss.GrowMax;
+            return BossesAlive <= p.Boss.GrowMax;
         }
 
         /// <summary>伤害结算以后：没巨大化的首领血量到了濒死线（ARC-R474）就开始读条；这一下不会把它打死。</summary>
@@ -125,29 +124,5 @@ namespace StarStaker.Sim
             anyGrown = true;
             Emit(MatchEventType.BossGrow, b, 1, E[b].M.Pos, 0);
         }
-    
-        /// <summary>
-        /// 卡肉（ARC-R456、R458、R471、R489）：玩家的近战、玩家开的载具的锯齿打中有方块体的首领（巨大化以后的），这一下的攻击动作在半路停一小段——
-        /// 出手间隔、出手后的停顿、连段与大风车的计时不走（PlayerMotor 里现有的那几个计时，没有另一套动作），所以每一下都跟着一次停顿；首领不停。
-        /// 时长按这一下的伤害：HitStopBaseSec + 每点 HitStopPerDamage 秒，夹在 Min 与 Max 之间；打在护甲还在的部位上再乘 HitStopArmourMul；开车最多 HitStopVehicleMaxSec。
-        /// 正停着、或已经约好要停的时候不再叠。载具的碾压不算（ARC-R492）。和硬直一样约定从哪个输入序号起生效（PendLead），客户端在同一个序号上停，预测不被拉回。
-        /// </summary>
-        void HitStop(int source, int target, WeaponDef w, float amount, int part)
-        {
-            var b = Rules.Pve.Boss;
-            if (b.HitStopMaxSec <= 0f || source < 0 || E[source].Kind != EntityKind.Player || w.Class != DamageClass.Melee) return;
-            if (Rules.Units[E[target].Unit].Body == null) return;
-            if (E[source].M.StopLeft > 0 || E[source].M.PendStop > 0) return;
-            float sec = Math.Max(b.HitStopMinSec, Math.Min(b.HitStopMaxSec, b.HitStopBaseSec + b.HitStopPerDamage * amount));
-            if (part >= 0 && Parts[target] != null && Parts[target][part].Stage == PartState.Intact) sec *= b.HitStopArmourMul;
-            if (Rules.Units[E[source].Unit].Vehicle != null) sec = Math.Min(sec, b.HitStopVehicleMaxSec);
-            E[source].M.PendStop = Math.Max(1, Ticks(sec));
-            E[source].M.PendStopSeq = ActionSeq(source) + (uint)PendLead(source) + 1u;
-            if (Events == null) return;
-            Vec2 at = E[target].M.Pos; float aty = E[target].M.Y + Rules.SightHeight, r;
-            if (part >= 0 && Parts[target] != null) PartCentreOf(target, part, out at, out aty, out r);
-            var e = new MatchEvent { Tick = Tick, Type = MatchEventType.BossHit, A = source, B = target, C = part + 1, D = E[source].M.PendStop, P = (int)Math.Max(0f, Math.Min(65535f, aty * 100f)), V = amount, X = at.X, Z = at.Z };
-            Events.OnEvent(in e);
-        }
-}
+    }
 }

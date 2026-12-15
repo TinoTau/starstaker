@@ -224,7 +224,7 @@ namespace StarStaker.P0c
                 float gs = Mathf.Max(1f, Screen.height / 720f);
                 pcx += (a.x - b.x) / gs; pcy -= (a.y - b.y) / gs;
             }
-            if (c.Entity >= 0 && c.Rules.Weapons[c.Rules.Units[Mathf.Clamp(c.Unit, 0, c.Rules.Units.Length - 1)].Weapon].FocusSec > 0f)
+            if (c.Entity >= 0 && c.Rules.Weapons[c.Rules.UnitDefAt(c.Unit).Weapon].FocusSec > 0f)
                 GUI.Label(new Rect(pcx - 60f, pcy + 40f, 160f, 22f), "focus " + Mathf.RoundToInt(c.Focus01 * 100f) + "%", small);
             DrawEnemyBubbles(w, h, Mathf.Max(1f, Screen.height / 720f));
             bool pve = c.Pve.Seen; // PvE 对局有自己的一套信息界面（HudPve）：下面八角笼的状态条、回合标题、消息列表在这时不画
@@ -234,7 +234,7 @@ namespace StarStaker.P0c
             if (c.Rules != null && c.Rules.Growth.Enabled) { ClayStyles(); StatusRow(w, h); SquadHud(w, h); GearUi(w, h); }
             if (c.Entity >= 0 && c.Alive)
             {
-                var hw = c.Rules.Weapons[c.Rules.Units[Mathf.Clamp(c.Unit, 0, c.Rules.Units.Length - 1)].Weapon];
+                var hw = c.Rules.Weapons[c.Rules.UnitDefAt(c.Unit).Weapon];
                 if (hw.ChargeMaxSec > 0f && c.Predicted.ChargeTicks > 0)
                 {
                     // 蓄力条：蓄满变金色，此时松开命中会造成硬直

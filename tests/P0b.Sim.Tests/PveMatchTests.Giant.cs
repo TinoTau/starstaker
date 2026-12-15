@@ -1,3 +1,4 @@
+// 首领改设定的测试（ARC-R456 起）的前一半：两个单位与体型、先打玩家、机器人追踪范围、读条与打断、巨大化、腿部倒地、锯齿断尾。后一半在 PveMatchTests.Giant2.cs。
 using System;
 using StarStaker.Sim;
 using StarStaker.Sim.Net;

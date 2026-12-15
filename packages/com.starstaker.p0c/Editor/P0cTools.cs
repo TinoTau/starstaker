@@ -147,68 +147,31 @@ namespace StarStaker.P0c.EditorTools
             Debug.Log("[P0c] writing " + log);
         }
 
-        /// <summary>P1 产区尺寸测试场：单机，不需要服务器。第一次会新建场景，之后直接打开。</summary>
-        [MenuItem("StarStaker/Other scenes (no server needed)/Zone size test", false, 60)]
-        public static void ZoneTest()
-        {
-            const string dir = "Assets/P1", path = "Assets/P1/ZoneTest.unity";
-            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
-            if (File.Exists(path)) { EditorSceneManager.OpenScene(path); return; }
-            EnsureSetup();
-            Directory.CreateDirectory(dir);
-            AssetDatabase.Refresh();
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            new GameObject("ZoneTestApp").AddComponent<ZoneTestApp>();
-            EditorSceneManager.SaveScene(scene, path);
-            Debug.Log("[P1] zone size test scene created: " + path + ". Press Play.");
-        }
-
-        /// <summary>P1h 工坊试验场：搭建、八象限受损、蓝图、试验机器人。单机，不需要服务器。</summary>
-        [MenuItem("StarStaker/Other scenes (no server needed)/Workshop", false, 60)]
-        public static void Workshop()
-        {
-            const string dir = "Assets/P1", path = "Assets/P1/Workshop.unity";
-            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
-            if (File.Exists(path)) { EditorSceneManager.OpenScene(path); return; }
-            EnsureSetup();
-            Directory.CreateDirectory(dir);
-            AssetDatabase.Refresh();
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            new GameObject("WorkshopApp").AddComponent<WorkshopApp>();
-            EditorSceneManager.SaveScene(scene, path);
-            Debug.Log("[P1] workshop scene created: " + path + ". Press Play.");
-        }
-
-        /// <summary>P1i 星系、轨道与宇宙航行；从轨道降落会进入产区测试场。单机，不需要服务器。</summary>
+        /// <summary>P1i 星系、轨道与宇宙航行（降落到云层为止）。单机，不需要服务器。</summary>
         [MenuItem("StarStaker/Other scenes (no server needed)/Star system", false, 60)]
-        public static void StarSystem()
-        {
-            const string dir = "Assets/P1", path = "Assets/P1/StarSystem.unity";
-            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
-            if (File.Exists(path)) { EditorSceneManager.OpenScene(path); return; }
-            EnsureSetup();
-            Directory.CreateDirectory(dir);
-            AssetDatabase.Refresh();
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            new GameObject("StarSystemApp").AddComponent<StarSystemApp>();
-            EditorSceneManager.SaveScene(scene, path);
-            Debug.Log("[P1] star system scene created: " + path + ". Press Play.");
-        }
+        public static void StarSystem() { OpenPrototype<StarSystemApp>("StarSystem", "star system"); }
 
         /// <summary>P1j 休闲街：六个娱乐场所的小游戏与工作人员。单机，不需要服务器。</summary>
         [MenuItem("StarStaker/Other scenes (no server needed)/Leisure street", false, 60)]
-        public static void Leisure()
+        public static void Leisure() { OpenPrototype<LeisureApp>("Leisure", "leisure street"); }
+
+        /// <summary>
+        /// 打开一个单机原型的场景（Assets/P1/名字.unity）：第一次会新建、挂上它的那一个组件，之后直接打开。
+        /// 产区尺寸测试场、工坊试验场（ZoneTestApp、WorkshopApp）已删除：它们在模拟核心之外另写了一套移动、射击、机器人、怪物（2026-12-15）。
+        /// </summary>
+        static void OpenPrototype<T>(string scene, string label) where T : Component
         {
-            const string dir = "Assets/P1", path = "Assets/P1/Leisure.unity";
+            const string dir = "Assets/P1";
+            string path = dir + "/" + scene + ".unity";
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             if (File.Exists(path)) { EditorSceneManager.OpenScene(path); return; }
             EnsureSetup();
             Directory.CreateDirectory(dir);
             AssetDatabase.Refresh();
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            new GameObject("LeisureApp").AddComponent<LeisureApp>();
-            EditorSceneManager.SaveScene(scene, path);
-            Debug.Log("[P1] leisure street scene created: " + path + ". Press Play.");
+            var made = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            new GameObject(typeof(T).Name).AddComponent<T>();
+            EditorSceneManager.SaveScene(made, path);
+            Debug.Log("[P1] " + label + " scene created: " + path + ". Press Play.");
         }
 
         [MenuItem("StarStaker/Build/Web", false, 20)]

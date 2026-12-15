@@ -169,7 +169,7 @@ namespace StarStaker.P0c
                 // 透镜按人本身在哪间屋里（或屋外）算，不按身上每一块的位置
                 view.LensRoom = id == core.Entity ? core.Terrain.FortRoomAt(core.Predicted.Room, core.Predicted.Pos, core.Predicted.Y) : core.Terrain.FortRoomAt(e.Room, e.Pos, e.Y);
                 view.LensSide = view.BodySize < 1f && view.LensRoom >= 0 ? ArenaView.LensInside : ArenaView.LensOutside;
-                float radius = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Radius * (e.Size > 0f ? e.Size : 1f) * view.BodySize; // 被缩小的画小一号
+                float radius = core.Rules.UnitDefAt(e.Unit).Radius * (e.Size > 0f ? e.Size : 1f) * view.BodySize; // 被缩小的画小一号
                 if (id != core.Entity && (view.AboveFloor(e.Y) || view.OtherRoom(e.Room))) continue;   // 上面一层的人和守卫：俯视里不画（ARC-R124）
                 view.DrawIn(id == core.Entity ? view.Room : e.Room);   // 按它所在的房间画（死了、观战时别的房间的也画）
                 if (id == core.Entity)
@@ -181,7 +181,7 @@ namespace StarStaker.P0c
                     if (sp.y > sg + 0.05f) view.DrawMarker(new Vector3(sp.x, sg, sp.z), new Color(0.15f, 0.15f, 0.18f), radius * 1.6f); // 离地时在地面画影子，俯视时好判断高度
                     if (viewMode == 2 && CloseView) continue; // 第一人称不画自己的身体
                     view.DrawOccluded(sp, e.Faction, radius); // 自己被掩体挡住时的提示（ARN-31）
-                    var sw = core.Rules.Weapons[core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Weapon];
+                    var sw = core.Rules.Weapons[core.Rules.UnitDefAt(e.Unit).Weapon];
                     int shz = core.Rules.TickHz;
                     bool sCharge = core.Predicted.ChargeTicks > 0, sWind = core.Predicted.WindLeft > 0 || sCharge, sHeavy = sCharge || core.Predicted.WindHeavy;
                     float sTotal = Mathf.Max(1f, (core.Predicted.WindHeavy ? sw.HeavyWindupSec : sw.WindupSec) * shz);
@@ -189,7 +189,7 @@ namespace StarStaker.P0c
                     var sPose = Animate(id, sp, sWind, true, s01, sHeavy, selfFired, selfFiredHeavy, core.Predicted.StaggerLeft > 0, core.Predicted.InvulnLeft > 0, clockMs < core.OwnBeamUntilMs, clockMs);
                     selfFired = false;
                     view.Alpha = AwayInside(id) ? GhostAlpha : 1f;
-                    var selfCar = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Vehicle;
+                    var selfCar = core.Rules.UnitDefAt(e.Unit).Vehicle;
                     if (selfCar != null) DrawDriven(id, core.Unit, sp + HitCarShake(), core.Predicted.Facing, e.Faction, -1f, core.Predicted.DashLeft > 0, new Vector3(core.Predicted.DashDir.X, 0f, core.Predicted.DashDir.Z), core.Predicted.RocketJump && core.Predicted.VelY > 0f, core.Predicted.NoPower);   // 开着蓝图搭的载具：画车（ARC-R229），零件按机构此刻的位置（ARC-R270），移动组件动起来、火箭风扇（ARC-R289）
                     else view.DrawPlayer(sp, core.Predicted.Facing, e.Faction, e.Unit, e.Golden, core.Predicted.SafeLeft > 0, core.Predicted.InvulnLeft > 0, -1f, true, radius, sPose);
                     if (core.Predicted.Chute) view.DrawChute(sp, e.Faction);   // 降落伞（ARC-R245）；别人的在下面画（ARC-R289）
@@ -203,7 +203,7 @@ namespace StarStaker.P0c
                 {
                     // 机器人与怪物：占位画法（一个带朝向的方块加护盾条），硬直照样提示
                     var unitPos = new Vector3(e.Pos.X, e.Y, e.Pos.Z);
-                    var parked = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Vehicle;
+                    var parked = core.Rules.UnitDefAt(e.Unit).Vehicle;
                     if (parked != null)   // 停着的蓝图载具（ARC-R229）；对局里刚造的还在组装（ARC-R258）
                     {
                         float built = AssemblyDone(id);
@@ -222,7 +222,7 @@ namespace StarStaker.P0c
                 if (e.Faction == core.Faction) view.DrawOccluded(new Vector3(e.Pos.X, e.Y, e.Pos.Z), e.Faction, radius); // 友军被挡住时的提示（ARN-31）
                 var ep = new Vector3(e.Pos.X, e.Y, e.Pos.Z);
                 view.Alpha = AwayInside(id) ? GhostAlpha : 1f;   // 人在建筑的内部世界里：留在外面的身体半透明（ARC-R214）
-                var theirCar = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Vehicle;
+                var theirCar = core.Rules.UnitDefAt(e.Unit).Vehicle;
                 if (theirCar != null) { DrawDriven(id, e.Unit, ep, e.Facing, e.Faction, e.Shield01, e.RocketDash, Vector3.zero, e.RocketUp, e.NoPower); view.Alpha = 1f; continue; }   // 别人开着蓝图搭的载具：和自己的同一段画法（ARC-R289）
                 view.DrawPlayer(ep, e.Facing, e.Faction, e.Unit, e.Golden, e.Safe, e.Dodging, e.Shield01, false, radius,
                     Animate(id, ep, e.Windup, false, 0f, false, false, false, e.Staggered, e.Dodging, e.Beam && e.BeamTarget != -2, clockMs));
@@ -282,7 +282,7 @@ namespace StarStaker.P0c
                 else if (target >= 0 && core.GetRemote(target, clockMs, out te) && te.Alive) to = new Vector3(te.Pos.X, te.Y + bc, te.Pos.Z);
                 else
                 {
-                    float range = core.Rules.Weapons[core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Weapon].Range;
+                    float range = core.Rules.Weapons[core.Rules.UnitDefAt(e.Unit).Weapon].Range;
                     Vec2 bp2; float bpy;
                     core.OwnShape.FromLocal(new Vec2(from.x, from.z), from.y, new Vec2(Mathf.Cos(facing), Mathf.Sin(facing)) * (Mathf.Cos(bpitch) * range), Mathf.Sin(bpitch) * range, out bp2, out bpy);
                     to = new Vector3(bp2.X, bpy, bp2.Z);

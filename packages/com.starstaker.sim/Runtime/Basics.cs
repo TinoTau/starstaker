@@ -31,6 +31,15 @@ namespace StarStaker.Sim
         public int Range(int a, int bExclusive) { return a + (int)(NextU() % (uint)Math.Max(1, bExclusive - a)); }
     }
 
+    /// <summary>角度折回到一圈之内。编辑器里的转角、首领转身都用这一处。</summary>
+    public static class Angles
+    {
+        /// <summary>度数折回到 (-180, 180]。</summary>
+        public static float WrapDeg(float deg) { deg %= 360f; if (deg <= -180f) deg += 360f; else if (deg > 180f) deg -= 360f; return deg; }
+        /// <summary>弧度折回到 [-π, π]。</summary>
+        public static float WrapRad(float rad) { const float pi = (float)Math.PI; rad %= 2f * pi; if (rad < -pi) rad += 2f * pi; else if (rad > pi) rad -= 2f * pi; return rad; }
+    }
+
     /// <summary>抛射弹的出手仰角：初速 v、重力 g，打到水平距离 d、高度差 dy 的点。够不着时返回 45 度。</summary>
     public static class Ballistics
     {

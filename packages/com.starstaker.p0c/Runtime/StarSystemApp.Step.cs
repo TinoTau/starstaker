@@ -12,7 +12,6 @@ namespace StarStaker.P0c
         // ------------------------------------------------------------------ 每帧
         void Update()
         {
-            if (mode == Mode.InZone) return;
             float dt = Mathf.Min(0.05f, Time.unscaledDeltaTime);
             simTime += dt * TimeScales[timeIdx];
             UpdateBodies();
@@ -43,7 +42,7 @@ namespace StarStaker.P0c
                     if (phaseT >= TransitTime) mode = Mode.Orbit;
                     break;
             }
-            if (mode != Mode.InZone) { PlaceCamera(); Draw(); }
+            PlaceCamera(); Draw();
         }
 
         void TravelKeys(Keyboard kb)
@@ -142,23 +141,12 @@ namespace StarStaker.P0c
             return b.Pos + Quaternion.Euler(-orbitPitch, orbitYaw, 0f) * Vector3.forward * (b.R * Mathf.Lerp(1.12f, 3f, k));
         }
 
+        /// <summary>降落到云层为止：地面上的产区在正式的对局里玩（PvE 对局、产区闲逛）。原来这里接的单机产区原型 ZoneTestApp 已删除（2026-12-15，代码规范“已知的违反项”）。</summary>
         void EnterZone()
-        {
-            var b = bodies[orbitBody]; var z = b.Zones[selZone];
-            mode = Mode.InZone;
-            // 地面上的太阳方向固定（昼夜变化本版未做）
-            sun.transform.rotation = Quaternion.Euler(55f, 30f, 0f); sun.intensity = 1.2f;
-            RenderSettings.ambientLight = new Color(0.50f, 0.52f, 0.55f);
-            ZoneTestApp.OnLeave = LeaveZone;
-            if (zoneApp == null) { ZoneTestApp.StartLandform = z.Landform; ZoneTestApp.StartSeed = z.Seed; ZoneTestApp.StartKey = z.Seed; zoneApp = gameObject.AddComponent<ZoneTestApp>(); }
-            else { zoneApp.enabled = true; zoneApp.Enter(z.Landform, z.Seed, z.Seed); }
-        }
-
-        void LeaveZone()
         {
             SetupSpaceCamera();
             mode = Mode.TransitUp; phaseT = 0f;
-            Say("back in orbit: the zone you just left shows your latest layout");
+            Say("the zone itself is played in the game (PvE match / zone visit); back to orbit");
         }
 
         void PlaceCamera()

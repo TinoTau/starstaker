@@ -18,6 +18,8 @@
 | 已废弃的规则 | `docs/design/deprecated/DEPRECATED.md` |
 | 每轮工作的事实记录 | `docs/reports/`（只追溯，不取代上面各项） |
 
-## 已知的违反项（2026-12-09）
+## 已知的违反项
 
-2026-12-08 写的单机原型（`ZoneTestApp`、`ZoneLandform`、`ZonePve`、`WorkshopApp`）在模拟核心之外另写了移动、射击、机器人、怪物、八象限。其中 `ZonePve` 是核心已有概念的第二条实现路径，PvE 搬入核心后必须删除，不得长期并存。`StarSystemApp`、`LeisureApp` 只在客户端，不涉及核心概念。
+（2026-12-15 清掉了）2026-12-08 写的单机原型 `ZoneTestApp`、`ZoneLandform`、`ZonePve`、`WorkshopApp` 在模拟核心之外另写了移动、射击、机器人、怪物、八象限，PvE 搬入核心以后按本节原来的要求删除了（连同菜单里的两个入口、`Assets/P1` 下的两个场景）。`StarSystemApp`（星系与轨道）、`LeisureApp`（娱乐设施小游戏）只在客户端、不涉及核心概念，留着；`StarSystemApp` 原来降落以后接 `ZoneTestApp`，现在降落到云层为止。这两个原型已加进客户端编译检查。
+
+代码地图见 `docs/CODE-MAP.md`（`python3 tools/code-map.py` 生成）。

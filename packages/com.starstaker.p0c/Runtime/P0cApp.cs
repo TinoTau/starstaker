@@ -276,7 +276,7 @@ namespace StarStaker.P0c
         /// <summary>记下这个玩家走路还是开车；刚换成开车就开始一跃。同一帧调几次都一样。返回他现在是不是在开车。</summary>
         bool TrackLeap(int id, Vector3 pos, int unit)
         {
-            var def = core.Rules.Units[Mathf.Clamp(unit, 0, core.Rules.Units.Length - 1)];
+            var def = core.Rules.UnitDefAt(unit);
             bool was, driving = def.Drivable;
             if (lastDriving.TryGetValue(id, out was) && driving && !was)
             {

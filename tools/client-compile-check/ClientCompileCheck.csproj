@@ -11,6 +11,8 @@
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/NetSocket.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/TestTrace.cs" />
     <Compile Include="../../packages/com.starstaker.p0c/Runtime/InnerCinematic.cs" />
+    <Compile Include="../../packages/com.starstaker.p0c/Runtime/StarSystemApp*.cs" />
+    <Compile Include="../../packages/com.starstaker.p0c/Runtime/LeisureApp*.cs" />
     <Compile Include="Stubs.cs" />
   </ItemGroup>
 </Project>

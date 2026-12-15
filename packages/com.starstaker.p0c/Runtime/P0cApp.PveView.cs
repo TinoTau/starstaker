@@ -18,7 +18,7 @@ namespace StarStaker.P0c
         {
             RemoteEntity e;
             if (!core.GetRemote(entity, clockMs, out e)) return "part " + part;
-            var parts = core.Rules.Units[Mathf.Clamp(e.Unit, 0, core.Rules.Units.Length - 1)].Parts;
+            var parts = core.Rules.UnitDefAt(e.Unit).Parts;
             return part < parts.Length ? parts[part].Name : "part " + part;
         }
 

@@ -206,7 +206,7 @@ namespace StarStaker.Sim
         {
             var p = Parts[i];
             float step = (fine ? FineStep : RotateStep) * (back ? -1f : 1f);
-            if (axis == 0) p.Yaw = Wrap(p.Yaw + step); else if (axis == 1) p.Pitch = Wrap(p.Pitch + step); else p.Roll = Wrap(p.Roll + step);
+            if (axis == 0) p.Yaw = Angles.WrapDeg(p.Yaw + step); else if (axis == 1) p.Pitch = Angles.WrapDeg(p.Pitch + step); else p.Roll = Angles.WrapDeg(p.Roll + step);
             Parts[i] = p;
         }
 
@@ -405,7 +405,6 @@ namespace StarStaker.Sim
         }
 
         static float Round(float v) { return (float)Math.Round(v / Snap) * Snap; }
-        static float Wrap(float deg) { deg %= 360f; if (deg <= -180f) deg += 360f; else if (deg > 180f) deg -= 360f; return deg; }
         static float Dot(Vec3 a, Vec3 b) { return a.X * b.X + a.Y * b.Y + a.Z * b.Z; }
     }
 }

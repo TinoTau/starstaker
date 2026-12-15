@@ -94,20 +94,9 @@ namespace StarStaker.P0c
                         DrawOne(cube, Matrix4x4.TRS(centre + r2 * Vector3.forward * (Patch * 0.5f + 0.6f) + d * 0.6f, r2, new Vector3(Patch + 2.4f, 1.2f, 1.2f)), goldMat);
                     }
                 if (!detailed) continue;
-                List<ZoneTestApp.SummaryBlock> real;
-                if (ZoneTestApp.Summaries.TryGetValue(z.Seed, out real))
+                if (!z.Empty)
                 {
-                    // 玩家去过的产区：离开地面时就更新成最新布局（WLD-10）
-                    for (int k = 0; k < real.Count; k++)
-                    {
-                        var s = real[k];
-                        float h = Mathf.Max(0.3f, s.H * Patch * 3f); // 高度夸大三倍，否则从轨道上看不出来
-                        DrawOne(cube, Matrix4x4.TRS(centre + rot * new Vector3(s.X * Patch, 0.25f + h * 0.5f, s.Z * Patch), rot, new Vector3(Mathf.Max(0.2f, s.SX * Patch), h, Mathf.Max(0.2f, s.SZ * Patch))), Mat(s.Col));
-                    }
-                }
-                else if (!z.Empty)
-                {
-                    // 别人的产区：每天更新一次的布局摘要（这里用种子编出来代替）
+                    // 有人建过的产区：每天更新一次的布局摘要（这里用种子编出来代替；玩家自己去过的产区“离开时更新成最新布局”（WLD-10）原来接单机产区原型，已随它删除）
                     var rng = new System.Random(z.Seed);
                     int n = 5 + rng.Next(8);
                     for (int k = 0; k < n; k++)
@@ -122,7 +111,6 @@ namespace StarStaker.P0c
         // ------------------------------------------------------------------ 界面
         void OnGUI()
         {
-            if (mode == Mode.InZone) return;
             float s = Mathf.Max(1f, Screen.height / 720f);
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
             float w = Screen.width / s, h = Screen.height / s;
@@ -152,8 +140,7 @@ namespace StarStaker.P0c
                 if (selZone >= 0)
                 {
                     var z = b.Zones[selZone];
-                    bool mine = ZoneTestApp.Summaries.ContainsKey(z.Seed);
-                    Line(ref y, "zone " + (selZone + 1) + ": <b>" + LandNames[z.Landform] + "</b>   " + (mine ? "visited: layout updated when you left" : z.Empty ? "nothing built" : "layout snapshot, refreshed once a day"));
+                    Line(ref y, "zone " + (selZone + 1) + ": <b>" + LandNames[z.Landform] + "</b>   " + (z.Empty ? "nothing built" : "layout snapshot, refreshed once a day"));
                 }
                 else Line(ref y, "aim the crosshair at a zone");
                 Line(ref y, "zone colours: green plain, sand desert, brown canyon, blue archipelago, grey ruins");

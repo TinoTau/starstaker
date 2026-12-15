@@ -6,9 +6,20 @@ namespace StarStaker.Sim
 {
     public sealed partial class Simulation
     {
-        // 每个有方块体的单位一份工作区（摆好的方块与体积），和这一招已经打过谁
-        BossBody.Work[] bossWork = new BossBody.Work[0];
-        HashSet<int>[] bossStruck = new HashSet<int>[0];
+        /// <summary>每个有方块体的单位在模拟里的一份运行时数据：只有这一处，按实体号取（Rt）。</summary>
+        sealed class BossRuntime
+        {
+            public BossBody.Work Work, WorkPast;                 // 摆好的方块与体积：此刻的；延迟补偿回溯时用的（不和此刻的那一份抢）
+            public readonly HashSet<int> Struck = new HashSet<int>();   // 这一招已经打过谁（每招每个目标只挨一次）
+            public BossPose[] PoseHist; public float[] FacingHist;      // 和位置同一个环形历史里的姿势与朝向（ARC-R499）
+            public Vec3[] BodyLast; public int BodyLastTick = -2;       // 身上每根柱子上一个 tick 在哪（x、顶面、z），哪个 tick 记的（带着站在上面的走，ARC-R514）
+        }
+        BossRuntime[] bossRt = new BossRuntime[0];
+        BossRuntime Rt(int e)
+        {
+            if (bossRt.Length != Count) bossRt = new BossRuntime[Count];
+            return bossRt[e] ?? (bossRt[e] = new BossRuntime());
+        }
 
         /// <summary>单位 e 此刻的姿势：被打出硬直是跪倒；正在出招是那一招走到第几个 tick；否则站着。没有方块体的单位也返回“站着”。</summary>
         public BossPose BossPoseOf(int e)
@@ -20,9 +31,8 @@ namespace StarStaker.Sim
 
         BossBody.Work BossWorkOf(int e, BossBody body)
         {
-            if (bossWork.Length != Count) { bossWork = new BossBody.Work[Count]; bossStruck = new HashSet<int>[Count]; }
-            if (bossWork[e] == null) { bossWork[e] = new BossBody.Work(body); bossStruck[e] = new HashSet<int>(); }
-            return body.Place(BossPoseOf(e), Rules.TickHz, bossWork[e]);
+            var rt = Rt(e);
+            return body.Place(BossPoseOf(e), Rules.TickHz, rt.Work ?? (rt.Work = new BossBody.Work(body)));
         }
 
         /// <summary>单位 e 此刻的命中体积（身体坐标）；没有部位的单位返回 null（按身体判定）。</summary>
@@ -32,24 +42,21 @@ namespace StarStaker.Sim
             return body == null ? null : BossWorkOf(e, body).Volumes;
         }
 
-        // 延迟补偿回溯首领的姿势（ARC-R499）：每个 tick 结束时把有方块体的首领的姿势与朝向记进和位置同一个环形历史里
-        BossPose[][] poseHist; float[][] facingHist; BossBody.Work[] bossWorkPast;
-
+        /// <summary>延迟补偿回溯首领的姿势（ARC-R499）：每个 tick 结束时把有方块体的首领的姿势与朝向记进和位置同一个环形历史里（h 是这一格）。</summary>
         void RecordBossHistory(int h)
         {
             for (int k = 0; k < BossCount; k++)
             {
                 int b = BossAt(k);
                 if (b < 0 || Rules.Units[E[b].Unit].Body == null) continue;
-                if (poseHist == null || poseHist.Length != Count) { poseHist = new BossPose[Count][]; facingHist = new float[Count][]; bossWorkPast = new BossBody.Work[Count]; }
-                var pose = BossPoseOf(b);
-                if (poseHist[b] == null)
+                var rt = Rt(b); var pose = BossPoseOf(b);
+                if (rt.PoseHist == null)
                 {
                     // 刚有方块体（巨大化的那一刻）：之前的历史都按现在的算
-                    poseHist[b] = new BossPose[PosHist]; facingHist[b] = new float[PosHist];
-                    for (int q = 0; q < PosHist; q++) { poseHist[b][q] = pose; facingHist[b][q] = E[b].M.Facing; }
+                    rt.PoseHist = new BossPose[PosHist]; rt.FacingHist = new float[PosHist];
+                    for (int q = 0; q < PosHist; q++) { rt.PoseHist[q] = pose; rt.FacingHist[q] = E[b].M.Facing; }
                 }
-                poseHist[b][h] = pose; facingHist[b][h] = E[b].M.Facing;
+                rt.PoseHist[h] = pose; rt.FacingHist[h] = E[b].M.Facing;
             }
         }
 
@@ -62,12 +69,30 @@ namespace StarStaker.Sim
             facing = E[e].M.Facing;
             var body = Rules.Units[E[e].Unit].Body;
             if (body == null) return null;
-            if (rewind <= 0f || poseHist == null || poseHist.Length != Count || poseHist[e] == null) return VolumesOf(e);
+            var rt = Rt(e);
+            if (rewind <= 0f || rt.PoseHist == null) return VolumesOf(e);
             int t0 = (int)Math.Floor(Math.Min(Tick - rewind, Tick - 1f));
             int a = ((t0 % PosHist) + PosHist) % PosHist;
-            facing = facingHist[e][a];
-            if (bossWorkPast[e] == null) bossWorkPast[e] = new BossBody.Work(body);
-            return body.Place(poseHist[e][a], Rules.TickHz, bossWorkPast[e]).Volumes;
+            facing = rt.FacingHist[a];
+            return body.Place(rt.PoseHist[a], Rules.TickHz, rt.WorkPast ?? (rt.WorkPast = new BossBody.Work(body))).Volumes;
+        }
+
+        /// <summary>
+        /// 巨大化首领身上的方块放进“会挡人的实体”里（ARC-R497、R513 至 R515）：每个 tick 在玩家移动之前由 BuildField 调。
+        /// 连同每根柱子这一个 tick 挪了多少（和上一个 tick 记下的位置比），站在上面的才带得走。
+        /// </summary>
+        void AddBossBodies(MotorField field)
+        {
+            for (int k = 0; k < BossCount; k++)
+            {
+                int b = BossAt(k);
+                if (b < 0 || !E[b].Alive || !E[b].Deployed || Rules.Units[E[b].Unit].Body == null) continue;
+                var vols = VolumesOf(b); var rt = Rt(b);
+                bool known = rt.BodyLast != null && rt.BodyLast.Length == vols.Length && rt.BodyLastTick == Tick - 1;   // 上一个 tick 也摆过：才算得出这一个 tick 挪了多少
+                if (rt.BodyLast == null || rt.BodyLast.Length != vols.Length) rt.BodyLast = new Vec3[vols.Length];
+                rt.BodyLastTick = Tick;
+                field.AddBody(vols, E[b].M.Pos, E[b].M.Y, E[b].M.Facing, E[b].M.Room, E[b].Faction, b, rt.BodyLast, known);
+            }
         }
 
         /// <summary>单位 e 的部位 part 此刻在场地里的那一处（主方块的球心）与球的半径。</summary>
@@ -117,7 +142,7 @@ namespace StarStaker.Sim
             int room = E[i].M.Room, f = E[i].Faction;
             for (int j = 0; j < Count; j++)
             {
-                if (j == i || !HostileBody(j, room, f) || bossStruck[i].Contains(j)) continue;
+                if (j == i || !HostileBody(j, room, f) || Rt(i).Struck.Contains(j)) continue;
                 if (Toward(i, E[j].M.Pos).LenSq > (body.Bound + m.Reach + 2f) * (body.Bound + m.Reach + 2f)) continue;
                 var td = Rules.Units[E[j].Unit];
                 float feet = E[j].M.Y, top = feet + Rules.HeightOf(td), tr = td.Radius * SizeOf(j);
@@ -132,7 +157,7 @@ namespace StarStaker.Sim
                     if (!m.GroundOnly && (cy - r > top || cy + r < feet)) continue;   // 震波贴着地面走，不看高度；别的招要在高度上碰得到
                     // 隔着墙打不到（r328，Unity 里看到人在堡垒外墙里面被墙外的首领扫中）：从首领的身体中间到目标之间有东西挡着就不算
                     if (!Terrain.Los(room, E[i].M.Pos, E[i].M.Y + Rules.Pve.Boss.StrikeFromHeight, E[j].M.Pos, feet + Rules.SightHeight)) break;
-                    bossStruck[i].Add(j);
+                    Rt(i).Struck.Add(j);
                     Damage(i, f, BandOf(i), j, w, amount, 0, 0, -1);
                     break;
                 }
@@ -146,7 +171,6 @@ namespace StarStaker.Sim
         bool BossPickMove(int i, BossBody body, int target)
         {
             if (Tick < E[i].BossNextMoveTick) return false;
-            BossWorkOf(i, body);   // 工作区（这一招打过谁的名单在里面）
             for (int pass = 0; pass < 2; pass++)
                 for (int m = 0; m < body.Moves.Length; m++)
                 {
@@ -162,7 +186,7 @@ namespace StarStaker.Sim
                         if (!any) continue;
                     }
                     E[i].BossMove = (byte)(m + 1); E[i].BossMoveTick = Tick; E[i].M.Vel = new Vec2(0f, 0f);
-                    bossStruck[i].Clear();
+                    Rt(i).Struck.Clear();
                     StatusOnAttack(i);
                     return true;
                 }
@@ -185,28 +209,9 @@ namespace StarStaker.Sim
         /// <summary>首领转身：朝 want 转，每个 tick 最多转 TurnDegPerSec ÷ 帧率（转得慢，玩家才绕得到身后）。</summary>
         void BossTurn(int i, BossBody body, float want)
         {
-            float cur = E[i].M.Facing, d = want - cur, pi = (float)Math.PI;
-            while (d > pi) d -= 2f * pi;
-            while (d < -pi) d += 2f * pi;
-            float step = body.TurnDegPerSec * pi / 180f * Dt;
+            float cur = E[i].M.Facing, d = Angles.WrapRad(want - cur);
+            float step = body.TurnDegPerSec * (float)Math.PI / 180f * Dt;
             E[i].M.Facing = Math.Abs(d) <= step ? want : cur + (d > 0f ? step : -step);
         }
-    
-        /// <summary>
-        /// 攻击腿部造成倒地（ARC-R473）：每条腿有自己的累计；到了“总血量 × TripFraction × PartScale × TripGrow^已经倒过几次”就倒地 TripSec 秒，
-        /// 累计清零、这条腿的门槛升高，可以再倒。已经倒着的时候照样累计，等它起来以后的下一下才触发。只有玩家（含玩家开的载具）的攻击算（HitPart 的入口已经筛过）。
-        /// </summary>
-        void TripLeg(int source, int target, int part, float amount, PartDef pd)
-        {
-            var b = Rules.Pve.Boss;
-            Parts[target][part].TripDamage += amount;
-            float need = pd.TripFraction * MaxShieldOf(target) * b.PartScale * (float)Math.Pow(b.TripGrow, Parts[target][part].TripCount);
-            if (Parts[target][part].TripDamage < need || E[target].M.StaggerLeft > 0 || E[target].M.PendStagger > 0) return;
-            Parts[target][part].TripDamage = 0f; Parts[target][part].TripCount++;
-            // 倒地用现有的硬直那一套（首领硬直就是倒地的姿势），不受硬直递减与免疫的限制
-            E[target].M.PendStagger = Math.Max(1, Ticks(b.TripSec));
-            E[target].M.PendStaggerSeq = ActionSeq(target) + 1u;
-            EmitStagger(source, target, b.TripSec);
-        }
-}
+    }
 }

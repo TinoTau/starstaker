@@ -1,6 +1,6 @@
 // 主动 PvE 对局（V0.26.9）：对局的节奏、土著的进攻、堡垒的八个象限、地貌的招牌事件、能源动物。
 // 这是 Simulation 的另一半：全部是确定性的对局状态，由规则集里的数据（PveRules）驱动；伤害一律走 Simulation.Damage 那一条管线。
-// 原型 P1k（ZonePve.cs）里的逻辑只在这里有一份。
+// 原型 P1k（单机的 ZonePve.cs，2026-12-15 已删除）里的逻辑只在这里有一份。
 using System;
 
 namespace StarStaker.Sim

@@ -1,3 +1,4 @@
+// 联网压测工具：起一个房间、接上若干个机器人客户端跑一段时间，量延迟、校正、流量（P0c）。命令行参数见 Main。
 using System;
 using System.Collections.Generic;
 using System.Globalization;

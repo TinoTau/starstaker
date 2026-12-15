@@ -1,3 +1,4 @@
+// 指挥机器人的界面（只在俯视视角）：框选、单击、双击选机器人，右键下指令（GDD-06-R012、R013；PVE-113）。
 using System.Collections.Generic;
 using StarStaker.Sim;
 using StarStaker.Sim.Net;

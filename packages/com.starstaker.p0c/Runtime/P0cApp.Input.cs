@@ -179,11 +179,11 @@ namespace StarStaker.P0c
                     inAutoPitch = false;
                     // 榴弹：第一、第三人称由玩家自己抬头控制抛射角度，抬多高就抛多高，不替玩家换算（CMB-23）。
                     // 俯视视角不做高抛：固定落在前方一段距离，远近由玩家自己走位控制（CMB-25）
-                    var aw = core.Rules.Weapons[core.Rules.Units[Mathf.Clamp(core.Unit, 0, core.Rules.Units.Length - 1)].Weapon];
+                    var aw = core.Rules.Weapons[core.Rules.UnitDefAt(core.Unit).Weapon];
                     if (aw.ArcGravity > 0f && !close)
                         inPitch = Ballistics.LowArc(aw.ProjectileSpeed, aw.ArcGravity, aw.MobaArcDistance, -core.Rules.SightHeight);
                 }
-                bool arcWeapon = core.Rules.Weapons[core.Rules.Units[Mathf.Clamp(core.Unit, 0, core.Rules.Units.Length - 1)].Weapon].ArcGravity > 0f;
+                bool arcWeapon = core.Rules.Weapons[core.Rules.UnitDefAt(core.Unit).Weapon].ArcGravity > 0f;
                 // 装备界面开着的时候，鼠标是在点界面，不出手
                 if (mouse.leftButton.isPressed && GUIUtility.hotControl == 0 && !gearOpen && !commanding && !choosing) inButtons |= InputCmd.Light;
                 if (mouse.rightButton.isPressed && !arcWeapon && !gearOpen && !commanding) inButtons |= InputCmd.Heavy; // 榴弹炮没有重击

@@ -116,7 +116,7 @@ namespace StarStaker.P0c
         {
             bool[] w;
             if (working.TryGetValue(unit, out w)) return w;
-            var def = core.Rules.Units[Mathf.Clamp(unit, 0, core.Rules.Units.Length - 1)];
+            var def = core.Rules.UnitDefAt(unit);
             if (def.Vehicle == null) return null;
             var spec = VehicleSpec.Of(def.Vehicle, core.Rules.Vehicles);
             w = def.Form == 1 && spec.FormB != null ? spec.FormB.Contact : spec.Contact;
@@ -217,7 +217,7 @@ namespace StarStaker.P0c
                 else
                 {
                     if (!ArmWorld(a.Owner, a.Part, out from)) continue;
-                    var bp = unit >= 0 ? core.Rules.Units[Mathf.Clamp(unit, 0, core.Rules.Units.Length - 1)].Vehicle : null;
+                    var bp = unit >= 0 ? core.Rules.UnitDefAt(unit).Vehicle : null;
                     if (bp == null || a.Part >= bp.Parts.Length || bp.Parts[a.Part].Vehicle != VehicleKind.Laser) { armShots.RemoveAt(i); continue; }   // 火炮另有弹道
                 }
                 if (a.Target == core.Entity && core.Alive) to = SelfRenderPos() + Vector3.up * bc;
@@ -253,7 +253,7 @@ namespace StarStaker.P0c
         /// <summary>这个实体开着（或停着）的那辆车此刻的零件位置：形态 0 或 1；正在变的按变到几成摆。driven：有人开着，来回摆的机构在摆（ARC-R260；自己断了电不摆）。</summary>
         Blueprint PosedVehicle(int id, int unit, bool driven)
         {
-            var def = core.Rules.Units[Mathf.Clamp(unit, 0, core.Rules.Units.Length - 1)];
+            var def = core.Rules.UnitDefAt(unit);
             var bp = def.Vehicle;
             if (bp == null) return null;
             VehicleRig rig;
