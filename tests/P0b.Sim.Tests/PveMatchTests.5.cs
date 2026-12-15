@@ -295,7 +295,7 @@ namespace StarStaker.Sim.Tests
             run(15);                                                                 // 客户端看到首领在新位置
             RemoteEntity be;
             Assert.True(c.GetRemote(boss, now, out be)); Assert.Equal(r.Pve.NativeBoss, be.Unit); Assert.Equal(EntityKind.Monster, be.Kind);
-            Assert.InRange(c.Pve.Part01[MatchRuleSet.PartHead], 0.95f, 1f); Assert.Equal(PartState.Intact, c.Pve.PartStage[MatchRuleSet.PartHead]);
+            Assert.Equal(PartState.Intact, c.Pve.PartStage[MatchRuleSet.PartHead]);   // 破坏到几成不再下发（ARC-R510；原来这里还断言进度在 0.95 至 1）
             // 真实的开枪（俯仰交给服务器：瞄准线上还有进度的部位里排第一的是头）：头被破坏，事件与材料掉落到了客户端
             c.Events.Clear();
             hold = InputCmd.Light; run(30); hold = 0; run(15);

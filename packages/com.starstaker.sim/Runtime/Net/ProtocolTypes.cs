@@ -38,7 +38,7 @@ namespace StarStaker.Sim.Net
         public bool Hurricane, Flooded, RoofBroken, LandBridges; public ZoneStage Worm; public Vec2 ZonePos; // ZonePos：飓风中心；沙虫时 X 是虫头、Z 是这一轮那一段的中点（都是 x 坐标）
         public int Boss; public float Boss01; // 首领的实体（不在场为 -1）与血量比例
         public int Bars; public int[] BarIndex, BarId; public float[] Bar01;   // 在场的每一只首领各一条血条（ARC-R508）：小队里排第几、实体、血量比例
-        public byte[] PartStage; public float[] Part01; // 首领各部位：PartState 的阶段，与这一阶段的进度
+        public byte[] PartStage; // 首领各部位：PartState 的阶段（破坏到几成不下发，ARC-R510）
         /// <summary>在场的每一只首领（v101，ARC-R452）：实体、姿势（BossTick 那个 tick 时的）、各部位的阶段（每个部位两位）。每张快照都更新。</summary>
         public int Bosses, BossTick; public int[] BossId; public BossPose[] BossPose; public int[] BossStages;
         public int Grows; public int[] GrowId; public float[] Grow01; public int[] GrowHits, GrowNeed;   // 正在读条变身的首领（ARC-R475）：实体、读条走了几成、挨了几次、要几次

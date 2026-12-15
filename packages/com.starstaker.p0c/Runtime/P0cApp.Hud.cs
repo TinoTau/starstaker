@@ -158,6 +158,7 @@ namespace StarStaker.P0c
             var g = core.Growth;
             int hz = rules.TickHz, left = pv.TicksLeft / hz;
             bool over = pv.Phase == PvePhase.Won || pv.Phase == PvePhase.Lost || pv.Phase == PvePhase.TimeUp;
+            if (Event.current.type == EventType.Repaint) ChiefNames(w, h);   // 先画：首领走到面板后面时，头顶的名字被面板盖住，不压在面板的字上（r345）
 
             // ---- 左上：对局状态 ----
             Panel(new Rect(12f, 12f, 244f, 124f));
@@ -217,7 +218,6 @@ namespace StarStaker.P0c
 
             // ---- 屏幕边缘：画面外的精英、首领、能源动物 ----
             if (Event.current.type == EventType.Repaint) EdgeMarks(w, h);
-            if (Event.current.type == EventType.Repaint) ChiefNames(w, h);
 
             // ---- 底部居中：护盾与带按键的格子 ----
             HudBar(w, h);

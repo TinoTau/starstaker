@@ -121,12 +121,12 @@ namespace StarStaker.Sim.Net
             w.U16(bossHere ? boss : NoEntity); w.U16(bossHere ? (int)(65535f * sim.E[boss].Shield / bossFull) : 0);
             int partN = bossDef.Parts != null && sim.Parts[boss] != null ? bossDef.Parts.Length : 0;   // 没巨大化的首领没有部位（ARC-R464）
             w.U8(partN);
-            for (int k = 0; k < partN; k++)
+            // 各部位只发阶段（完好、已破坏、已切断），一个部位 2 位、四个部位一个字节；破坏到几成不发（v109，ARC-R510：界面不显示，累计只在服务器上）
+            for (int k = 0; k < partN; k += 4)
             {
-                var st = sim.Parts[boss][k];
-                float done = st.Stage == PartState.Intact ? st.BreakDamage / sim.PartBreakAt(boss, k)
-                           : st.Stage == PartState.Broken && bossDef.Parts[k].SeverFraction > 0f ? st.SeverDamage / sim.PartSeverAt(boss, k) : 0f;
-                w.U8((st.Stage << 6) | (int)Math.Min(63f, 63f * done));
+                int packed = 0;
+                for (int j = 0; j < 4 && k + j < partN; j++) packed |= (sim.Parts[boss][k + j].Stage & 3) << (j * 2);
+                w.U8(packed);
             }
             // 在场的每一只首领各一条血条（v108，ARC-R508）：它在首领小队里排第几（界面上的名字按这个编号）、实体、血量比例
             int barsAt = w.N, bars = 0; w.U8(0);
@@ -343,8 +343,8 @@ namespace StarStaker.Sim.Net
             int boss = r.U16();
             v.Boss = boss == NoEntity ? -1 : boss; v.Boss01 = r.U16() / 65535f;
             int parts = r.U8();
-            if (v.PartStage == null || v.PartStage.Length != parts) { v.PartStage = new byte[parts]; v.Part01 = new float[parts]; }
-            for (int k = 0; k < parts; k++) { int b = r.U8(); v.PartStage[k] = (byte)(b >> 6); v.Part01[k] = (b & 63) / 63f; }
+            if (v.PartStage == null || v.PartStage.Length != parts) v.PartStage = new byte[parts];
+            for (int k = 0; k < parts; k += 4) { int b = r.U8(); for (int j = 0; j < 4 && k + j < parts; j++) v.PartStage[k + j] = (byte)((b >> (j * 2)) & 3); }
             int bars = r.U8();
             if (v.BarId == null || v.BarId.Length < bars) { v.BarIndex = new int[bars]; v.BarId = new int[bars]; v.Bar01 = new float[bars]; }
             v.Bars = bars;
