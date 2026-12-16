@@ -19,12 +19,16 @@ namespace StarStaker.P0c
             var kb = Keyboard.current; var mouse = Mouse.current;
             if (kb == null || mouse == null) return;
             bool locked = Cursor.lockState == CursorLockMode.Locked;
-            if (!locked && mouse.leftButton.wasPressedThisFrame && !showTravel) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; }
+            // 轨道上不锁鼠标（TPL-R53：考虑移动端，尽量不用快捷键）：按住拖动转星球，松开吸附到最近的产区；产区上的标记和底下的按钮直接点
+            bool drag = mode == Mode.Orbit;
+            if (drag && locked) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; locked = false; }
+            if (!drag && !locked && mouse.leftButton.wasPressedThisFrame && !showTravel) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; }
             if (kb.escapeKey.wasPressedThisFrame) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
             if (kb.leftBracketKey.wasPressedThisFrame) timeIdx = Mathf.Max(0, timeIdx - 1);
             if (kb.rightBracketKey.wasPressedThisFrame) timeIdx = Mathf.Min(TimeScales.Length - 1, timeIdx + 1);
             if (kb.mKey.wasPressedThisFrame) showMap = !showMap;
-            Vector2 md = locked ? mouse.delta.ReadValue() : Vector2.zero;
+            Vector2 md = locked || (drag && mouse.leftButton.isPressed) ? mouse.delta.ReadValue() : Vector2.zero;
+            dragging = drag && mouse.leftButton.isPressed;
 
             switch (mode)
             {
@@ -117,35 +121,35 @@ namespace StarStaker.P0c
             }
         }
 
+        bool dragging;   // 轨道上正按住拖动（松开以后才吸附）
+        bool askLand, askLow, askLeave;   // 轨道底下的按钮按了（下一帧在 OrbitStep 里做，和按键同一段）
+
         /// <summary>
-        /// H 键：这颗星球上自己的产区里，下一个该对准的是第几号（下标；没有是 -1）。准星还没对着自己的产区时对准选中的那一个（不在这颗星球上就是第一个），
-        /// 已经对着自己的某一个时换下一个（按编号，转一圈回来）。
+        /// 吸附（TPL-R53“在轨道上用吸附的方式快速跳转产区”）：没在拖动时，镜头慢慢转到离准星最近的那个产区正上方（吸附的范围是几个产区宽，转得快时也停得到一个产区上）。
         /// </summary>
-        int NextOwnZone(Body b)
+        void SnapToZone(Body b, float dt)
         {
-            if (b.Zones == null || OwnerOf == null) return -1;
-            var mine = new List<int>();
-            for (int i = 0; i < b.Zones.Length; i++) if (OwnerOf(b.IdOf(i)) == 1) mine.Add(i);
-            if (MyZone.Valid && b.Colony == MyZone.Planet && !mine.Contains(MyZone.Number - 1)) mine.Add(MyZone.Number - 1);   // 归属还没取到时，选中的那一个照样认
-            if (mine.Count == 0) return -1;
-            mine.Sort();
-            int at = mine.IndexOf(selZone);
-            if (at >= 0) return mine[(at + 1) % mine.Count];
-            return MyZone.Valid && b.Colony == MyZone.Planet ? MyZone.Number - 1 : mine[0];
+            Vector3 camP = OrbitCamPos(b, 1f), centre = (camP - b.Pos).normalized;
+            var spin = Spin(b); float best = Mathf.Cos(3f * Patch / b.R); int near = -1;
+            for (int i = 0; i < b.Zones.Length; i++) { float d = Vector3.Dot(spin * b.Zones[i].Dir, centre); if (d > best) { best = d; near = i; } }
+            if (near < 0) return;
+            Vector3 zd = spin * b.Zones[near].Dir;
+            float ty = Mathf.Atan2(zd.x, zd.z) * Mathf.Rad2Deg, tp = Mathf.Asin(Mathf.Clamp(zd.y, -1f, 1f)) * Mathf.Rad2Deg, k = 1f - Mathf.Exp(-SnapRate * dt);
+            orbitYaw = Mathf.LerpAngle(orbitYaw, ty, k); orbitPitch = Mathf.Lerp(orbitPitch, tp, k);
         }
+        const float SnapRate = 6f;   // 吸附的快慢（每秒，占位）
 
         void OrbitStep(Keyboard kb, Vector2 md)
         {
             var b = bodies[orbitBody];
             orbitYaw += md.x * 0.15f; orbitPitch = Mathf.Clamp(orbitPitch + md.y * 0.15f, -80f, 80f);
-            // 60 个产区里不好找：H 把镜头对准自己的产区，N 对准下一个有建筑的产区（Claude 先定的两个键）
-            // 自己有几个产区时（STN-R53）：H 在这颗星球上自己的几个之间一个一个换（第一下是选中的那一个）
-            if (kb.hKey.wasPressedThisFrame) { int mine = NextOwnZone(b); if (mine >= 0) AimAt(b, mine); }
+            // 自己的产区上方有标记，点标记镜头就转过去（OrbitMarks，TPL-R53）；没在拖动时吸附到最近的产区。N 对准下一个有建筑的产区（Claude 先定的键，留着）
+            if (!dragging) SnapToZone(b, Mathf.Min(0.05f, Time.unscaledDeltaTime));
             // 左右方向键：上一号、下一号产区（一号一号地看，不用拿鼠标找）
             int stepZone = (kb.rightArrowKey.wasPressedThisFrame ? 1 : 0) - (kb.leftArrowKey.wasPressedThisFrame ? 1 : 0);
             if (stepZone != 0) AimAt(b, ((selZone < 0 ? (stepZone > 0 ? -1 : 0) : selZone) + stepZone + b.Zones.Length) % b.Zones.Length);
             // L：降到低空，在准星对着的产区上空（STN-R40、R49）
-            if (kb.lKey.wasPressedThisFrame && selZone >= 0) { EnterLow(orbitBody, selZone, ZoneSize * 0.5f, ZoneSize * 0.2f); return; }
+            if ((kb.lKey.wasPressedThisFrame || askLow) && selZone >= 0) { askLow = false; EnterLow(orbitBody, selZone, ZoneSize * 0.5f, ZoneSize * 0.2f); return; }
             if (kb.nKey.wasPressedThisFrame)
                 for (int k = 1; k <= b.Zones.Length; k++)
                 {
@@ -166,8 +170,9 @@ namespace StarStaker.P0c
                     if (d > best) { best = d; selZone = i; }
                 }
             }
-            if ((kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame) && selZone >= 0) { mode = Mode.TransitDown; phaseT = 0f; Say(L("crossing the wilderness (this flight is the loading screen)", "飞越荒野，降落……")); }
-            if (kb.backspaceKey.wasPressedThisFrame) { shipPos = OrbitCamPos(b, 1f); Vector3 look = b.Pos - shipPos; yaw = Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg; pitch = -Mathf.Asin(look.normalized.y) * Mathf.Rad2Deg; orbitBody = -1; mode = Mode.Space; return; }
+            if ((kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || askLand) && selZone >= 0) { askLand = false; mode = Mode.TransitDown; phaseT = 0f; Say(L("crossing the wilderness (this flight is the loading screen)", "飞越荒野，降落……")); }
+            askLand = askLow = false;
+            if (kb.backspaceKey.wasPressedThisFrame || askLeave) { askLeave = false; shipPos = OrbitCamPos(b, 1f); Vector3 look = b.Pos - shipPos; yaw = Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg; pitch = -Mathf.Asin(look.normalized.y) * Mathf.Rad2Deg; orbitBody = -1; mode = Mode.Space; return; }
             TravelKeys(kb);
         }
 

@@ -234,7 +234,8 @@ namespace StarStaker.P0c
             GUI.enabled = false; GUILayout.Button("", EdW(EdWireW)); GUI.enabled = true;
             GUI.enabled = VedValid && !vedBusy;
             if (GUILayout.Button(ved.Fortress ? "TRY IN PVE" : "TEST DRIVE", EdW(96))) VedTestDrive();
-            if (GUILayout.Button(vedSavedId != null ? "SAVED" : "SAVE (uploads)", EdW(110))) VedSave(null);
+            GUI.enabled = !vedBusy;   // 不合规的也能存（TPL-R53），只是不能分享
+            if (GUILayout.Button(vedSavedId != null ? "SAVED" : VedValid ? "SAVE (uploads)" : "SAVE (not shared)", EdW(110))) VedSave(null);
             GUI.enabled = false; GUILayout.Button("", EdW(EdUploadW)); GUI.enabled = true;
             EdTopEnd(w);
 
@@ -437,7 +438,7 @@ namespace StarStaker.P0c
         /// <summary>保存就上传（ARC-R249）：本机也留一份蓝图文本（离线时还能打开），再传给服务器；服务器验证过收下，回编号。then 在上传成功之后调（试开用）。</summary>
         void VedSave(Action<string> then)
         {
-            if (!VedValid) { EdSay("not saved: " + string.Join("; ", (ved.Fortress ? vedFort.Problems : vedSpec.Problems).ToArray())); return; }
+            if (!VedValid && then != null) { EdSay("not valid: " + string.Join("; ", (ved.Fortress ? vedFort.Problems : vedSpec.Problems).ToArray())); return; }   // 不合规的照样存、只是不能分享（TPL-R53）；试开要合规
             var bp = ved.ToBlueprint();
             string text = bp.ToText();
             Directory.CreateDirectory(VehicleDir);
@@ -452,8 +453,9 @@ namespace StarStaker.P0c
                 said =>
                 {
                     vedBusy = false;
-                    vedSavedId = said.StartsWith("ok ", StringComparison.Ordinal) ? said.Substring(3).Trim() : null;
-                    EdSay("saved and uploaded (" + vedSavedId + ")");
+                    string first = said.Split('\n')[0];   // 第一行“ok 编号”；不合规的第二行“incomplete: 缺什么”（存了，只有自己用得了）
+                    vedSavedId = first.StartsWith("ok ", StringComparison.Ordinal) ? first.Substring(3).Trim() : null;
+                    EdSay(said.Contains("\nincomplete") ? T("saved, but not valid: only you can use it (not shared) (", "存了，但不合规：只有你自己能用，不能分享（") + vedSavedId + ")" : "saved and uploaded (" + vedSavedId + ")");
                     if (then != null && vedSavedId != null) then(vedSavedId);
                 },
                 why => { vedBusy = false; EdSay("saved here, not uploaded: " + why); },

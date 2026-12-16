@@ -132,7 +132,7 @@
 | `VehicleArms.cs` | 409 | 载具的攻击组件（V2b；ARC-R264 至 R269、R271）：火炮、激光炮、锯齿、铁笼；风扇（V2c，ARC-R267）也在这里（开着车一直吹）。火箭跳、火箭冲刺在 PlayerMotor 里（ARC-R266、R281 至 R283），落地砸人在这里（RocketStomp）。 |
 | `VehicleBuild.cs` | 179 | 对局里造载具（ARC-R250 至 R258）。 |
 | `VehicleEditor.Furniture.cs` | 60 | 编辑器里给设施摆家具（ARC-R445、R446）：加一件、挪、转、拿掉。位置是那间屋自己的坐标，吸到格子上、夹在屋里。 |
-| `VehicleEditor.cs` | 412 | 载具编辑器的模型（V1c；ARC-R226 同一个编辑器、R228 同一套块按造物区分：载具三轴可转、贴着表面粘；R248 零件固定尺寸；R249 存在蓝图里、保存就上传）。 |
+| `VehicleEditor.cs` | 422 | 载具编辑器的模型（V1c；ARC-R226 同一个编辑器、R228 同一套块按造物区分：载具三轴可转、贴着表面粘；R248 零件固定尺寸；R249 存在蓝图里、保存就上传）。 |
 | `VehicleMech.cs` | 206 | 载具的运动机构（ARC-R260：按规则运动，不做真实物理；R261 机构只给创作空间，走法仍由移动组件定；R270 形态是玩家用机构搭出来的）。 |
 | `WorldView.cs` | 251 | 控制器看到的世界（WorldView）（2026-12-14 原样拆出：代码文件不超过 500 行） |
 | `ZoneFort.cs` | 373 | 把堡垒落到产区（ARC-R314 至 R318，用户 2026-12-14“好的，先做1-3”之后的四个选择）： |
@@ -204,15 +204,15 @@
 | `P0cApp.Space.cs` | 213 | 宇宙与行星轨道（STN-R36、R40、R45；WLD-25、27、61）：把星系场景 StarSystemApp 挂进游戏里。 |
 | `P0cApp.Station.cs` | 125 | 空间站在客户端的那一半（V0.27.5）：画圆环中心的轮毂；界面上写出自己在哪一间房。银行、拍卖行、机库离站的界面到后面几步加在这里。 |
 | `P0cApp.Travel.cs` | 188 | 空间站与产区之间坐运输船来回（V0.27.5 第十六节，STN-R33 至 R38；WLD-04、48、49、61、62）。第一步：最短的一条路—— |
-| `P0cApp.VehicleEditor.cs` | 499 | 载具编辑器的界面（V1c）。ARC-R226：同一个编辑器入口——编辑器顶上第一个按钮在“关卡”和“载具”之间切换，两种模式的界面摆法一样（R209）。 |
+| `P0cApp.VehicleEditor.cs` | 503 | 载具编辑器的界面（V1c）。ARC-R226：同一个编辑器入口——编辑器顶上第一个按钮在“关卡”和“载具”之间切换，两种模式的界面摆法一样（R209）。 |
 | `P0cApp.VehicleList.cs` | 106 | 载具与堡垒编辑器：服务器上存着的列表、打开；对局里造载具的面板（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：VedOpenList、VedOpen、VehPanelToggle、VehFetch、VehiclePanel |
 | `P0cApp.VehicleView.cs` | 277 | 对局里的载具：组装、开火等事件与画法、此刻的零件位置（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：VehicleBuiltEvent、VehicleRefusedEvent、AssemblyDone、VehicleTransformEvent、DrawVehicleFx、… |
 | `P0cApp.Zone.cs` | 240 | 大厅里的“我的产区”（ARC-R314 至 R318）：地主仓库里的素材、产区的小地图（立着的那一座、不能建设的进攻方落点）、 |
 | `P0cApp.cs` | 402 | P0c 客户端：公共八角笼的可玩版本，同时是联网手感的测量工具。 |
 | `RobotCommandUi.cs` | 320 | 指挥机器人的界面（只在俯视视角）：框选、单击、双击选机器人，右键下指令（GDD-06-R012、R013；PVE-113）。 |
-| `StarSystemApp.Draw.cs` | 224 | 星系原型：绘制、界面（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：DrawList、DrawOne、Draw、DrawZones、OnGUI、DrawMap、Line |
+| `StarSystemApp.Draw.cs` | 254 | 星系原型：绘制、界面（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：DrawList、DrawOne、Draw、DrawZones、OnGUI、DrawMap、Line |
 | `StarSystemApp.Low.cs` | 242 | 星系场景：低空飞行（STN-R40“低空是飞跃荒野的模式，也就是在星球表面探索游历，可以直接飞跃荒野进入邻近的产区”； |
-| `StarSystemApp.Step.cs` | 234 | 星系原型：每帧（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Update、TravelKeys、TravelList、Arrive、EnterOrbit、SpaceStep、OrbitStep、OrbitCamPos、EnterZone、LeaveZone…… |
+| `StarSystemApp.Step.cs` | 239 | 星系原型：每帧（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Update、TravelKeys、TravelList、Arrive、EnterOrbit、SpaceStep、OrbitStep、OrbitCamPos、EnterZone、LeaveZone…… |
 | `StarSystemApp.cs` | 349 | P1i 星系、轨道与宇宙航行（WLD-06 至 WLD-45、WLD-104）：恒星、椭圆轨道上的行星与卫星、空间站、手动飞行、快速旅行、 |
 | `TestTrace.cs` | 113 | 试玩记录（测试用）：在 Unity 编辑器里从仓库运行时，把自己每一 tick 的运动状态、出手结果、镜头位置、 |
 
@@ -266,7 +266,7 @@
 
 | 文件 | 行数 | 说明 |
 |---|---|---|
-| `Api.cs` | 329 | 带身份的文字接口（代码审查 2026-12-14：原来写在 Program.cs 的请求处理里，九处各写一遍“回文字、取身份、没带身份回 401”）： |
+| `Api.cs` | 333 | 带身份的文字接口（代码审查 2026-12-14：原来写在 Program.cs 的请求处理里，九处各写一遍“回文字、取身份、没带身份回 401”）： |
 | `Colony.cs` | 113 | 殖民星球上的产区归属与占领登记（STN-R51）： |
 | `Outlines.cs` | 44 | 堡垒轮廓的记录（TPL-R42：“堡垒轮廓的同步最好是每个星球一个记录，定时更新就好，而不是每个用户进出都要请求最新数据”；TPL-R43：五分钟更新）。 |
 | `Program.cs` | 370 | 八角笼服务器（P0c）。一个进程一个八角笼实例： |
@@ -287,7 +287,7 @@
 | `MatchRecorder.cs` | 355 | 对局内的数据（TEL-10）：服务器旁听对局的事件流，一局（PvE）或一个回合（PvP）结束时写出汇总。 |
 | `Schema.cs` | 114 | 记什么（TEL-08）：所有记录的种类与字段集中定义在这一个文件里。要加、要删字段或种类，只改这里。 |
 | `Store.cs` | 157 | 存到哪里（TEL-11）：服务器本机的一个 SQLite 文件。写入走后台线程，不占对局的 tick；定期清理旧数据。 |
-| `Vehicles.cs` | 136 | 玩家搭的载具与堡垒（V1c；ARC-R249，用户 2026-12-13 19:25：“玩家的车也存在蓝图里，保存后直接上传”；ARC-R299、R303 堡垒同一种存法）。 |
+| `Vehicles.cs` | 144 | 玩家搭的载具与堡垒（V1c；ARC-R249，用户 2026-12-13 19:25：“玩家的车也存在蓝图里，保存后直接上传”；ARC-R299、R303 堡垒同一种存法）。 |
 
 ## 测试：P0a.Core.Tests（`tests/P0a.Core.Tests`，1 个文件）
 
@@ -402,5 +402,5 @@
 
 | 文件 | 行数 | 说明 |
 |---|---|---|
-| `TelemetryTests.2.cs` | 454 | TelemetryTests 的第 2 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：APvpPlayerWhoLeavesMidRoundStillGetsThatRoundsRecord、ASquadMatchLeavesItsOutcomeTheShipCurv… |
+| `TelemetryTests.2.cs` | 482 | TelemetryTests 的第 2 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：APvpPlayerWhoLeavesMidRoundStillGetsThatRoundsRecord、ASquadMatchLeavesItsOutcomeTheShipCurv… |
 | `TelemetryTests.cs` | 458 | （没有说明） |

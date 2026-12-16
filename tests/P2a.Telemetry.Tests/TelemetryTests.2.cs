@@ -449,5 +449,33 @@ namespace StarStaker.Telemetry.Tests
                 Assert.Empty(zones.Kept(g6).Robots);
             }
         }
+
+        // TPL-R53：“编辑器里存的蓝图必须合规，不合规的可以保存但不能分享”——不合规的存得进去，存的人自己拿得到、用得了，别人拿不到；列表里标着
+        [Fact]
+        public void AnIncompleteBlueprintIsSavedButOnlyItsOwnerCanUseIt()
+        {
+            string path = TempFile("forts-incomplete.db");
+            using (var forts = new BlueprintStore(path, "fortress"))
+            {
+                bool added;
+                Assert.Null(forts.Add("00000000000000a1", "half", "guest:a", "half fort", DateTime.UtcNow, out added, false));
+                Assert.Null(forts.Add("00000000000000a2", "whole", "guest:a", "whole fort", DateTime.UtcNow, out added));
+                Assert.Null(forts.Blueprint("00000000000000a1"));                              // 分享出去的里没有它
+                Assert.Equal("half fort", forts.BlueprintOf("00000000000000a1", "guest:a"));   // 存的人自己拿得到
+                Assert.Equal("half fort", forts.Usable("00000000000000a1", "guest:a"));
+                Assert.Null(forts.Usable("00000000000000a1", "guest:b"));                      // 别人拿不到
+                Assert.Equal("whole fort", forts.Usable("00000000000000a2", "guest:b"));       // 合规的分享出去了
+                var list = forts.ListOf("guest:a");
+                Assert.False(list.Find(e => e.Id == "00000000000000a1").Complete); Assert.True(list.Find(e => e.Id == "00000000000000a2").Complete);
+            }
+            // 老库（没有 complete 这一列）：打开时补上，原来的都算合规的
+            string old = TempFile("forts-old.db");
+            using (var raw = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + old))
+            {
+                raw.Open();
+                using (var c = raw.CreateCommand()) { c.CommandText = "CREATE TABLE vehicles (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, blueprint TEXT NOT NULL, uploaded TEXT NOT NULL); INSERT INTO vehicles VALUES ('00000000000000b1', 'my-fortress', 'guest:a', 'old fort', '2026-12-13T11:30:57.0000000Z')"; c.ExecuteNonQuery(); }
+            }
+            using (var forts = new BlueprintStore(old, "fortress")) Assert.Equal("old fort", forts.Blueprint("00000000000000b1"));
+        }
     }
 }

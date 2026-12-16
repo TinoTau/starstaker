@@ -170,7 +170,7 @@ static partial class Program
         var zone = ZoneOf(who, SlotIn(q));
         if (!zone.Slot.Valid) throw new InvalidOperationException("you have no zone yet: claim an unowned zone on a planet first");
         lock (gate) foreach (var room in rooms) if (room.Landlord == who && room.ZoneSlot == zone.Slot && room.ZoneLayout != null && !room.Host.Sim.Ended && room.Host.SessionCount + room.Host.ParkedCount > 0) throw new InvalidOperationException("a match is being fought in your zone: place after it ends");
-        string text = forts.Blueprint(q["fort"].ToString());
+        string text = forts.Usable(q["fort"].ToString(), who);   // 自己存的不合规的也能拿来加建（落完的那一座照样要合规，TPL-R53）
         if (text == null) throw new ArgumentException("there is no saved fortress '" + q["fort"] + "'");
         float x = FloatText.Parse(q["x"].ToString(), "x"), z = FloatText.Parse(q["z"].ToString(), "z");
         int turn;
@@ -213,7 +213,7 @@ static partial class Program
             string who = await Who(ctx, "listing");
             if (who == null) return;
             var sb = new StringBuilder();
-            foreach (var e in store.ListOf(who)) sb.Append(e.Id).Append('\t').Append(e.Name).Append('\n');
+            foreach (var e in store.ListOf(who)) sb.Append(e.Id).Append('\t').Append(e.Name).Append(e.Complete ? "" : "\tincomplete").Append('\n');   // 不合规的（只有自己用得了，TPL-R53）后面多一列
             await ctx.Response.WriteAsync(sb.ToString());
             return;
         }
@@ -227,15 +227,17 @@ static partial class Program
             Blueprint bp;
             try { bp = Blueprint.Parse(text); }
             catch (FormatException e) { throw new FormatException("not accepted: " + e.Message); }
-            // 零件都是目录里的、尺寸对（ARC-R248）；再按载具或堡垒的规矩查（建筑挂的关卡在不在、外墙配横版、设施配箱庭，ARC-R14）
+            // 零件都是目录里的、尺寸对（ARC-R248）：不合的存不了；再按载具或堡垒的规矩查（建筑挂的关卡在不在、外墙配横版、设施配箱庭，ARC-R14）：
+            // 不合规矩的照样存，只是不能分享（TPL-R53：“编辑器里存的蓝图必须合规，不合规的可以保存但不能分享”）
+            var bad = VehicleEditor.CatalogueProblems(bp, fortress);
+            if (bad.Count > 0) throw new ArgumentException("not accepted: " + string.Join("; ", bad));
             var problems = VehicleEditor.UploadProblems(bp, fortress, MatchRuleSet.Create(fortress ? "pve-zone" : "vehicle-yard"), FindLevel);
-            if (problems.Count > 0) throw new ArgumentException("not accepted: " + string.Join("; ", problems));
             string id = bp.ContentId();
             bool added;
-            string full = store.Add(id, bp.Name, who, bp.ToText(), DateTime.UtcNow, out added);
+            string full = store.Add(id, bp.Name, who, bp.ToText(), DateTime.UtcNow, out added, problems.Count == 0);
             if (full != null) throw new InvalidOperationException("not accepted: " + full);
-            if (added) Console.WriteLine(noun + " saved: " + id + " '" + bp.Name + "' by " + who);
-            await ctx.Response.WriteAsync("ok " + id);
+            if (added) Console.WriteLine(noun + " saved: " + id + " '" + bp.Name + "' by " + who + (problems.Count == 0 ? "" : " (incomplete: not shared)"));
+            await ctx.Response.WriteAsync("ok " + id + (problems.Count == 0 ? "" : "\nincomplete: " + string.Join("; ", problems)));   // 第一行是编号；不合规的第二行说缺什么
             return;
         }
         if (path.Length > root.Length + 1 && method == "DELETE")
@@ -250,7 +252,9 @@ static partial class Program
         }
         if (path.Length > root.Length + 1 && method == "GET")
         {
-            string text = store.Blueprint(path.Substring(root.Length + 1));
+            // 带了身份的：自己存的不合规的也拿得到；别的只拿得到分享出来的（合规的，TPL-R53）
+            string asker = IdentityOf(ctx.Request.Query);
+            string text = asker != null ? store.Usable(path.Substring(root.Length + 1), asker) : store.Blueprint(path.Substring(root.Length + 1));
             if (text == null) { await Say(ctx, 404, "no such " + noun); return; }
             await ctx.Response.WriteAsync(text);
             return;

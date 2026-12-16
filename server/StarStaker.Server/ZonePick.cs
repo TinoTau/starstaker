@@ -32,7 +32,7 @@ static partial class Program
         {
             if (!entry.ZoneSwappable) throw new ArgumentException("fort= goes with mode=pve, visit or infiltration");   // 产区闲逛（安保测试）、渗透测试也能用玩家的堡垒：进它挂的内部关卡
             string id = q["fort"].ToString();
-            string text = forts.Blueprint(id);
+            string text = forts.Usable(id, IdentityOf(q));   // 自己存的（不合规的开不了局：下面登记时报缺什么）或别人分享的（TPL-R53）
             if (text == null) throw new ArgumentException("there is no saved fortress '" + id + "'");
             zp.FortSet = "Pve.Fort.Layout=" + Forts.Register(Blueprint.Parse(text), MatchRuleSet.Create("pve-zone"));
         }

@@ -148,7 +148,7 @@ namespace StarStaker.P0c
             {
                 var b = bodies[orbitBody];
                 Line(ref y, "<b>" + NameOf(b) + "</b>   " + L("60 zones   civilisation level ", "60 个产区   文明等级 ") + ColonyWorld.CivLevelOf(b.Colony) + L("   one turn every 2 real hours", "   2 现实小时自转一圈"));
-                Line(ref y, L("mouse: look around   <b>Enter: land on the aimed zone</b>   H: my zones (press again for the next)   N: next built zone   left right arrows: previous / next zone   L: down to low altitude   Backspace: leave orbit", "鼠标：绕着星球看   <b>回车：降落</b>   H：我的产区（再按换下一个）   N：下一个有建筑的   左右方向键：上一号下一号   L：降到低空   Backspace：离开轨道"));
+                Line(ref y, L("drag to turn the planet (it snaps to the nearest zone)   tap a marker to go to your zone   buttons below: land, low altitude, leave", "按住拖动转星球（松开吸附到最近的产区）   点标记转到自己的产区   底下的按钮：降落、低空、离开轨道"));
                 if (selZone >= 0)
                 {
                     var z = b.Zones[selZone];
@@ -160,7 +160,8 @@ namespace StarStaker.P0c
             }
             else Line(ref y, mode == Mode.Warp ? L("in subspace nothing can be hit on the way", "亚空间里不会撞到沿途的星球") : L("the flight over the wilderness stands in for loading", "飞越荒野的这一段就是加载"));
 
-            if (Cursor.lockState == CursorLockMode.Locked && mode == Mode.Orbit)
+            if (mode == Mode.Orbit) OrbitMarks(w, h);
+            if (mode == Mode.Orbit)
             {
                 GUI.DrawTexture(new Rect(w * 0.5f - 1f, h * 0.5f - 7f, 2f, 14f), Texture2D.whiteTexture);
                 GUI.DrawTexture(new Rect(w * 0.5f - 7f, h * 0.5f - 1f, 14f, 2f), Texture2D.whiteTexture);
@@ -181,6 +182,35 @@ namespace StarStaker.P0c
                 GUI.color = Color.white;
             }
             GUI.Label(new Rect(8f, h - 26f, w - 16f, 22f), L("distances, orbital periods, ship speed and planet sizes here are placeholders, not rules", "这里的距离、公转周期、飞船速度、星球大小都是占位，不是规则"), label);
+        }
+
+        /// <summary>
+        /// 轨道上（TPL-R53）：自己的产区上方一个标记（占位：圆框里一个“我”字；以后换成玩家头像，好友的产区换成好友头像——好友还没做），点它镜头转过去；
+        /// 底下三个按钮：降落到准星对着的产区、降到低空、离开轨道（和回车、L、Backspace 同一段）。
+        /// </summary>
+        void OrbitMarks(float w, float h)
+        {
+            var b = bodies[orbitBody];
+            if (OwnerOf != null && cam != null)
+            {
+                var spin = Spin(b); Vector3 toCam = (cam.transform.position - b.Pos).normalized;
+                for (int i = 0; i < b.Zones.Length; i++)
+                {
+                    if (OwnerOf(b.IdOf(i)) != 1) continue;
+                    Vector3 d = spin * b.Zones[i].Dir;
+                    if (Vector3.Dot(d, toCam) < 0.2f) continue;   // 在星球背面
+                    Vector3 sp = cam.WorldToScreenPoint(b.Pos + d * (b.R + 3f));
+                    if (sp.z <= 0f) continue;
+                    var r = new Rect(sp.x - 22f, h - sp.y - 52f, 44f, 44f);
+                    if (GUI.Button(r, "<b>" + L("ME", "我") + "</b>")) AimAt(b, i);
+                }
+            }
+            float bw = 180f, by = h - 74f, bx = w * 0.5f - bw * 1.5f - 10f;
+            GUI.enabled = selZone >= 0;
+            if (GUI.Button(new Rect(bx, by, bw, 40f), L("land here", "降落"))) askLand = true;
+            if (GUI.Button(new Rect(bx + bw + 10f, by, bw, 40f), L("low altitude", "降到低空"))) askLow = true;
+            GUI.enabled = true;
+            if (GUI.Button(new Rect(bx + 2f * (bw + 10f), by, bw, 40f), L("leave orbit", "离开轨道"))) askLeave = true;
         }
 
         /// <summary>星图：俯视整个星系，位置与实际一致（WLD-33）。</summary>

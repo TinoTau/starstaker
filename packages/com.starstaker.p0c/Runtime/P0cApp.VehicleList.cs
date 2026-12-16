@@ -21,7 +21,7 @@ namespace StarStaker.P0c
             foreach (var f in vedList)
             {
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button(f[1] + "  (" + f[0].Substring(0, 6) + ")")) StartCoroutine(VedOpen(f[0]));
+                if (GUILayout.Button(f[1] + "  (" + f[0].Substring(0, 6) + ")" + (f.Length > 2 && f[2] == "incomplete" ? T("  not valid, not shared", "  不合规，不能分享") : ""))) StartCoroutine(VedOpen(f[0]));
                 // 删掉存着的这一份（ARC-R337），先问一句（ARC-R338）：点 delete 变成 “sure?”，再点才删；点别的一行或关掉列表就不问了
                 string id = f[0];
                 if (vedDeleteAsk != id) { if (GUILayout.Button("delete", GUILayout.Width(60))) vedDeleteAsk = id; }
@@ -38,7 +38,7 @@ namespace StarStaker.P0c
 
         System.Collections.IEnumerator VedOpen(string id)
         {
-            return Http("GET", "/" + VedKind + "/" + id,
+            return Http("GET", "/" + VedKind + "/" + id + "?" + IdentityQuery(),   // 带上身份：自己存的不合规的也拿得到（TPL-R53）
                 text =>
                 {
                     ved = VehicleEditor.FromBlueprint(Blueprint.Parse(text)); vedSel = -1; vedOpenList = false;

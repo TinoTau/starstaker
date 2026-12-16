@@ -260,6 +260,19 @@ namespace StarStaker.Sim
         /// </summary>
         public static List<string> UploadProblems(Blueprint bp, bool fortress, MatchRuleSet rules, Func<string, LevelBlueprint> findLevel = null)
         {
+            var problems = CatalogueProblems(bp, fortress);
+            if (problems.Count > 0) return problems;
+            if (fortress) problems.AddRange(Sim.FortSpec.Of(bp, rules, findLevel).Problems);
+            else problems.AddRange(VehicleSpec.Of(bp, rules.Vehicles).Problems);
+            return problems;
+        }
+
+        /// <summary>
+        /// 零件都是目录里的、尺寸对、机构走的距离在范围里（ARC-R248）：不合这几条的蓝图存不了（不是编辑器搭出来的）。
+        /// 合了这几条、但不合堡垒或载具的规矩（UploadProblems 剩下的那些）的照样存得了，只是不能分享（TPL-R53）。
+        /// </summary>
+        public static List<string> CatalogueProblems(Blueprint bp, bool fortress)
+        {
             var problems = new List<string>();
             var pieces = fortress ? FortCatalogue : Catalogue;
             for (int i = 0; i < bp.Parts.Length && problems.Count == 0; i++)
@@ -272,9 +285,6 @@ namespace StarStaker.Sim
                 if (!known) problems.Add("part " + i + " is not a piece from the catalogue (pieces have fixed sizes)");
                 else if (p.Class == PartClass.Vehicle && TravelRange(p.Vehicle, out lo, out hi) && (p.Travel < lo || p.Travel > hi)) problems.Add("part " + i + " moves further than a " + p.Vehicle.ToString().ToLowerInvariant() + " can (" + lo.ToString("0") + " to " + hi.ToString("0") + ")");
             }
-            if (problems.Count > 0) return problems;
-            if (fortress) problems.AddRange(Sim.FortSpec.Of(bp, rules, findLevel).Problems);
-            else problems.AddRange(VehicleSpec.Of(bp, rules.Vehicles).Problems);
             return problems;
         }
 

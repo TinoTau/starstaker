@@ -14,7 +14,7 @@ namespace StarStaker.Telemetry
         readonly SqliteConnection db;
         readonly object gate = new object();
 
-        public sealed class Entry { public string Id, Name, Owner; public DateTime Uploaded; }
+        public sealed class Entry { public string Id, Name, Owner; public DateTime Uploaded; public bool Complete = true; }
 
         readonly string noun;   // 说给人听的叫法：vehicle、fortress
 
@@ -29,10 +29,14 @@ namespace StarStaker.Telemetry
                 c.CommandText = "CREATE TABLE IF NOT EXISTS vehicles (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, blueprint TEXT NOT NULL, uploaded TEXT NOT NULL);";
                 c.ExecuteNonQuery();
             }
+            // TPL-R53：“编辑器里存的蓝图必须合规，不合规的可以保存但不能分享”——complete 是 0 的只有存的人自己拿得到。老库没有这一列：补上，原来存的都算合规的（原来不合规的存不进来）
+            var have = new System.Collections.Generic.HashSet<string>();
+            using (var c = db.CreateCommand()) { c.CommandText = "PRAGMA table_info(vehicles)"; using (var r = c.ExecuteReader()) while (r.Read()) have.Add(r.GetString(1)); }
+            if (!have.Contains("complete")) using (var c = db.CreateCommand()) { c.CommandText = "ALTER TABLE vehicles ADD COLUMN complete INTEGER NOT NULL DEFAULT 1"; c.ExecuteNonQuery(); }
         }
 
-        /// <summary>存一辆（已经验证过的）。同一份蓝图已经在了：不重复存，返回 null（算成功），added 是 false。超了数量返回原因。</summary>
-        public string Add(string id, string name, string owner, string blueprint, DateTime now, out bool added)
+        /// <summary>存一辆（零件已经验证过的）。complete：合不合堡垒或载具的规矩（不合的只有存的人自己拿得到，TPL-R53）。同一份蓝图已经在了：不重复存，返回 null（算成功），added 是 false。超了数量返回原因。</summary>
+        public string Add(string id, string name, string owner, string blueprint, DateTime now, out bool added, bool complete = true)
         {
             added = false;
             if (!LevelStore.IdOk(id)) throw new ArgumentException(noun + " id must be 16 lowercase hex digits");
@@ -66,7 +70,8 @@ namespace StarStaker.Telemetry
                 }
                 using (var c = db.CreateCommand())
                 {
-                    c.CommandText = "INSERT INTO vehicles (id, name, owner, blueprint, uploaded) VALUES ($i, $n, $o, $b, $t)";
+                    c.CommandText = "INSERT INTO vehicles (id, name, owner, blueprint, uploaded, complete) VALUES ($i, $n, $o, $b, $t, $c)";
+                    c.Parameters.AddWithValue("$c", complete ? 1 : 0);
                     c.Parameters.AddWithValue("$i", id); c.Parameters.AddWithValue("$n", name ?? ""); c.Parameters.AddWithValue("$o", owner);
                     c.Parameters.AddWithValue("$b", blueprint); c.Parameters.AddWithValue("$t", now.ToString("o"));
                     c.ExecuteNonQuery();
@@ -83,22 +88,22 @@ namespace StarStaker.Telemetry
             lock (gate)
                 using (var c = db.CreateCommand())
                 {
-                    c.CommandText = "SELECT id, name, owner, uploaded FROM vehicles WHERE owner = $o ORDER BY uploaded DESC";
+                    c.CommandText = "SELECT id, name, owner, uploaded, complete FROM vehicles WHERE owner = $o ORDER BY uploaded DESC";
                     c.Parameters.AddWithValue("$o", owner);
                     using (var r = c.ExecuteReader())
-                        while (r.Read()) list.Add(new Entry { Id = r.GetString(0), Name = r.GetString(1), Owner = r.GetString(2), Uploaded = DateTime.Parse(r.GetString(3), null, System.Globalization.DateTimeStyles.RoundtripKind) });
+                        while (r.Read()) list.Add(new Entry { Id = r.GetString(0), Name = r.GetString(1), Owner = r.GetString(2), Uploaded = DateTime.Parse(r.GetString(3), null, System.Globalization.DateTimeStyles.RoundtripKind), Complete = r.GetInt64(4) != 0 });
                 }
             return list;
         }
 
-        /// <summary>这一辆的蓝图文本；没有返回 null。</summary>
+        /// <summary>这一辆的蓝图文本（分享出去的：谁都拿得到）；没有、或者是不合规的（只有存的人自己拿得到，TPL-R53）返回 null。</summary>
         public string Blueprint(string id)
         {
             if (!LevelStore.IdOk(id)) return null;
             lock (gate)
                 using (var c = db.CreateCommand())
                 {
-                    c.CommandText = "SELECT blueprint FROM vehicles WHERE id = $i";
+                    c.CommandText = "SELECT blueprint FROM vehicles WHERE id = $i AND complete <> 0";
                     c.Parameters.AddWithValue("$i", id);
                     return c.ExecuteScalar() as string;
                 }
@@ -116,6 +121,9 @@ namespace StarStaker.Telemetry
                     return c.ExecuteScalar() as string;
                 }
         }
+
+        /// <summary>who 能用的这一份：他自己存的（合不合规都行），或者别人分享出来的（合规的）；都不是返回 null。</summary>
+        public string Usable(string id, string who) { return BlueprintOf(id, who) ?? Blueprint(id); }
 
         /// <summary>删掉自己存的一份（ARC-R337）。返回 null 是删了；否则是原因（没有这一份、不是你的）。</summary>
         public string Delete(string id, string owner)
