@@ -29,6 +29,10 @@ namespace StarStaker.Sim.Net
                     r.Done(); GearSeq++;
                     break;
                 }
+                case Proto.SFortLayout: ReadFortLayout(ref r); break;
+                case Proto.SBuild: ReadBuild(ref r); break;
+                case Proto.SFunds: ReadFunds(ref r); break;
+                case Proto.SGarage: ReadGarage(ref r); break;
                 case Proto.SVehicleDef:
                 {
                     // 这一局多了一种载具单位（ARC-R250）：用和服务器同一个函数加，编号必须一样

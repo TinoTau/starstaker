@@ -104,6 +104,19 @@ namespace StarStaker.Telemetry
                 }
         }
 
+        /// <summary>owner 自己存的这一份的蓝图文本；没有这一份、不是他存的返回 null（对局里当场建造只能用自己存的，TPL-R24）。</summary>
+        public string BlueprintOf(string id, string owner)
+        {
+            if (!LevelStore.IdOk(id) || owner == null) return null;
+            lock (gate)
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "SELECT blueprint FROM vehicles WHERE id = $i AND owner = $o";
+                    c.Parameters.AddWithValue("$i", id); c.Parameters.AddWithValue("$o", owner);
+                    return c.ExecuteScalar() as string;
+                }
+        }
+
         /// <summary>删掉自己存的一份（ARC-R337）。返回 null 是删了；否则是原因（没有这一份、不是你的）。</summary>
         public string Delete(string id, string owner)
         {

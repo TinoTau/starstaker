@@ -120,8 +120,7 @@ namespace StarStaker.Telemetry
             CheckKey(player);
             return Atomic(() =>
             {
-                var z = Read(player);
-                if (z == null) throw new InvalidOperationException("player " + player + " has no warehouse to sell from");
+                var z = Read(player, ZoneId.None);
                 if (Orders("seller = $v", player).Count >= MaxOrdersEach) throw new InvalidOperationException("you already have " + MaxOrdersEach + " orders up; cancel one first");
                 long id = InsertOrder(player, material, count, price);   // 先查数对不对
                 if (z.Materials[material] < count) throw new InvalidOperationException("the warehouse holds " + z.Materials[material] + " of that material, not " + count);
@@ -147,8 +146,7 @@ namespace StarStaker.Telemetry
                 var mine = Orders("id = $v", id);
                 if (mine.Count != 1 || mine[0].Seller != player) throw new InvalidOperationException("you have no order " + id);
                 var found = mine[0];
-                var z = Read(player);
-                if (z == null) throw new InvalidOperationException("player " + player + " has no warehouse to return the materials to");
+                var z = Read(player, ZoneId.None);
                 TakeFromOrder(id, found.Count, found.Count);
                 z.Materials[found.Material] += found.Count;
                 Write(z);
@@ -196,8 +194,7 @@ namespace StarStaker.Telemetry
             long spent = 0;
             int got = Atomic(() =>
             {
-                var z = Read(player);
-                if (z == null) throw new InvalidOperationException("player " + player + " has no warehouse to put the materials in");
+                var z = Read(player, ZoneId.None);
                 long before = z.Coins;
                 int n = BuyFor(z, material, want);
                 spent = before - z.Coins;

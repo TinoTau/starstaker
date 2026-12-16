@@ -186,12 +186,13 @@ namespace StarStaker.Sim
             var pr = Rules.Pods;
             int fielded = 0;
             for (int i = Pods[f].First; i < Pods[f].First + pr.TotalUnits; i++) if (E[i].Alive || podOf[i] != 0) fielded++;
+            bool broke = false;   // 该出一台了但没人付得起（当场建造的对局，TPL-R33“素材不够就停产”）：已经造好的不再等凑满一舱，直接发
             if (fielded + Pods[f].Waiting < pr.TotalUnits && Tick >= Pods[f].NextProduceTick)
             {
-                Pods[f].Waiting++;
-                Pods[f].NextProduceTick = Tick + Ticks(pr.ProduceEverySec);
+                if (PayForWorkshopRobot(f)) { Pods[f].Waiting++; Pods[f].NextProduceTick = Tick + Ticks(pr.ProduceEverySec); }
+                else broke = true;
             }
-            if (Pods[f].Waiting < pr.PodSize && (Pods[f].Waiting == 0 || fielded + Pods[f].Waiting < pr.TotalUnits)) return;
+            if (Pods[f].Waiting < pr.PodSize && (Pods[f].Waiting == 0 || (fielded + Pods[f].Waiting < pr.TotalUnits && !broke))) return;
             // 信标不再合法（不在堡垒旁，附近也没有己方机器人）就回到默认落点（GDD-06-R054）
             if (!BeaconValid(f, Beacon[f])) { Beacon[f] = DefaultBeacon(f); Emit(MatchEventType.BeaconPlaced, f, 0, Beacon[f]); }
             int n = Math.Min(pr.PodSize, Pods[f].Waiting), taken = 0;
@@ -200,7 +201,7 @@ namespace StarStaker.Sim
             for (int i = Pods[f].First; i < Pods[f].First + pr.TotalUnits && taken < n; i++)
             {
                 if (E[i].Alive || podOf[i] != 0) continue;
-                E[i].Unit = unit; podOf[i] = podSerial; taken++; EnhanceRobot(i, Pods[f].PodsUsed);
+                E[i].Unit = unit; podOf[i] = podSerial; taken++; EnhanceRobot(i, Pods[f].PodsUsed); RobotLaunched(i);
             }
             drops.Add(new PendingDrop { Faction = f, LandTick = Tick + Ticks(pr.DropDelaySec), Serial = podSerial, N = n, Pos = Beacon[f] });
             Pods[f].Waiting -= n; Pods[f].PodsUsed++;
@@ -229,7 +230,7 @@ namespace StarStaker.Sim
                 {
                     if (podOf[i] != dr.Serial) continue;
                     podOf[i] = 0;
-                    Vec2 at = FindFree(Terrain.MainRoom, dr.Pos, Rules.Pods.LandingSpread);
+                    Vec2 at = dr.Exact ? dr.Pos : FindFree(Terrain.MainRoom, dr.Pos, Rules.Pods.LandingSpread);
                     Spawn(i, EntityKind.Robot, dr.Faction, E[i].Unit, Terrain.MainRoom, at, true); // 整个实体重新开始：被打掉的机器人让出的编号上不留旧状态
                     if (Terrain.FortLift.Length > 0) { E[i].M.Y = Terrain.FieldHeight(at.X, at.Z); E[i].M.PeakY = E[i].M.Y; }   // 空中堡垒底下：机器人落在地面上，不落进头顶浮着的屋子里（它们进不了屋、也用不了光柱，ARC-R410；r320）
                     E[i].OrderPos = Pods[dr.Faction].RallySet ? Rally[dr.Faction] : at; // 没下过集合点就在落点待命（GDD-06-R053）

@@ -72,7 +72,7 @@ namespace StarStaker.Sim
         /// <summary>一小段弹道（a 到 b）最先撞上堡垒的哪一块零件（还挡着的）；没有撞上返回 -1。</summary>
         public int FortSolidHit(Vec2 a, float ay, Vec2 b, float by)
         {
-            if (!HasFort || FortBuildingMask == 0) return -1;
+            if (!HasFort || FortBuildingMask.IsEmpty) return -1;
             int hit = -1; float best = 1f;
             Vec3 from = new Vec3(a.X, ay, a.Z), dir = new Vec3(b.X - a.X, by - ay, b.Z - a.Z);
             for (int i = 0; i < Fort.Solids.Items.Length; i++)

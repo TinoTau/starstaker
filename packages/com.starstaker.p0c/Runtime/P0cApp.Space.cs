@@ -18,6 +18,10 @@ namespace StarStaker.P0c
 
         // ---- 产区归属与占领登记（STN-R51；服务器 GET /colony、POST /colony/claim）
         readonly HashSet<ZoneId> colonyMine = new HashSet<ZoneId>(), colonyOther = new HashSet<ZoneId>(), claimMine = new HashSet<ZoneId>(), claimOther = new HashSet<ZoneId>();
+        // 有主人的产区堡垒的轮廓（TPL-R38：轨道上、低空都画；TPL-R42、R43：服务器每颗星球一份记录、五分钟更新）：每颗星球取一次，过了五分钟才再取
+        readonly Dictionary<ZoneId, byte[]> colonyOutlines = new Dictionary<ZoneId, byte[]>();
+        readonly Dictionary<int, float> outlinesFetched = new Dictionary<int, float>();   // 星球 → 上一次取到的时刻（Time.realtimeSinceStartup）
+        const float OutlineEverySec = 300f;
         ZoneId claimSlot = ZoneId.None;   // 正要连的是占领第几号产区的那一局（只在发起连接的那一下用）
         string zoneNotice = ""; float zoneNoticeUntil;   // 产区里屏幕上方的一行通知（登记的回答、被别人占领时的提醒）
 
@@ -28,7 +32,7 @@ namespace StarStaker.P0c
         {
             yield return Http("GET", "/colony?" + IdentityQuery(), text =>
             {
-                colonyMine.Clear(); colonyOther.Clear(); claimMine.Clear(); claimOther.Clear();
+                colonyMine.Clear(); colonyOther.Clear(); claimMine.Clear(); claimOther.Clear(); myZones.Clear();
                 foreach (string line in text.Split('\n'))
                 {
                     string[] f = line.Trim().Split(' ');
@@ -36,14 +40,39 @@ namespace StarStaker.P0c
                     if (f.Length != 4 || ColonyWorld.PlanetIndex(f[1]) < 0 || !int.TryParse(f[2], out n)) continue;   // zone 星球 编号 mine|other；claiming 星球 编号 mine|other
                     var slot = new ZoneId(ColonyWorld.PlanetIndex(f[1]), n);
                     if (!slot.Valid) continue;
-                    if (f[0] == "zone") (f[3] == "mine" ? colonyMine : colonyOther).Add(slot);
+                    if (f[0] == "zone") { (f[3] == "mine" ? colonyMine : colonyOther).Add(slot); if (f[3] == "mine") myZones.Add(slot); }
                     else if (f[0] == "claiming") (f[3] == "mine" ? claimMine : claimOther).Add(slot);
                 }
             }, why => { });
         }
 
+        /// <summary>每颗殖民星球的堡垒轮廓记录（GET /colony/outlines?planet=）：五分钟内取过的不再取；取到一颗就让星系场景重画。取不到的留着上一次的。</summary>
+        System.Collections.IEnumerator LoadOutlines()
+        {
+            for (int p = 0; p < ColonyWorld.Planets.Length; p++)
+            {
+                float at;
+                if (outlinesFetched.TryGetValue(p, out at) && Time.realtimeSinceStartup - at < OutlineEverySec) continue;
+                int planet = p;
+                yield return Http("GET", "/colony/outlines?" + IdentityQuery() + "&planet=" + ColonyWorld.Planets[planet], text =>
+                {
+                    foreach (var gone in new List<ZoneId>(colonyOutlines.Keys)) if (gone.Planet == planet) colonyOutlines.Remove(gone);
+                    foreach (string line in text.Split('\n'))
+                    {
+                        string[] f = line.Trim().Split(' ');
+                        int n;
+                        if (f.Length != 2 || !int.TryParse(f[0], out n)) continue;   // 编号 轮廓文字
+                        try { colonyOutlines[new ZoneId(planet, n)] = ZoneOutline.Parse(f[1]); }
+                        catch (System.FormatException e) { Debug.LogWarning("[space] the outline of zone " + n + " could not be read: " + e.Message); }
+                    }
+                    outlinesFetched[planet] = Time.realtimeSinceStartup;
+                    if (space != null) space.OutlinesChanged();
+                }, why => { });
+            }
+        }
+
         /// <summary>现在落的这个产区能不能登记占领：在木卫三上、不是自己的、不是占位堡垒的、还没有主人。</summary>
-        bool CanClaimHere { get { return landedSlot.Valid && landedSlot != ColonyWorld.MyZone && !ColonyWorld.IsPlaceholder(landedSlot) && !colonyMine.Contains(landedSlot) && !colonyOther.Contains(landedSlot); } }
+        bool CanClaimHere { get { return landedSlot.Valid && !ColonyWorld.IsPlaceholder(landedSlot) && !colonyMine.Contains(landedSlot) && !colonyOther.Contains(landedSlot); } }
 
         /// <summary>
         /// 在运输船旁边向空间站登记、占领这个无主产区（STN-R51）：问服务器；通过了就断开游历、开占领的那一局 PvE（文明等级是星球定的，STN-R52；代打队友按上次选的）；
@@ -98,25 +127,28 @@ namespace StarStaker.P0c
             var go = new GameObject("StarSystem");
             space = go.AddComponent<StarSystemApp>();
             space.Hosted = true; space.TextFont = cjkFont; space.UseCamera = cam;
-            space.MyLayout = zone != null ? zone.Layout : null;
+            bool mine = zone != null && zone.Slot.Valid && zone.Mine;
+            space.MyZone = mine ? zone.Slot : ZoneId.None;
+            space.OwnedOutline = slot => { byte[] o; return colonyOutlines.TryGetValue(slot, out o) ? o : null; };
             space.StartAtColony = orbit; space.StartZone = landedSlot;
             space.OnLand = SpaceLand; space.OnDock = SpaceDock; space.OnLandAt = SpaceLandAt;
             space.StartLow = low && landedSlot.Valid; space.StartX = lowX; space.StartZ = lowZ;
             space.MyRules = MyZoneVisitRules();
             space.OwnerOf = slot => colonyMine.Contains(slot) ? 1 : colonyOther.Contains(slot) ? 2 : 0;
             space.BeingClaimed = slot => claimOther.Contains(slot) || claimMine.Contains(slot);
-            StartCoroutine(LoadColony());   // 进宇宙时取一遍归属（取到之前按上一次的）
+            StartCoroutine(LoadColony());     // 进宇宙时取一遍归属（取到之前按上一次的）
+            StartCoroutine(LoadOutlines());   // 堡垒轮廓：每颗星球一份记录，五分钟内取过的不再取
         }
 
         /// <summary>自己产区的游历规则集（地貌、种子、立着的那一座）：低空飞到自己产区上空时，星系场景用它判断哪里能落。没有产区是 null。</summary>
         MatchRuleSet MyZoneVisitRules()
         {
-            if (zone == null) return null;
+            if (zone == null || !zone.Slot.Valid || !zone.Mine) return null;
             try
             {
                 var p = MatchRuleSet.Create("zone-visit").Params;
                 p.Landform = zone.Landform; p.TerrainSeed = zone.Seed;
-                p.Tuning = new[] { "Pve.Fort.Layout=" + (zone.Layout.Parts.Length == 0 ? Forts.None : Forts.RegisterZone(zone.Layout, zoneRules)) };
+                p.Tuning = new[] { "Pve.Fort.Layout=" + (zone.Layout.Parts.Length == 0 ? Forts.None : Forts.RegisterZone(zone.Layout, zoneRules, true)) };
                 return MatchRuleSet.Create("zone-visit", p);
             }
             catch (System.Exception e) { Debug.LogWarning("[space] my zone could not be read for the low flight: " + e.Message); return null; }
@@ -128,6 +160,7 @@ namespace StarStaker.P0c
         System.Collections.IEnumerator SpaceFromStation()
         {
             LeaveStationQuietly();
+            zoneWant = ZoneId.None;
             yield return LoadZone();
             landedSlot = ZoneId.None;
             EnterSpace(false);
@@ -141,7 +174,7 @@ namespace StarStaker.P0c
             EnterSpace(true, low, from.X, from.Z);
         }
 
-        /// <summary>在轨道上选了一个产区降落：自己的那一号走“我的产区”，别的连到那一号的游历（占位堡垒或空地）。</summary>
+        /// <summary>在轨道上选了一个产区降落：有主人的走“有主人的产区”那条路（FlyToZone），别的连到那一号的游历（占位堡垒或空地）。</summary>
         void SpaceLand(ZoneId slot)
         {
             landAt = new Vector2(-1f, -1f);
@@ -158,7 +191,8 @@ namespace StarStaker.P0c
         void LandIn(ZoneId slot)
         {
             LeaveSpace();
-            if (slot == ColonyWorld.MyZone) { FlyToMyZone("visit"); return; }
+            // 有主人的产区（自己的、别人的）：地貌、种子、堡垒是服务器存着的，先取回再连（TPL-R37）；别人的只能游历
+            if (colonyMine.Contains(slot) || colonyOther.Contains(slot)) { FlyToZone(slot, "visit"); return; }
             BeginTravel(T("transport ship: landing in zone ", "运输船：降落在" + ColonyWorld.PlanetsZh[slot.Planet] + "的产区 ") + slot.Number);
             mode = System.Array.IndexOf(ModeKeys, "visit"); pveZone = false; pveFort = null; playingLevel = null; joinMsg = "";
             colonySlot = slot; Connect(); colonySlot = ZoneId.None;

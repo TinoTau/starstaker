@@ -120,6 +120,8 @@ namespace StarStaker.Sim
         public GrowthKind Growth;
         public InfiltrationMode? Infiltration;
         public bool ArriveByShip;
+        /// <summary>游历：看得到这一号产区的停车场和展示位上的模特（TPL-R43、R44、R50）。</summary>
+        public bool ShowsZoneKeeps;
 
         /// <summary>这一局自己的细项（只有这一局才有的数值）。</summary>
         public Action<MatchRuleSet> Detail;

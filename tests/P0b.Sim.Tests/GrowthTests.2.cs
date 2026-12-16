@@ -168,7 +168,7 @@ namespace StarStaker.Sim.Tests
             Assert.False(s.E[n].Alive);
             Assert.Equal(2, s.PickupCount); Assert.Equal(1, hides());
             Assert.Equal(1, log.Count(MatchEventType.MaterialDrop));
-            Assert.Equal(8, r.Materials.Length);
+            Assert.Equal(9, r.Materials.Length);   // TPL-R19：多了首领掉的稀有素材（原来是 8 种）
             // 同一种素材掉在近处叠成一堆，不另起一个
             Kill(s, p, Native(s, p, Grunt, 13f));
             int piles = 0;
@@ -392,6 +392,7 @@ namespace StarStaker.Sim.Tests
             {
                 var r = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Plain, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, LagCompMaxMs = 350f,
                     Tuning = new[] { "Pods.PodEnhance=" + enhance, "Pods.ProduceEverySec=0.05", "Pods.TotalUnits=30" } });
+                r.Pve.Build.RobotCostCommon = 0; r.Pve.Build.RobotCostCore = 0;   // 这条测的不是机器人的价钱：车间出机器人不收素材（默认每台 2 普通 + 1 高级，从带进对局的仓库扣，TPL-R32 至 R34）
                 r.Pve.SpawnBasePerSec = 0f; r.Pve.SpawnRampPerMin = 0f; r.Pve.Animals.FirstSec = 1e6f; r.Pve.HurricaneEverySec = 1e6f; r.Pve.MatchSec = 1e5f; r.Pve.EliteEverySec = 5e4f;
                 return r;
             };

@@ -1,8 +1,8 @@
 // 可殖民星球上的产区：每颗星球 60 个，一个产区用“星球 + 1 到 60 的编号”来指（TPL-R06：“产区号不要自增长，按星球+编号1-60即可”；WLD-07、41 每颗可殖民星球固定 60 个产区）。
 // 木卫三：第一颗殖民星球（STN-R45），先定 1 级（占位）；土卫二：5 级文明（TPL-R05）。
 // 土著堡垒只在 4 至 5 级文明的星球上随机有（TPL-R04：“带堡垒的无主产区是4-5级文明星球随机生成的，不一定每个产区都有”）。
-// 这一版的占位：每个人看到自己的产区都是木卫三 1 号（MyZone）；木卫三上 PlaceholderNumbers 那几号立着固定的占位堡垒，当作“别人的产区”；
-// 其余的是没人的空地（能降落参观，WLD-103a）。每个产区的地貌、种子由星球和编号定，两端各算一遍结果一样。
+// 这一版的占位：木卫三上 PlaceholderNumbers 那几号立着固定的占位堡垒，当作“别人的产区”；其余的是没人的空地（能降落参观，WLD-103a），
+// 没有主人时地貌、种子由星球和编号定，两端各算一遍结果一样。有了主人的产区，地貌、种子、立着的那一座存在服务器上（TPL-R37，EstateStore）。
 using System;
 using System.Collections.Generic;
 
@@ -56,12 +56,10 @@ namespace StarStaker.Sim
         public static IEnumerable<ZoneId> All() { for (int p = 0; p < Planets.Length; p++) for (int n = 1; n <= Zones; n++) yield return new ZoneId(p, n); }
 
         /// <summary>这个无主产区上有没有土著堡垒（TPL-R04：只在 4 至 5 级文明的星球上，随机，不是每个都有）。占位的比例：一成五。</summary>
-        public static bool IsNative(ZoneId z) { return CivLevelOf(z) >= 4 && !IsPlaceholder(z) && z != MyZone && Hash(Mix(z) + 5000) % 100u < 15u; }
+        public static bool IsNative(ZoneId z) { return CivLevelOf(z) >= 4 && !IsPlaceholder(z) && Hash(Mix(z) + 5000) % 100u < 15u; }
         /// <summary>占领某个无主产区的那一局 PvE 的规则集的名字（STN-R51）：前缀加“星球名:编号”。</summary>
         public const string ClaimPrefix = "colony-claim:";
         public static string ClaimName(ZoneId z) { Check(z); return ClaimPrefix + z; }
-        /// <summary>自己的产区是哪一个（占位：分配规则还没有）。</summary>
-        public static readonly ZoneId MyZone = new ZoneId(0, 1);
         /// <summary>木卫三上立着占位堡垒的那几号（“别人的产区”，占位）。</summary>
         public static readonly int[] PlaceholderNumbers = { 8, 20, 32, 44, 56 };
         /// <summary>某个产区的游历规则集的名字：前缀加“星球名:编号”。</summary>
@@ -77,7 +75,7 @@ namespace StarStaker.Sim
         public static Landform LandformOf(ZoneId z)
         {
             Check(z);
-            if (IsPlaceholder(z) || z == MyZone || IsNative(z)) return Landform.Plain;
+            if (IsPlaceholder(z) || IsNative(z)) return Landform.Plain;
             uint h = Hash(Mix(z)) % 100u;
             return h < 40u ? Landform.Plain : h < 60u ? Landform.Canyon : h < 75u ? Landform.Desert : h < 90u ? Landform.Ruins : Landform.Archipelago;
         }

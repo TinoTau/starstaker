@@ -227,7 +227,13 @@ namespace StarStaker.Sim
             if (E[target].Faction != Rules.WildFaction || sourceFaction < 0 || Rules.IsHostile(sourceFaction, Rules.Pve.Defenders)) return;
             var g = Rules.Growth;
             Vec2 at = E[target].M.Pos; int room = E[target].M.Room;
-            if (IsBoss(target)) { DropCoins(room, at, g.BossCoins); return; }   // 首领：素材在部位上（HitPart），倒下时掉一堆钱（ARC-R345）
+            if (IsBoss(target))
+            {
+                // 首领：部位材料在部位上（HitPart）；倒下时掉一堆钱（ARC-R345）和稀有素材（TPL-R19）
+                DropCoins(room, at, g.BossCoins);
+                for (int k = 0; k < g.BossRareDrops; k++) DropMaterial(source, target, MatchRuleSet.MatHeart);
+                return;
+            }
             if (E[target].Unit == Rules.Pve.NativeElite)
             {
                 DropCoins(room, at, g.EliteCoins);

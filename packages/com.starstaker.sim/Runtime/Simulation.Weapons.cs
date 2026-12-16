@@ -208,11 +208,11 @@ namespace StarStaker.Sim
             // 数值与炸到单位的同一个（固定伤害；三角雷这类按比例的对建筑是 3%，SQD-08）
             // 爆炸按位置也伤到浮空组件（ARC-R410：流弹和范围伤害按位置照样伤到）
             for (int floats = Terrain.FortFloatsInBlast(at, y, radius), k = 0; floats != 0; k++, floats >>= 1) if ((floats & 1) != 0) DamageFloat(k, faction, amount);
-            int walls = Terrain.FortBuildingsInBlast(at, y, radius);
-            for (int k = 0; walls != 0; k++, walls >>= 1)
+            var walls = Terrain.FortBuildingsInBlast(at, y, radius);
+            for (int k = 0; !walls.IsEmpty && k < Terrain.FortBuildings; k++)
             {
                 int oe = octFirst + k;
-                if ((walls & 1) == 0 || !E[oe].Alive || !Rules.IsHostile(faction, E[oe].Faction)) continue;
+                if (!walls.Has(k) || !E[oe].Alive || !Rules.IsHostile(faction, E[oe].Faction)) continue;
                 Damage(owner, faction, band, oe, w, w.MaxShieldFraction > 0f ? MaxShieldOf(oe) * ShieldFractionAgainst(w, oe) : amount, seq, id, -1);
             }
             var shape = Terrain.ShapeOf(room);

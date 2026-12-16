@@ -49,8 +49,8 @@ namespace StarStaker.Sim
         /// <summary>载具的耐久（护盾）按重量算：每吨多少（占位）。</summary>
         public float ShieldPerTon = 120f;
         // ---- 对局里造载具（ARC-R250 至 R258） ----
-        /// <summary>组装要几秒（ARC-R258，用户 2026-12-13 19:51：“PVE里制造速度是给一个组装动画，10秒后可以使用”）。</summary>
-        public float BuildSec = 10f;
+        /// <summary>组装要几秒（TPL-R32“载具和机器人的摆放时间都是固定5秒”；原来是 ARC-R258 的 10 秒）。</summary>
+        public float BuildSec = 5f;
         /// <summary>一局里最多同时有几辆造出来的载具（实体的位置是开局时留好的；ARC-R254 说不限数量、只受代价约束，这是实现的上限，占位）。</summary>
         public int BuildSlots = 16;
         /// <summary>一局里最多有多少种不同的载具蓝图（每种在这一局的单位表里占一两格，还要发给每个人；占位）。</summary>
@@ -59,9 +59,12 @@ namespace StarStaker.Sim
         /// 每个零件花哪种素材、花几份（PvE，ARC-R251、R256“PVE里消耗的素材都用占位数字”；下标按 VehicleKind，素材是 MatchRuleSet.Materials 的序号）。
         /// PvP 不花（ARC-R257）。BuildCostScale 乘在份数上（0：不花，给测试用）。
         /// </summary>
+        /// 造车不看 CostMaterial（TPL-R32：载具收普通素材，外加一根稀有素材做的操纵杆——CostPartMaterial、CostStick*）；CostMaterial 只剩堡垒上的浮空组件等在用（PartCost.Of）。
         public int[] CostMaterial = { 1, 6, 2, 3, 4, 7, 2, 2, 3, 7, 2, 1, 7, 2, 2 };
         public int[] CostCount = { 1, 1, 1, 1, 2, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1 };
         public float BuildCostScale = 1f;
+        /// <summary>TPL-R32“兑换载具和机器人都是普通素材加稀有素材制造的操纵杆和机器人核心”：载具的每个零件收普通素材（份数照 CostCount），每辆另收一根操纵杆——稀有素材 CostStickCount 份（占位）。</summary>
+        public int CostPartMaterial = MatchRuleSet.MatHide, CostStickMaterial = MatchRuleSet.MatHeart, CostStickCount = 1;
         /// <summary>零件有几种（VehicleKind）：上面按种类的数组都这么长。</summary>
         public const int KindCount = 15;
         // ---- 攻击组件（ARC-R264、R268、R269、R271；数值都是占位，伤害不高：用户 2026-12-13 20:31“伤害不用很高，让用户体验到边开边打就可以了”） ----

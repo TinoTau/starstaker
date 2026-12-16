@@ -148,8 +148,9 @@ namespace StarStaker.Sim
 
         // ---- 素材（PVE-75：只结算并显示清单，不入库；内容全部占位，掉落表之后再定，PVE-46）----
         public float CommonDropChance = 0.3f;    // 小怪掉普通素材的概率
-        public float RareDropChance = 0.02f;     // 小怪掉稀有素材的概率（GDD-06-R004.1：PvE 机器人用普通怪物的稀有素材强化）
-        public int EliteRareDrops = 1;           // 每只精英掉这么多份稀有素材
+        public float RareDropChance = 0.02f;     // 小怪掉高级素材（native-core）的概率（TPL-R19“小怪掉普通素材和少量高级素材”；字段名是旧的叫法）
+        public int EliteRareDrops = 1;           // 每只精英掉这么多份高级素材（TPL-R19；字段名是旧的叫法）
+        public int BossRareDrops = 1;            // 每只首领倒下时掉这么多份稀有素材（native-heart，TPL-R19；占位）
         // ---- 货币（ARC-R345，用户 2026-12-14：“PVE土著精英和boss掉落在地上一堆钱，玩家经过的时候直接拾取”）：一堆有多少（占位）----
         public int EliteCoins = 20;              // 每只精英掉的一堆
         public int BossCoins = 200;              // 每个首领掉的一堆

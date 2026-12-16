@@ -27,7 +27,6 @@ namespace StarStaker.P0c
         Vector3 lowDir = Vector3.up, lowFwd = Vector3.forward;   // 船在星球上的位置（方向）与船头（都在星球自己的坐标里，不含自转）
         int lowZone = -1; Vec2 lowAt; ShipLandingKind lowKind;    // 船底下是第几号产区、产区里的哪一点、这里能不能落
         readonly Dictionary<ZoneId, SimTerrain> zoneGround = new Dictionary<ZoneId, SimTerrain>();
-        readonly Dictionary<int, Baked> zoneBaked = new Dictionary<int, Baked>();
         readonly List<Vector3> wildDir = new List<Vector3>(); readonly List<float> wildSize = new List<float>(); int wildBody = -1;
         float zoneSize = -1f;
 
@@ -71,7 +70,7 @@ namespace StarStaker.P0c
             if (zoneGround.TryGetValue(slot, out t)) return t;
             try
             {
-                var rules = slot == ColonyWorld.MyZone && MyRules != null ? MyRules : MatchRuleSet.Create(ColonyWorld.RuleName(slot));
+                var rules = slot == MyZone && MyRules != null ? MyRules : MatchRuleSet.Create(ColonyWorld.RuleName(slot));
                 t = new SimTerrain(rules.ArenaSize); t.LoadZone(rules);
             }
             catch (Exception e) { Debug.LogWarning("[star system] zone " + slot + " could not be built for the low flight: " + e.Message); t = null; }
@@ -149,19 +148,21 @@ namespace StarStaker.P0c
                 if (Vector3.Dot(zn.Dir, lowDir) < 0.86f) continue;
                 Vector3 d = spin * zn.Dir, centre = b.Pos + d * (b.R + 0.5f);
                 var rot = spin * PatchRot(zn);
-                if (zn.Layout != null)
+                if (zn.Outline != null)
                 {
-                    Baked baked;
-                    if (!zoneBaked.TryGetValue(i, out baked)) { baked = Bake.Run(zn.Layout, new Vec3(0f, 0f, 0f)); zoneBaked[i] = baked; }
-                    for (int s = 0; s < baked.Solids.Items.Length; s++)
-                    {
-                        var sd = baked.Solids.Items[s];
-                        bool port = baked.Parts[s].Class == PartClass.Facility && baked.Parts[s].Kind == FacilityKind.Port;
-                        float sx = Mathf.Max(0.05f, (sd.Max.X - sd.Min.X) * k), sz = Mathf.Max(0.05f, (sd.Max.Z - sd.Min.Z) * k), h = Mathf.Max(0.04f, (sd.Max.Y - sd.Min.Y) * k);
-                        Vector3 at = centre + rot * new Vector3(((sd.Min.X + sd.Max.X) * 0.5f - ZoneSize * 0.5f) * k, h * 0.5f, ((sd.Min.Z + sd.Max.Z) * 0.5f - ZoneSize * 0.5f) * k);
-                        DrawOne(cube, Matrix4x4.TRS(at, rot, new Vector3(sx, h, sz)), port ? Mat(new Color(0.25f, 0.62f, 0.68f)) : Mat(new Color(0.62f, 0.64f, 0.68f)));
-                        if (port) DrawOne(cube, Matrix4x4.TRS(at + rot * Vector3.up * (h * 0.5f + 0.005f), rot, new Vector3(sx * 0.45f, 0.01f, sz * 0.7f)), goldMat);   // 停机坪的标志（占位：一块黄的）
-                    }
+                    // 堡垒的粗略轮廓（ZoneOutline 的 16×16 格，TPL-R38“不需要那么精确”），照真实比例：一格一个方块，港口那几格画成停机坪
+                    int n = ZoneOutline.Grid; float cellM = ZoneSize / n;
+                    for (int z = 0; z < n; z++)
+                        for (int x = 0; x < n; x++)
+                        {
+                            byte c = zn.Outline[z * n + x];
+                            if (c == 0) continue;
+                            bool port = c == ZoneOutline.Port;
+                            float s = cellM * k * 0.92f, h = Mathf.Max(0.04f, ZoneOutline.Height(c) * k);
+                            Vector3 at = centre + rot * new Vector3(((x + 0.5f) * cellM - ZoneSize * 0.5f) * k, h * 0.5f, ((z + 0.5f) * cellM - ZoneSize * 0.5f) * k);
+                            DrawOne(cube, Matrix4x4.TRS(at, rot, new Vector3(s, h, s)), port ? Mat(new Color(0.25f, 0.62f, 0.68f)) : Mat(new Color(0.62f, 0.64f, 0.68f)));
+                            if (port) DrawOne(cube, Matrix4x4.TRS(at + rot * Vector3.up * (h * 0.5f + 0.005f), rot, new Vector3(s * 0.45f, 0.01f, s * 0.7f)), goldMat);   // 停机坪的标志（占位：一块黄的）
+                        }
                 }
                 if (i != lowZone) continue;
                 // 船底下的这个产区：水、天然障碍（建好了场地才有）
@@ -215,11 +216,10 @@ namespace StarStaker.P0c
         /// <summary>界面上说这一号是谁的。</summary>
         string WhoText(ZoneId slot)
         {
-            if (slot == ColonyWorld.MyZone) return L("YOUR ZONE", "你的产区");
             if (ColonyWorld.IsPlaceholder(slot)) return L("someone else's zone (placeholder)", "别人的产区（占位）");
             if (ColonyWorld.IsNative(slot) && (OwnerOf == null || OwnerOf(slot) == 0)) return L("nobody's, with a NATIVE FORTRESS on it", "无主产区，上面有土著堡垒");
             int owner = OwnerOf != null ? OwnerOf(slot) : 0;
-            if (owner == 1) return L("YOUR ZONE (claimed)", "你的产区（占领来的）");
+            if (owner == 1) return L("YOUR ZONE", "你的产区");
             if (owner == 2) return L("someone else's zone", "别人的产区");
             if (BeingClaimed != null && BeingClaimed(slot)) return L("being claimed by a player right now", "正有玩家在占领");
             return L("empty land, nobody's: register at your ship to claim it", "没人的空地：落地后在船边向空间站登记才能占领");

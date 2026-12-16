@@ -16,36 +16,39 @@ namespace StarStaker.Sim.Tests
         }
 
         [Fact]
-        public void InAPveMatchAVehicleIsAssembledAtTheWorkshopDoorForMaterialsAndCanBeDrivenAfterTenSeconds()
+        public void InAPveMatchAVehicleIsAssembledAtTheWorkshopDoorForMaterialsAndCanBeDrivenAfterFiveSeconds()
         {
             var r = Pve(); var s = new Simulation(r);
             int p = Outdoors.Out(s, s.JoinPlayer(r.Pve.Defenders, MatchRuleSet.UnitRifle)); s.Step();
             int unit = r.AddVehicleUnit(Vehicles.Buggy());
             Assert.Equal(unit, r.AddVehicleUnit(Blueprint.Parse(Vehicles.Buggy().ToText())));   // 同一份内容只加一次
-            // 价钱（占位数字）：四个轮子、一块车身、一个驾驶座
+            // 价钱（TPL-R32）：每个零件收普通素材（份数是占位数字），外加一根稀有素材做的操纵杆；别的素材都不收
             var cost = r.VehicleCost(Vehicles.Buggy());
-            Assert.Equal(4 * r.Vehicles.CostCount[(int)VehicleKind.Wheel], cost[r.Vehicles.CostMaterial[(int)VehicleKind.Wheel]]);
-            // 身上没素材：造不了
-            Assert.Equal(-1, s.BuildVehicle(p, unit));
-            // 有了素材：造得了，素材扣掉
+            int parts = 0; foreach (var part in Vehicles.Buggy().Parts) parts += r.Vehicles.CostCount[(int)part.Vehicle];
+            for (int m = 0; m < cost.Length; m++) Assert.Equal(m == MatchRuleSet.MatHide ? parts : m == MatchRuleSet.MatHeart ? 1 : 0, cost[m]);
+            // 仓库里没素材：造不了。背包里有也不算——要从带进对局的仓库扣（TPL-R34；原来是从背包扣，ARC-R251）
             int q = s.SlotOf[p];
             for (int m = 0; m < cost.Length; m++) s.MaterialsOf[q][m] = cost[m] + 1;
+            Assert.Equal(-1, s.BuildVehicle(p, unit));
+            // 仓库里有了：造得了，记在建造的账上（打完时从仓库扣），背包没动
+            var stock = new int[cost.Length]; for (int m = 0; m < cost.Length; m++) stock[m] = cost[m] + 1;
+            s.SetWarehouse(p, stock);
             int car = s.BuildVehicle(p, unit);
             Assert.True(car >= s.VehicleFirst);
-            for (int m = 0; m < cost.Length; m++) Assert.Equal(1, s.MaterialsOf[q][m]);
+            for (int m = 0; m < cost.Length; m++) { Assert.Equal(1, s.BuildFundsOf(q)[m]); Assert.Equal(cost[m], s.BuildSpentOf[q][m]); Assert.Equal(cost[m] + 1, s.MaterialsOf[q][m]); }
             Assert.True(s.E[car].IsCar && s.E[car].Alive && s.E[car].Unit == unit);
             // 在车间门口：堡垒里面、离车间不远
             var fort = s.Terrain.Fort; Vec2 shop = new Vec2(0f, 0f);
             foreach (var b in fort.Units) if (b.Kind == FacilityKind.VehicleWorkshop) shop = new Vec2((b.Min.X + b.Max.X) * 0.5f, (b.Min.Z + b.Max.Z) * 0.5f);
             Assert.InRange((s.E[car].M.Pos - shop).Len, 2f, 12f);
             Assert.True((s.E[car].M.Pos - s.Terrain.FortCentre).Len < (shop - s.Terrain.FortCentre).Len);   // 往堡垒里面挪出来
-            // 组装 10 秒：之前在车旁跳也坐不进去，之后坐得进去
+            // 组装 5 秒（TPL-R32）：之前在车旁跳也坐不进去，之后坐得进去
             uint seq = 0;
             Action<int, byte> run = (ticks, buttons) => { for (int t = 0; t < ticks; t++) { s.SubmitInput(p, InputCmd.From(new Vec2(0f, 0f), 0f, buttons), seq++, 0, -1f); s.Step(); } };
             Action putBeside = () => { s.E[p].M.Pos = s.E[car].M.Pos + new Vec2(r.Units[unit].Radius + 0.8f, 0f); s.E[p].M.Y = s.E[car].M.Y; s.E[p].M.VelY = 0f; s.E[p].M.PeakY = s.E[p].M.Y; };
             putBeside(); run(5, 0); run(1, InputCmd.Jump); run(2, 0);
             Assert.False(s.IsDriving(p));
-            run(r.TickHz * 10, 0);
+            run(r.TickHz * 5, 0);
             putBeside(); run(5, 0); run(1, InputCmd.Jump); run(2, 0);
             Assert.True(s.IsDriving(p));
             Assert.Equal(unit, s.E[p].Unit);

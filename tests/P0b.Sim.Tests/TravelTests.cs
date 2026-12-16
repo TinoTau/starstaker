@@ -97,7 +97,7 @@ namespace StarStaker.Sim.Tests
         {
             int a; var s = WithPort(out a); var t = s.Terrain;
             Assert.Equal(ShipLandingKind.Port, t.ShipLandingKind);
-            t.FortBuildingMask &= ~(1 << t.FortRooms[t.PortRoom].Building);   // 港口那一栋被毁
+            t.FortBuildingMask = t.FortBuildingMask.Without(t.FortRooms[t.PortRoom].Building);   // 港口那一栋被毁
             Assert.Equal(-1, t.PortRoom);
             t.PlaceShip(s.Rules);
             Assert.Equal(ShipLandingKind.OpenGround, t.ShipLandingKind);

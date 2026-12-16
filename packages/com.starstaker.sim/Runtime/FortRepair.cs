@@ -3,6 +3,7 @@
 //   R325 按零件价钱的比例修：修回一栋的 x 成，花这一栋零件价钱的 x 成（FortCost；倍数 RepairPriceScale 占位为 1）；
 //   R328 局内不会自动修：只有己方玩家在建筑附近才修，头上出现维修标志，每秒恢复 4%（RepairNearPerSec）；
 //   R329 局内修花的是地主仓库的素材：开局时带进对局（Pve.Fort.RepairStock），局内修了多少（RepairSpent）结算时从仓库扣；仓库带进来的用完了就不修。
+//   TPL-R35（2026-12-17）：上面 R329 的“另带一份（Pve.Fort.RepairStock）”取消了——修堡垒花的是站在旁边的那个人带进对局的仓库，和建造同一本账（FortBuild.Funds.cs）
 // 被打成废墟的建筑局内修不回来（Claude 先定：废墟复活会让刚冲进去的人卡在墙里；局外修，见 ZoneRepair）。
 using System;
 using System.Globalization;
@@ -11,18 +12,15 @@ namespace StarStaker.Sim
 {
     public sealed partial class Simulation
     {
-        /// <summary>局内维修花掉的素材（按序号，带小数；结算时按比例从地主仓库扣，零头记在产区里，R329、R333）。</summary>
-        public float[] RepairSpent = new float[0];
         /// <summary>这一 tick 正在修的建筑（位掩码）：头上画维修标志（R328），随 PvE 快照发给客户端。</summary>
-        public int FortRepairMask;
-        float[] repairStock = new float[0];     // 开局时从地主仓库带进来的素材（R329）
+        public BuildingSet FortRepairMask;
         float[][] buildingPrice;                // 每栋零件价钱合计，按素材序号（R325）
 
-        /// <summary>开局：按存着的损伤给每栋设耐久（R324），读进带来的维修素材（R329），算每栋的价钱。建筑实体刚生成之后调。</summary>
+        /// <summary>开局：按存着的损伤给每栋设耐久（R324），算每栋的价钱。建筑实体刚生成之后调。维修花的素材在带进对局的仓库那本账上（FortBuild.Funds.cs，TPL-R35）。</summary>
         void InitFortRepair()
         {
             var f = Rules.Pve.Fort; int n = Terrain.FortBuildings, mats = Rules.Materials.Length;
-            RepairSpent = new float[mats]; repairStock = new float[mats]; FortRepairMask = 0;
+            FortRepairMask = BuildingSet.None;
             buildingPrice = new float[n][];
             for (int k = 0; k < n; k++) buildingPrice[k] = new float[mats];
             for (int i = 0; i < Terrain.Fort.Parts.Length; i++)
@@ -30,9 +28,6 @@ namespace StarStaker.Sim
                 int m, c; PartCost.Of(Terrain.Fort.Parts[i], Rules, out m, out c);
                 buildingPrice[Terrain.Fort.UnitOfSolid[i]][m] += c * f.RepairPriceScale;
             }
-            float[] stock = ParseFloats(f.RepairStock, "Pve.Fort.RepairStock");
-            if (stock.Length != 0 && stock.Length != mats) throw new ArgumentException("Pve.Fort.RepairStock lists " + stock.Length + " materials; the game has " + mats);
-            for (int m = 0; m < stock.Length; m++) repairStock[m] = stock[m];
             float[] health = Terrain.FortStartHealth;   // 条数、取值在场地那里查过；废墟的那几栋场地已经按废墟放了（Fortress.cs AdoptFort）
             if (health == null) return;
             float full = Rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield;
@@ -60,10 +55,13 @@ namespace StarStaker.Sim
             return dx * dx + dz * dz;
         }
 
-        /// <summary>局内维修（R328）：每栋受损、没被毁的建筑，附近有活着的己方玩家就按 RepairNearPerSec 回耐久，花带进来的素材（R325、R329）；素材不够就修到够为止。</summary>
+        /// <summary>
+        /// 局内维修（R328）：每栋受损、没被毁的建筑，附近有活着的己方玩家就按 RepairNearPerSec 回耐久，花的是站在旁边的那个人带进对局的仓库（R325、R329；TPL-R35：和建造同一本账）；
+        /// 旁边有几个人：按席位先后第一个还付得起的人付。素材不够就修到够为止。
+        /// </summary>
         void StepFortRepair()
         {
-            FortRepairMask = 0;
+            FortRepairMask = BuildingSet.None;
             var f = Rules.Pve.Fort; int n = Terrain.FortBuildings;
             if (n == 0 || f.RepairNearPerSec <= 0f) return;
             float full = Rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield, dt = 1f / Rules.TickHz, reach = f.RepairReach;
@@ -71,23 +69,25 @@ namespace StarStaker.Sim
             {
                 int e = octFirst + k;
                 if (!E[e].Alive || E[e].Shield >= full) continue;
+                if ((FortDown[k] & BuildingDown.Constructing) != 0) continue;   // 还在建的不修：它的血跟着建造进度涨，挨打直接扣（TPL-R15）
                 var u = Terrain.Fort.Units[k];
-                bool near = false;
-                for (int q = 0; q < SlotEntity.Length && !near; q++)
+                float want = Math.Min(f.RepairNearPerSec * dt, 1f - E[e].Shield / full), frac = 0f;
+                var price = buildingPrice[k];
+                int payer = -1;
+                for (int q = 0; q < SlotEntity.Length && payer < 0; q++)
                 {
                     int p = SlotEntity[q];
-                    if (!E[p].Alive || !E[p].Deployed || E[p].Kind != EntityKind.Player || E[p].Faction != Rules.Pve.Defenders || Sheltered(p)) continue;   // 躲在指挥室里的人不算在建筑旁边
-                    near = FootprintDistSq(u.Min, u.Max, E[p].M.Pos) <= reach * reach;
+                    if (p < 0 || !E[p].Alive || !E[p].Deployed || E[p].Kind != EntityKind.Player || E[p].Faction != Rules.Pve.Defenders || Sheltered(p)) continue;   // 躲在指挥室里的人不算在建筑旁边
+                    if (FootprintDistSq(u.Min, u.Max, E[p].M.Pos) > reach * reach) continue;
+                    float can = want;
+                    for (int m = 0; m < price.Length; m++)
+                        if (price[m] > 0f) can = Math.Min(can, Math.Max(0f, RepairFundsOf(q, m)) / price[m]);
+                    if (can > 0f) { payer = q; frac = can; }
                 }
-                if (!near) continue;
-                float frac = Math.Min(f.RepairNearPerSec * dt, 1f - E[e].Shield / full);
-                var price = buildingPrice[k];
-                for (int m = 0; m < price.Length; m++)
-                    if (price[m] > 0f) frac = Math.Min(frac, Math.Max(0f, repairStock[m] - RepairSpent[m]) / price[m]);
-                if (frac <= 0f) continue;   // 带进来的素材用完了：不修，也不亮标志
-                for (int m = 0; m < price.Length; m++) RepairSpent[m] += price[m] * frac;
+                if (payer < 0) continue;   // 旁边没人，或者旁边的人带进来的素材都用完了：不修，也不亮标志
+                for (int m = 0; m < price.Length; m++) RepairSpentOf[payer][m] += price[m] * frac;
                 E[e].Shield = Math.Min(full, E[e].Shield + frac * full);
-                FortRepairMask |= 1 << k;
+                FortRepairMask = FortRepairMask.With(k);
             }
         }
 

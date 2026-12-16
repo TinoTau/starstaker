@@ -47,14 +47,18 @@ namespace StarStaker.P0c
         /// 从空间站的运输船去自己的产区（去向面板最上面的两个按钮）：modeKey 是 visit（落在产区里游历、经营）或 pve（直接开一局主动 PvE，STN-R37）。
         /// 断开空间站，照“我的产区”那条路连（JoinMyZone）。
         /// </summary>
-        void FlyToMyZone(string modeKey)
+        void FlyToMyZone(string modeKey) { FlyToZone(ZoneId.None, modeKey); }
+
+        /// <summary>去一个有主人的产区。slot：哪一号（在轨道上挑的，可能是别人的——只能游历）；None 是自己选中的那一个（homeSlot，没选过就是最早得到的）。</summary>
+        void FlyToZone(ZoneId slot, string modeKey)
         {
+            zoneWant = slot;
             LeaveStationQuietly();
             BeginTravel(modeKey == "pve"
                 ? T("transport ship: through subspace to the sky above your zone... teleporting into the command room", "运输船：穿过亚空间，抵达产区上空……传送进指挥室")
                 : T("transport ship: leaving the hangar... through subspace... landing in your zone", "运输船：离开机库……穿过亚空间……降落在产区"));
             mode = System.Array.IndexOf(ModeKeys, modeKey); pveZone = true; playingLevel = null; joinMsg = "";
-            landedSlot = ColonyWorld.MyZone;   // 自己的产区在木卫三上（占位：第几号见 ColonyWorld）
+            landedSlot = ZoneId.None;   // 取回产区以后才知道是哪一号（JoinMyZone）
             StartCoroutine(FlyJoin());
         }
 
@@ -62,14 +66,17 @@ namespace StarStaker.P0c
         System.Collections.IEnumerator FlyJoin() { travelJoining = true; yield return JoinMyZone(); travelJoining = false; }
 
         /// <summary>这一局是坐运输船来的（游历产区）：船停在 Terrain.ShipLanding，走回船边或港口才能走（STN-R35）。</summary>
-        bool CameByShip { get { return core.Rules != null && core.Rules.ArriveByShip && core.Terrain != null && core.Terrain.ShipLandingKind != ShipLandingKind.None; } }
+        /// <summary>占领无主产区时站在运输船旁（船边按 G 把背包里的素材都投进去，TPL-R20）。</summary>
+        bool AtClaimShip { get { return core.Rules != null && core.Rules.Pve.Ship && core.Terrain != null && core.Entity >= 0 && core.Alive && core.Terrain.AtShip(core.Predicted.Pos); } }
+        // 占领无主产区的那一局（Pve.Ship）：船是场上一个打得着的单位，照单位画（有血条），不画停着的那艘、也没有上船的菜单
+        bool CameByShip { get { return core.Rules != null && core.Rules.ArriveByShip && !core.Rules.Pve.Ship && core.Terrain != null && core.Terrain.ShipLandingKind != ShipLandingKind.None; } }
         /// <summary>自己的那艘船停在哪（STN-R51：各有各的船，只看得到自己的）：低空飞行时自己挑了落点就按挑的，否则是产区自动定的那一处。和服务器用的是同一个函数。</summary>
         ShipSpot MyShip { get { return core.Terrain.SpotFor(new Vec2(landAt.x, landAt.y), landAt.x >= 0f); } }
         bool AtZoneShip { get { return CameByShip && core.Entity >= 0 && core.Alive && MyShip.Near(core.Predicted.Pos); } }
         bool AtZonePort { get { return CameByShip && core.Entity >= 0 && core.Alive && core.Terrain.AtPort(core.Predicted.Room, core.Predicted.Pos, core.Predicted.Y); } }
 
         /// <summary>人在自己产区的指挥室里、没站在储物箱和传送门跟前：可以在这里开一局主动 PvE（STN-R37）。</summary>
-        bool CanStartPveHere { get { return CameByShip && pveZone && InCommandRoom && CommandHint() == null; } }
+        bool CanStartPveHere { get { return CameByShip && pveZone && zone != null && zone.Mine && InCommandRoom && CommandHint() == null; } }
 
         /// <summary>每帧：画停在落点的运输船（占位方块，和机库里的一样）。</summary>
         void RenderZoneShip()

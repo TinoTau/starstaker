@@ -57,6 +57,10 @@ namespace StarStaker.Sim
         public string Layout = "pve-fort";
         // pve-fort 里两座设施的位置与尺寸（占位）：中心在对角线上离堡垒正中这么远（两个方向各这么多米）、半边长、高
         public float FacilityOffset = 11f, FacilityHalf = 3f, FacilityHeight = 4f;
+        /// <summary>载具车间大门外自带的停车场（一个车位）的边长（米，占位；TPL-R44、R45“只需要一个车位，载具本身超限就超限”、TPL-R46 确认 6 米）。别的零件不能压它（FortParking）。</summary>
+        public float ParkingSize = 6f;
+        /// <summary>机器人车间大门外自带的展示位（站一台模特）的边长（米，占位；TPL-R49、R50“照停车场：门口自带一块，别的零件不能压”）。</summary>
+        public float ShowcaseSize = 3f;
         // ---- 供电（统一架构 A3；数值都是占位）。电是“此刻的功率”：供电与耗电每个 tick 重新算，没有储电 ----
         public float EnergyOutput = 200f;   // 每座正在工作的能源设施的发电量（用户 2026-12-12 06:57：固定发电量，占位；能源动物与繁育到产区经营再接）。
                                             // 原来 100，建筑正好用完；ARC-R279（用户 2026-12-13 22:09“都按建议”）改成 200：建筑用 100，留 100 给开着的载具（ARC-R274）
@@ -91,11 +95,14 @@ namespace StarStaker.Sim
         // ---- 把堡垒落到产区（ARC-R314 至 R318，用户 2026-12-14）：试验场与编辑器里不花，落到产区才从地主的仓库扣素材（BLD-17、20） ----
         // 每个零件花哪种素材、几份（ARC-R315“照载具的做法”：每种零件一种素材一个数量；素材是 MatchRuleSet.Materials 的序号；数字全是占位）。
         // 攻击组件与机关（载具类的零件）用 VehicleRules.CostMaterial/CostCount，与造车同一张表，不另记一份
-        public int CostWallMaterial = 6, CostWallCount = 1;              // 外墙段（不分长短：每段一样，占位）
-        public int CostDoorMaterial = 1, CostDoorCount = 1;              // 门
+        public int CostWallMaterial = 6, CostWallCount = 1;              // 外墙：蓝图里拼的每一件几何体 1 份普通素材（TPL-R31：用了几件是在蓝图编辑器里拼好的，对局里按件付）
+        /// <summary>TPL-R28“外墙武器还是收普通素材，方便玩家起步……活动机关倒是可以用高级素材”：堡垒上的攻击组件、活动机关各收哪种素材（份数照造车的表）。</summary>
+        public int CostArmMaterial = 6, CostMechanismMaterial = 7;
+        public int CostDoorMaterial = 6, CostDoorCount = 1;              // 门（TPL-R25：和外墙一样收普通素材）
         // 功能设施，下标按 FacilityKind（Facilities.All 的次序）：没有功能的、能源设施、机器人车间、指挥室、载具车间、港口、酒吧、赌场、健身房、影院、庭院、神龛、黑市
-        public int[] CostFacilityMaterial = { 6, 7, 2, 6, 2, 6, 6, 6, 6, 6, 6, 6, 6 };
-        public int[] CostFacilityCount = { 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 };
+        // TPL-R25“不要先定这么复杂的素材配方……就按我刚才说的来”（TPL-R19：普通素材造外墙，高级素材造设施）：外墙和门收普通素材（6），设施一律收高级素材（7）；不收首领部位材料
+        public int[] CostFacilityMaterial = { 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7 };
+        public int[] CostFacilityCount = { 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 };   // 设施：每件 2 份高级素材（占位）
         // 产区里不能建设的那片进攻方落点（WLD-52：沼泽或森林，贴着产区边缘，是 WLD-45“建造范围是整个产区”的例外）。
         // 地形里还没有这片沼泽、森林：先只是一块长方形（占位）——贴着离出生点最远的那条边，正对出生点，沿边 LandingWidth 米、往里 LandingDepth 米
         public float LandingWidth = 96f, LandingDepth = 48f;
@@ -108,7 +115,7 @@ namespace StarStaker.Sim
         /// <summary>开局时每栋的耐久（R324 打坏多少留多少）：逗号分隔，按建筑编号，0 到 1；空的是全满。服务器按产区存着的填（ZoneRepair.PerBuilding）。</summary>
         public string StartHealth = "";
         /// <summary>开局时从地主仓库带进来、局内维修能花的素材（R329）：逗号分隔，按素材序号；空的是没有（局内修不了）。</summary>
-        public string RepairStock = "";
+
     }
 
     /// <summary>能源动物（PVE-12、SPC-18 至 21；数值是原型 P1k 的占位）。</summary>
@@ -144,6 +151,13 @@ namespace StarStaker.Sim
         /// 没有主人时消失。服务器给不是谁的产区的房间（内置堡垒、fort= 选的那一座）设成 false；默认 true（自己的产区、离线的自动对局）。
         /// </summary>
         public bool HasLandlord = true;
+        /// <summary>
+        /// 守方有一艘运输船停在场上（占领无主产区的那一局，STN-R56“玩家只有一个飞船”、TPL-R16“运输船被土著打掉算占领失败”）：
+        /// 一队共用一艘，人在船边出生、复活；它有血量、没有自卫能力，土著会打它，被打掉这一局就输了。
+        /// </summary>
+        public bool Ship;
+        /// <summary>运输船周围这么多米算守方的安全区（TPL-R23“还是给30秒无敌吧，和安全区逻辑一样”）：在船边入场、复活后这一圈里无敌，时限是 SafeInvulnSec；走出去、时间到就没有了；无敌时不能出手。</summary>
+        public float ShipSafeRadius = 12f;
         /// <summary>地主小队的人数（MatchParams.Party，PVE-63）：全员入场时开战，开战后不再接受加入（PVE-51）。</summary>
         public int Party;
         public CivBehaviour Behaviour { get { return Civ[CivLevel]; } }
@@ -249,6 +263,8 @@ namespace StarStaker.Sim
         };
 
         public FortRules Fort = new FortRules();
+        /// <summary>对局里当场建造（TPL-R15，FortBuild.cs）。</summary>
+        public BuildRules Build = new BuildRules();
         public AnimalRules Animals = new AnimalRules();
 
         // ---- 地貌事件的数值（原型 P1g、P1k 的占位）----

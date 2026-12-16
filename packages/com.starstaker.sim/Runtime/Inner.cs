@@ -161,6 +161,7 @@ namespace StarStaker.Sim
             E[i].Shield = E[car].Shield;
             E[i].M.Room = E[car].M.Room; E[i].M.Pos = E[car].M.Pos; E[i].M.Y = E[car].M.Y; E[i].M.PeakY = E[i].M.Y; E[i].M.VelY = 0f;
             E[car].Alive = false; E[car].Deployed = false;
+            if (VehicleSlotCount(Rules) > 0) CarEntered(i, car);   // 产区的停车场：记下地主最后开的是哪一台（ZoneGarage.cs）
         }
 
         /// <summary>

@@ -28,10 +28,14 @@ static partial class Program
         /// <summary>建筑的内部房间（mode=fortinner）：它是外面哪一局的哪一栋（ARC-R203）。别的房间为 null。</summary>
         public Room Outer; public int Building = -1;
         public readonly Dictionary<int, string> Players = new Dictionary<int, string>(); // 连接编号 → 玩家的身份（存装备用的键）；由 gate 保护
-        /// <summary>这是谁的产区（zone=mine 开的房间）：守方胜时地上没捡的素材送进他的仓库（EQP-65.6）。别的房间为 null。</summary>
+        /// <summary>这是谁的产区（zone= 开的房间）：守方胜时地上没捡的素材送进他的仓库（EQP-65.6）。别的房间为 null。</summary>
         public string Landlord;
-        /// <summary>zone=mine 的 PvE 房间开局时产区里那一座的蓝图文本：结算时对得上才存损伤（ARC-R324）。</summary>
+        /// <summary>zone= 的 PvE 房间开局时产区里那一座的蓝图文本：结算时对得上才存损伤（ARC-R324）。</summary>
         public string ZoneLayout;
+        /// <summary>这个房间是在哪一号有主人的产区里开的（zone= 开的房间；TPL-R37）。别的房间是 None。</summary>
+        public ZoneId ZoneSlot = ZoneId.None;
+        /// <summary>房间关掉时（人都走了）做的事；没有是 null。</summary>
+        public Action Closed;
         /// <summary>占领无主产区的那一局（mode=claim，STN-R51）：占的是第几号、谁登记的。别的房间是 -1、null。</summary>
         public ZoneId ClaimSlot = ZoneId.None; public string ClaimBy;
         /// <summary>这个房间算坏了（ARC-R349）：取消它，房间里每条连接就断开，客户端自己退回大厅。默认房间坏了以后重开一局，所以取消完换一个新的。</summary>
@@ -71,7 +75,7 @@ static partial class Program
         // 玩家在堡垒里换装成功：把这一身按玩家存起来，下一次对局（PvE、PvP 都是）直接用（EQP-69）
         h.LoadoutChanged = (id, text) => { string who; if (room.Players.TryGetValue(id, out who)) loadouts.Save(who, text); };
         // PvE 对局结束：背包进各自的仓库，地上的、损伤、局内修花的记进产区主人那里（EstateStore.Settle）
-        h.PveSettled = settled => estates.Settle(room.Landlord, room.ZoneLayout, settled);
+        h.PveSettled = settled => estates.Settle(room.Landlord, room.ZoneLayout, settled, room.ZoneSlot);
         // 没打完就退出的人：背包里的素材和钱照样带走（ARC-R364）；建筑和花掉的素材在都退出时回滚（ARC-R332）
         h.PveLeft = estates.TakeHome;
         rooms.Add(room);
@@ -148,6 +152,8 @@ static partial class Program
             CheckClaim(ColonyZoneOf(q), IdentityOf(q));
             civ = ColonyWorld.CivLevelOf(ColonyZoneOf(q));
         }
+        // 有主人的产区存着自己的地貌、种子和堡垒（TPL-R37）：不按编号现算，走 zone=
+        if (mode == "colony" && estates.Zone(ColonyZoneOf(q)) != null) throw new ArgumentException("zone " + ColonyZoneOf(q) + " has an owner: visit it with mode=visit&zone=" + ColonyZoneOf(q));
         int bots = q.ContainsKey("bots") ? int.Parse(q["bots"].ToString(), CultureInfo.InvariantCulture) : -1;
         int party = q.ContainsKey("party") ? int.Parse(q["party"].ToString(), CultureInfo.InvariantCulture) : 1;
         var sets = new List<string>();
@@ -159,7 +165,7 @@ static partial class Program
         sets.AddRange(zoneSets);
         if (fortSet != null) sets.Add(fortSet);   // 放在最后：调参文件、set= 里的 Layout 都让给房间选的这一座
         foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set" && k != "player" && k != "token" && k != "level" && k != "vehicle" && k != "fort" && k != "zone" && k != "planet" && k != "number" && k != "land") throw new ArgumentException("unknown room option '" + k + "'");
-        string key = mode + "|" + (levelRules != null ? MatchRuleSet.InnerLevelPrefix + levelRules : yardVehicle != null ? MatchRuleSet.VehicleYardPrefix + yardVehicle : (mode == "colony" || mode == "claim" ? mode + ColonyZoneOf(q) : "")) + "|" + landform + "|" + zoneSeed + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
+        string key = mode + "|" + (levelRules != null ? MatchRuleSet.InnerLevelPrefix + levelRules : yardVehicle != null ? MatchRuleSet.VehicleYardPrefix + yardVehicle : (mode == "colony" || mode == "claim" ? mode + ColonyZoneOf(q) : zp.Slot.Valid ? zp.Slot.ToString() : "")) + "|" + landform + "|" + zoneSeed + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets);
         foreach (var r in rooms) if (r.Key == key) return r;
         if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
         string ruleSet = entry.RuleSetFor(levelRules, yardVehicle, entry.Name == EntryName.PlanetVisit || entry.Name == EntryName.PlanetClaim ? ColonyZoneOf(q) : ZoneId.None);
@@ -167,7 +173,25 @@ static partial class Program
         if (h.Rules.TickHz != rooms[0].Host.Rules.TickHz) throw new ArgumentException("rule set '" + h.Rules.Name + "' ticks at " + h.Rules.TickHz + " Hz, the server loop at " + rooms[0].Host.Rules.TickHz);
         Console.WriteLine("room opened: " + key);
         var room = AddRoom(key, h);
-        room.Landlord = landlord; room.ZoneLayout = mode == "pve" ? zoneLayout : null;
+        h.LandlordKey = landlord;   // 停车场记“地主最后开过的那一台”（TPL-R44）
+        room.Landlord = landlord; room.ZoneLayout = mode == "pve" ? zoneLayout : null; room.ZoneSlot = zp.Slot;
+        // 这一号产区上留着的：PvE 开局时机器人在车间旁边（对局之外收着，TPL-R49）；对局、游历都是车收在停车场、车位上停一台、展示位上站模特（TPL-R37、R41、R43、R44、R50）
+        if ((mode == "pve" || mode == "visit") && zp.Slot.Valid)
+        {
+            var kept = estates.Kept(zp.Slot);
+            foreach (string why in h.PlaceKept(kept)) Console.WriteLine("zone " + zp.Slot + ": left out of the match: " + why);
+            // 游历没有结算：人都走了、房间关掉时，地主在游历里开过哪一台，车位上下次就停哪一台（TPL-R44，第五十五节 Claude 先定第 2 条“对局或游历里”）
+            if (mode == "visit")
+            {
+                var slot = zp.Slot;
+                room.Closed = () =>
+                {
+                    if (!h.Sim.ShownByLandlord) return;
+                    int now; h.Sim.KeptVehicleUnits(out now);
+                    if (now >= 0 && (now != kept.Shown || !kept.ShownByLandlord)) estates.SetShown(slot, now);
+                };
+            }
+        }
         if (mode == "level") HookLevelStats(room, q["level"].ToString());
         if (mode == "claim") HookClaim(room, ColonyZoneOf(q), IdentityOf(q));
         return room;

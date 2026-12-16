@@ -19,7 +19,7 @@ namespace StarStaker.Sim.Tests
             Log log;
             var s = Start(r, out log);
             var t = s.Terrain;
-            Assert.Equal(7, t.FortBuildings); Assert.Equal(127, t.FortBuildingMask);
+            Assert.Equal(7, t.FortBuildings); Assert.Equal(BuildingSet.First(7), t.FortBuildingMask);
             var fac = Facilities(t);
             Assert.Equal(3, fac.Count);                                   // 贴在一起的两座也各算一栋
             float each = r.Pve.FortHealth / 7f;
@@ -96,7 +96,7 @@ namespace StarStaker.Sim.Tests
             Raze(s, fac[0]); Raze(s, fac[1]);
             Assert.True(s.MatchRunning);
             Raze(s, fac[2]);
-            Assert.True(s.Ended); Assert.Equal(PvePhase.Lost, s.Phase); Assert.Equal(7, s.FortBuildingsLost); Assert.Equal(0, t.FortBuildingMask);
+            Assert.True(s.Ended); Assert.Equal(PvePhase.Lost, s.Phase); Assert.Equal(7, s.FortBuildingsLost); Assert.True(t.FortBuildingMask.IsEmpty);
         }
 
         [Fact]
@@ -118,6 +118,7 @@ namespace StarStaker.Sim.Tests
         {
             r = Quiet(MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Plain, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = tuning }));
             r.Pods.ProduceEverySec = 2f;        // Quiet 把车间关了；这里要看它开工、停工
+            r.Pve.Build.RobotCostCommon = 0; r.Pve.Build.RobotCostCore = 0;   // 这条测的不是机器人的价钱：车间出机器人不收素材（默认每台 2 普通 + 1 高级，从带进对局的仓库扣，TPL-R32 至 R34）
             r.Pve.Fort.WeaponsFire = true;   // Quiet 把堡垒的攻击组件也关了；这里要看它开火、停火
             Log log;
             var s = Start(r, out log);

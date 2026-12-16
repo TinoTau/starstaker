@@ -235,16 +235,218 @@ namespace StarStaker.Telemetry.Tests
         [Fact]
         public void ColonySlotsBelongToWhoeverTookThemFirst()
         {
-            using (var zones = new EstateStore(TempFile("zones-colony.db"), 3))
+            using (var zones = new EstateStore(TempFile("zones-colony.db"), new[] { "m0", "m1", "m2" }))
             {
-                Assert.Null(zones.ColonyOwner("Ganymede", 5));
-                zones.SetColonyOwner("Ganymede", 5, "guest:a"); zones.SetColonyOwner("Ganymede", 9, "guest:a"); zones.SetColonyOwner("Ganymede", 12, "guest:b");
-                zones.SetColonyOwner("Enceladus", 5, "guest:b");   // 另一颗星球上的同一个编号是另一个产区
-                Assert.Equal("guest:a", zones.ColonyOwner("Ganymede", 5)); Assert.Equal("guest:b", zones.ColonyOwner("Ganymede", 12)); Assert.Equal("guest:b", zones.ColonyOwner("Enceladus", 5));
-                Assert.Throws<InvalidOperationException>(() => zones.SetColonyOwner("Ganymede", 5, "guest:b"));
-                Assert.Equal("guest:a", zones.ColonyOwner("Ganymede", 5));
-                var all = zones.ColonyOwners();
-                Assert.Equal(4, all.Count); Assert.Equal("Enceladus", all[0].Planet); Assert.Equal(5, all[1].Number); Assert.Equal("guest:a", all[2].Owner);
+                ZoneId g5 = ColonyWorld.Of("Ganymede", 5), g9 = ColonyWorld.Of("Ganymede", 9), g12 = ColonyWorld.Of("Ganymede", 12), e5 = ColonyWorld.Of("Enceladus", 5);
+                Assert.Null(zones.ColonyOwner(g5));
+                zones.Claim(g5, "guest:a"); zones.Claim(g9, "guest:a"); zones.Claim(g12, "guest:b");
+                zones.Claim(e5, "guest:b");   // 另一颗星球上的同一个编号是另一个产区
+                Assert.Equal("guest:a", zones.ColonyOwner(g5)); Assert.Equal("guest:b", zones.ColonyOwner(g12)); Assert.Equal("guest:b", zones.ColonyOwner(e5));
+                Assert.Throws<InvalidOperationException>(() => zones.Claim(g5, "guest:b"));
+                Assert.Equal("guest:a", zones.ColonyOwner(g5));
+                var all = zones.ColonyOwners();   // 按得到的先后排（TPL-R37：自己的第一个是默认的那一个）
+                Assert.Equal(4, all.Count); Assert.Equal(5, all[0].Number); Assert.Equal("guest:a", all[1].Owner); Assert.Equal(12, all[2].Number); Assert.Equal("Enceladus", all[3].Planet);
+            }
+        }
+
+        // TPL-R37：产区的内容按“星球 + 编号”存——地貌、种子、立着的那一座、损伤各存各的；仓库和钱包跟人走，一个人不管有几个产区只有一份；别人的产区动不了
+        [Fact]
+        public void EachZoneKeepsItsOwnFortressAndTheWarehouseFollowsThePlayer()
+        {
+            using (var zones = new EstateStore(TempFile("zones-many.db"), new[] { "m0", "m1", "m2" }))
+            {
+                ZoneId g5 = ColonyWorld.Of("Ganymede", 5), g9 = ColonyWorld.Of("Ganymede", 9), g12 = ColonyWorld.Of("Ganymede", 12);
+                zones.AddMaterials("guest:a", new[] { 7, 0, 0 });   // 还没有产区的人也有仓库
+                Assert.False(zones.Get("guest:a").Slot.Valid); Assert.Equal(7, zones.Get("guest:a").Materials[0]);
+                zones.Claim(g9, "guest:a", "fort-nine", "0.5"); zones.Claim(g5, "guest:a"); zones.Claim(g12, "guest:b");
+                // 不说哪一号：最早得到的那一个
+                Assert.Equal(g9, zones.Get("guest:a").Slot); Assert.Equal("fort-nine", zones.Get("guest:a").Layout); Assert.Equal("0.5", zones.Get("guest:a").Health);
+                Assert.Equal(new[] { g9, g5 }, zones.ZonesOf("guest:a").ConvertAll(z => z.Slot).ToArray());
+                // 占下来的产区用这一号本来的地貌和种子
+                Assert.Equal(ColonyWorld.LandformOf(g5).ToString().ToLowerInvariant(), zones.Get("guest:a", g5).Landform); Assert.Equal(ColonyWorld.SeedOf(g5), zones.Get("guest:a", g5).Seed);
+                // 各存各的：改 5 号不动 9 号；仓库是同一份
+                zones.Change("guest:a", z => { z.Layout = "fort-five"; z.Materials[0] -= 2; return true; }, g5);
+                Assert.Equal("fort-five", zones.Get("guest:a", g5).Layout); Assert.Equal("fort-nine", zones.Get("guest:a", g9).Layout);
+                Assert.Equal(5, zones.Get("guest:a", g5).Materials[0]); Assert.Equal(5, zones.Get("guest:a", g9).Materials[0]);
+                Assert.Null(zones.Spend("guest:a", new[] { 1, 0, 0 }, "fort-five", "fort-five-b", "", g5));
+                Assert.Equal("fort-five-b", zones.Zone(g5).Layout); Assert.Equal("fort-nine", zones.Zone(g9).Layout); Assert.Equal(4, zones.Get("guest:a").Materials[0]);
+                // 别人的产区：读不成自己的，也改不了
+                Assert.Throws<InvalidOperationException>(() => zones.Get("guest:a", g12));
+                Assert.Throws<InvalidOperationException>(() => zones.Change("guest:a", z => { z.Layout = "mine now"; return true; }, g12));
+                Assert.Equal("guest:b", zones.Zone(g12).Owner); Assert.Null(zones.Zone(ColonyWorld.Of("Ganymede", 30)));
+                // 没有产区的人存不了堡垒
+                Assert.Throws<InvalidOperationException>(() => zones.Change("guest:c", z => { z.Layout = "nowhere"; return true; }));
+            }
+        }
+
+        // TPL-R40“原来的产区数据都是用来测试的，直接删除即可”、TPL-R41 仓库和钱包也清掉：存档里还有 r404 以前的 zones 表，打开时产区、仓库、钱包、挂单都清掉；
+        // 谁都不搬，所有人都还没有产区；只清这一次（再打开、再存进去的不会再被清）
+        [Fact]
+        public void OldTestSavesAreClearedOnceWhenOpened()
+        {
+            string path = TempFile("zones-clear.db");
+            string built = Blueprints.Fort(MatchRuleSet.Create("pve-zone").Pve.Fort).ToText();
+            using (var raw = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + path))
+            {
+                raw.Open();
+                using (var c = raw.CreateCommand())
+                {
+                    // r404 以前的样子：一人一行的 zones，只记“归谁”的 colony_zones，仓库、钱包、挂单
+                    c.CommandText = "CREATE TABLE zones (player TEXT PRIMARY KEY, landform TEXT NOT NULL, seed INTEGER NOT NULL, layout TEXT NOT NULL, materials TEXT NOT NULL, updated TEXT NOT NULL, health TEXT NOT NULL DEFAULT '', autorepair INTEGER NOT NULL DEFAULT 0, owed TEXT NOT NULL DEFAULT '');"
+                        + "CREATE TABLE colony_zones (planet TEXT NOT NULL, number INTEGER NOT NULL, owner TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY (planet, number));"
+                        + "CREATE TABLE colony_slots (planet TEXT NOT NULL, number INTEGER NOT NULL, owner TEXT NOT NULL);"
+                        + "CREATE TABLE warehouse (player TEXT NOT NULL, material TEXT NOT NULL, amount INTEGER NOT NULL, owed REAL NOT NULL DEFAULT 0, PRIMARY KEY (player, material));"
+                        + "CREATE TABLE wallets (player TEXT PRIMARY KEY, coins INTEGER NOT NULL);"
+                        + "CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, seller TEXT NOT NULL, material INTEGER NOT NULL, count INTEGER NOT NULL, price INTEGER NOT NULL, listed TEXT NOT NULL);"
+                        + "INSERT INTO zones (player, landform, seed, layout, materials, updated) VALUES ('guest:a', 'plain', 7, $y, '', 't');"
+                        + "INSERT INTO colony_zones VALUES ('Ganymede', 2, 'guest:b', 't');"
+                        + "INSERT INTO warehouse VALUES ('guest:a', 'm0', 39, 0.25);"
+                        + "INSERT INTO wallets VALUES ('guest:a', 1000);"
+                        + "INSERT INTO orders (seller, material, count, price, listed) VALUES ('guest:a', 0, 5, 10, 't')";
+                    c.Parameters.AddWithValue("$y", built);
+                    c.ExecuteNonQuery();
+                }
+            }
+            using (var zones = new EstateStore(path, new[] { "m0" }))
+            {
+                var a = zones.Get("guest:a");
+                Assert.False(a.Slot.Valid); Assert.Equal(new[] { 0 }, a.Materials); Assert.Equal(new[] { 0f }, a.RepairOwed); Assert.Equal(0, a.Coins);
+                Assert.Empty(zones.ColonyOwners()); Assert.Empty(zones.Book());
+                zones.Claim(ColonyWorld.Of("Ganymede", 1), "guest:a", built); zones.AddMaterials("guest:a", new[] { 4 }); zones.AddCoins("guest:a", 3);
+            }
+            using (var zones = new EstateStore(path, new[] { "m0" }))   // 再打开一次：新存的都还在
+            {
+                var a = zones.Get("guest:a");
+                Assert.Equal(ColonyWorld.Of("Ganymede", 1), a.Slot); Assert.Equal(built, a.Layout); Assert.Equal(new[] { 4 }, a.Materials); Assert.Equal(3, a.Coins);
+            }
+            using (var raw = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + path))
+            {
+                raw.Open();
+                using (var c = raw.CreateCommand()) { c.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('zones', 'colony_slots', 'moved_zones')"; Assert.Equal(0L, (long)c.ExecuteScalar()); }
+            }
+        }
+
+        // 仓库按“谁、哪种素材、多少”一行一行存（TPL-R19：“难道不应该用关系表吗？以后还有更多新素材”）：
+        // 按名字认，游戏里加了新素材不用动已有的行；游戏里现在没有的名字留着不丢。
+        [Fact]
+        public void TheWarehouseIsStoredOneRowPerMaterialByName()
+        {
+            string path = TempFile("zones-warehouse.db");
+            string[] eight = { "native-crest", "native-shell", "native-claw", "native-greave", "native-tail-scale", "native-tail", "native-hide", "native-core" };
+            using (var zones = new EstateStore(path, eight))
+            {
+                zones.AddMaterials("guest:a", new[] { 50, 46, 50, 50, 50, 50, 39, 46 });
+                zones.Change("guest:a", z => { z.RepairOwed[6] = 0.25f; return true; });
+                var z = zones.Get("guest:a");
+                Assert.Equal(new[] { 50, 46, 50, 50, 50, 50, 39, 46 }, z.Materials); Assert.Equal(0.25f, z.RepairOwed[6]);
+                zones.AddMaterials("guest:a", new[] { 0, 0, 0, 0, 0, 0, 1, 0 });
+                Assert.Equal(40, zones.Get("guest:a").Materials[6]);
+            }
+            // 游戏里多了一种新素材、顺序也变了：老的存货按名字各归各位，新的是 0
+            string[] more = { "native-hide", "native-core", "native-heart", "native-crest", "native-shell", "native-claw", "native-greave", "native-tail-scale", "native-tail" };
+            using (var zones = new EstateStore(path, more))
+            {
+                var z = zones.Get("guest:a");
+                Assert.Equal(new[] { 40, 46, 0, 50, 46, 50, 50, 50, 50 }, z.Materials); Assert.Equal(0.25f, z.RepairOwed[0]);
+                zones.AddMaterials("guest:a", new[] { 0, 0, 3, 0, 0, 0, 0, 0, 0 });
+            }
+            // 游戏里少了几种：没有的名字留在表里不丢，回来还在
+            using (var zones = new EstateStore(path, new[] { "native-hide" })) { Assert.Equal(new[] { 40 }, zones.Get("guest:a").Materials); zones.AddMaterials("guest:a", new[] { 2 }); }
+            using (var zones = new EstateStore(path, more)) Assert.Equal(new[] { 42, 46, 3, 50, 46, 50, 50, 50, 50 }, zones.Get("guest:a").Materials);
+            using (var raw = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + path))
+            {
+                raw.Open();
+                using (var c = raw.CreateCommand()) { c.CommandText = "SELECT COUNT(*) FROM warehouse WHERE player = 'guest:a'"; Assert.Equal(9L, (long)c.ExecuteScalar()); }
+            }
+            Assert.Throws<ArgumentException>(() => new EstateStore(TempFile("zones-bad.db"), new[] { "a", "a" }));
+        }
+
+        // 占领无主产区的那一局没有堡垒：对局结束（这里是运输船被打掉）时照样写得下这一局的记录。
+        // r391 在 Unity 里看到：船被打掉的那一下服务器报错把房间关了——“堡垒还剩几成”是 0 除以 0，不是数，记录不收
+        [Fact]
+        public void AClaimMatchWithNoFortressEndsWithItsRecordWritten()
+        {
+            var zone = new ZoneId(0, 4);
+            string name = ColonyWorld.ClaimName(zone);
+            var p = MatchRuleSet.Create(name).Params; p.Seed = 3; p.DynamicJoin = true; p.CivLevel = ColonyWorld.CivLevelOf(zone); p.Party = 1;
+            var rules = MatchRuleSet.Create(name, p);
+            using (var store = new SqliteRecordStore(TempFile("claim.db")))
+            using (var rec = new Recorder(store))
+            {
+                var host = new ArenaHost(rules, 0);
+                var mr = new MatchRecorder(host, rec, "test-build", "default", entity => 0);
+                host.Tap = mr;
+                double now = 0;
+                int a = host.Sim.JoinPlayer(-1, MatchRuleSet.UnitRifle);
+                Assert.True(a >= 0);
+                for (int k = 0; k < 5 * rules.TickHz; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
+                Assert.True(host.Sim.MatchRunning);
+                host.Sim.Damage(-1, -1, 0, host.Sim.PveShipEntity, rules.Weapons[MatchRuleSet.WeaponEnvironment], 100000f, 0, 0, -1);
+                for (int k = 0; k < 2 * rules.TickHz; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
+                rec.Flush();
+                Assert.Equal(PvePhase.Lost, host.Sim.Phase);
+                Assert.Equal(0, rec.Failed);
+                Assert.Equal(1L, Count(store, "kind='pve.match' AND json_extract(data,'$.outcome')='Lost' AND json_extract(data,'$.fort_left_01')=0"));
+            }
+        }
+
+        // 对局里当场建造净花掉的从这个人的仓库扣（TPL-R21）；负的是退给他的；仓库不够扣的扣到 0；自己存的堡垒只有自己取得到（TPL-R24）
+        [Fact]
+        public void BuildingSpentInAMatchComesOutOfThePlayersWarehouseAndOnlyTheirOwnFortressesCanBeUsed()
+        {
+            using (var zones = new EstateStore(TempFile("zones-build.db"), new[] { "m0", "m1", "m2" }))
+            {
+                zones.AddMaterials("guest:a", new[] { 10, 4, 0 });
+                var before = zones.Get("guest:a").Materials;
+                zones.TakeHome(new PveCarry { Player = "guest:a", Materials = new[] { 1, 0, 0 }, Coins = 0, Spent = new[] { 3, 9, -2 } });
+                var after = zones.Get("guest:a").Materials;
+                Assert.Equal(before[0] + 1 - 3, after[0]); Assert.Equal(Math.Max(0, before[1] - 9), after[1]); Assert.Equal(before[2] + 2, after[2]);
+                zones.TakeHome(new PveCarry { Player = "guest:a", Materials = new[] { 0, 0, 0 }, Coins = 0 });   // 没有花的：不动
+                Assert.Equal(after, zones.Get("guest:a").Materials);
+            }
+            using (var forts = new BlueprintStore(TempFile("forts-build.db"), "fortress"))
+            {
+                bool added; string text = Blueprints.PveFort(MatchRuleSet.Create("pve-zone").Pve.Fort).ToText();
+                string id = Blueprint.Parse(text).ContentId();
+                Assert.Null(forts.Add(id, "mine", "guest:a", text, DateTime.UtcNow, out added)); Assert.True(added);
+                Assert.Equal(text, forts.BlueprintOf(id, "guest:a"));
+                Assert.Null(forts.BlueprintOf(id, "guest:b")); Assert.Null(forts.BlueprintOf(id, null)); Assert.Null(forts.BlueprintOf("0123456789abcdef", "guest:a"));
+            }
+        }
+
+        // 载具和机器人留在产区上（5f-3，TPL-R17、R37、R41）：占领成功时连同占下来的那一座一起存；在自己产区开的 PvE 打完，不论输赢都换成这一局留下的；
+        // 游历（没有开局时的那一座）不动它；别的产区各存各的；车位上该停的（TPL-R44）、展示位上的模特（TPL-R50）跟着存
+        [Fact]
+        public void KeptRobotsAndVehiclesAreStoredPerZone()
+        {
+            var g5 = ColonyWorld.Of("Ganymede", 5); var g6 = ColonyWorld.Of("Ganymede", 6);
+            using (var zones = new EstateStore(TempFile("zones-keep.db"), new[] { "m0" }))
+            {
+                var k = zones.Kept(g5); Assert.Empty(k.Robots); Assert.Empty(k.Vehicles); Assert.Null(k.RobotShown);
+                zones.Claim(g5, "guest:a", "fort-five", "", new ZoneKeeps { Robots = new[] { "robot-melee", "robot-ranged" }, Vehicles = new[] { "car-a" }, Shown = 0, RobotShown = "robot-ranged" });
+                zones.Claim(g6, "guest:a");
+                k = zones.Kept(g5);
+                Assert.Equal(new[] { "robot-melee", "robot-ranged" }, k.Robots); Assert.Equal(new[] { "car-a" }, k.Vehicles); Assert.Equal(0, k.Shown); Assert.False(k.ShownByLandlord);   // 车位上停最后造的那台（TPL-R44）
+                Assert.Equal("robot-ranged", k.RobotShown);   // 展示位上的模特（TPL-R50）
+                k = zones.Kept(g6); Assert.Empty(k.Robots); Assert.Empty(k.Vehicles);
+                var settled = new PveSettlement { DefendersWon = true, Landlord = new int[1], BuildingHealth = new float[0], LandlordRefund = new[] { 4 },
+                    Kept = new ZoneKeeps { Robots = new[] { "robot-ranged" }, Vehicles = new[] { "car-b", "car-a" }, Shown = 1, ShownByLandlord = true, RobotShown = "robot-melee" } };
+                zones.Settle("guest:a", null, new PveSettlement { Landlord = new int[1], BuildingHealth = new float[0] }, g5);   // 游历：不动
+                Assert.Equal(2, zones.Kept(g5).Robots.Length);
+                zones.Settle("guest:a", "fort-five", settled, g5);   // 在自己产区开的 PvE：换成这一局留下的
+                k = zones.Kept(g5);
+                Assert.Equal(new[] { "robot-ranged" }, k.Robots); Assert.Equal(new[] { "car-b", "car-a" }, k.Vehicles); Assert.Equal(1, k.Shown); Assert.True(k.ShownByLandlord);   // 地主最后开过的那台
+                Assert.Equal("robot-melee", k.RobotShown);
+                Assert.Equal(4, zones.Get("guest:a", g5).Materials[0]);   // 满 16 台时拆掉的上一局的车退的素材进主人的仓库（TPL-R47）
+                zones.SetShown(g5, 0);   // 游历里地主开了第 1 台（TPL-R44）：车位上下次停它，留着的车不动
+                k = zones.Kept(g5);
+                Assert.Equal(new[] { "car-b", "car-a" }, k.Vehicles); Assert.Equal(0, k.Shown); Assert.True(k.ShownByLandlord); Assert.Equal("robot-melee", k.RobotShown);
+                zones.SetShown(g5, 9);   // 没有这一台：不改
+                Assert.Equal(0, zones.Kept(g5).Shown);
+                settled.DefendersWon = false; settled.Kept = new ZoneKeeps(); settled.LandlordRefund = new int[1];
+                zones.Settle("guest:a", "fort-five", settled, g5);   // 输了也换（全被打掉了就什么都不留）
+                k = zones.Kept(g5); Assert.Empty(k.Robots); Assert.Empty(k.Vehicles); Assert.Equal(-1, k.Shown); Assert.Null(k.RobotShown);
+                Assert.Empty(zones.Kept(g6).Robots);
             }
         }
     }

@@ -8,7 +8,12 @@ namespace StarStaker.Sim.Net
     public sealed partial class ArenaHost
     {
         /// <summary>坐船来、自己挑了落点的（SetArrival，STN-R50、R51）带着落点入场；别的照常。</summary>
-        int JoinSeat(Session s, int faction) { return s.Arrives ? Sim.JoinPlayer(faction, s.Unit, s.Arrive) : Sim.JoinPlayer(faction, s.Unit); }
+        int JoinSeat(Session s, int faction)
+        {
+            int e = s.Arrives ? Sim.JoinPlayer(faction, s.Unit, s.Arrive) : Sim.JoinPlayer(faction, s.Unit);
+            BringWarehouse(s, e);   // 当场建造的对局：他的仓库带进来（TPL-R21）
+            return e;
+        }
 
         void Join(Session s, int faction)
         {
@@ -87,6 +92,7 @@ namespace StarStaker.Sim.Net
             SendTo(s, w.N, nowMs);
             SendTerrain(s, nowMs);
             for (int u = baseUnits; u < Rules.Units.Length; u++) if (Rules.Units[u].Form == 0) SendVehicleDef(s, u, nowMs);   // 全开那一种形态由客户端跟着加   // 这一局里已经造过的载具单位（中途进来的人也要有，ARC-R250）
+            if (Sim.FortLayout != null) SendFortLayout(s, nowMs);   // 这一局里已经当场建了东西（中途进来的人也要有，TPL-R15）
             SendGear(s, WearResult.Ok, "", true, nowMs); // 入场的玩家：仓库清单与此刻穿着的装备
         }
 
@@ -197,6 +203,8 @@ namespace StarStaker.Sim.Net
                 if (s.Entity >= 0) s.Faction = Sim.E[s.Entity].Faction;   // 空间站里进出八角笼会换阵营（STN-R15）：这名玩家看得见谁、指挥谁，都按他此刻的阵营
                 if (terrainChanged) SendTerrain(s, nowMs);
                 SendBagIfChanged(s, nowMs);
+                SendFundsIfChanged(s, nowMs);
+                SendGarageIfChanged(s, nowMs);
                 if (Sim.Tick % Rules.SnapshotEveryTicks == 0)
                 {
                     if (HasUnreliable(s))

@@ -4,7 +4,8 @@
 //     按交互键把背包里的素材都存进去——腾出背包的格子，结算、中途退出时与背包里的一起带回自己的仓库（ARC-R364）。
 //   传送门（ARC-R30：按开出堡垒的顺序绑定载具，另一头在指挥室里，只有己方玩家可以通过；R35 机器人不用）：
 //     第 k 扇绑第 k 个载具名额；那辆车在场时，站在这扇门上按交互键就到车旁边。传送门耗电（R31、R366：按绑了载具的扇数），排在供电的最前（R38）。
-//   交互键（ARC-R375“有必要的话给一个交互键”）：一个键，按人站在哪决定做什么——箱子旁是存素材，传送门上是传送。
+//   交互键（ARC-R375“有必要的话给一个交互键”）：一个键，按人站在哪决定做什么——箱子旁是存素材，传送门上是传送；
+//     占领无主产区时站在运输船旁也是存素材（TPL-R20）。存进去的和背包里的一样，带回自己的仓库。
 using System;
 
 namespace StarStaker.Sim
@@ -59,14 +60,23 @@ namespace StarStaker.Sim
         /// <summary>绑了载具的传送门有几扇（指挥室按它耗电，ARC-R366）。</summary>
         int PortalsBound() { int c = 0, n = VehicleSlotCount(Rules); for (int k = 0; k < n; k++) if (PortalBound(k)) c++; return c; }
 
+        /// <summary>这名玩家此刻站在守方那艘运输船旁（占领无主产区的那一局；船还在）。</summary>
+        public bool AtClaimShip(int player)
+        {
+            return PveShipEntity >= 0 && E[PveShipEntity].Alive && E[player].Alive && E[player].M.Room == Terrain.MainRoom && Terrain.AtShip(E[player].M.Pos);
+        }
+
         public void SubmitInteract(int entity) { cmds.Add(new Cmd { Kind = CmdKind.Interact, Robot = entity }); }
 
         /// <summary>交互键（ARC-R375）：站在储物箱旁——背包里的素材都存进去；站在一扇能用的传送门上——到它绑的那辆车旁边。别处不起作用。</summary>
         void Interact(int player)
         {
-            if ((uint)player >= (uint)Count || SlotOf[player] < 0 || !Sheltered(player)) return;
+            if ((uint)player >= (uint)Count || SlotOf[player] < 0) return;
             int q = SlotOf[player];
-            if (AtCommandBox(player))
+            // 运输船旁（占领无主产区，TPL-R20“运输船的互动键需要有个投入键，按了投入才是自动把背包里的所有素材都投进去，而储物箱也有这个功能”）：和储物箱是同一件事
+            bool atShip = AtClaimShip(player);
+            if (!atShip && !Sheltered(player)) return;
+            if (atShip || AtCommandBox(player))
             {
                 if (MaterialsOf == null) return;
                 int moved = 0;

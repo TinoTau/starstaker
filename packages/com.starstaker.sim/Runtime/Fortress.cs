@@ -17,11 +17,11 @@ namespace StarStaker.Sim
         public float FortBase;         // 墙脚的高度（围墙范围内的地面整平到这个高度）
         public float FortTop;          // 墙顶的高度
         public Baked Fort;             // 堡垒的蓝图定型的结果：方块体与一栋一栋的建筑（外墙、功能设施）
-        public const int MaxFortBuildings = 30; // “还在的建筑”是一个 32 位的位掩码
+        public const int MaxFortBuildings = 250; // 技术上的顶（TPL-R25 建筑数量没有上限；TPL-R26 留一个玩家实际碰不到的顶）：联网时栋数用一个字节发，BuildingSet 装得下 256 栋
         public int FortBuildings { get { return Fort == null ? 0 : Fort.Units.Length; } }
-        public int FortBuildingMask;       // 还在的建筑：第 k 位对应第 k 栋
-        public int FortWallBits;           // 哪几栋是外墙（其余是功能设施）；由蓝图决定，不变
-        public bool FortBuildingAlive(int b) { return (FortBuildingMask & (1 << b)) != 0; }
+        public BuildingSet FortBuildingMask;       // 还在的建筑：第 k 位对应第 k 栋
+        public BuildingSet FortWallBits;           // 哪几栋是外墙（其余是功能设施）；由蓝图决定，不变
+        public bool FortBuildingAlive(int b) { return FortBuildingMask.Has(b); }
 
         // ---- 门（ARC-R305、R307）：堡垒蓝图里的门零件，第 k 扇是 FortDoorPart[k] 号零件。开着的门不挡路、不挡弹道；关着的就是一块墙 ----
         public const int MaxFortDoors = 32;     // “开着的门”是一个 32 位的位掩码
@@ -64,9 +64,9 @@ namespace StarStaker.Sim
             }
             Solids = new SolidSet(stand.ToArray()); NavSolids = new SolidSet(nav.ToArray());
         }
-        public bool FortBuildingIsWall(int b) { return (FortWallBits & (1 << b)) != 0; }
+        public bool FortBuildingIsWall(int b) { return FortWallBits.Has(b); }
         /// <summary>土著与机器人此刻可以去拆的建筑（ARC-R43）：还有外墙就只有外墙；外墙全部拆完之后才是功能设施。</summary>
-        public int FortSiegeMask { get { int walls = FortBuildingMask & FortWallBits; return walls != 0 ? walls : FortBuildingMask; } }
+        public BuildingSet FortSiegeMask { get { var walls = FortBuildingMask & FortWallBits; return !walls.IsEmpty ? walls : FortBuildingMask; } }
 
         /// <summary>
         /// 在 centre 处放一座堡垒：整平地面，清掉范围里的天然障碍，把围墙的蓝图定型在这里，全部外墙都在。
@@ -140,8 +140,19 @@ namespace StarStaker.Sim
             HasFort = false; FortCentre = spawn; FortHalf = 0f;
             FortBase = FieldHeight(spawn.X, spawn.Z); FortTop = FortBase;
             Fort = new Baked { Solids = new SolidSet(new Solid[0]), Units = new BuildingUnit[0], UnitOfSolid = new int[0], Parts = new BlueprintPart[0], Origin = new Vec3(spawn.X, FortBase, spawn.Z) };
-            FortWallBits = 0; FortDoorPart = new int[0]; FortDoorOpen = 0; FortBuildingMask = 0;
+            FortWallBits = BuildingSet.None; FortDoorPart = new int[0]; FortDoorOpen = 0; FortBuildingMask = BuildingSet.None;
             ClearFortRooms();
+        }
+
+        /// <summary>
+        /// 对局里当场建造（TPL-R15，FortBuild.cs）：产区里立着的那一座换成 bp（null：一栋都没有了）。原来那一座的方块体、屋子都撤掉再照新的放；
+        /// 每栋开局的血在 f.StartHealth。Version 递增（寻路失效）。底下清掉的天然障碍不会回来。
+        /// </summary>
+        public void ReplaceZoneFortress(Blueprint bp, FortRules f)
+        {
+            Solids = null; NavSolids = null;
+            if (bp == null) { PlaceNoFortress(Spawn); Version++; }
+            else PlaceZoneFortress(bp, f);
         }
 
         /// <summary>定型好的堡垒交给地形：哪几栋是外墙、门、全部建筑都在。两种放法（PlaceFortress、PlaceZoneFortress）共用。</summary>
@@ -150,9 +161,9 @@ namespace StarStaker.Sim
             Fort = baked;
             InitFortFloat(f);   // 空中堡垒（ARC-R398、R399）：浮空组开局浮在固定的高度；之后的坠落与升回在 FortFloat.cs
             PlaceFortRooms(f.Command);   // 每座功能设施的壳，指挥室室内几处的位置（ARC-R370、R358）：下面重建方块体时用
-            if (Fort.Units.Length > MaxFortBuildings) throw new InvalidOperationException("the fortress has " + Fort.Units.Length + " buildings; the 'buildings still standing' mask holds " + MaxFortBuildings);
-            FortWallBits = 0;
-            for (int b = 0; b < Fort.Units.Length; b++) if (Fort.Units[b].Class == PartClass.Wall) FortWallBits |= 1 << b;
+            if (Fort.Units.Length > MaxFortBuildings) throw new InvalidOperationException("the fortress has " + Fort.Units.Length + " buildings; a fortress holds at most " + MaxFortBuildings);
+            FortWallBits = BuildingSet.None;
+            for (int b = 0; b < Fort.Units.Length; b++) if (Fort.Units[b].Class == PartClass.Wall) FortWallBits = FortWallBits.With(b);
             var doors = new System.Collections.Generic.List<int>();
             for (int i = 0; i < Fort.Parts.Length; i++) if (Fort.Parts[i].Class == PartClass.Door) doors.Add(i);
             if (doors.Count > MaxFortDoors) throw new InvalidOperationException("the fortress has " + doors.Count + " doors; the 'doors open' mask holds " + MaxFortDoors);
@@ -160,18 +171,17 @@ namespace StarStaker.Sim
             // 上一局打成废墟、还没修的（ARC-R324，Pve.Fort.StartHealth）：这一局一开始就是废墟。放在场地这里定（服务器、客户端造场地是同一个函数）：
             // PvE 和游历（STN-R43）都按它开局，运输船落在哪（港口是废墟就落空地，STN-R40）也看得到
             FortStartHealth = f.StartHealth.Length == 0 ? null : Simulation.ParseFloats(f.StartHealth, "Pve.Fort.StartHealth");
-            int n = Fort.Units.Length, mask = (1 << n) - 1;
+            int n = Fort.Units.Length; var mask = BuildingSet.First(n);
             if (FortStartHealth != null)
             {
                 if (FortStartHealth.Length != n) throw new ArgumentException("Pve.Fort.StartHealth lists " + FortStartHealth.Length + " buildings; the fortress has " + n);
                 for (int k = 0; k < n; k++)
                 {
                     if (FortStartHealth[k] < 0f || FortStartHealth[k] > 1f) throw new ArgumentException("Pve.Fort.StartHealth: building " + k + " is at " + FortStartHealth[k] + "; health is 0 to 1");
-                    if (FortStartHealth[k] <= 0f) mask &= ~(1 << k);
+                    if (FortStartHealth[k] <= 0f) mask = mask.Without(k);
                 }
             }
-            FortBuildingMask = -1; // 与任何有效的值都不同：下面这次一定重建
-            SetFortBuildings(mask);
+            FortBuildingMask = mask; RebuildFortSolids(); Version++;   // 新放的一座：一定重建（不走 SetFortBuildings 的“没变就不动”）
         }
         /// <summary>每栋建筑开局的耐久（0 到 1；null 是全满）。</summary>
         public float[] FortStartHealth;
@@ -194,7 +204,7 @@ namespace StarStaker.Sim
         }
 
         /// <summary>哪几栋外墙还在。变了才重建方块体，并让 Version 递增（寻路失效，宿主重发）。</summary>
-        public void SetFortBuildings(int mask)
+        public void SetFortBuildings(BuildingSet mask)
         {
             if (mask == FortBuildingMask) return;
             FortBuildingMask = mask;
@@ -237,17 +247,17 @@ namespace StarStaker.Sim
         public int NearestSiegeBuilding(Vec2 p, float range, int only, out Vec2 point) { return NearestBuilding(p, range, FortSiegeMask, only, out point); }
 
         /// <summary>离 p 最近的一栋建筑，只在 among 这几栋里找。</summary>
-        int NearestBuilding(Vec2 p, float range, int among, int only, out Vec2 point)
+        int NearestBuilding(Vec2 p, float range, BuildingSet among, int only, out Vec2 point)
         {
             point = p;
-            if (!HasFort || among == 0) return -1;
+            if (!HasFort || among.IsEmpty) return -1;
             float reach = FortHalf + range;
             if (Math.Abs(p.X - FortCentre.X) > reach || Math.Abs(p.Z - FortCentre.Z) > reach) return -1;
             float best = range * range; int bw = -1;
             for (int i = 0; i < Fort.Solids.Items.Length; i++)
             {
                 int w = Fort.UnitOfSolid[i];
-                if ((among & (1 << w)) == 0 || (only >= 0 && w != only)) continue;
+                if (!among.Has(w) || (only >= 0 && w != only)) continue;
                 var s = Fort.Solids.Items[i];
                 // 墙体上离 p 最近的一点：换到墙自己的坐标里夹到它的范围内，再换回来（墙是竖直的，所以只看水平的两条轴）
                 Vec3 l = s.ToLocal(new Vec3(p.X, s.Centre.Y, p.Z));
@@ -276,22 +286,22 @@ namespace StarStaker.Sim
         /// <summary>一小段弹道（a 到 b）撞上了哪一栋外墙；没有撞上返回 -1。</summary>
         public int FortBuildingHit(Vec2 a, float ay, Vec2 b, float by) { int i = FortSolidHit(a, ay, b, by); return i < 0 ? -1 : Fort.UnitOfSolid[i]; }
 
-        /// <summary>在 p、高度 y 炸开、半径 radius 的一次爆炸碰到了哪几栋外墙（EQP-70）：返回位掩码。爆炸中心到墙体最近的一点不超过 radius 就算碰到。</summary>
-        public int FortBuildingsInBlast(Vec2 p, float y, float radius)
+        /// <summary>在 p、高度 y 炸开、半径 radius 的一次爆炸碰到了哪几栋外墙（EQP-70）：返回哪几栋。爆炸中心到墙体最近的一点不超过 radius 就算碰到。</summary>
+        public BuildingSet FortBuildingsInBlast(Vec2 p, float y, float radius)
         {
-            if (!HasFort || FortBuildingMask == 0) return 0;
+            if (!HasFort || FortBuildingMask.IsEmpty) return BuildingSet.None;
             float reach = FortHalf + radius + 1f;
-            if (Math.Abs(p.X - FortCentre.X) > reach || Math.Abs(p.Z - FortCentre.Z) > reach) return 0;
-            int mask = 0; float r2 = radius * radius; var at = new Vec3(p.X, y, p.Z);
+            if (Math.Abs(p.X - FortCentre.X) > reach || Math.Abs(p.Z - FortCentre.Z) > reach) return BuildingSet.None;
+            var mask = BuildingSet.None; float r2 = radius * radius; var at = new Vec3(p.X, y, p.Z);
             for (int i = 0; i < Fort.Solids.Items.Length; i++)
-                if (FortBuildingAlive(Fort.UnitOfSolid[i]) && Fort.Solids.Items[i].DistSq(at) <= r2) mask |= 1 << Fort.UnitOfSolid[i];
+                if (FortBuildingAlive(Fort.UnitOfSolid[i]) && Fort.Solids.Items[i].DistSq(at) <= r2) mask = mask.With(Fort.UnitOfSolid[i]);
             return mask;
         }
 
         /// <summary>p 周围 dist 以内有没有墙（堡垒的墙、残墙、石桥、掩体都算）：飓风来时“躲好了”的判断（PVE-09）。</summary>
         public bool NearWall(Vec2 p, float dist)
         {
-            if (HasFort && FortBuildingMask != 0)
+            if (HasFort && !FortBuildingMask.IsEmpty)
             {
                 Vec2 at;
                 if (NearestBuilding(p, dist, FortBuildingMask, -1, out at) >= 0) return true;

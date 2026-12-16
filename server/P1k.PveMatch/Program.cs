@@ -166,12 +166,19 @@ static partial class Program
 
     /// <summary>每名玩家穿的整身装备（--wear，用 | 分开，按玩家次序循环）：写法见 Loadout.cs 开头。必须写主武器（weapon 那一件）。不给时只有一把按种子轮换的主武器（没有副武器、属性、套装）。属性、副武器、套装只有穿实物装备这一条路（EQP-60）。</summary>
     public static string[] Wears = new string[0];
+    /// <summary>
+    /// 测试素材：这里的代打就是测试机器人，给它们素材只是为了测试正在开发的内容（车间出机器人、修堡垒要花素材），不是游戏规矩（TPL-R40）。
+    /// 每个代打带进对局的仓库里，普通素材、高级素材各有几份；数只是测试用的（TPL-R35）。
+    /// </summary>
+    public const int BotStock = 100;
     static readonly string[] UnitNames = { "rifle", "sword", "laser", "grenade", "hammer" };
     static readonly int[] UnitIds = { MatchRuleSet.UnitRifle, MatchRuleSet.UnitSword, MatchRuleSet.UnitLaser, MatchRuleSet.UnitGrenade, MatchRuleSet.UnitHammer };
     static Row Play(Landform lf, int civ, int seed, int terrainSeed, int players, bool trace, string[] tuning, string bots)
     {
         var rules = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = seed, Landform = lf, TerrainSeed = terrainSeed, CivLevel = civ, Party = players, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = tuning });
         var host = new ArenaHost(rules, 0);
+        // 测试机器人的测试素材（TPL-R35“可以”、TPL-R40：只是测试手段，不是游戏规矩）：每个代打带一份固定的仓库进对局——普通素材、高级素材各 BotStock 份，不然车间一台机器人都不出、也修不了堡垒
+        host.WarehouseSource = who => { var have = new int[rules.Materials.Length]; have[MatchRuleSet.MatHide] = BotStock; have[MatchRuleSet.MatCore] = BotStock; return have; };
         var log = new Log { Host = host, Trace = trace };
         host.Sim.Events = log;
         var sessions = new List<Session>();
@@ -180,6 +187,7 @@ static partial class Program
         for (int k = 0; k < players; k++)
         {
             int id = host.Connect(sink);
+            host.SetSessionKey(id, "guest:autotest-bot-" + k);   // 有身份才有仓库（TPL-R28）
             // 每名玩家进场时身上的那一身：给了 --wear 就是它（必须写主武器），没给就只有一把按种子轮换的主武器。和真人一样走“存着的那一身”（EQP-69）
             host.SetSavedLoadout(id, Wears.Length > 0 ? Wears[k % Wears.Length] : rules.Equip.WeaponItem(MatchRuleSet.PlayerUnits[(seed + k) % MatchRuleSet.PlayerUnits.Length]));
             host.Receive(id, buf, hello.WriteHello(buf, rules.Pve.Defenders, Proto.TierNone, "bot" + k), 0);

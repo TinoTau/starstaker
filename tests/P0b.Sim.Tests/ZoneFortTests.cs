@@ -41,20 +41,20 @@ namespace StarStaker.Sim.Tests
                 if (p.Class == PartClass.Wall) { m = R.Pve.Fort.CostWallMaterial; c = R.Pve.Fort.CostWallCount; }
                 else if (p.Class == PartClass.Door) { m = R.Pve.Fort.CostDoorMaterial; c = R.Pve.Fort.CostDoorCount; }
                 else if (p.Class == PartClass.Facility) { m = R.Pve.Fort.CostFacilityMaterial[(int)p.Kind]; c = R.Pve.Fort.CostFacilityCount[(int)p.Kind]; }
-                else { m = R.Vehicles.CostMaterial[(int)p.Vehicle]; c = R.Vehicles.CostCount[(int)p.Vehicle]; }
+                else { m = VehicleSpec.IsArm(p.Vehicle) ? R.Pve.Fort.CostArmMaterial : Blueprint.IsMechanismKind(p.Vehicle) ? R.Pve.Fort.CostMechanismMaterial : R.Vehicles.CostMaterial[(int)p.Vehicle]; c = R.Vehicles.CostCount[(int)p.Vehicle]; }   // TPL-R28：堡垒上的攻击组件收普通素材、活动机关收高级素材，份数照造车的表
                 sum[m] += c;
             }
             return sum;
         }
 
         [Fact]
-        public void EachPartCostsOneMaterialAndAttackComponentsUseTheVehiclePriceList()
+        public void EachPartCostsOneMaterialAndAttackComponentsOnAFortressCostTheCommonOne()
         {
             var bp = WallAndEnergy();
             Assert.Equal(Expected(bp.Parts), PartCost.Sum(bp.Parts, R));
             // 激光炮与造车是同一张价目（ARC-R315 照载具的做法，不另记一份）
             int m, c; PartCost.Of(bp.Parts[2], R, out m, out c);
-            Assert.Equal(R.Vehicles.CostMaterial[(int)VehicleKind.Laser], m); Assert.Equal(R.Vehicles.CostCount[(int)VehicleKind.Laser], c);
+            Assert.Equal(R.Pve.Fort.CostArmMaterial, m); Assert.Equal(MatchRuleSet.MatHide, m); Assert.Equal(R.Vehicles.CostCount[(int)VehicleKind.Laser], c);   // TPL-R28：原来断言的是造车的表里激光收的那种
         }
 
         [Fact]
@@ -227,6 +227,28 @@ namespace StarStaker.Sim.Tests
             Assert.Single(p.Result.Inner);
             Assert.Equal("side-test", p.Result.Inner[0].Level);
             Assert.Equal(PartClass.Wall, p.Result.Parts[p.Result.Inner[0].Part].Class);
+        }
+
+        // 占下来的那一座还缺指挥室、能源（占领时一栋一栋当场建的，TPL-R25）：局外“加建”放一座合规的蓝图（自带能源和指挥室）就补上了，落完的那一座能开对局（ARC-R360）
+        [Fact]
+        public void AClaimedFortressMissingItsCommandRoomIsCompletedByBuildingInside()
+        {
+            var e = new VehicleEditor(true) { Name = "walls only" };
+            e.PlaceOnGround(Piece("wall 8 m"), 0f, 0f, 0f, 0f, 0f);
+            var walls = ZoneFort.Place(new Blueprint { Name = "zone" }, e.ToBlueprint(), Site(-60f, 0f).X, Site(-60f, 0f).Z, 0, false, R, Ground);
+            Assert.False(walls.Valid);   // 只有一段墙：局外摆不成这样（缺能源、指挥室）……
+            Assert.Contains(FortSpec.NeedsCommandRoom, walls.Spec.Missing);
+            Assert.Equal(walls.Spec.Problems.Count, walls.Spec.Missing.Count);   // ……只差“还缺东西”那几条：占领时当场建出来的就是这样（存进产区、游历得了）
+            Assert.Throws<ArgumentException>(() => Forts.RegisterZone(walls.Result, R));   // 开对局不行
+            var done = ZoneFort.Place(walls.Result, WallAndEnergy(), Site(60f, 0f).X, Site(60f, 0f).Z, 0, false, R, Ground);
+            Assert.True(done.Valid, string.Join("; ", done.Problems));
+            Assert.Equal(0, done.Removed); Assert.Equal(walls.Result.Parts.Length + WallAndEnergy().Parts.Length, done.Result.Parts.Length);   // 原来那段墙还在
+            Assert.Equal(Expected(WallAndEnergy().Parts), done.Pay);   // 只付新放的
+            Forts.RegisterZone(done.Result, R);   // 补齐了：能开对局
+            // 单独一个指挥室的蓝图存不了（编辑器里存的蓝图要合规，缺能源），所以补的时候用自带能源和指挥室的那种
+            var lone = new VehicleEditor(true) { Name = "command only" };
+            lone.PlaceOnGround(Piece("command room"), 0f, 0f, 0f, 0f, 0f);
+            Assert.False(lone.FortSpec(R).Valid);
         }
 
         [Fact]

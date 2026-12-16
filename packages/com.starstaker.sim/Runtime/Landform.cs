@@ -254,6 +254,7 @@ namespace StarStaker.Sim
             else if (rules.HasFortress) PlaceFortress(Spawn, rules.Pve.Fort);
             if (rules.Squad.Active) LoadSquadGround(rules);
             PlaceShip(rules);   // 坐运输船来的玩法：船停在哪（Terrain.Landing.cs）
+            if (rules.Pve.Ship) { ShipSafeRadius = rules.Pve.ShipSafeRadius; ShipSafeFaction = rules.Pve.Defenders; }   // 守方运输船周围的安全区（TPL-R23）
         }
 
         /// <summary>

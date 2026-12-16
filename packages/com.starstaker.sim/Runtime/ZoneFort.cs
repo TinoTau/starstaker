@@ -15,7 +15,8 @@ namespace StarStaker.Sim
     /// </summary>
     public static class PartCost
     {
-        public static void Of(BlueprintPart p, MatchRuleSet rules, out int material, out int count)
+        /// <summary>onVehicle：这块零件装在载具上（造车）——收普通素材（TPL-R32）；装在堡垒上的攻击组件、活动机关另有规矩（TPL-R28）。</summary>
+        public static void Of(BlueprintPart p, MatchRuleSet rules, out int material, out int count, bool onVehicle = false)
         {
             var f = rules.Pve.Fort;
             switch (p.Class)
@@ -23,7 +24,10 @@ namespace StarStaker.Sim
                 case PartClass.Wall: material = f.CostWallMaterial; count = f.CostWallCount; break;
                 case PartClass.Door: material = f.CostDoorMaterial; count = f.CostDoorCount; break;
                 case PartClass.Facility: material = f.CostFacilityMaterial[(int)p.Kind]; count = f.CostFacilityCount[(int)p.Kind]; break;
-                default: material = rules.Vehicles.CostMaterial[(int)p.Vehicle]; count = rules.Vehicles.CostCount[(int)p.Vehicle]; break;
+                default:
+                    // 堡垒上的攻击组件收普通素材、活动机关收高级素材（TPL-R28）；份数照造车的那张表。别的载具类零件（浮空组件）还照造车的表
+                    material = onVehicle ? rules.Vehicles.CostPartMaterial : VehicleSpec.IsArm(p.Vehicle) ? f.CostArmMaterial : Blueprint.IsMechanismKind(p.Vehicle) ? f.CostMechanismMaterial : rules.Vehicles.CostMaterial[(int)p.Vehicle];
+                    count = rules.Vehicles.CostCount[(int)p.Vehicle]; break;
             }
             if (material < 0 || material >= rules.Materials.Length) throw new ArgumentException("the price of a " + p.Class + " part names material " + material + "; there are " + rules.Materials.Length);
         }
@@ -306,6 +310,10 @@ namespace StarStaker.Sim
     public sealed class ZoneState
     {
         public Landform Landform; public int Seed; public int[] Materials; public Blueprint Layout;
+        /// <summary>这是哪颗星球的第几号产区（TPL-R06、R37：产区的内容按星球 + 编号存）。None：这个人还没有产区——只有仓库和钱包，Layout 是空的。</summary>
+        public ZoneId Slot = ZoneId.None;
+        /// <summary>这一号是不是问的这个人的（别人的产区只能看：游历时取它的地貌、种子、立着的那一座；Materials、Coins 仍是问的人自己的）。</summary>
+        public bool Mine = true;
         /// <summary>每块零件存着的耐久（ARC-R324；null 是全满）。</summary>
         public float[] Health;
         /// <summary>结算后自动从仓库修（ARC-R330 可以切换成自动维修）。</summary>
@@ -318,8 +326,9 @@ namespace StarStaker.Sim
         public string ToText()
         {
             var sb = new System.Text.StringBuilder();
-            sb.Append("zone ").Append(Landform.ToString().ToLowerInvariant()).Append(' ').Append(Seed.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
-            sb.Append("materials");
+            sb.Append("zone ").Append(Landform.ToString().ToLowerInvariant()).Append(' ').Append(Seed.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (Slot.Valid) sb.Append(' ').Append(Slot.ToString()).Append(Mine ? " mine" : " other");
+            sb.Append("\nmaterials");
             foreach (int m in Materials) sb.Append(' ').Append(m.ToString(System.Globalization.CultureInfo.InvariantCulture));
             sb.Append("\ncoins ").Append(Coins.ToString(System.Globalization.CultureInfo.InvariantCulture));
             sb.Append("\nrepair ").Append(AutoRepair ? "auto" : "manual").Append(' ').Append(Health == null ? "-" : ZoneRepair.ListText(Health)).Append(' ').Append(ZoneRepair.ListText(RepairOwed ?? new float[Materials.Length]));
@@ -338,10 +347,11 @@ namespace StarStaker.Sim
             if (rep.Length != 4 || rep[0] != "repair" || (rep[1] != "auto" && rep[1] != "manual")) throw new FormatException("the fourth line of a zone is 'repair auto|manual <health> <owed>'");
             string[] head = text.Substring(0, a).Split(' '), mats = text.Substring(a + 1, b - a - 1).Split(' ');
             Landform lf;
-            if (head.Length != 3 || head[0] != "zone" || !Enum.TryParse(head[1], true, out lf) || !Enum.IsDefined(typeof(Landform), lf)) throw new FormatException("the first line of a zone is 'zone <landform> <seed>'");
+            if ((head.Length != 3 && head.Length != 5) || (head.Length == 5 && head[4] != "mine" && head[4] != "other") || head[0] != "zone" || !Enum.TryParse(head[1], true, out lf) || !Enum.IsDefined(typeof(Landform), lf)) throw new FormatException("the first line of a zone is 'zone <landform> <seed> [<planet>:<number> mine|other]'");
             if (mats[0] != "materials") throw new FormatException("the second line of a zone is 'materials <counts>'");
             var z = new ZoneState { Landform = lf, Seed = int.Parse(head[2], System.Globalization.CultureInfo.InvariantCulture), Materials = new int[mats.Length - 1] };
             for (int k = 1; k < mats.Length; k++) if (!int.TryParse(mats[k], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out z.Materials[k - 1])) throw new FormatException("'" + mats[k] + "' is not a material count");
+            if (head.Length == 5) { z.Slot = ColonyWorld.Parse(head[3]); z.Mine = head[4] == "mine"; }
             z.Layout = Blueprint.Parse(text.Substring(c + 1));
             z.Coins = coins;
             z.AutoRepair = rep[1] == "auto";

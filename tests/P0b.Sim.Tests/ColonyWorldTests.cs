@@ -97,7 +97,8 @@ namespace StarStaker.Sim.Tests
             var r = MatchRuleSet.Create(name, p);
             Assert.True(r.Pve.Active); Assert.Equal(ColonyWorld.CivLevelOf(slot), r.Pve.CivLevel);
             Assert.Equal(ColonyWorld.LandformOf(slot), r.Landform); Assert.Equal(ColonyWorld.SeedOf(slot), r.TerrainSeed);
-            Assert.True(Forts.IsNone(r.Pve.Fort.Layout)); Assert.False(r.Pve.HasLandlord); Assert.Equal(0f, r.Pve.RematchAfterSec); Assert.False(r.ArriveByShip);
+            Assert.True(Forts.IsNone(r.Pve.Fort.Layout)); Assert.False(r.Pve.HasLandlord); Assert.Equal(0f, r.Pve.RematchAfterSec);
+            Assert.True(r.ArriveByShip); Assert.True(r.Pve.Ship);   // STN-R56、TPL-R16：占领的人带着一艘运输船（原来这里断言没有船）
             var s = new Simulation(r);
             Assert.False(s.Terrain.HasFort);
             Assert.True(s.JoinPlayer(-1, MatchRuleSet.UnitRifle) >= 0);
@@ -143,6 +144,164 @@ namespace StarStaker.Sim.Tests
                 Assert.Throws<ArgumentException>(() => MatchRuleSet.Create(ColonyWorld.ClaimName(slot)));
             }
             Assert.InRange(natives, 3, 20);
+        }
+
+        static string More(Simulation s, int ship)
+        {
+            int near = 0; string g = "";
+            for (int i = 0; i < s.E.Length; i++)
+            {
+                if (!s.E[i].Alive || s.E[i].Faction != s.Rules.WildFaction) continue;
+                float dx = s.E[i].M.Pos.X - s.E[ship].M.Pos.X, dz = s.E[i].M.Pos.Z - s.E[ship].M.Pos.Z; float d = (float)Math.Sqrt(dx * dx + dz * dz);
+                if (d < 12f) { near++; if (g.Length < 300) g += " [u" + s.E[i].Unit + " d" + d.ToString("0.0") + " t" + s.E[i].Target + " los" + s.Terrain.Los(s.E[i].M.Room, s.E[i].M.Pos, s.E[i].M.Y + 1f, s.E[ship].M.Pos, s.E[ship].M.Y + 1f) + " y" + s.E[i].M.Y.ToString("0.0") + "/" + s.E[ship].M.Y.ToString("0.0") + " r" + s.Rules.Weapons[s.Rules.Units[s.E[i].Unit].Weapon].Range + " ps" + s.Rules.Weapons[s.Rules.Units[s.E[i].Unit].Weapon].ProjectileSpeed + "]"; }
+            }
+            return " near " + near + g;
+        }
+        static string Dbg;
+        static float Nearest(Simulation s, int ship)
+        {
+            float best = float.MaxValue;
+            for (int i = 0; i < s.E.Length; i++)
+                if (s.E[i].Alive && s.E[i].Faction == s.Rules.WildFaction) { float dx = s.E[i].M.Pos.X - s.E[ship].M.Pos.X, dz = s.E[i].M.Pos.Z - s.E[ship].M.Pos.Z; float d = (float)Math.Sqrt(dx * dx + dz * dz); if (d < best) { best = d; Dbg = "native " + i + " unit " + s.E[i].Unit + " target " + s.E[i].Target + " ship " + ship + " atShip " + s.Terrain.AtShip(s.E[i].M.Pos) + " shipDeployed " + s.E[ship].Deployed + " kind " + s.E[ship].Kind + " weapon " + s.Rules.Units[s.E[i].Unit].Weapon; } }
+            return best;
+        }
+
+        // 占领无主产区时的运输船（STN-R56“玩家只有一个飞船”，TPL-R16“运输船被土著打掉算占领失败”，TPL-R17 第 3 条血量先用双船的数）：
+        // 船是场上一个有血量的东西，土著会来打它；被打掉这一局就输了。别的对局里没有这艘船。
+        [Fact]
+        public void TheClaimersShipCanBeDestroyedAndThatLosesTheClaim()
+        {
+            var slot = ZoneId.None;   // 一块平原上的空地
+            foreach (var z in ColonyWorld.All()) if (!ColonyWorld.IsPlaceholder(z) && !ColonyWorld.IsNative(z) && ColonyWorld.LandformOf(z) == Landform.Plain) { slot = z; break; }
+            Assert.True(slot.Valid);
+            string name = ColonyWorld.ClaimName(slot);
+            var p = MatchRuleSet.Create(name).Params; p.Seed = 3; p.DynamicJoin = true; p.CivLevel = ColonyWorld.CivLevelOf(slot); p.Party = 1;
+            var s = new Simulation(MatchRuleSet.Create(name, p));
+            int ship = s.PveShipEntity;
+            Assert.True(ship >= 0); Assert.Equal(MatchRuleSet.UnitShip, s.E[ship].Unit); Assert.Equal(s.Rules.Pve.Defenders, s.E[ship].Faction);
+            Assert.Equal(8000f, s.E[ship].Shield);
+            int a = s.JoinPlayer(-1, MatchRuleSet.UnitRifle);
+            Assert.True(a >= 0);
+            // 土著来了会打船：两分钟里船掉过血
+            float least = s.E[ship].Shield;
+            for (int t = 0; t < 60 * 300 && (s.Phase == PvePhase.None || s.MatchRunning) && least >= 8000f; t++) { s.Step(); least = Math.Min(least, s.E[ship].Shield); }
+            Assert.True(least < 8000f, "no native hurt the ship in five minutes on " + slot + " (" + ColonyWorld.LandformOf(slot) + "): tick " + s.Tick + " running " + s.MatchRunning + " phase " + s.Phase + " monsters " + s.MonstersAlive + " player alive " + s.E[a].Alive + " nearest native " + Nearest(s, ship) + " " + Dbg + More(s, ship));
+            // 船被打掉：占领失败
+            Assert.True(s.MatchRunning);
+            s.Damage(-1, -1, 0, ship, s.Rules.Weapons[MatchRuleSet.WeaponEnvironment], 100000f, 0, 0, -1);
+            s.Step();
+            Assert.False(s.E[ship].Alive); Assert.False(s.MatchRunning); Assert.Equal(PvePhase.Lost, s.Phase);
+            // 别的对局里没有这艘船
+            Assert.Equal(-1, new Simulation(MatchRuleSet.Create("pve-zone")).PveShipEntity);
+            Assert.False(MatchRuleSet.Create("pve-zone").Pve.Ship); Assert.False(MatchRuleSet.Create(ColonyWorld.RuleName(slot)).Pve.Ship);
+        }
+
+        // 群岛上的无主产区（木卫三 2 号）：来的都是会飞的土著，飞在十米高处；它们也打得到停在岛上的船（r388 修：远程按真实距离算够不够得着）
+        [Fact]
+        public void FlyingNativesCanHurtAShipOnAnIsland()
+        {
+            var slot = new ZoneId(0, 2);
+            Assert.Equal(Landform.Archipelago, ColonyWorld.LandformOf(slot));
+            string name = ColonyWorld.ClaimName(slot);
+            var p = MatchRuleSet.Create(name).Params; p.Seed = 3; p.DynamicJoin = true; p.CivLevel = ColonyWorld.CivLevelOf(slot); p.Party = 1;
+            var s = new Simulation(MatchRuleSet.Create(name, p));
+            int ship = s.PveShipEntity, a = s.JoinPlayer(-1, MatchRuleSet.UnitRifle);
+            float least = s.E[ship].Shield;
+            for (int t = 0; t < 60 * 300 && (s.Phase == PvePhase.None || s.MatchRunning) && least >= 8000f; t++) { s.Step(); least = Math.Min(least, s.E[ship].Shield); }
+            Assert.True(least < 8000f, "no native hurt the ship on the island in five minutes: " + Nearest(s, ship) + " " + Dbg + More(s, ship));
+            Assert.True(a >= 0);
+        }
+
+        // 素材的类别（TPL-R19、R20）：小怪掉的是普通素材，小怪少量掉、精英掉的是高级素材，首领掉的是稀有素材，首领被破坏的部位掉的是部位材料
+        [Fact]
+        public void MaterialsFallIntoTheFourClasses()
+        {
+            var r = MatchRuleSet.Create("pve-zone");
+            Assert.Equal(r.Materials.Length, r.MaterialClasses.Length);
+            Assert.Equal("native-hide", r.Materials[MatchRuleSet.MatHide]); Assert.Equal(MaterialClass.Common, r.MaterialClasses[MatchRuleSet.MatHide]);
+            Assert.Equal("native-core", r.Materials[MatchRuleSet.MatCore]); Assert.Equal(MaterialClass.Advanced, r.MaterialClasses[MatchRuleSet.MatCore]);
+            Assert.Equal("native-heart", r.Materials[MatchRuleSet.MatHeart]); Assert.Equal(MaterialClass.Rare, r.MaterialClasses[MatchRuleSet.MatHeart]);
+            for (int m = 0; m < MatchRuleSet.MatHide; m++) Assert.Equal(MaterialClass.BossPart, r.MaterialClasses[m]);
+            Assert.True(r.Growth.BossRareDrops >= 1);
+        }
+
+        // 运输船的投入键（TPL-R20）：站在船旁按交互键，背包里的素材全都投进去（和储物箱是同一件事：带回自己的仓库）；离开船边按了不起作用
+        [Fact]
+        public void TheInteractKeyBesideTheShipPutsEverythingInTheBagIntoIt()
+        {
+            var slot = new ZoneId(0, 4);
+            string name = ColonyWorld.ClaimName(slot);
+            var p = MatchRuleSet.Create(name).Params; p.Seed = 3; p.DynamicJoin = true; p.CivLevel = ColonyWorld.CivLevelOf(slot); p.Party = 1;
+            var s = new Simulation(MatchRuleSet.Create(name, p));
+            int a = s.JoinPlayer(-1, MatchRuleSet.UnitRifle); s.Step();
+            int q = s.SlotOf[a];
+            Assert.True(s.AtClaimShip(a));
+            s.MaterialsOf[q][MatchRuleSet.MatHide] = 5; s.MaterialsOf[q][MatchRuleSet.MatCore] = 2; s.MaterialsOf[q][MatchRuleSet.MatHeart] = 1;
+            s.SubmitInteract(a); s.Step();
+            Assert.Equal(0, s.MaterialsOf[q][MatchRuleSet.MatHide]); Assert.Equal(0, s.MaterialsOf[q][MatchRuleSet.MatCore]); Assert.Equal(0, s.MaterialsOf[q][MatchRuleSet.MatHeart]);
+            Assert.Equal(5, s.StoredOf[q][MatchRuleSet.MatHide]); Assert.Equal(2, s.StoredOf[q][MatchRuleSet.MatCore]); Assert.Equal(1, s.StoredOf[q][MatchRuleSet.MatHeart]);
+            var home = s.TakeHomeMaterials(q);
+            Assert.Equal(5, home[MatchRuleSet.MatHide]); Assert.Equal(1, home[MatchRuleSet.MatHeart]);
+            // 走开以后按了不起作用
+            var m = s.E[a].M; m.Pos = new Vec2(m.Pos.X + 60f, m.Pos.Z); s.E[a].M = m;
+            Assert.False(s.AtClaimShip(a));
+            s.MaterialsOf[q][MatchRuleSet.MatHide] = 3;
+            s.SubmitInteract(a); s.Step();
+            Assert.Equal(3, s.MaterialsOf[q][MatchRuleSet.MatHide]); Assert.Equal(5, s.StoredOf[q][MatchRuleSet.MatHide]);
+        }
+
+        // TPL-R23“还是给30秒无敌吧，和安全区逻辑一样”：占领无主产区时，人在船边入场、复活后 30 秒无敌——在船周围那一圈里才算；
+        // 走出去就没有了；时间到也没有了。别的产区对局不受影响。
+        [Fact]
+        public void ClaimersAreSafeBesideTheirShipForThirtySecondsAfterArrivingOrRespawning()
+        {
+            var slot = new ZoneId(0, 4);
+            string name = ColonyWorld.ClaimName(slot);
+            var p = MatchRuleSet.Create(name).Params; p.Seed = 3; p.DynamicJoin = true; p.CivLevel = ColonyWorld.CivLevelOf(slot); p.Party = 1;
+            var rules = MatchRuleSet.Create(name, p);
+            Assert.Equal(30f, rules.SafeInvulnSec); Assert.Equal(0f, MatchRuleSet.Create("pve-zone").SafeInvulnSec);
+            var s = new Simulation(rules);
+            int a = s.JoinPlayer(-1, MatchRuleSet.UnitRifle); s.Step();
+            Assert.True(s.E[a].M.SafeLeft > 0);
+            float shield = s.E[a].Shield;
+            s.Damage(-1, -1, s.Rules.WildFaction, a, s.Rules.Weapons[MatchRuleSet.WeaponEnvironment], 50f, 0, 0, -1);
+            Assert.Equal(shield, s.E[a].Shield);   // 无敌：打不动
+            // 30 秒到了就没有了
+            for (int t = 0; t < 31 * s.Rules.TickHz && s.E[a].M.SafeLeft > 0; t++) s.Step();
+            Assert.Equal(0, s.E[a].M.SafeLeft); Assert.True(s.Tick >= 29 * s.Rules.TickHz, "the protection ended after " + s.Tick + " ticks");
+            // 只有船周围那一圈算安全区（走出去，人的移动那一步就把无敌清掉——和八角笼的安全区是同一句判断）
+            var ship = s.Terrain.ShipLanding; int f = s.Rules.Pve.Defenders;
+            Assert.True(PlayerMotor.InsideOwnSafeZone(Terrain.MainRoom, new Vec2(ship.X + 5f, ship.Z), s.Rules.Zones, f, s.Terrain));
+            Assert.False(PlayerMotor.InsideOwnSafeZone(Terrain.MainRoom, new Vec2(ship.X + s.Rules.Pve.ShipSafeRadius + 2f, ship.Z), s.Rules.Zones, f, s.Terrain));
+            Assert.False(PlayerMotor.InsideOwnSafeZone(Terrain.MainRoom, new Vec2(ship.X + 5f, ship.Z), s.Rules.Zones, s.Rules.WildFaction, s.Terrain));   // 土著不算
+            Assert.False(PlayerMotor.InsideOwnSafeZone(Terrain.MainRoom, new Vec2(ship.X + 5f, ship.Z), s.Rules.Zones, f, new Simulation(MatchRuleSet.Create("pve-zone")).Terrain));
+        }
+
+        // TPL-R37：产区的内容按“星球 + 编号”存。客户端取回的那一份写着是哪一号、是不是自己的；还没有产区的人那一份没有号
+        [Fact]
+        public void AStoredZoneSaysWhichNumberItIsAndWhoseItIs()
+        {
+            var z = new ZoneState { Landform = Landform.Desert, Seed = 41, Materials = new[] { 3, 0 }, RepairOwed = new float[2], Layout = new Blueprint { Name = "zone" }, Slot = ColonyWorld.Of("Enceladus", 17), Mine = false };
+            var back = ZoneState.Parse(z.ToText());
+            Assert.Equal(z.Slot, back.Slot); Assert.False(back.Mine); Assert.Equal(Landform.Desert, back.Landform); Assert.Equal(41, back.Seed); Assert.Equal(3, back.Materials[0]);
+            z.Mine = true; Assert.True(ZoneState.Parse(z.ToText()).Mine);
+            z.Slot = ZoneId.None;   // 还没有产区：只有仓库和钱包
+            Assert.False(ZoneState.Parse(z.ToText()).Slot.Valid);
+            Assert.Throws<FormatException>(() => ZoneState.Parse(z.ToText().Replace("zone desert 41", "zone desert 41 Enceladus:17")));   // 有号就要说是谁的
+            Assert.Throws<ArgumentException>(() => ZoneState.Parse(z.ToText().Replace("zone desert 41", "zone desert 41 Enceladus:99 mine")));
+        }
+
+        // 占下来、里面还什么都没有的产区也能游历（TPL-R37：有主人的产区按存着的地貌和种子搭战场，不按编号现算）：就是一片空地，坐船来、船边能走
+        [Fact]
+        public void AnOwnedZoneWithNothingBuiltCanStillBeVisited()
+        {
+            var r = MatchRuleSet.Create("zone-visit", new MatchParams { Seed = 1, Landform = Landform.Canyon, TerrainSeed = 77, DynamicJoin = true, Tuning = new[] { "Pve.Fort.Layout=" + Forts.None, "Infiltration.Mode=None" } });   // 服务器开这种房间时带的两条（ZonePick）：没有建筑，也就没有入口可进
+            var s = new Simulation(r);
+            int e = s.JoinPlayer(-1, MatchRuleSet.UnitRifle);
+            Assert.True(e >= 0);
+            for (int k = 0; k < 90; k++) s.Step();
+            Assert.True(s.E[e].Alive); Assert.False(s.Terrain.HasFort); Assert.Equal(Landform.Canyon, s.Rules.Landform); Assert.Equal(77, s.Rules.TerrainSeed);
+            Assert.NotEqual(ShipLandingKind.None, s.Terrain.ShipLandingKind);   // 没有堡垒：船落在出生点那片空地上（STN-R35）
         }
     }
 }

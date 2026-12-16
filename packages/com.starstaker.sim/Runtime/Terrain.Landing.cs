@@ -22,6 +22,8 @@ namespace StarStaker.Sim
     {
         /// <summary>运输船停在哪（船身中心）、是哪一种落点；不是坐船来的玩法是 None。</summary>
         public Vec2 ShipLanding; public ShipLandingKind ShipLandingKind;
+        /// <summary>守方运输船周围的安全区（占领无主产区，TPL-R23）：半径（0 是没有）、是哪一方的。和规则集里的安全区是同一套逻辑（PlayerMotor.InsideOwnSafeZone）。</summary>
+        public float ShipSafeRadius; public int ShipSafeFaction = -1;
         /// <summary>船身朝哪（弧度；落在港口上时跟着高台转，别处是 0）。</summary>
         public float ShipYaw;
         /// <summary>p 在不在自动定的那艘船边（没挑落点的人的船）。挑了落点的人看 SpotFor(...).Near。</summary>

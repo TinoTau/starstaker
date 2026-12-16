@@ -20,7 +20,7 @@ namespace StarStaker.Sim
     public enum PowerClass { Portal = 0, Hover = 1, Move = 2, WallWeapon = 3, Workshop = 4, Other = 5, Vehicle = 6 }
 
     [Flags]
-    public enum BuildingDown : byte { None = 0, Destroyed = 1, Unpowered = 2, Infiltrated = 4 }
+    public enum BuildingDown : byte { None = 0, Destroyed = 1, Unpowered = 2, Infiltrated = 4, Constructing = 8 }   // Constructing：当场建造还没建成（TPL-R15，FortBuild.cs）
 
     public sealed partial class Simulation
     {

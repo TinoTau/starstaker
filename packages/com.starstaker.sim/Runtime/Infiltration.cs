@@ -49,13 +49,20 @@ namespace StarStaker.Sim
         /// </summary>
         public bool InfiltrationOn { get { return Rules.Infiltration.Mode != InfiltrationMode.None; } }
 
+        /// <summary>每栋的入口在哪（开局、当场建造后场地重新定型时都算一遍）。</summary>
+        void PlaceFortEntrances()
+        {
+            int n = Terrain.FortBuildings;
+            FortEntrance = new Vec2[n];
+            for (int b = 0; b < n; b++) FortEntrance[b] = Terrain.FortEntrance(b, Rules.Infiltration.EntranceGap);
+        }
+
         void InitInfiltration()
         {
             if (!Terrain.HasFort) throw new InvalidOperationException("rule set '" + Rules.Name + "' lets players into the inner worlds of a fortress, but it has no fortress");
             int n = Terrain.FortBuildings, slots = SlotEntity.Length;
             if (FortDown.Length != n) FortDown = new BuildingDown[n];   // 没开 PvE 对局（闲逛）：建筑都好好的，没有供电这些状态
-            FortEntrance = new Vec2[n];
-            for (int b = 0; b < n; b++) FortEntrance[b] = Terrain.FortEntrance(b, Rules.Infiltration.EntranceGap);
+            PlaceFortEntrances();
             InfiltrateAt = new int[slots]; InfiltrateTicks = new int[slots]; InnerAway = new int[slots]; InnerLeftAt = new int[slots];
             for (int q = 0; q < slots; q++) { InfiltrateAt[q] = -1; InnerAway[q] = -1; InnerLeftAt[q] = -1; }
         }

@@ -17,6 +17,7 @@ namespace StarStaker.Sim.Tests
             {
                 var r = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Archipelago, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, LagCompMaxMs = 350f,
                     Tuning = new[] { "Pods.PodEnhance=" + enhance, "Pods.ProduceEverySec=0.05" } });
+                r.Pve.Build.RobotCostCommon = 0; r.Pve.Build.RobotCostCore = 0;   // 这条测的不是机器人的价钱：车间出机器人不收素材（默认每台 2 普通 + 1 高级，从带进对局的仓库扣，TPL-R32 至 R34）
                 r.Pve.SpawnBasePerSec = 0f; r.Pve.SpawnRampPerMin = 0f; r.Pve.Animals.FirstSec = 1e6f; r.Pve.HurricaneEverySec = 1e6f; r.Pve.MatchSec = 1e5f; r.Pve.EliteEverySec = 5e4f;
                 var sim = new Simulation(r);
                 int pl = sim.JoinPlayer(0, Rifle);
@@ -136,6 +137,7 @@ namespace StarStaker.Sim.Tests
             {
                 var r = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 1, Landform = Landform.Archipelago, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, LagCompMaxMs = 350f,
                     Tuning = new[] { "Pods.PodEnhance=" + enhance, "Pods.ProduceEverySec=0.05" } });
+                r.Pve.Build.RobotCostCommon = 0; r.Pve.Build.RobotCostCore = 0;   // 这条测的不是机器人的价钱：车间出机器人不收素材（默认每台 2 普通 + 1 高级，从带进对局的仓库扣，TPL-R32 至 R34）
                 r.Pve.SpawnBasePerSec = 0f; r.Pve.SpawnRampPerMin = 0f; r.Pve.Animals.FirstSec = 1e6f; r.Pve.HurricaneEverySec = 1e6f; r.Pve.MatchSec = 1e5f; r.Pve.EliteEverySec = 5e4f;
                 var sim = new Simulation(r);
                 int pl = sim.JoinPlayer(0, Rifle);

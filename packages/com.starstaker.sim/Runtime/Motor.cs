@@ -44,6 +44,12 @@ namespace StarStaker.Sim
         public static bool InsideOwnSafeZone(int room, Vec2 p, List<ZoneVolume> zones, int faction, Terrain t) { return InsideOwnSafeZone(room, p, t.FieldHeight(p.X, p.Z), zones, faction, t); }
         public static bool InsideOwnSafeZone(int room, Vec2 p, float y, List<ZoneVolume> zones, int faction, Terrain t)
         {
+            // 守方运输船周围的那一圈（占领无主产区，TPL-R23）
+            if (t.ShipSafeRadius > 0f && faction == t.ShipSafeFaction && room == Terrain.MainRoom)
+            {
+                float sx = p.X - t.ShipLanding.X, sz = p.Z - t.ShipLanding.Z;
+                if (sx * sx + sz * sz <= t.ShipSafeRadius * t.ShipSafeRadius) return true;
+            }
             for (int i = 0; i < zones.Count; i++)
                 if ((zones[i].Flags & ZoneFlags.SafeZone) != 0 && zones[i].Owner == faction && zones[i].Contains(room, p, t)) return true;
             return t.NearCommandRoom(room, p, y);   // 指挥室里和它的门口附近：从里面出来得到的无敌离开这里就没了（ARC-R356）

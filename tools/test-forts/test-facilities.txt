@@ -1,0 +1,6 @@
+blueprint test-facilities 1
+part energy -1 -9 2 -9 3 2 3 0 0 0
+part workshop -1 9 2 9 3 2 3 0 0 0
+part command -1 -9 2 9 3 2 3 0 0 0
+part vehicle-workshop -1 9 2 -9 3 2 3 0 0 0
+part wall -1 0 3 -14 3 3 1 0 0 0

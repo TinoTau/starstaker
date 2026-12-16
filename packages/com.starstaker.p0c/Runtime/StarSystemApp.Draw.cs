@@ -96,41 +96,24 @@ namespace StarStaker.P0c
                         DrawOne(cube, Matrix4x4.TRS(centre + r2 * Vector3.forward * (Patch * 0.5f + 0.6f) + d * 0.6f, r2, new Vector3(Patch + 2.4f, 1.2f, 1.2f)), goldMat);
                     }
                 if (!detailed) continue;
-                if (z.Layout != null) DrawLayout(z.Layout, centre, rot);
+                if (z.Outline != null) DrawOutline(z.Outline, centre, rot);
             }
         }
 
-        const int LayoutGrid = 16;   // 轨道上的远眺图把产区分成 16×16 格（每格 48 米）
-        readonly Dictionary<Blueprint, float[]> layoutGrids = new Dictionary<Blueprint, float[]>();
-
         /// <summary>
-        /// 轨道上看到的堡垒布局（WLD-05、09、54；STN-R48：“只需要模糊的远眺图就可以，但是不要太模糊，能让人看清楚产区建设程度，是刚刚开始建设，还是建设满了”）：
-        /// 照产区的真实比例画——把产区分成 16×16 格，有零件的格子立一个方块（越高的建筑方块越高）。刚开始建设的只有一两格，建满了的铺满整块地。
-        /// 产区多大取 PvE 产区的规则集（和落地用的是同一个数）。
+        /// 轨道上看到的堡垒轮廓（WLD-05、09、54；STN-R48：“只需要模糊的远眺图就可以，但是不要太模糊，能让人看清楚产区建设程度，是刚刚开始建设，还是建设满了”）：
+        /// 照产区的真实比例画——ZoneOutline 的 16×16 格，有零件的格子立一个方块（越高的建筑方块越高）。刚开始建设的只有一两格，建满了的铺满整块地。
         /// </summary>
-        void DrawLayout(Blueprint bp, Vector3 centre, Quaternion rot)
+        void DrawOutline(byte[] cells, Vector3 centre, Quaternion rot)
         {
-            float[] grid;
-            if (!layoutGrids.TryGetValue(bp, out grid))
-            {
-                grid = new float[LayoutGrid * LayoutGrid];
-                float size = ZoneState.Rules(Landform.Plain, 0).ArenaSize, cell = size / LayoutGrid;
-                foreach (var sd in Bake.Run(bp, new Vec3(0f, 0f, 0f)).Solids.Items)
-                {
-                    int x0 = Mathf.Clamp(Mathf.FloorToInt(sd.Min.X / cell), 0, LayoutGrid - 1), x1 = Mathf.Clamp(Mathf.FloorToInt(sd.Max.X / cell), 0, LayoutGrid - 1);
-                    int z0 = Mathf.Clamp(Mathf.FloorToInt(sd.Min.Z / cell), 0, LayoutGrid - 1), z1 = Mathf.Clamp(Mathf.FloorToInt(sd.Max.Z / cell), 0, LayoutGrid - 1);
-                    for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) grid[z * LayoutGrid + x] = Mathf.Max(grid[z * LayoutGrid + x], sd.Max.Y - sd.Min.Y);
-                }
-                layoutGrids[bp] = grid;
-            }
-            float step = Patch / LayoutGrid;
+            int n = ZoneOutline.Grid; float step = Patch / n;
             var grey = Mat(new Color(0.62f, 0.64f, 0.68f));
-            for (int z = 0; z < LayoutGrid; z++)
-                for (int x = 0; x < LayoutGrid; x++)
+            for (int z = 0; z < n; z++)
+                for (int x = 0; x < n; x++)
                 {
-                    float tall = grid[z * LayoutGrid + x];
-                    if (tall <= 0f) continue;
-                    float h = Mathf.Clamp(0.3f + tall * 0.08f, 0.4f, 2.5f);   // 高度夸大了：照比例一栋 4 米的屋子只有 0.07
+                    byte c = cells[z * n + x];
+                    if (c == 0) continue;
+                    float h = Mathf.Clamp(0.3f + ZoneOutline.Height(c) * 0.08f, 0.4f, 2.5f);   // 高度夸大了：照比例一栋 4 米的屋子只有 0.07
                     DrawOne(cube, Matrix4x4.TRS(centre + rot * new Vector3((x + 0.5f) * step - Patch * 0.5f, 0.25f + h * 0.5f, (z + 0.5f) * step - Patch * 0.5f), rot, new Vector3(step * 0.9f, h, step * 0.9f)), grey);
                 }
         }
@@ -165,7 +148,7 @@ namespace StarStaker.P0c
             {
                 var b = bodies[orbitBody];
                 Line(ref y, "<b>" + NameOf(b) + "</b>   " + L("60 zones   civilisation level ", "60 个产区   文明等级 ") + ColonyWorld.CivLevelOf(b.Colony) + L("   one turn every 2 real hours", "   2 现实小时自转一圈"));
-                Line(ref y, L("mouse: look around   <b>Enter: land on the aimed zone</b>   H: my zone   N: next built zone   left right arrows: previous / next zone   L: down to low altitude   Backspace: leave orbit", "鼠标：绕着星球看   <b>回车：降落</b>   H：我的产区   N：下一个有建筑的   左右方向键：上一号下一号   L：降到低空   Backspace：离开轨道"));
+                Line(ref y, L("mouse: look around   <b>Enter: land on the aimed zone</b>   H: my zones (press again for the next)   N: next built zone   left right arrows: previous / next zone   L: down to low altitude   Backspace: leave orbit", "鼠标：绕着星球看   <b>回车：降落</b>   H：我的产区（再按换下一个）   N：下一个有建筑的   左右方向键：上一号下一号   L：降到低空   Backspace：离开轨道"));
                 if (selZone >= 0)
                 {
                     var z = b.Zones[selZone];

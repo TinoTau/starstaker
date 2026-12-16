@@ -36,7 +36,7 @@ namespace StarStaker.Sim
         {
             if (t.Ground == GroundKind.Level) return SidePlace.LevelMark;      // 关卡：起点、检查点、能量站
             var side = f < t.Sides.Length ? t.Sides[f] : null;
-            if (side != null && side.Role == SideRole.Visit) return SidePlace.OwnShip;      // 访客：自己的运输船旁边
+            if (side != null && (side.Role == SideRole.Visit || (side.Ship && t.Ground == GroundKind.Zone))) return SidePlace.OwnShip;   // 访客、带着运输船到产区上的：船旁边
             if (side != null && side.Role == SideRole.Defend) return SidePlace.CommandRoom; // 守方：指挥室（没有就是堡垒中心、产区的出生点）
             if (t.Win == WinKind.Squad) return SidePlace.SquadSpawn;           // 小队、双船：自己选的出生点
             for (int z = 0; z < r.Zones.Count; z++) if ((r.Zones[z].Flags & ZoneFlags.SafeZone) != 0 && r.Zones[z].Owner == f) return SidePlace.SafeZone;   // 有己方安全区的：安全区（笼子的红门蓝门）
@@ -81,7 +81,7 @@ namespace StarStaker.Sim
                     r.EdgeBuffer = 6f;                  // 占位（PVE-53）
                     var isles = r.Pve.Lands[(int)Landform.Archipelago];   // 群岛只在退潮连通的那一段出地面怪物（WLD-96）：时间窗取自潮汐的数值
                     isles.GroundFromSec = r.Land.TideLowSec; isles.GroundUntilSec = r.Land.TideLowSec + r.Land.TideHoldSec;
-                    r.Pods.TotalUnits = 20;             // PVE-76（用户 2026-12-09 试玩后转正）：20 台。规则库 GDD-06-R001.2 写的是最多 50 台，本来就待产区尺寸测试后复核（CF-09）；这里是占位，规则库未改
+                    r.Pods.TotalUnits = 50;             // TPL-R33“pve对局里的玩家方机器人数量上限是50”（和规则库 GDD-06-R001.2 的 50 台一致）；原来是 PVE-76（用户 2026-12-09 试玩后转正）：20 台。规则库 GDD-06-R001.2 写的是最多 50 台，本来就待产区尺寸测试后复核（CF-09）；这里是占位，规则库未改
                     r.Pods.ProduceEverySec = 8f;        // PVE-76：每 8 秒生产一台（原型 P1k 是 2 秒）
                     r.Pods.StartCharges = 0; r.Pods.MaxCharges = 0; // PvE 没有“次数”：生产满一舱就发
                     r.Pods.PodUnitDefs = new[] { UnitRobotMelee, UnitRobotRanged };
@@ -190,7 +190,7 @@ namespace StarStaker.Sim
         static void ContestStep(MatchRuleSet r, MatchTemplate t)
         {
             if (t.OpenJoin) r.DynamicJoin = true;   // 联网的玩法：座位开局是空的，玩家握手后入场
-            if (t.Contest == ContestKind.Pve) r.Pve.Enabled = true;   // 主动 PvE 对局（PVE-01 起）：文明等级（MatchParams.CivLevel）大于 0 时开
+            if (t.Contest == ContestKind.Pve) { r.Pve.Enabled = true; foreach (var side in t.Sides) if (side.Ship && side.Role == SideRole.Defend) r.Pve.Ship = true; }   // 主动 PvE 对局（PVE-01 起）：文明等级（MatchParams.CivLevel）大于 0 时开
             switch (t.Win)
             {
                 case WinKind.Default: break;
@@ -304,6 +304,7 @@ namespace StarStaker.Sim
                     break;
             }
             if (t.Infiltration.HasValue) r.Infiltration.Mode = t.Infiltration.Value;
+            if (t.ShowsZoneKeeps) r.ShowsZoneKeeps = true;   // 游历看得到停车场里的车、展示位上的模特（TPL-R43、R44、R50）
             if (t.ArriveByShip) r.ArriveByShip = true;   // 游历是坐运输船来的：落在港口、堡垒外面的空地或产区边上那片沼泽森林里，走回船边或港口才能走（STN-R33、R35）
             if (t.Ground == GroundKind.Zone && t.Contest != ContestKind.Pve) r.Pve.Enabled = false;   // 没有 PvE 对局（给了文明等级就报错）；堡垒照样按 Pve.Fort 的尺寸放
         }

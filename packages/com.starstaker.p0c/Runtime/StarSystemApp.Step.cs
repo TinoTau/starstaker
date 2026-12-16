@@ -117,12 +117,30 @@ namespace StarStaker.P0c
             }
         }
 
+        /// <summary>
+        /// H 键：这颗星球上自己的产区里，下一个该对准的是第几号（下标；没有是 -1）。准星还没对着自己的产区时对准选中的那一个（不在这颗星球上就是第一个），
+        /// 已经对着自己的某一个时换下一个（按编号，转一圈回来）。
+        /// </summary>
+        int NextOwnZone(Body b)
+        {
+            if (b.Zones == null || OwnerOf == null) return -1;
+            var mine = new List<int>();
+            for (int i = 0; i < b.Zones.Length; i++) if (OwnerOf(b.IdOf(i)) == 1) mine.Add(i);
+            if (MyZone.Valid && b.Colony == MyZone.Planet && !mine.Contains(MyZone.Number - 1)) mine.Add(MyZone.Number - 1);   // 归属还没取到时，选中的那一个照样认
+            if (mine.Count == 0) return -1;
+            mine.Sort();
+            int at = mine.IndexOf(selZone);
+            if (at >= 0) return mine[(at + 1) % mine.Count];
+            return MyZone.Valid && b.Colony == MyZone.Planet ? MyZone.Number - 1 : mine[0];
+        }
+
         void OrbitStep(Keyboard kb, Vector2 md)
         {
             var b = bodies[orbitBody];
             orbitYaw += md.x * 0.15f; orbitPitch = Mathf.Clamp(orbitPitch + md.y * 0.15f, -80f, 80f);
             // 60 个产区里不好找：H 把镜头对准自己的产区，N 对准下一个有建筑的产区（Claude 先定的两个键）
-            if (kb.hKey.wasPressedThisFrame && b.Colony == ColonyWorld.MyZone.Planet) AimAt(b, ColonyWorld.MyZone.Number - 1);
+            // 自己有几个产区时（STN-R53）：H 在这颗星球上自己的几个之间一个一个换（第一下是选中的那一个）
+            if (kb.hKey.wasPressedThisFrame) { int mine = NextOwnZone(b); if (mine >= 0) AimAt(b, mine); }
             // 左右方向键：上一号、下一号产区（一号一号地看，不用拿鼠标找）
             int stepZone = (kb.rightArrowKey.wasPressedThisFrame ? 1 : 0) - (kb.leftArrowKey.wasPressedThisFrame ? 1 : 0);
             if (stepZone != 0) AimAt(b, ((selZone < 0 ? (stepZone > 0 ? -1 : 0) : selZone) + stepZone + b.Zones.Length) % b.Zones.Length);

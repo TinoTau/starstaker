@@ -33,9 +33,10 @@ namespace StarStaker.P0c
                 if (kb.eKey.wasPressedThisFrame) flyDir = 1;
                 if (kb.bKey.wasPressedThisFrame && core.Rules != null && core.Rules.Pve.Active && core.Entity >= 0) { int bn = core.WriteBeacon(sendBuf, core.Predicted.Pos); NetSend(sendBuf, bn); } // PvE：把信标放到自己脚下
                 // 交互键 G（ARC-R375）：在指挥室里，站在储物箱旁是存素材，站在传送门上是传送
-                if (kb.gKey.wasPressedThisFrame && InCommandRoom) { int gn = core.WriteInteract(sendBuf); NetSend(sendBuf, gn); }
+                bool parkingKey = ParkingKeys(kb);   // 产区的停车场：车位旁按 G 开菜单（TPL-R44）；这一下 G 归停车场
+                if (!parkingKey && kb.gKey.wasPressedThisFrame && (InCommandRoom || AtClaimShip)) { int gn = core.WriteInteract(sendBuf); NetSend(sendBuf, gn); }
                 if (InStation) StationKeys(kb);
-                if (CameByShip) ZoneShipKeys(kb);   // 产区里：船边按 G 回空间站，指挥室里按 G 开 PvE（STN-R35、R37）   // 空间站：走到功能物件跟前按 G；去向面板开着时按 1 至 4 选（V0.27.5）
+                if (CameByShip && !parkingKey) ZoneShipKeys(kb);   // 产区里：船边按 G 回空间站，指挥室里按 G 开 PvE（STN-R35、R37）   // 空间站：走到功能物件跟前按 G；去向面板开着时按 1 至 4 选（V0.27.5）
                 if (kb.qKey.wasPressedThisFrame) flyDir = -1;
                 // 降落途中按空格：恢复飞行，重新升回飞行高度，而不是继续降到落地（ARN-41）。在地面上按空格同样直接起飞
                 if (kb.spaceKey.wasPressedThisFrame && core.Predicted.Flight >= MatchRuleSet.MaxFlight) flyDir = 1;
@@ -74,7 +75,7 @@ namespace StarStaker.P0c
             bool commanding = ReadCommandInput(kb, mouse, ts);
             bool close = CloseView && mouse != null && kb != null;
             bool choosing = ColumnAsksMe();   // 站在光柱图案里等着点图示（ARC-R425、R427）：放开鼠标让他点，这时不出手
-            bool wantLock = close && !showScore && !choosing && !stationLeaveOpen && !(InStation && gearOpen) && !zonePveOpen && !zoneShipOpen;   // 空间站里开着去向面板、换装备的界面：放开鼠标
+            bool wantLock = close && !showScore && !choosing && !stationLeaveOpen && !(InStation && gearOpen) && !zonePveOpen && !zoneShipOpen && !parkingOpen;   // 空间站里开着去向面板、换装备的界面：放开鼠标
             Cursor.lockState = wantLock ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = !wantLock;
             if (close)
@@ -173,6 +174,14 @@ namespace StarStaker.P0c
                         la = ro + rd * t; picked = t > 0f;
                     }
                 }
+                // 当场建造的虚影放在哪（P0cApp.Build.cs）：鼠标射线和自己身体中心那层地面的交点。不用上面的瞄准吸附（TPL-R30：虚影不跟着准星吸到土著身上）
+                Vector3 gro = meInv * (ray.origin - meW), grd = meInv * ray.direction;
+                aimGroundOk = !SideView && Mathf.Abs(grd.y) > 1e-4f && -gro.y / grd.y > 0f;
+                if (aimGroundOk)
+                {
+                    Vector3 g = gro + grd * (-gro.y / grd.y); float far = new Vector2(g.x, g.z).magnitude, k = far > 30f ? 30f / far : 1f;
+                    aimGround = new Vec2(me.x + g.x * k, me.z + g.z * k);
+                }
                 if (picked)
                 {
                     float dx = la.x, dz = la.z, h = Mathf.Sqrt(dx * dx + dz * dz);
@@ -187,7 +196,7 @@ namespace StarStaker.P0c
                 }
                 bool arcWeapon = core.Rules.Weapons[core.Rules.UnitDefAt(core.Unit).Weapon].ArcGravity > 0f;
                 // 装备界面开着的时候，鼠标是在点界面，不出手
-                if (mouse.leftButton.isPressed && GUIUtility.hotControl == 0 && !gearOpen && !commanding && !choosing) inButtons |= InputCmd.Light;
+                if (mouse.leftButton.isPressed && GUIUtility.hotControl == 0 && !gearOpen && !commanding && !choosing && !BuildBusy && !buildPanel) inButtons |= InputCmd.Light;   // 正在放建筑、正在拆、开着兑换面板：左键是放下、拆掉、点界面
                 if (mouse.rightButton.isPressed && !arcWeapon && !gearOpen && !commanding) inButtons |= InputCmd.Heavy; // 榴弹炮没有重击
 #if UNITY_EDITOR
                 // 测试键（只在编辑器里有）：J 等于按住左键，K 等于按住右键。远程操作电脑做测试时按不住鼠标右键，蓄力重击只能这样测
@@ -198,6 +207,10 @@ namespace StarStaker.P0c
 #endif
             }
             if (touchUi && ts != null && !commanding) ReadTouch(ts);
+            // 触屏没有鼠标：虚影放在自己面前（瞄准摇杆指的方向），照《王国之泪》调用蓝图的办法（TPL-R30）
+            if (touchUi && core.Entity >= 0) { aimGroundOk = true; aimGround = new Vec2(core.Predicted.Pos.X + Mathf.Cos(inAim) * BuildAhead, core.Predicted.Pos.Z + Mathf.Sin(inAim) * BuildAhead); }
+            else if (mouse == null || core.Entity < 0) aimGroundOk = false;
+            BuildKeys(kb, mouse);
         }
 
         Rect DodgeRect { get { float s = Screen.height * 0.16f; return new Rect(Screen.width - s * 1.25f, s * 0.35f, s, s); } }  // 屏幕坐标（原点左下）

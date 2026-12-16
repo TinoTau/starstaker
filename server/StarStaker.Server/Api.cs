@@ -81,7 +81,6 @@ static partial class Program
             await Say(ctx, 405, "GET /exchange, or POST /exchange/sell, /exchange/buy, /exchange/cancel, /exchange/test-data");
             return;
         }
-        ZoneOf(who);   // 买卖都要有仓库：第一次来就开产区
         if (path == "/exchange/test-data")
         {
             // 给自己加货币；一个测试卖家每种素材挂三笔，价钱从低到高
@@ -105,7 +104,29 @@ static partial class Program
     /// <summary>测试入口（ARC-R331，正式版去掉）：给自己的仓库每种素材加这么多，用来搭第一座堡垒、测维修。</summary>
     const int TestMaterialGrant = 50;
 
-    static ZoneState ZoneOf(string who) { return EstateStore.State(estates.Open(who)); }
+    /// <summary>planet= 和 number=：说的是哪一号产区；都没给返回 None（这个人最早得到的那一个）。</summary>
+    static ZoneId SlotIn(IQueryCollection q) { return q.ContainsKey("planet") || q.ContainsKey("number") ? ColonyZoneOf(q) : ZoneId.None; }
+
+    /// <summary>
+    /// 这个人的仓库、钱包，加上一个产区的内容（TPL-R37）。slot 不给：他最早得到的那一个（还没有产区：Slot 是 None、里面是空的）。
+    /// slot 是别人的产区：内容是那一号的（只能看，Mine 为 false），仓库和钱包仍是问的这个人的。没有主人的产区报错（它没有存着的内容）。
+    /// </summary>
+    static ZoneState ZoneOf(string who, ZoneId slot = default(ZoneId))
+    {
+        if (slot.Valid)
+        {
+            var c = estates.Zone(slot);
+            if (c == null) throw new ArgumentException("zone " + slot + " has no owner: there is nothing stored for it");
+            if (c.Owner != who)
+            {
+                var own = estates.Get(who);
+                var seen = EstateStore.State(new EstateStore.Estate { Player = who, Slot = slot, Landform = c.Landform, Seed = c.Seed, Layout = c.Layout, Health = c.Health, Materials = own.Materials, RepairOwed = own.RepairOwed, Coins = own.Coins });
+                seen.Mine = false;
+                return seen;
+            }
+        }
+        return EstateStore.State(estates.Get(who, slot));
+    }
 
     static async Task ZoneApi(HttpContext ctx, string path)
     {
@@ -113,12 +134,12 @@ static partial class Program
         string who = await Who(ctx, "your zone");
         if (who == null) return;
         string method = ctx.Request.Method;
-        if (path == "/zone" && method == "GET") { await ctx.Response.WriteAsync(ZoneOf(who).ToText()); return; }
+        var slot = SlotIn(ctx.Request.Query);
+        if (path == "/zone" && method == "GET") { await ctx.Response.WriteAsync(ZoneOf(who, slot).ToText()); return; }
         if (path == "/zone/place" && method == "POST") { await ctx.Response.WriteAsync(PlaceInZone(who, ctx.Request.Query)); return; }
         // 局外维修（ARC-R330 大厅里点“维修”）、切换自动维修（切成自动时立刻修一次）、测试用的素材（ARC-R331）
         if (method == "POST" && (path == "/zone/repair" || path == "/zone/autorepair" || path == "/zone/test-materials"))
         {
-            ZoneOf(who);
             if (path == "/zone/test-materials") NeedTestData();
             string on = ctx.Request.Query.ContainsKey("on") ? ctx.Request.Query["on"].ToString() : null;
             if (path == "/zone/autorepair" && on != "1" && on != "0") throw new ArgumentException("autorepair takes on=1 or on=0");
@@ -128,11 +149,11 @@ static partial class Program
                 if (path == "/zone/autorepair") z.AutoRepair = on == "1";
                 if (path == "/zone/repair" || z.AutoRepair) estates.Repair(z);   // 素材不够的先去交易所买（ARC-R339）
                 return true;
-            });
+            }, slot);
             await ctx.Response.WriteAsync(EstateStore.State(after).ToText());
             return;
         }
-        await Say(ctx, 405, "GET /zone, or POST /zone/place, /zone/repair, /zone/autorepair, /zone/test-materials");
+        await Say(ctx, 405, "GET /zone, or POST /zone/place, /zone/repair, /zone/autorepair, /zone/test-materials (each takes planet= and number= for which of your zones; without them, your first)");
     }
 
     /// <summary>
@@ -141,19 +162,20 @@ static partial class Program
     /// </summary>
     static string PlaceInZone(string who, IQueryCollection q)
     {
-        foreach (string k in q.Keys) if (k != "player" && k != "token" && k != "fort" && k != "x" && k != "z" && k != "turn" && k != "mode") throw new ArgumentException("unknown option '" + k + "'");
+        foreach (string k in q.Keys) if (k != "player" && k != "token" && k != "fort" && k != "x" && k != "z" && k != "turn" && k != "mode" && k != "planet" && k != "number") throw new ArgumentException("unknown option '" + k + "'");
         foreach (string k in new[] { "fort", "x", "z", "turn", "mode" }) if (!q.ContainsKey(k)) throw new ArgumentException("missing " + k + "=");
         string mode = q["mode"].ToString();
         if (mode != "replace" && mode != "add") throw new ArgumentException("mode= is replace (the whole fortress) or add (build inside it)");
         // 对局进行中不能落地（ARC-R336，用户 2026-12-14）：打完或都退出以后才能
-        lock (gate) foreach (var room in rooms) if (room.Landlord == who && room.ZoneLayout != null && !room.Host.Sim.Ended && room.Host.SessionCount + room.Host.ParkedCount > 0) throw new InvalidOperationException("a match is being fought in your zone: place after it ends");
+        var zone = ZoneOf(who, SlotIn(q));
+        if (!zone.Slot.Valid) throw new InvalidOperationException("you have no zone yet: claim an unowned zone on a planet first");
+        lock (gate) foreach (var room in rooms) if (room.Landlord == who && room.ZoneSlot == zone.Slot && room.ZoneLayout != null && !room.Host.Sim.Ended && room.Host.SessionCount + room.Host.ParkedCount > 0) throw new InvalidOperationException("a match is being fought in your zone: place after it ends");
         string text = forts.Blueprint(q["fort"].ToString());
         if (text == null) throw new ArgumentException("there is no saved fortress '" + q["fort"] + "'");
         float x = FloatText.Parse(q["x"].ToString(), "x"), z = FloatText.Parse(q["z"].ToString(), "z");
         int turn;
         if (!int.TryParse(q["turn"].ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out turn)) throw new ArgumentException("turn= is a whole number of quarter turns");
 
-        var zone = ZoneOf(who);
         var rules = ZoneState.Rules(zone.Landform, zone.Seed);
         var p = ZoneFort.Place(zone.Layout, Blueprint.Parse(text), x, z, turn, mode == "replace", rules, ZoneFort.Ground(rules), zone.Health);
         if (!p.Valid) throw new ArgumentException(string.Join("; ", p.Problems.ToArray()));
@@ -166,15 +188,15 @@ static partial class Program
             for (int i = 0; i < hp.Length; i++) { hp[i] = p.OldIndex[i] >= 0 ? zone.Health[p.OldIndex[i]] : 1f; if (hp[i] < 1f) full = false; }
             if (!full) health = ZoneRepair.ListText(hp);
         }
-        int[] shortBy = estates.Spend(who, p.Pay, before, after, health);
+        int[] shortBy = estates.Spend(who, p.Pay, before, after, health, zone.Slot);
         if (shortBy != null)
         {
             var need = new List<string>();
             for (int m = 0; m < shortBy.Length; m++) if (shortBy[m] > 0) need.Add(shortBy[m] + " more " + rules.Materials[m]);
             throw new InvalidOperationException("not enough materials in your warehouse: " + string.Join(", ", need.ToArray()));
         }
-        Console.WriteLine("zone of " + who + ": placed '" + q["fort"] + "' (" + mode + "), +" + p.Added + " parts, -" + p.Removed + " parts");
-        return ZoneOf(who).ToText();
+        Console.WriteLine("zone " + zone.Slot + " of " + who + ": placed '" + q["fort"] + "' (" + mode + "), +" + p.Added + " parts, -" + p.Removed + " parts");
+        return ZoneOf(who, zone.Slot).ToText();
     }
 
     // ---- 玩家的载具（ARC-R249）与堡垒（ARC-R299、R303）：同一段存取，只是验证不同（VehicleSpec、FortSpec） ----

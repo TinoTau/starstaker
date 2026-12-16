@@ -37,6 +37,9 @@ namespace StarStaker.Sim.Net
         public uint LastInSeq;       // 已收下的最新输入序号（不可靠通道上每个包带多条输入，靠它去重）
         public long BytesDown, BytesUp;
         public int Snapshots;
+        public int[] GarageSent;       // 上一次发给他的停车场里收着的车（SGarage）；变了才重发
+        public int ShowcaseSent = -2;  // 上一次发给他的展示位上的模特（SGarage）
+        public int[] FundsSent;        // 上一次发给他的“能拿来建造的素材”（SFunds）；变了才重发
         public int BagSerialSent = -1; // 背包上一次发给他时的序号（Simulation.BagSerial）；不同了就重发。背包本身在模拟里（Simulation.Bag）
         public int Epoch;            // 每次入场加一。客户端在输入里带回，用来丢弃上一次入场时还在路上的输入
         public Session(int id)
@@ -199,14 +202,20 @@ namespace StarStaker.Sim.Net
                 for (int i = 0; i < sessionList.Count; i++)
                 {
                     var s = sessionList[i];
-                    if (s.Entity >= 0 && s.Key != null) carried.Add(CarriedBy(s.Key, s.Entity));
+                    if (s.Entity >= 0 && s.Key != null) carried.Add(CarriedBy(s.Key, s.Entity, true));
                 }
-                foreach (var kv in parked) carried.Add(CarriedBy(kv.Key, kv.Value.Entity));
+                foreach (var kv in parked) carried.Add(CarriedBy(kv.Key, kv.Value.Entity, true));
                 bool anyone = parked.Count > 0;
                 for (int i = 0; i < sessionList.Count && !anyone; i++) anyone = sessionList[i].Entity >= 0;
                 // 所有玩家都已经退出（ARC-R332）：不结算，产区回到开打之前（房间空了几秒就关，这里管的是空着的时候刚好打完）。
                 // 各人背包里的在他退出时已经带走了（ARC-R364，LeaveMatch）
-                if (anyone) PveSettled(new PveSettlement { DefendersWon = Sim.Phase == PvePhase.Won, Carried = carried, LandlordCoins = Sim.LandlordCoins, Landlord = (int[])Sim.LandlordMaterials.Clone(), BuildingHealth = Sim.FortBuildingHealth(), RepairSpent = (float[])Sim.RepairSpent.Clone() });
+                if (anyone) AddSpent(carried);   // 早走的人建造花的也在这时结（没人在场就不结，ARC-R332）
+                int kept;
+                if (anyone) PveSettled(new PveSettlement { DefendersWon = Sim.Phase == PvePhase.Won, Carried = carried, LandlordCoins = Sim.LandlordCoins, Landlord = (int[])Sim.LandlordMaterials.Clone(), BuildingHealth = Sim.FortBuildingHealth(),
+                    BuiltLayout = Rules.Pve.Build.Enabled && Sim.FortLayout != null ? Sim.FortLayout.ToText() : null, BuiltPartHealth = Rules.Pve.Build.Enabled ? Sim.FortPartHealth() : null,
+                    Kept = new ZoneKeeps { Robots = UnitNames(Sim.KeptRobotUnits()), Vehicles = VehicleTexts(Sim.KeptVehicleUnits(out kept)), Shown = kept, ShownByLandlord = Sim.ShownByLandlord,
+                        RobotShown = Sim.ShowcaseUnit >= 0 ? Rules.Units[Sim.ShowcaseUnit].Name : null },
+                    LandlordRefund = (int[])Sim.LandlordRefund.Clone() });
             }
         }
 
@@ -218,12 +227,18 @@ namespace StarStaker.Sim.Net
         /// </summary>
         public Action<PveCarry> PveLeft;
 
-        PveCarry CarriedBy(string key, int entity) { int q = Sim.SlotOf[entity]; return new PveCarry { Player = key, Materials = Sim.TakeHomeMaterials(q), Coins = Sim.CoinsOf[q] }; }
+        /// <summary>settle：对局打完了的结算——连同他这一局建造净花掉的（没打完就走的不带：见 RememberSpent、ARC-R332）。</summary>
+        PveCarry CarriedBy(string key, int entity, bool settle = false)
+        {
+            int q = Sim.SlotOf[entity];
+            return new PveCarry { Player = key, Materials = Sim.TakeHomeMaterials(q), Coins = Sim.CoinsOf[q], Spent = settle && Rules.Pve.Active ? (int[])Sim.BuildSpentOf[q].Clone() : null, Repair = settle && Rules.Pve.Active ? (float[])Sim.RepairSpentOf[q].Clone() : null };
+        }
 
         /// <summary>一名玩家离开这一局（断开、或停放着等不到）：PvE 没打完的先让他把背包带走（ARC-R364），再从对局里拿掉。key 为 null 的人没有仓库。</summary>
         void LeaveMatch(string key, int entity)
         {
             if (key != null && Rules.Pve.Active && !Sim.Ended && PveLeft != null && Sim.E[entity].Deployed) PveLeft(CarriedBy(key, entity));
+            RememberSpent(key, entity);
             Sim.LeavePlayer(entity);
         }
 
@@ -362,7 +377,14 @@ namespace StarStaker.Sim.Net
 
     /// <summary>PvE 对局结束时的结算（ArenaHost.PveSettled）。</summary>
     /// <summary>一名玩家带出对局的东西（一人一份；以后装备、元素带出也加在这里）：背包里的素材（按素材序号）、这一局捡到的货币（ARC-R345）。</summary>
-    public sealed class PveCarry { public string Player; public int[] Materials; public int Coins; }
+    public sealed class PveCarry
+    {
+        public string Player; public int[] Materials; public int Coins;
+        /// <summary>这一局当场建造净花掉的素材（按素材序号；拆了别人放的会是负的），从他的仓库扣；null 是没有（TPL-R21）。</summary>
+        public int[] Spent;
+        /// <summary>这一局他修堡垒花掉的素材（带小数，ARC-R329；TPL-R35：从修的那个人的仓库扣）。整份从仓库扣、零头记着（ARC-R333）；null 是没有。</summary>
+        public float[] Repair;
+    }
 
     public sealed class PveSettlement
     {
@@ -376,7 +398,17 @@ namespace StarStaker.Sim.Net
         public int[] Landlord;
         /// <summary>每栋结束时的耐久（0 到 1，按建筑编号；ARC-R324 打坏多少留多少）。</summary>
         public float[] BuildingHealth;
-        /// <summary>局内维修花掉的素材（带小数，ARC-R329）。</summary>
-        public float[] RepairSpent;
+        /// <summary>
+        /// 当场建造的对局（占领无主产区）结束时产区里立着的那一座（蓝图文字；什么都没建是 null）和每块零件的耐久（0 到 1）：占领成功时存进这一号产区（TPL-R04、R37）。
+        /// 还在建的照当时涨到的血量记；被打成废墟的是 0。别的对局是 null。
+        /// </summary>
+        public string BuiltLayout; public float[] BuiltPartHealth;
+        /// <summary>
+        /// 打完时留在产区上的机器人（兵种的名字）和载具（蓝图文字），对局模版 5f-3（TPL-R17、R37、R41）：服务器存进这一号产区，下一局开局时摆回来（ArenaHost.PlaceKept）。
+        /// 守自己产区的 PvE 不论输赢都存；占领对局只在占领成功时存。
+        /// </summary>
+        public ZoneKeeps Kept = new ZoneKeeps();
+        /// <summary>拆掉的上一局留下来的车退的素材（产区最多 16 台，TPL-R47；付钱的人不在这一局的账上）：进产区主人的仓库（按素材序号；不是谁的产区就没人收）。</summary>
+        public int[] LandlordRefund = new int[0];
     }
 }

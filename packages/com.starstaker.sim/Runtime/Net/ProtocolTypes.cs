@@ -32,7 +32,7 @@ namespace StarStaker.Sim.Net
         public BuildingDown[] FortDown;         // 每栋建筑不工作的原因（被毁、断电、被渗透）
         public float[] FortArmDeploy01;         // 每栋上的攻击组件展开了几成（0 收着、1 展开完；ARC-R300）
         public int Portals;                     // 指挥室里能用的传送门（位掩码，第 k 位是第 k 扇，绑第 k 个载具名额；ARC-R30）
-        public int FortRepairing;               // 正在修的建筑（位掩码；头上画维修标志，ARC-R328）
+        public BuildingSet FortRepairing;        // 正在修的建筑（头上画维修标志，ARC-R328）
         public int PowerSupply, PowerDemand;    // 此刻的供电与耗电
         public Vec2 Beacon;
         public bool Hurricane, Flooded, RoofBroken, LandBridges; public ZoneStage Worm; public Vec2 ZonePos; // ZonePos：飓风中心；沙虫时 X 是虫头、Z 是这一轮那一段的中点（都是 x 坐标）
@@ -80,7 +80,7 @@ namespace StarStaker.Sim.Net
 
     public struct TerrainChunk { public int TemplateIndex, GridN; public bool Complete; }
 
-    public struct LandformHeader { public int Landform, Seed, FortBuildings; public float Size, WaterLevel; } // FortBuildings：堡垒还在的外墙（没有堡垒为 0）
+    public struct LandformHeader { public int Landform, Seed; public BuildingSet FortBuildings; public float Size, WaterLevel; } // FortBuildings：堡垒还在的外墙（没有堡垒为 0）
 
     public struct WireProjectile { public int Id, Room, Weapon, Owner, Lock; public Vec2 Pos; public float Y, Angle; }
 
@@ -93,6 +93,8 @@ namespace StarStaker.Sim.Net
         void Room(int n) { if (N + n > B.Length) throw new InvalidOperationException("message does not fit its " + B.Length + "-byte buffer (type " + (N > 0 ? B[0].ToString() : "?") + ", " + N + " bytes written, " + n + " more needed)"); }
         public void U8(int v) { Room(1); B[N++] = (byte)v; }
         public void U16(int v) { Room(2); B[N++] = (byte)v; B[N++] = (byte)(v >> 8); }
+        /// <summary>哪几栋（BuildingSet）：一个字节说有几个 32 位的字，后面跟着这几个字（只发到最后一个不是 0 的）。</summary>
+        public void Buildings(BuildingSet s) { int n = s.UsedWords; U8(n); for (int i = 0; i < n; i++) U32(s.Word(i)); }
         public void U32(uint v) { Room(4); B[N++] = (byte)v; B[N++] = (byte)(v >> 8); B[N++] = (byte)(v >> 16); B[N++] = (byte)(v >> 24); }
         public void F32(float v) { U32((uint)BitConverter.SingleToInt32Bits(v)); }
         public void Bytes(byte[] src, int offset, int len) { Room(len); Buffer.BlockCopy(src, offset, B, N, len); N += len; }
@@ -128,6 +130,14 @@ namespace StarStaker.Sim.Net
         }
         public int U8() { Need(1); return B[N++]; }
         public int U16() { Need(2); int v = B[N] | (B[N + 1] << 8); N += 2; return v; }
+        public BuildingSet Buildings()
+        {
+            int n = U8();
+            if (n > BuildingSet.Words) throw new ProtocolException("a set of buildings has at most " + BuildingSet.Words + " words; this one says " + n);
+            var s = BuildingSet.None;
+            for (int i = 0; i < n; i++) s = s.WithWord(i, U32());
+            return s;
+        }
         public uint U32() { Need(4); uint v = (uint)(B[N] | (B[N + 1] << 8) | (B[N + 2] << 16) | (B[N + 3] << 24)); N += 4; return v; }
         public float F32() { return BitConverter.Int32BitsToSingle((int)U32()); }
         public string Str() { int n = U8(); Need(n); var s = Encoding.UTF8.GetString(B, N, n); N += n; return s; }

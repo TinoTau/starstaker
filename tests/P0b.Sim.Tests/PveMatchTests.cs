@@ -188,7 +188,7 @@ namespace StarStaker.Sim.Tests
             var r = Pve(Landform.Plain, 1);
             Assert.Equal(900f, r.Pve.MatchSec); Assert.Equal(180f, r.Pve.EliteEverySec); Assert.Equal(180f, r.Pve.BossLastSec);
             Assert.Equal(1.5f, r.Pve.SpawnBasePerSec); Assert.Equal(1.2f, r.Pve.SpawnRampPerMin); Assert.Equal(320, r.Pve.MaxMonsters);
-            Assert.Equal(20, r.Pods.TotalUnits); Assert.Equal(8f, r.Pods.ProduceEverySec); /* PVE-76 */ Assert.Equal(10, r.Pods.PodSize); Assert.Equal(3f, r.Pods.DropDelaySec);
+            Assert.Equal(50, r.Pods.TotalUnits); /* TPL-R33：PvE 玩家方机器人上限 50（原来 PVE-76 的 20） */ Assert.Equal(8f, r.Pods.ProduceEverySec); /* PVE-76 */ Assert.Equal(10, r.Pods.PodSize); Assert.Equal(3f, r.Pods.DropDelaySec);
             Assert.Equal(4, r.Factions[0].Players); Assert.Equal(768f, r.ArenaSize);
             // 象限耐久：20 只小怪（每秒 5）围攻 20 秒打掉一个（PVE-08）
             var claw = r.Weapons[r.Units[r.Pve.NativeGrunt].Weapon];
@@ -428,7 +428,7 @@ namespace StarStaker.Sim.Tests
             for (int t = 0; t < 120 * r.TickHz && !s.Ended; t++) { s.E[p].Shield = 300f; s.Step(); }
             Assert.True(s.Ended); Assert.Equal(PvePhase.Lost, s.Phase); Assert.Equal(r.WildFaction, s.Winner);
             // 八栋：四栋外墙，然后是里面的能源设施、机器人车间、指挥室与载具车间（ARC-R43：外墙拆完才打设施；ARC-R46：全部建筑被毁才输；ARC-R352 指挥室；ARC-R385 载具车间）
-            Assert.Equal(8, s.FortBuildingsLost); Assert.Equal(0, s.Terrain.FortBuildingMask); Assert.Equal(0f, FortTotal(s));
+            Assert.Equal(8, s.FortBuildingsLost); Assert.True(s.Terrain.FortBuildingMask.IsEmpty); Assert.Equal(0f, FortTotal(s));
             var down = log.Of(MatchEventType.FortBuildingDestroyed);
             Assert.Equal(8, down.Count);
             var which = new HashSet<int>(); foreach (var e in down) which.Add(e.B);

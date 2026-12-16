@@ -56,7 +56,7 @@ namespace StarStaker.Sim.Tests
             foreach (var k in new[] { FacilityKind.Bar, FacilityKind.Casino, FacilityKind.Gym, FacilityKind.Cinema, FacilityKind.Courtyard, FacilityKind.Shrine, FacilityKind.BlackMarket }) Assert.Equal(f.EntertainmentPower, f.FacilityPower(k));
             Assert.True(f.EntertainmentPower > 0f);
 
-            var e = Row("port", "vehicle workshop", "bar", "casino", "gym", "cinema", "courtyard", "shrine", "black market");
+            var e = Row("port", "bar", "casino", "gym", "cinema", "courtyard", "shrine", "black market", "vehicle workshop");   // 载具车间排在一排的最后：大门外的车位不被下一座压住（TPL-R44、R45）
             var spec = e.FortSpec(R);
             Assert.True(spec.Valid, string.Join("; ", spec.Problems.ToArray()));
             Assert.Equal(12, spec.Facilities); Assert.Equal(1, spec.VehicleWorkshops); Assert.Equal(0, spec.Workshops);

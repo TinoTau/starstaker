@@ -20,7 +20,7 @@ namespace StarStaker.Sim
         /// <summary>主动 PvE：玩家守堡垒，土著来攻（土著那一方不占阵营表，是野怪）。</summary>
         static MatchTemplate PveOnZone(string name) { var t = OnZone(name, ContestKind.Pve, SideWho.Players, SideRole.Defend); t.Growth = GrowthKind.On; return t; }
         /// <summary>游历：没有对抗，都是访客，坐运输船来，建筑的入口是安保测试。</summary>
-        static MatchTemplate VisitOnZone(string name) { var t = OnZone(name, ContestKind.None, SideWho.Visitors, SideRole.Visit); t.Infiltration = InfiltrationMode.SecurityTest; t.ArriveByShip = true; return t; }
+        static MatchTemplate VisitOnZone(string name) { var t = OnZone(name, ContestKind.None, SideWho.Visitors, SideRole.Visit); t.Infiltration = InfiltrationMode.SecurityTest; t.ArriveByShip = true; t.ShowsZoneKeeps = true; return t; }
         /// <summary>八角笼那一套回合的弯曲场地（壳中斗、迷你星球、圆筒）。</summary>
         static MatchTemplate Curved(string name, GroundKind ground, float size, float safeRadius) { return new MatchTemplate { Name = name, Ground = ground, Size = size, SafeRadius = safeRadius, Contest = ContestKind.Pvp, Win = WinKind.CageRounds, OpenJoin = true }; }
         /// <summary>内部世界的一张关卡：一队 4 人，没有输赢。</summary>
@@ -148,6 +148,16 @@ namespace StarStaker.Sim
                 var zone = ColonyWorld.Parse(name.Substring((visit ? ColonyWorld.RulePrefix : ColonyWorld.ClaimPrefix).Length));
                 t = visit ? VisitOnZone(ColonyWorld.RuleName(zone)) : PveOnZone(ColonyWorld.ClaimName(zone));
                 t.Zone = ZoneSource.Planet; t.ZoneId = zone;
+                if (claim)
+                {
+                    // 占领无主产区（STN-R56、TPL-R16）：一队带一艘运输船落在产区里，人在船边出生；船有血量、被打掉算失败
+                    t.Sides[0].Ship = true; t.ArriveByShip = true;
+                    t.Detail = r =>
+                    {
+                        r.Units[UnitShip].MaxShield = 8000f;   // 船的血量：先用双船的数（占位，靠测试调，TPL-R17 第 3 条）
+                        r.SafeInvulnSec = 30f; r.Pve.Build.Enabled = true;                 // 在船边入场、复活后 30 秒无敌，和安全区的逻辑一样（TPL-R23）
+                    };
+                }
                 return t;
             }
             // 一份登记过的关卡蓝图的规则集（玩家搭的、试玩的）：名字里带着蓝图的名字，所以两端按名字造出来的是同一份。蓝图没登记过会报错

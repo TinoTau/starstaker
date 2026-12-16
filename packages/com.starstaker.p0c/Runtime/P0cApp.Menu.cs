@@ -92,7 +92,7 @@ namespace StarStaker.P0c
             string land = landAt.x >= 0f ? "&land=" + landAt.x.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "," + landAt.y.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) : "";   // 低空飞行时自己挑的落点（STN-R49）
             if (claimSlot.Valid) return "?mode=claim&planet=" + claimSlot.PlanetName + "&number=" + claimSlot.Number + "&bots=" + pveMates;   // 占领这一号无主产区的那一局（STN-R51）：文明等级是星球定的，不带 civ=
             if (ModeKeys[mode] == "visit" && colonySlot.Valid) return "?mode=colony&planet=" + colonySlot.PlanetName + "&number=" + colonySlot.Number + "&bots=0" + land;   // 木卫三上的第几号产区（STN-R45）
-            if (ModeKeys[mode] == "visit") return q + (pveZone ? "&zone=mine" + land : "&landform=" + LandformKeys[pveLandform]) + "&bots=0" + (pveFort != null ? "&fort=" + pveFort : "");   // 也能逛自己搭的堡垒、闯它挂的内部关卡（安保测试）   // 在产区里闲逛（ARC-R216）：只选地貌   // 玩家传上来的关卡（ARC-R186）：和下面一样，多一个关卡编号
+            if (ModeKeys[mode] == "visit") return q + (pveZone ? "&zone=" + zone.Slot + land : "&landform=" + LandformKeys[pveLandform]) + "&bots=0" + (pveFort != null ? "&fort=" + pveFort : "");   // 也能逛自己搭的堡垒、闯它挂的内部关卡（安保测试）   // 在产区里闲逛（ARC-R216）：只选地貌   // 玩家传上来的关卡（ARC-R186）：和下面一样，多一个关卡编号
             if (ModeKeys[mode] == "landruin" || ModeKeys[mode] == "landfull") return q + "&bots=0";   // 运输船落点的测试场景（STN-R44）：地貌、堡垒都是场景自己定的
             if (ModeKeys[mode] == "airfort") return q + "&landform=plain&civ=1&bots=0";   // 空中堡垒的演示场景（ARC-R434）：平原、1 级文明、没有代打
             if (InnerModeKey(ModeKeys[mode])) return q + "&bots=0";   // 内部关卡：合作闯关，没有代打；成长线由规则集关着，没有别的选项
@@ -101,7 +101,7 @@ namespace StarStaker.P0c
             if (!pveMode && !pvpGrowth) return q;
             if (pveMode)
             {
-                q += (pveZone ? "&zone=mine" : "&landform=" + LandformKeys[pveLandform]) + "&civ=" + pveCiv + "&bots=" + pveMates;   // 我的产区：地貌按存着的（ARC-R316）
+                q += (pveZone ? "&zone=" + zone.Slot : "&landform=" + LandformKeys[pveLandform]) + "&civ=" + pveCiv + "&bots=" + pveMates;   // 我的产区：地貌按存着的（ARC-R316）
                 foreach (string s in PveTestCases.Sets[pveCase].Split(' ')) if (s.Length > 0) q += "&set=" + System.Uri.EscapeDataString(s);
                 if (pveFort != null) q += "&fort=" + pveFort;   // 自己搭的堡垒（ARC-R303）；不带就是内置的
             }
@@ -180,7 +180,7 @@ namespace StarStaker.P0c
             if (GUILayout.Button("JOIN  " + ModeNames[mode], GUILayout.Height(40))) // 放在玩法选择下面：选项多的时候不会被挤出屏幕
             {
                 joinMsg = ""; LeaveStationQuietly();
-                if ((PveModeKey(ModeKeys[mode]) || ModeKeys[mode] == "visit") && pveZone) { playingLevel = null; StartCoroutine(JoinMyZone()); }   // 先取回自己的产区、本机登记立着的那一座，再进房间
+                if ((PveModeKey(ModeKeys[mode]) || ModeKeys[mode] == "visit") && pveZone) { playingLevel = null; zoneWant = ZoneId.None; StartCoroutine(JoinMyZone()); }   // 先取回自己的产区、本机登记立着的那一座，再进房间
                 else if ((PveModeKey(ModeKeys[mode]) || ModeKeys[mode] == "visit") && pveFort != null) { playingLevel = null; StartCoroutine(JoinWithFort(pveFort)); }   // 先取回那座堡垒、本机登记，再进房间
                 else if (ModeKeys[mode] != "level") { playingLevel = null; Connect(); }
                 else if (levelPick == null) levelMsg = "pick a level first";
@@ -366,10 +366,12 @@ namespace StarStaker.P0c
             if (!gearOpen && !InStation && !CameByShip && GUI.Button(new Rect(w - 128, by, 116, 26), "leave")) { LeaveMatch(); return; }   // 空间站里要走到机库上运输船才能离开（STN-R06）
             if (InStation && StationPanels(w, h)) return;
             ZoneShipHud(w, h);   // 产区里：走到运输船边、站在指挥室里的提示（STN-R35、R37）
+            ParkingHud(w, h);    // 载具车间门口的停车场（TPL-R44）
             // 驾驶室：变形、闪避、近战、远程是护盾条下面载具自己的格子（VehicleSlots，ARC-R291）；断电的提示叠在护盾条上面
             if (Driving && core.Predicted.NoPower) GUI.Label(new Rect(w * 0.5f - 200f, h - 262f, 400f, 28f), "NO POWER: the fortress has no power left for this vehicle", big);   // 断电（ARC-R274）：开不动，浮空的落地
             if (!gearOpen && Simulation.VehicleSlotCount(core.Rules) > 0 && GUI.Button(new Rect(w - 250, by + 30, 238, 26), vehPanel ? "close vehicles [N]" : "build a vehicle [N]")) VehPanelToggle();   // 对局里造载具（ARC-R250）
             VehiclePanel(w, h);
+            BuildHud(w, h);   // 当场建造（TPL-R15）：船边的兑换面板、放置时的提示
             if (lastSaved.Length > 0 && !pve) GUI.Label(new Rect(w - 250, 164, 244, 22), lastSaved, small);
 
             // 击杀信息

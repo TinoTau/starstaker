@@ -176,7 +176,9 @@ namespace StarStaker.P0c
             Panel(new Rect(cx, 12f, 520f, 54f + bars * BossBarStep));
             int standing = 0;
             for (int k = 0; k < pv.FortBuilding01.Length; k++) if (pv.FortBuilding01[k] > 0f) standing++;
-            GUI.Label(new Rect(cx + 14f, 18f, 220f, 20f), T("fortress buildings  ", "堡垒建筑  ") + standing + " / " + pv.FortBuilding01.Length, inkBold);
+            // 占领无主产区（TPL-R16）：没有堡垒，要守的是那艘运输船
+            if (core.Rules.Pve.Ship && pv.FortBuilding01.Length == 0) GUI.Label(new Rect(cx + 14f, 18f, 220f, 20f), (AtClaimShip ? T("G: put your materials into the ship", "G：把背包里的素材投进运输船") : T("keep your ship alive", "守住运输船：被打掉算失败")), inkBold);
+            else GUI.Label(new Rect(cx + 14f, 18f, 220f, 20f), T("fortress buildings  ", "堡垒建筑  ") + standing + " / " + pv.FortBuilding01.Length, inkBold);
             // 供电与耗电（统一架构 A3）：耗电超过供电时有建筑被断电
             GUI.Label(new Rect(cx + 240f, 18f, 270f, 20f), T("power  ", "电力  ") + pv.PowerSupply + " / " + T("needed ", "需要 ") + pv.PowerDemand, inkBold);
             // 每栋一格：外墙在前、设施在后；格子里的字是设施的种类；断电、被渗透的在格子下面标出来（占位的画法）
@@ -192,6 +194,7 @@ namespace StarStaker.P0c
                 if (pv.FortDown != null && pv.FortBuilding01[k] > 0f)
                 {
                     if ((pv.FortDown[k] & StarStaker.Sim.BuildingDown.Infiltrated) != 0) tag += T(" infiltrated", " 被渗透");
+                    else if ((pv.FortDown[k] & StarStaker.Sim.BuildingDown.Constructing) != 0) tag += T(" building", " 建造中");
                     else if ((pv.FortDown[k] & StarStaker.Sim.BuildingDown.Unpowered) != 0) tag += T(" no power", " 断电");
                 }
                 if (tag.Length > 0) GUI.Label(new Rect(r.x + 2f, 38f, slot + 30f, 18f), tag, ink);   // 叠在这一格的耐久条上
@@ -335,7 +338,7 @@ namespace StarStaker.P0c
                 for (int qz = 0; qz < 2; qz++)
                 {
                     float worst = 1f;
-                    for (int k = 0; k < pv.FortBuilding01.Length; k++)
+                    for (int k = 0; k < pv.FortBuilding01.Length && k < t.FortBuildings; k++)   // 当场建造拆掉一栋的那一下，快照里的栋数可能比场地多一栋（场地先换）
                     {
                         Vec2 corner = t.FortBuildingCorner(k, 0f);
                         if ((corner.X > t.FortCentre.X) != (qx == 1) || (corner.Z > t.FortCentre.Z) != (qz == 1)) continue;

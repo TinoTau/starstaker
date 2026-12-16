@@ -1,8 +1,9 @@
 // 殖民星球上的产区归属与占领登记（STN-R51）：
 //   无主产区不能直接占领——在运输船旁边向空间站登记（POST /colony/claim?planet=&number=），通过了才开占领的那一局 PvE（mode=claim&planet=&number=）；
-//   打死首领算占领成功（ARC-R322 的那种没有堡垒的 PvE），这一号产区归登记的人；
+//   打死首领算占领成功（ARC-R322 的那种没有堡垒的 PvE），这一号产区归登记的人，当场建的那一座留在上面（TPL-R04、R37）；
 //   别人正在占领时再来登记的人收到“已经被其他玩家申请占领”；正在那里游历的人由客户端按 GET /colony 的回答通知并送回星球上空（WLD-68）。
-// GET /colony：这颗星球的文明等级、哪几号有主人（mine 或 other）、哪几号正在被占领（mine 或 other）。
+// GET /colony/outlines?planet=：这颗星球的堡垒轮廓记录（Outlines.cs）。
+// GET /colony：这颗星球的文明等级、哪几号有主人（mine 或 other；按得到的先后排，自己的第一个就是默认的那一个）、哪几号正在被占领（mine 或 other）。
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -49,13 +50,21 @@ static partial class Program
             await ctx.Response.WriteAsync(sb.ToString());
             return;
         }
+        if (path == "/colony/outlines" && method == "GET")
+        {
+            // 这颗星球的堡垒轮廓记录（Outlines.cs，每 5 分钟更新一次）：一行一个有主人的产区“编号 轮廓文字”
+            int planet = ColonyWorld.PlanetIndex(ctx.Request.Query["planet"].ToString());
+            if (planet < 0) { await Say(ctx, 400, "planet= must be one of " + string.Join(", ", ColonyWorld.Planets)); return; }
+            await ctx.Response.WriteAsync(OutlinesOf(planet));
+            return;
+        }
         if (path == "/colony/claim" && method == "POST")
         {
             var slot = ColonyZoneOf(ctx.Request.Query);
             // 回的是一个词，客户端按它说话：ok 登记通过；yours 已经是你的；owned 有主人；claiming 别人正在占领；native 上面有土著堡垒（进攻着占领的那种对局还没做，TPL-R03、R04）
             if (ColonyWorld.IsNative(slot)) { await Say(ctx, 409, "native"); return; }
-            if (slot == ColonyWorld.MyZone || ColonyWorld.IsPlaceholder(slot)) { await Say(ctx, 409, slot == ColonyWorld.MyZone ? "yours" : "owned"); return; }
-            string owner = estates.ColonyOwner(slot.PlanetName, slot.Number);
+            if (ColonyWorld.IsPlaceholder(slot)) { await Say(ctx, 409, "owned"); return; }
+            string owner = estates.ColonyOwner(slot);
             if (owner != null) { await Say(ctx, 409, owner == who ? "yours" : "owned"); return; }
             lock (gate)
             {
@@ -68,7 +77,7 @@ static partial class Program
             await ctx.Response.WriteAsync("ok");
             return;
         }
-        await Say(ctx, 405, "GET /colony, or POST /colony/claim?planet=&number=");
+        await Say(ctx, 405, "GET /colony, GET /colony/outlines?planet=, or POST /colony/claim?planet=&number=");
     }
 
     /// <summary>mode=claim 的房间：只有登记通过的那个人开得起来。调用的人拿着 gate。</summary>
@@ -89,7 +98,14 @@ static partial class Program
         {
             settle(settled);   // 各人背包里的照常带回仓库
             if (!settled.DefendersWon) { Console.WriteLine("colony: " + who + " did not take zone " + slot); return; }
-            try { estates.SetColonyOwner(slot.PlanetName, slot.Number, who); Console.WriteLine("colony: zone " + slot + " now belongs to " + who); }
+            // 当场建的那一座留在产区上，带着打完时的损伤（TPL-R04、R37；还在建的按建成算、血量是当时的；废墟留着；TPL-R41 确认）
+            try
+            {
+                // 还活着的机器人、没坏的载具也留在这一号上，下一局开局就在车间旁边（5f-3，TPL-R37、R41）
+                estates.Claim(slot, who, settled.BuiltLayout, settled.BuiltLayout == null ? "" : StarStaker.Telemetry.EstateStore.HealthText(settled.BuiltPartHealth), settled.Kept);
+                Console.WriteLine("colony: zone " + slot + " now belongs to " + who + (settled.BuiltLayout == null ? " (nothing built on it)" : " with " + settled.BuiltPartHealth.Length + " parts built on it")
+                    + ", " + settled.Kept.Robots.Length + " robots and " + settled.Kept.Vehicles.Length + " vehicles kept");
+            }
             catch (InvalidOperationException e) { Console.WriteLine("colony: zone " + slot + " was not given to " + who + ": " + e.Message); }
         };
     }

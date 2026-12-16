@@ -40,7 +40,7 @@ namespace StarStaker.P0c
         /// </summary>
         /// <param name="arm01">每栋上的攻击组件展开了几成（ARC-R300）；null（闲逛、没有对局）当作收着。收着的画成沉进它下面的墙里（占位画法，没有展开的动画）。</param>
         /// <param name="posed">机关此刻摆成的样子（FortMechanisms.Pose，ARC-R389 闲逛时自己来回动）；null 是都收着。只是画面：被机关带着的零件画在摆到的地方，挡人的还是原处。</param>
-        public void DrawFort(StarStaker.Sim.Terrain t, float[] wall01, float[] arm01 = null, Blueprint posed = null, Matrix4x4[] tilt = null, Matrix4x4[] tumble = null)
+        public void DrawFort(StarStaker.Sim.Terrain t, float[] wall01, float[] arm01 = null, Blueprint posed = null, Matrix4x4[] tilt = null, Matrix4x4[] tumble = null, BuildingDown[] down = null)
         {
             if (wall01 == null || t.Fort == null) return;
             var baked = t.Fort;
@@ -73,6 +73,8 @@ namespace StarStaker.P0c
                 // 占位的颜色（PartColor，与编辑器同一份）；受损越重越偏红
                 Color whole = baked.Parts != null && i < baked.Parts.Length ? PartColor(baked.Parts[i]) : new Color(0.55f, 0.62f, 0.68f);
                 Color col = Color.Lerp(whole, new Color(0.70f, 0.28f, 0.22f), stage / 3f);
+                // 还在建（当场建造，TPL-R15；占位画法）：脚手架的黄色，建到多少就有多少变回它本来的颜色
+                if (down != null && w < down.Length && (down[w] & BuildingDown.Constructing) != 0) col = Color.Lerp(new Color(0.95f, 0.80f, 0.25f), whole, Mathf.Clamp01(wall01[w]) * 0.7f);
                 float sink = 0f;
                 // 开着的门（ARC-R305）：沉进地里（占位画法，没有开门的动画）
                 if (baked.Parts != null && i < baked.Parts.Length && baked.Parts[i].Class == PartClass.Door)
@@ -299,6 +301,15 @@ namespace StarStaker.P0c
             DrawMarker(p, new Color(0.12f, 0.32f, 0.38f), radius * 2f);
             DrawMarker(p + Vector3.up * 0.02f, new Color(0.35f, 0.8f, 0.9f), radius * (1.0f + 0.6f * pulse));
             DrawMarker(p + Vector3.up * 0.04f, new Color(0.85f, 1f, 1f), radius * 0.4f);
+        }
+
+        /// <summary>当场建造的虚影（TPL-R15）：一块零件半透明地画在它要落的地方，绿的放得下、红的放不下。</summary>
+        /// <param name="grow">放大一点（拆除时罩在已有的建筑外面，不和它的面重在一起）。</param>
+        public void DrawBuildGhost(BlueprintPart part, bool ok, float grow = 1f)
+        {
+            float keep = Alpha; Alpha = 0.5f;
+            Draw(box, lit, PartMatrix(part) * Matrix4x4.Scale(new Vector3(grow, grow, grow)), ok ? new Color(0.30f, 0.95f, 0.45f) : new Color(0.95f, 0.25f, 0.20f));
+            Alpha = keep;
         }
 
         public void DrawMarker(Vector3 p, Color c, float size)

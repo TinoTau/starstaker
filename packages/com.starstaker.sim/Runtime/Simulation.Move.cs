@@ -328,8 +328,8 @@ namespace StarStaker.Sim
             h = (h ^ (uint)Terrain.FortFloatsGone) * 1099511628211UL; // 空中堡垒：被打掉的浮空组件、每组的高度、每件的耐久
             foreach (float v in Terrain.FortLift) h = (h ^ (uint)BitConverter.SingleToInt32Bits(v)) * 1099511628211UL;
             foreach (float v in FloatHealth) h = (h ^ (uint)BitConverter.SingleToInt32Bits(v)) * 1099511628211UL;
-            h = (h ^ (uint)FortRepairMask) * 1099511628211UL;         // 正在修的建筑（ARC-R328）
-            foreach (float v in RepairSpent) h = (h ^ (uint)BitConverter.SingleToInt32Bits(v)) * 1099511628211UL;
+            h = FortRepairMask.Fold(h);         // 正在修的建筑（ARC-R328）
+            foreach (var spent in RepairSpentOf) foreach (float v in spent) h = (h ^ (uint)BitConverter.SingleToInt32Bits(v)) * 1099511628211UL;
             for (int k = 0; k < MechState.Length; k++) h = (h ^ MechState[k]) * 1099511628211UL;
             for (int m = 0; m < Terrain.FreePos.Length; m++)
                 if (Terrain.Drive[m].Free) { h = (h ^ (uint)BitConverter.SingleToInt32Bits(Terrain.FreePos[m].X)) * 1099511628211UL; h = (h ^ (uint)BitConverter.SingleToInt32Bits(Terrain.FreePos[m].Y)) * 1099511628211UL; h = (h ^ (uint)BitConverter.SingleToInt32Bits(Terrain.FreePos[m].Z)) * 1099511628211UL; }

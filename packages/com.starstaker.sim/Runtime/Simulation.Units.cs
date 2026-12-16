@@ -59,7 +59,7 @@ namespace StarStaker.Sim
                         E[i].Target = NearestHostilePlayer(E[i].M.Room, E[i].M.Pos, def.SightRange, f);
                         // 隔着堡垒的墙够不着的玩家不算（2026-12-15 Unity 里看到：首领盯着墙里的人站着不动、也不拆墙）：当作没看到，去拆墙
                         if (E[i].Target >= 0 && Terrain.FortSolidHit(E[i].M.Pos, E[i].M.Y + Rules.SightHeight, E[E[i].Target].M.Pos, E[E[i].Target].M.Y + Rules.SightHeight) >= 0) E[i].Target = -1;
-                        if (E[i].Target < 0 && Terrain.FortBuildingMask == 0) E[i].Target = NearestHostile(E[i].M.Room, E[i].M.Pos, def.AggroRange, f, f, true);
+                        if (E[i].Target < 0 && Terrain.FortBuildingMask.IsEmpty) E[i].Target = NearestHostile(E[i].M.Room, E[i].M.Pos, def.AggroRange, f, f, true);
                     }
                     else
                     {
@@ -114,7 +114,11 @@ namespace StarStaker.Sim
                     float range = w.Range * Rules.Growth.RangeMul(NpcRog(i, Rog.Range));
                     int part = -1;
                     bool reach;
-                    if (w.ProjectileSpeed > 0f) reach = d <= range;
+                    // 远程：按连高度在内的真实距离算够不够得着——弹丸飞出射程就没了。只量水平距离的话，飞在 10 米高的土著停在水平 11 米处开火，
+                    // 真实距离 15 米、射程 12 米，一发都打不到地面上的目标（r388：群岛的无主产区里一百多只飞行土著围着船五分钟没造成伤害）
+                    if (w.ProjectileSpeed > 0f) { float dy = E[t].M.Y - E[i].M.Y; reach = d * d + dy * dy <= range * range; }
+                    // 守方停在产区里的运输船（占领无主产区，TPL-R16）：它的身体比近战够得着的距离还大，量到中心永远够不着——近战量到它的外沿
+                    else if (t == PveShipEntity) reach = d - Rules.Units[E[t].Unit].Radius <= range && Math.Abs(E[t].M.Y - E[i].M.Y) <= Rules.MeleeVertical;
                     else if (Parts[t] == null) reach = d <= range && Math.Abs(E[t].M.Y - E[i].M.Y) <= Rules.MeleeVertical;
                     else
                     {
@@ -154,6 +158,8 @@ namespace StarStaker.Sim
                     }
                 }
                 else if (f == Rules.WildFaction && Terrain.HasFort) desired = NativeAdvance(i, def); // 土著没有可打的单位：去拆堡垒（PVE-08、10）
+                // 没有堡垒、守方只有一艘运输船（占领无主产区，TPL-R16）：土著没有可打的单位就朝船去，走近了船就是它们的目标
+                else if (f == Rules.WildFaction && PveShipEntity >= 0 && E[PveShipEntity].Alive) desired = SteerTo(i, Terrain.FortCentre, fortField);   // 船停在产区的出生点（没有堡垒时的“堡垒中心”）：照去堡垒中心的那张寻路场走，绕得过崖和水
                 float speed = def.Speed * Rules.Equip.SpeedMul(AttrOf(i, Attr.Speed)) * PartMul(i, PartEffect.SpeedMul);
                 if (E[i].Posted && t < 0)
                 {

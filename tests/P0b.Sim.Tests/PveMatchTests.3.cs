@@ -14,6 +14,7 @@ namespace StarStaker.Sim.Tests
         public void TheWorkshopSendsPodsOfTenUpToFiftyRobotsAndRefillsLosses()
         {
             var r = Pve(Landform.Desert, 1);
+            r.Pve.Build.RobotCostCommon = 0; r.Pve.Build.RobotCostCore = 0;   // 这条测的不是机器人的价钱：车间出机器人不收素材（默认每台 2 普通 + 1 高级，从带进对局的仓库扣，TPL-R32 至 R34）
             r.Pve.SpawnBasePerSec = 0f; r.Pve.SpawnRampPerMin = 0f; r.Pve.Animals.FirstSec = 1e6f;
             r.Pods.TotalUnits = 50; r.Pods.ProduceEverySec = 2f;   // 这条测的是车间的机制（R036、R055），按规则库的 50 台、原型的每 2 秒一台来量；默认值在 PVE-76 改成了 20 台、8 秒
             Log log;
@@ -51,6 +52,7 @@ namespace StarStaker.Sim.Tests
         public void TheBeaconMustBeNextToTheFortressOrToOwnRobots()
         {
             var r = Pve(Landform.Desert, 1);
+            r.Pve.Build.RobotCostCommon = 0; r.Pve.Build.RobotCostCore = 0;   // 这条测的不是机器人的价钱：车间出机器人不收素材（默认每台 2 普通 + 1 高级，从带进对局的仓库扣，TPL-R32 至 R34）
             r.Pve.SpawnBasePerSec = 0f; r.Pve.SpawnRampPerMin = 0f; r.Pve.Animals.FirstSec = 1e6f;
             r.Pods.TotalUnits = 50; r.Pods.ProduceEverySec = 2f;   // 同上：按每 2 秒一台的节奏量信标（默认值在 PVE-76 改成了 8 秒）
             Log log;

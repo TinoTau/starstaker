@@ -106,7 +106,7 @@ namespace StarStaker.Sim.Net
             w.U8(sim.Terrain.FortBuildings);   // 外墙有几栋由围墙的蓝图决定，不是固定的八个
             for (int k = 0; k < sim.Terrain.FortBuildings; k++) { w.U8(Math.Min(255, (int)Math.Ceiling(255f * sim.E[sim.FortBuildingEntity(k)].Shield / octFull)));   // 封顶 255：满耐久时浮点误差会算出 255.00002，向上取整成 256、写成一个字节就成了 0（七栋时出过）
                 w.U8((int)sim.FortDown[k]); w.U8((int)Math.Round(255f * sim.FortArmDeploy01(k))); }
-            w.U32((uint)sim.FortRepairMask);   // 正在修的建筑（ARC-R328）
+            w.Buildings(sim.FortRepairMask);   // 正在修的建筑（ARC-R328）
             w.U16(sim.PortalMask);             // v89：指挥室里能用的传送门（ARC-R30）
             w.U16((int)Math.Min(65535f, sim.PowerSupply)); w.U16((int)Math.Min(65535f, sim.PowerDemand));
             w.U16(QPos(sim.Beacon[f].X, rules.ArenaSize)); w.U16(QPos(sim.Beacon[f].Z, rules.ArenaSize));
@@ -332,7 +332,7 @@ namespace StarStaker.Sim.Net
             int walls = r.U8();
             if (v.FortBuilding01 == null || v.FortBuilding01.Length != walls) { v.FortBuilding01 = new float[walls]; v.FortDown = new BuildingDown[walls]; v.FortArmDeploy01 = new float[walls]; }
             for (int k = 0; k < walls; k++) { v.FortBuilding01[k] = r.U8() / 255f; v.FortDown[k] = (BuildingDown)r.U8(); v.FortArmDeploy01[k] = r.U8() / 255f; }
-            v.FortRepairing = (int)r.U32();
+            v.FortRepairing = r.Buildings();
             v.Portals = r.U16();
             v.PowerSupply = r.U16(); v.PowerDemand = r.U16();
             v.Beacon = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));

@@ -20,6 +20,7 @@ namespace StarStaker.Sim
             if (Rules.Pve.Active) StepPve();
             if (Rules.Inner.Enabled) StepInner();
             if (Rules.Yard.Enabled || VehicleSlotCount(Rules) > 0) StepCars();   // 试验场、对局里造的车：上车、下车（与内部世界的车同一段）
+            if (VehicleSlotCount(Rules) > 0) StepGarage();   // 产区的停车场：车位上的车开走了换下一台（ZoneGarage.cs）
             if (InfiltrationOn) StepInfiltration();
             StepFortColumns();   // 空中堡垒的升降光柱（ARC-R400）
             if (Rules.StationCage) StepStationCage();   // 空间站的八角笼：谁进了笼子、谁出来了（STN-R15）

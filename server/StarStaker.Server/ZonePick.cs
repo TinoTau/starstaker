@@ -1,8 +1,7 @@
 // 四 产区数据（对局模版第四步，TPL-R01）：这一局用哪块地、上面立着什么——服务器这边的来源收在这一处。
-//   内置的那一座（什么都不给）；自己存的一座堡垒（fort=编号）；自己的产区（zone=mine：地貌、种子、立着的那一座、上一局留下的损伤、带进对局的素材）。
-//   星球上的某个产区（planet=、number=）和测试场景由模版自己带（MatchTemplates.cs、Battlefield.cs 的 ZoneStep），不经过这里。
+//   内置的那一座（什么都不给）；自己存的一座堡垒（fort=编号）；有主人的产区（zone=星球名:编号，或 zone=mine 自己最早的那一个：地貌、种子、立着的那一座、上一局留下的损伤都是存着的，TPL-R37）。
+//   星球上没有主人的产区（mode=colony、claim 的 planet=、number=）和测试场景由模版自己带（MatchTemplates.cs、Battlefield.cs 的 ZoneStep），不经过这里。
 // 能不能换产区数据看入口的模版（MatchEntry.ZoneSwappable：产区数据是“内置的那一座”的才能换）。
-// 自己的产区和星球上的产区以后是同一种（产区内容按星球和编号存，STN-R56 稍后做）；到那时这里和 ColonyWorld 合成一处。
 using System;
 using System.Collections.Generic;
 using Microsoft.AspNetCore.Http;
@@ -17,6 +16,8 @@ static partial class Program
         public string Landform; public int Seed = -1;
         /// <summary>地主（自己的产区才有）、立着的那一座的蓝图文字。</summary>
         public string Landlord, Layout;
+        /// <summary>有主人的产区是哪一号（zone=；别的是 None）。</summary>
+        public ZoneId Slot = ZoneId.None;
         /// <summary>选堡垒的那一条调参（放在所有调参的最后）、别的调参（损伤、带进去的素材）。</summary>
         public string FortSet; public List<string> Sets = new List<string>();
     }
@@ -36,17 +37,28 @@ static partial class Program
             zp.FortSet = "Pve.Fort.Layout=" + Forts.Register(Blueprint.Parse(text), MatchRuleSet.Create("pve-zone"));
         }
         zp.Landform = q.ContainsKey("landform") ? q["landform"].ToString() : null;
-        // 进自己的产区（ARC-R314 至 R318）：地貌、种子、立着的那一座都按存着的；与 fort=、landform= 不同时用
+        // 进有主人的产区（ARC-R314 至 R318、TPL-R37）：地貌、种子、立着的那一座都按存着的；与 fort=、landform= 不同时用
 
         if (q.ContainsKey("zone"))
         {
-            if (q["zone"].ToString() != "mine") throw new ArgumentException("zone= takes 'mine' (your own zone)");
             if (!entry.ZoneSwappable) throw new ArgumentException("zone= goes with mode=pve, visit or infiltration");
-            if (zp.FortSet != null || zp.Landform != null) throw new ArgumentException("zone=mine brings its own fortress and landform: leave out fort= and landform=");
-            zp.Landlord = IdentityOf(q);
-            if (zp.Landlord == null) throw new ArgumentException("zone=mine needs who you are: player=... or token=...");
-            var z = ZoneOf(zp.Landlord);
-            if (z.Layout.Parts.Length == 0 && !pve) throw new ArgumentException("your zone has no fortress yet: there is nothing to visit (place one first)");
+            if (zp.FortSet != null || zp.Landform != null) throw new ArgumentException("zone= brings its own fortress and landform: leave out fort= and landform=");
+            string who = IdentityOf(q);
+            if (who == null) throw new ArgumentException("zone= needs who you are: player=... or token=...");
+            // 哪一号：写“星球名:编号”；mine 是这个人最早得到的那一个
+            if (q["zone"].ToString() == "mine")
+            {
+                var mine = estates.ZonesOf(who);
+                if (mine.Count == 0) throw new ArgumentException("you have no zone yet: claim an unowned zone on a planet first");
+                zp.Slot = mine[0].Slot;
+            }
+            else zp.Slot = ColonyWorld.Parse(q["zone"].ToString());
+            var stored = estates.Zone(zp.Slot);
+            if (stored == null) throw new ArgumentException("zone " + zp.Slot + " has no owner: land there with mode=colony");
+            // 别人的产区只能游历（ARC-R432：游历是让玩家互相参观产区）
+            if (stored.Owner != who && !visit) throw new ArgumentException("zone " + zp.Slot + " is not yours: you can only visit it (mode=visit)");
+            zp.Landlord = stored.Owner;
+            var z = ZoneOf(stored.Owner, zp.Slot);
             zp.Landform = z.Landform.ToString().ToLowerInvariant(); zp.Seed = z.Seed; zp.Layout = z.Layout.ToText();
             // 上一局留下的损伤开局就在（ARC-R324）；游历也按存着的损伤显示（STN-R43：废墟就是废墟，港口是废墟船就落空地）
             if ((pve || visit) && z.Layout.Parts.Length > 0)
@@ -54,18 +66,15 @@ static partial class Program
                 var per = ZoneRepair.PerBuilding(z.Layout, z.Health);
                 if (per != null) zp.Sets.Add("Pve.Fort.StartHealth=" + ZoneRepair.ListText(per));
             }
-            // PvE：仓库里的素材带进对局给局内维修花（ARC-R329）
+            // PvE：仓库带进对局是每个人进场时带自己的（ArenaHost.BringWarehouse，TPL-R34、R35），不再按产区另带一份维修素材
             if (pve && z.Layout.Parts.Length > 0)
             {
-                // 带进去的是仓库里有的减去还欠着的零头（ARC-R333）
-                var stock = new float[z.Materials.Length];
-                for (int m = 0; m < stock.Length; m++) stock[m] = Math.Max(0f, z.Materials[m] - z.RepairOwed[m]);
-                zp.Sets.Add("Pve.Fort.RepairStock=" + ZoneRepair.ListText(stock));
                 // 一局打完回大厅再开下一局：房间的规则集是开房时按产区定的（损伤、带进去的素材），自动再开一局会用过时的（Claude 先定）
                 zp.Sets.Add("Pve.RematchAfterSec=0");
             }
-            // 还没建堡垒的产区（ARC-R320 新产区没有初始堡垒）：没有堡垒地打，时间到算失败（ARC-R322）
-            zp.FortSet = "Pve.Fort.Layout=" + (z.Layout.Parts.Length == 0 ? Forts.None : Forts.RegisterZone(z.Layout, ZoneState.Rules(z.Landform, z.Seed)));
+            // 里面还没建堡垒的产区（ARC-R320）：没有堡垒地打，时间到算失败（ARC-R322）；游历就是一片空地
+            if (visit && z.Layout.Parts.Length == 0) zp.Sets.Add("Infiltration.Mode=None");   // 空地：没有建筑，也就没有入口可进（和没有主人的空地一样，Battlefield.ZoneStep）
+            zp.FortSet = "Pve.Fort.Layout=" + (z.Layout.Parts.Length == 0 ? Forts.None : Forts.RegisterZone(z.Layout, ZoneState.Rules(z.Landform, z.Seed), visit));   // 游历：占领时当场建的、还缺能源或指挥室的也照样看得到；开对局要先补齐（ARC-R360）
         }
         return zp;
     }

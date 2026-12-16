@@ -99,7 +99,9 @@ namespace StarStaker.Sim
         // 存档里零件的种类写成一个词：wall（外墙）、door（门）；功能设施的词按种类写在 Facilities.All（facility 是没有功能的设施）
         // 载具的零件写成：body（车身）、seat（驾驶座）、wheel、leg、track、hover
         static readonly string[] vehicleWords = { "body", "seat", "wheel", "leg", "track", "hover", "hinge", "slider", "cannon", "laser", "saw", "cage", "rocket", "fan", "swing" };
-        static bool IsMechanism(BlueprintPart p) { return p.Class == PartClass.Vehicle && (p.Vehicle == VehicleKind.Hinge || p.Vehicle == VehicleKind.Slider || p.Vehicle == VehicleKind.Swing); }
+        static bool IsMechanism(BlueprintPart p) { return p.Class == PartClass.Vehicle && IsMechanismKind(p.Vehicle); }
+        /// <summary>活动机关：转动关节、伸缩、摆锤。</summary>
+        public static bool IsMechanismKind(VehicleKind k) { return k == VehicleKind.Hinge || k == VehicleKind.Slider || k == VehicleKind.Swing; }
         static string KindWord(BlueprintPart p)
         {
             if (p.Class == PartClass.Vehicle)

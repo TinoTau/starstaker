@@ -4,6 +4,7 @@
 //   防守，堡垒有指挥室               指挥室里（ARC-R350）                                     SidePlace.CommandRoom
 //   防守，没有指挥室或没有堡垒       堡垒中心；没有堡垒是产区的出生点                         CommandRoom 退到出生点
 //   访客（游历）                     各人自己的运输船旁边（STN-R51）                          SidePlace.OwnShip
+//   带着运输船占领无主产区的守方     一队共用的那艘船旁边（STN-R56、TPL-R16）                 SidePlace.OwnShip
 //   对等的两方、多方                 各自的出生点                                             SidePlace.Spawn
 //   八角笼、壳中斗、迷你星球、圆筒   己方安全区（笼子是红门、蓝门）                           SidePlace.SafeZone
 //   战术小队、双船                   自己选的小队出生点（船边）                               SidePlace.SquadSpawn

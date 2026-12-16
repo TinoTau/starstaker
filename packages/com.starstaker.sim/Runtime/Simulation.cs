@@ -143,7 +143,7 @@ namespace StarStaker.Sim
         }
         readonly List<Cmd> cmds = new List<Cmd>(256);
 
-        struct PendingDrop { public int Faction, LandTick, Serial, N; public Vec2 Pos; }
+        struct PendingDrop { public int Faction, LandTick, Serial, N; public Vec2 Pos; public bool Exact; /* Exact：玩家摆放的那一台，就落在这一点（不在落点周围散开） */ }
         int[] podOf;       // 实体 -> 它在哪一个还没落地的运兵舱里（舱的序号，0 为不在）
         int podSerial;
         readonly List<PendingDrop> drops = new List<PendingDrop>(16);
@@ -209,6 +209,7 @@ namespace StarStaker.Sim
             E = new Entity[n];
             Parts = new PartState[n][];
             podOf = new int[n];
+            InitRobotBuild();
             Vis = new bool[rules.FactionCount][];
             for (int f = 0; f < Vis.Length; f++) Vis[f] = new bool[n];
             FactionKills = new int[rules.FactionCount];

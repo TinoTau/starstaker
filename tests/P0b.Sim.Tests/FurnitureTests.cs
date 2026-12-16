@@ -164,6 +164,7 @@ namespace StarStaker.Sim.Tests
             e.Attach(Piece("float component (lifts what it is glued to)"), slab, n, hit, 0f, 0f, 0f);
             string name = Forts.Register(e.ToBlueprint(), R);
             var r = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 3, TerrainSeed = 1, CivLevel = 1, Party = 1, DynamicJoin = true, Tuning = new[] { "Pve.Fort.Layout=" + name } });
+            r.Pve.Build.RobotCostCommon = 0; r.Pve.Build.RobotCostCore = 0;   // 这条测的不是机器人的价钱：车间出机器人不收素材（默认每台 2 普通 + 1 高级，从带进对局的仓库扣，TPL-R32 至 R34）
             r.Pve.SpawnBasePerSec = 0f; r.Pve.SpawnRampPerMin = 0f; r.Pve.EliteEverySec = 5e4f; r.Pve.Animals.FirstSec = 1e6f; r.Pve.HurricaneEverySec = 1e6f;
             var s = new Simulation(r); s.JoinPlayer(r.Pve.Defenders, MatchRuleSet.UnitRifle); var t = s.Terrain;
             for (int k = 0; k < 6; k++) s.Step();

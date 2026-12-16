@@ -29,7 +29,7 @@ namespace StarStaker.Sim.Tests
             Func<string, int, SidePlace> place = (name, f) => MatchRuleSet.Create(name).Factions[f].Place;
             Assert.Equal(SidePlace.CommandRoom, place("pve-zone", 0));
             Assert.Equal(SidePlace.CommandRoom, place("pve-infiltration-test", 0));
-            Assert.Equal(SidePlace.CommandRoom, place(ColonyWorld.ClaimName(new ZoneId(0, 2)), 0));
+            Assert.Equal(SidePlace.OwnShip, place(ColonyWorld.ClaimName(new ZoneId(0, 2)), 0));   // 占领无主产区：带着一艘运输船，在船边（TPL-R16）
             Assert.Equal(SidePlace.OwnShip, place("zone-visit", 0));
             Assert.Equal(SidePlace.OwnShip, place(ColonyWorld.RuleName(new ZoneId(1, 4)), 0));
             Assert.Equal(SidePlace.OwnShip, place(LandingScene.RuinRules, 0));
@@ -59,9 +59,9 @@ namespace StarStaker.Sim.Tests
             Assert.True(Dist(At(s, a), At(s, b)) > 0.5f, "the two defenders stand on the same spot");
         }
 
-        // PvE，守方，没有堡垒（占领无主产区的那一局）：在产区的出生点
+        // PvE，守方，没有堡垒、带着一艘运输船（占领无主产区的那一局，STN-R56、TPL-R16）：船停在产区的出生点那片空地上，人在船边
         [Fact]
-        public void PveDefendersWithoutAFortressStartAtTheZonesSpawnPoint()
+        public void ClaimersStartBesideTheirTransportShip()
         {
             var z = new ZoneId(0, 2);
             string name = ColonyWorld.ClaimName(z);
@@ -69,7 +69,12 @@ namespace StarStaker.Sim.Tests
             var s = new Simulation(MatchRuleSet.Create(name, p));
             Assert.False(s.Terrain.HasFort);
             int a = s.JoinPlayer(-1, Rifle); s.Step();
-            Assert.True(Dist(At(s, a), s.Rules.Factions[0].Spawn) <= s.Rules.SpawnSpread + 3f, "the claimer is " + Dist(At(s, a), s.Rules.Factions[0].Spawn) + " m from the zone's spawn point");
+            Assert.True(s.PveShipEntity >= 0 && s.E[s.PveShipEntity].Alive);
+            var ship = s.E[s.PveShipEntity].M.Pos;
+            Assert.True(Dist(new Vec2(ship.X, ship.Z), s.Rules.Factions[0].Spawn) <= 1f, "the ship is not on the zone's spawn point");
+            Assert.True(s.ShipOf(a).Near(s.E[a].M.Pos), "the claimer is not beside the ship");
+            int b = s.JoinPlayer(-1, Rifle); s.Step();
+            Assert.True(b < 0 || s.ShipOf(b).Near(s.E[b].M.Pos));   // 一队共用一艘：第二个人也在这艘船边
         }
 
         // 游历，访客：在有指挥室的堡垒里也不进指挥室，出现在自己的船旁边

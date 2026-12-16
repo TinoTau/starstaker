@@ -11,6 +11,9 @@ namespace StarStaker.Sim
     {
         public bool Valid;
         public readonly List<string> Problems = new List<string>();
+        /// <summary>Problems 里“还缺东西”的那几条（没有能源设施、没有指挥室、电不够）：对局里一栋一栋当场建的时候不拦（FortBuild.cs），别处照旧算问题。</summary>
+        public readonly List<string> Missing = new List<string>();
+        void Lacks(string what) { Problems.Add(what); Missing.Add(what); }
         public int Buildings, Walls, Facilities, Energy, Workshops, VehicleWorkshops, Commands, WithLevels, Doors;
         /// <summary>空中堡垒（ARC-R398、R405）：浮空组件几件、浮空组几个、会浮在空中的零件几件。</summary>
         public int Floats, FloatGroups, FloatingParts;   // WithLevels：挂了内部关卡的建筑（ARC-R203）
@@ -23,7 +26,7 @@ namespace StarStaker.Sim
         /// <summary>
         /// 规矩（ARC-R302“必须有一座能源设施，耗电不能超过发电，先不限制”；ARC-R352 必须有指挥室），再加上对局里放得下所需的几条（Claude 先定，见文档）：
         /// 只能有外墙段、功能设施、攻击组件、门和机关（R301）；攻击组件、门和机关要粘在一栋建筑上（Bake）；都在堡垒的地块里（HalfSize 以内）；
-        /// 建筑不超过“还在的建筑”掩码装得下的数目（Terrain.MaxFortBuildings）。
+        /// 建筑不超过技术上的顶（Terrain.MaxFortBuildings，玩家实际碰不到，TPL-R25、R26）。
         /// </summary>
         /// <param name="findLevel">
         /// 按名字找建筑挂的内部关卡（内置的或玩家上传的）：给了就查“外墙挂横版、功能设施挂箱庭”（ARC-R14）和关卡在不在；不给（对局开局时）不查——存的时候查过了。
@@ -64,6 +67,7 @@ namespace StarStaker.Sim
                 if (b.Min.Y < -1e-3f) { s.Problems.Add("part " + i + " goes below the ground"); break; }
             }
             Furnishings.Check(bp, f.Command.WallThick, f.Command.Scale, s.Problems);   // 设施屋里的家具（ARC-R446）
+            FortParking.Check(baked, f, s.Problems);   // 载具车间门口的车位、机器人车间门口的展示位，别的零件不能压（TPL-R44、R50）
             s.Buildings = baked.Units.Length;
             s.FloatGroups = baked.LiftGroups; s.LiftGroup = baked.LiftGroup;
             s.LiftHeight = new float[baked.LiftGroups];
@@ -94,9 +98,9 @@ namespace StarStaker.Sim
                 }
                 PowerClass cls; s.Demand += Simulation.BuildingPower(baked, b, rules, out cls) + Simulation.FloatPower(baked, b, rules);
             }
-            if (s.Energy == 0) s.Problems.Add("a fortress needs an energy facility");
-            if (s.Commands == 0) s.Problems.Add(NeedsCommandRoom);   // ARC-R352 堡垒必须有指挥室；旧的没有指挥室的堡垒补建以后才能开局（ARC-R360）
-            if (s.Demand > s.Supply + 1e-3f) s.Problems.Add("needs " + s.Demand.ToString("0") + " power but makes " + s.Supply.ToString("0"));
+            if (s.Energy == 0) s.Lacks("a fortress needs an energy facility");
+            if (s.Commands == 0) s.Lacks(NeedsCommandRoom);   // ARC-R352 堡垒必须有指挥室；旧的没有指挥室的堡垒补建以后才能开局（ARC-R360）
+            if (s.Demand > s.Supply + 1e-3f) s.Lacks("needs " + s.Demand.ToString("0") + " power but makes " + s.Supply.ToString("0"));
             s.Valid = s.Problems.Count == 0;
             return s;
         }
@@ -118,10 +122,11 @@ namespace StarStaker.Sim
 
         /// <summary>落在产区里的那一份（ZoneFort，坐标是产区里的位置）：登记的名字是 zone:编号，对局按原样放、不整平（R316）。查的是产区的规矩（FortSpec zone）。</summary>
         public const string ZonePrefix = "zone:";
-        public static string RegisterZone(Blueprint bp, MatchRuleSet rules)
+        public static string RegisterZone(Blueprint bp, MatchRuleSet rules, bool unfinished = false)
         {
             var spec = FortSpec.Of(bp, rules, null, true);
-            if (!spec.Valid) throw new ArgumentException("the fortress standing in this zone is not valid: " + string.Join("; ", spec.Problems.ToArray()));
+            // unfinished：对局里一栋一栋当场建到一半的（FortBuild.cs）——只差“还缺东西”的那几条时照样登记
+            if (unfinished ? spec.Problems.Count > spec.Missing.Count : !spec.Valid) throw new ArgumentException("the fortress standing in this zone is not valid: " + string.Join("; ", spec.Problems.ToArray()));
             return Put(ZonePrefix, bp);
         }
 

@@ -17,13 +17,13 @@ namespace StarStaker.P0c
             var t = core.Terrain;
             if (t == null || !t.HasFort) return;
             view.InsideRoom = CloseView ? -1 : IndoorRoom;   // 俯视才透视屋顶、把墙画矮；第一、第三人称在屋里看到的是完整的屋子，从大门看出去（ARC-R376）
-            view.DrawFort(t, pv.FortBuilding01, pv.FortArmDeploy01, null, FortTilts(t), FortTumbles(t));   // 坠落的半路上歪着晃、上面的设施滚落（只是画面，ARC-R48、R434）
+            view.DrawFort(t, pv.FortBuilding01, pv.FortArmDeploy01, null, FortTilts(t), FortTumbles(t), pv.FortDown);   // 坠落的半路上歪着晃、上面的设施滚落（只是画面，ARC-R48、R434）
             view.DrawFloatBars(t, core.FortFloat01, core.Rules.Pve.Defenders);   // 浮空组件的耐久条（ARC-R416）
             view.DrawLightColumns(t, core.Rules.Pve.Fort.ColumnRadius);   // 升降光柱在地上的图案（ARC-R400、R420）
             RenderCommandInside();
             // 正在修的建筑头上的维修标志（ARC-R328：己方玩家在附近才修）
-            for (int k = 0; k < t.FortBuildings && k < 32; k++)
-                if ((pv.FortRepairing & (1 << k)) != 0) { var u = t.Fort.Units[k]; view.DrawRepairSign(new Vector3((u.Min.X + u.Max.X) * 0.5f, u.Max.Y + 1.6f, (u.Min.Z + u.Max.Z) * 0.5f)); }
+            for (int k = 0; k < t.FortBuildings; k++)
+                if (pv.FortRepairing.Has(k)) { var u = t.Fort.Units[k]; view.DrawRepairSign(new Vector3((u.Min.X + u.Max.X) * 0.5f, u.Max.Y + 1.6f, (u.Min.Z + u.Max.Z) * 0.5f)); }
             RenderEntrances(pv.FortBuilding01, pv.FortDown);
             view.DrawMarker(new Vector3(pv.Beacon.X, GroundY(pv.Beacon.X, pv.Beacon.Z) + 0.05f, pv.Beacon.Z), ArenaView.Yellow, 1.2f);
             if (pv.Hurricane)

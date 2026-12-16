@@ -18,7 +18,7 @@ namespace StarStaker.Sim.Tests
             var s = Start(r, out log);
             var t = s.Terrain;
             // ARC-R39、R44：围墙被四个门断成四个拐角，是四栋外墙；总耐久平均分
-            Assert.True(t.HasFort); Assert.Equal(8, t.FortBuildings); Assert.Equal(255, t.FortBuildingMask);   // 四栋外墙 + 能源设施 + 机器人车间 + 指挥室（ARC-R352）+ 载具车间（ARC-R385）
+            Assert.True(t.HasFort); Assert.Equal(8, t.FortBuildings); Assert.Equal(BuildingSet.First(8), t.FortBuildingMask);   // 四栋外墙 + 能源设施 + 机器人车间 + 指挥室（ARC-R352）+ 载具车间（ARC-R385）
             Assert.Equal(r.Pve.FortHealth / 8f, WallFull);
             Assert.Equal(FortFull(s), FortTotal(s));
             // 四个拐角各一栋
@@ -352,7 +352,7 @@ namespace StarStaker.Sim.Tests
             Assert.NotEqual(robot, s.E[elite].Target); Assert.NotEqual(p, s.E[elite].Target);
             Assert.True(Vec2.DistSq(s.E[elite].M.Pos, c) < before, "the elite did not head for the fortress");
             // 墙都没了：才打机器人
-            s.Terrain.SetFortBuildings(0);
+            s.Terrain.SetFortBuildings(BuildingSet.None);
             Put(s, robot, s.E[elite].M.Pos.X + 3f, s.E[elite].M.Pos.Z);
             Run(s, 0.5);
             Assert.Equal(robot, s.E[elite].Target);

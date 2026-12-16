@@ -102,6 +102,11 @@ namespace StarStaker.Sim
         public float NavGoalReuseDist = 6f;        // 目标离某张寻路场的终点不超过这么远，就共用那一张（成百个单位追同一个目标只算一张）
         /// <summary>坐运输船来的玩法（游历产区，STN-R33 起）：人出现在停着的运输船旁边，走回船边或港口才能离开。船停在哪由场地定（Terrain.ShipLanding，Terrain.Landing.cs）。</summary>
         public bool ArriveByShip;
+        /// <summary>
+        /// 游历（TPL-R43：“游历是产区未进入PVE或PVP对局时，地主和其他玩家可以看到的产区状态”）：没有对局，但看得到这一号产区的停车场
+        /// （车位上停着一台、按交互键选车、谁都能开，TPL-R44）和机器人车间门口展示位上的模特（TPL-R50）。给停车场留载具位；机器人收着（TPL-R49），不造车。
+        /// </summary>
+        public bool ShowsZoneKeeps;
         public bool StationCageBare;               // 基线对局用（STN-R27）：进笼子不给满级肉鸽——不穿装备、肉鸽 0 级的八角笼就是手感基线
         public bool StationCage;                   // 空间站：访客走进公共大厅的八角笼就换成红方或蓝方，出来换回访客（STN-R15，Simulation.Station.cs）
         public bool RemoveOnConsecutiveGolden;     // 连续两回合金边者被移出（ARE-21、ARE-29）
@@ -235,12 +240,18 @@ namespace StarStaker.Sim
         /// <summary>载具试验场（ARC-R229、R230）：停着哪些载具、停在哪。默认没有。</summary>
         public YardRules Yard = new YardRules();
         /// <summary>材料的名字（占位）：部位破坏、断裂时掉落的东西，事件里用序号指它。</summary>
-        public string[] Materials = { "native-crest", "native-shell", "native-claw", "native-greave", "native-tail-scale", "native-tail", "native-hide", "native-core" };
+        public string[] Materials = { "native-crest", "native-shell", "native-claw", "native-greave", "native-tail-scale", "native-tail", "native-hide", "native-core", "native-heart" };
+        /// <summary>
+        /// 各种素材是哪一类（TPL-R19、R20“素材命名和分类以这次为准”）：普通（小怪掉，建造外墙）、高级（小怪少量掉、精英掉，建造核心设施）、
+        /// 稀有（首领掉，造载具驾驶杆和机器人核心）、首领部位材料（首领被破坏的部位掉，造 PvP 机器人的强化素材）。以后还有远征、团队副本的素材。
+        /// </summary>
+        public MaterialClass[] MaterialClasses = { MaterialClass.BossPart, MaterialClass.BossPart, MaterialClass.BossPart, MaterialClass.BossPart, MaterialClass.BossPart, MaterialClass.BossPart, MaterialClass.Common, MaterialClass.Advanced, MaterialClass.Rare };
         /// <summary>各种素材的稀有程度（0 到 3，地上的光柱按它分颜色，PVE-128“素材也要根据稀有程度发出不同的光柱”；占位）：小怪的皮 0，核心 1，首领的部位 2，斩下的尾巴 3。</summary>
-        public byte[] MaterialRarity = { 2, 2, 2, 2, 2, 3, 0, 1 };
+        public byte[] MaterialRarity = { 2, 2, 2, 2, 2, 3, 0, 1, 3 };
         public const int MatCrest = 0, MatShell = 1, MatClaw = 2, MatGreave = 3, MatTailScale = 4, MatTail = 5,
-                         MatHide = 6,  // 普通素材：小怪按概率掉（占位，PVE-75）
-                         MatCore = 7;  // 稀有素材：小怪小概率掉、精英必掉（占位，PVE-75；GDD-06-R004.1）
+                         MatHide = 6,  // 普通素材：小怪按概率掉（占位，PVE-75；TPL-R19）
+                         MatCore = 7,  // 高级素材：小怪小概率掉、精英必掉（TPL-R19；r389 以前的注释把它叫成了稀有素材）
+                         MatHeart = 8; // 稀有素材：首领倒下时掉（TPL-R19）
         /// <summary>局内成长：肉鸽、副武器、素材（GrowthRules.cs）。Enabled 为假的规则集里它不起任何作用。</summary>
         public GrowthRules Growth = new GrowthRules();
         public SquadRules Squad = new SquadRules();

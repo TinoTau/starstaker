@@ -239,6 +239,7 @@ namespace StarStaker.P0c
             view.DrawIn(view.Room);
             RenderStation();   // 空间站圆环中心的轮毂（V0.27.5）
             RenderZoneShip();  // 产区里停在落点的运输船（STN-R33）
+            RenderBuildGhost();   // 当场建造：正在放的那一栋的虚影（TPL-R15）
             if (core.Pve.Seen) RenderPve();
             else if (core.Terrain != null && core.Terrain.HasFort) RenderVisitFort();   // 闲逛（ARC-R216）：没有 PvE 对局，堡垒好好的，入口开着
             core.GetProjectiles(clockMs, projs);
@@ -295,6 +296,7 @@ namespace StarStaker.P0c
                 view.DrawBeam(from, to, Color.Lerp(new Color(0.3f, 0.8f, 1f), Color.white, glow), 0.05f + 0.07f * glow);
             }
             DrawArmFx();   // 激光炮的光、铁笼（ARC-R268、R269）
+            DrawShowcase();   // 机器人车间门口展示位上的模特（TPL-R50）
             // 爆炸：0.35 秒内从小放大
             for (int i = blasts.Count - 1; i >= 0; i--)
             {

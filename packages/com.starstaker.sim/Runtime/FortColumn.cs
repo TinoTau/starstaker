@@ -16,7 +16,7 @@ namespace StarStaker.Sim
     public sealed partial class Terrain
     {
         FortRules fortFloatRules;
-        Vec2[] columnTopAt = new Vec2[0]; float[] columnTopY = new float[0]; bool[] columnTopOk = new bool[0]; ulong columnTopKey = ulong.MaxValue;
+        Vec2[] columnTopAt = new Vec2[0]; float[] columnTopY = new float[0]; bool[] columnTopOk = new bool[0]; ulong columnTopKey = ulong.MaxValue; BuildingSet columnTopStanding;
 
         void InitFortColumns(FortRules f) { fortFloatRules = f; columnTopKey = ulong.MaxValue; }
 
@@ -56,13 +56,13 @@ namespace StarStaker.Sim
         public bool FortColumnTop(int k, out Vec2 at, out float y)
         {
             ulong up = 0; for (int g = 0; g < FortLift.Length; g++) if (FortLift[g] >= FortFloatHeight[g]) up |= 1ul << g;
-            ulong key = (uint)FortBuildingMask | (up << 32) ^ ((ulong)(uint)FortFloatsGone * 0x9E3779B97F4A7C15ul);
-            if (key != columnTopKey || columnTopOk.Length != FortFloatPart.Length)
+            ulong key = (up << 32) ^ ((ulong)(uint)FortFloatsGone * 0x9E3779B97F4A7C15ul);
+            if (key != columnTopKey || FortBuildingMask != columnTopStanding || columnTopOk.Length != FortFloatPart.Length)
             {
                 int n = FortFloatPart.Length;
                 var a = new Vec2[n]; var h = new float[n]; var ok = new bool[n];
                 for (int c = 0; c < n; c++) ok[c] = FindColumnTop(c, out a[c], out h[c]);
-                columnTopAt = a; columnTopY = h; columnTopOk = ok; columnTopKey = key;
+                columnTopAt = a; columnTopY = h; columnTopOk = ok; columnTopKey = key; columnTopStanding = FortBuildingMask;
             }
             at = columnTopAt[k]; y = columnTopY[k];
             return columnTopOk[k];

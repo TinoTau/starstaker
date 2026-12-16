@@ -53,6 +53,8 @@ namespace StarStaker.Sim
         public bool Flooded, RoofBroken, LandBridges;
 
         int monFirst, monCount, eliteFirst, eliteCount, animalFirst, animalCount, octFirst;
+        /// <summary>守方那艘运输船是哪个实体（Pve.Ship）；没有是 -1。</summary>
+        public int PveShipEntity = -1;
         int monScan, nextEliteTick, nextAnimalTick, nextHurricaneTick, squadSide, wormCycle = -1;
         float spawnAcc, squadAt, baseWater;
         Vec2 hurricaneEnd;
@@ -98,7 +100,7 @@ namespace StarStaker.Sim
         static int PveEntityCount(MatchRuleSet rules)
         {
             var p = rules.Pve;
-            return p.MaxMonsters + EliteWaves(p) * MaxEliteGroup(p) + p.BossSquadMax + p.Animals.MaxAlive + FortBuildingCount(rules);
+            return p.MaxMonsters + EliteWaves(p) * MaxEliteGroup(p) + p.BossSquadMax + p.Animals.MaxAlive + (p.Build.Enabled ? Terrain.MaxFortBuildings : FortBuildingCount(rules)) + (p.Ship ? 1 : 0);
         }
 
         /// <summary>这套规则的堡垒有几栋外墙：围墙的蓝图定型出来的建筑单位数（与 Terrain.PlaceFortress 用的是同一份蓝图、同一段定型）。</summary>
@@ -124,9 +126,14 @@ namespace StarStaker.Sim
                 // 整平了地的堡垒都在 FortBase；产区里的堡垒每栋各自贴地（ARC-R316），取这一栋自己的墙脚
                 E[octFirst + k].M.Y = Forts.IsZone(p.Fort.Layout) ? Terrain.Fort.Units[k].Min.Y : Terrain.FortBase;
             }
+            if (p.Build.Enabled) idx = octFirst + Terrain.MaxFortBuildings;   // 当场建造：建筑的位置按上限留好（FortBuild.cs）
+            // 守方的运输船（Pve.Ship）：停在船的落点上，是个打得着的东西；被打掉就输了（见 PveDeath）
+            if (p.Ship) { PveShipEntity = idx; Spawn(idx++, EntityKind.Monster, p.Defenders, MatchRuleSet.UnitShip, Terrain.MainRoom, Terrain.ShipLanding, true); }
             InitFortPower();
             InitFortArms();   // 堡垒上的攻击组件（ARC-R298）
             InitFortRepair(); // 上一局留下的损伤、带进来的维修素材（ARC-R324、R329）
+            InitBuildFunds();   // 仓库带进对局（所有 PvE，TPL-R34）
+            if (p.Build.Enabled) InitFortBuild();
             animals = new AnimalState[animalCount];
             displaced = new bool[SlotEntity.Length]; displaceTo = new Vec2[SlotEntity.Length];
             fortField = new DistanceField(Terrain.NavN);
@@ -199,6 +206,7 @@ namespace StarStaker.Sim
             }
             StepZoneEvent(t);
             StepBossGrow();   // 首领的变身读条走完就巨大化（ARC-R475）
+            if (Rules.Pve.Build.Enabled) StepConstruction();   // 当场建造的建筑往前建一步（FortBuild.cs）
             StepFortPower();
             StepFortFloat();  // 空中堡垒的坠落与升回（ARC-R403、R406）
             StepFortArms();   // 堡垒上的攻击组件（ARC-R296 至 R298；原来占位的炮台 StepTurrets 删掉了）
@@ -303,7 +311,7 @@ namespace StarStaker.Sim
             if (anyGrown) { EndMatch(PvePhase.TimeUp); return; }   // 巨大化以后超时：首领直接逃跑，玩家胜利（ARC-R472）
             // 产区里还没有堡垒（ARC-R320 新产区没有初始堡垒）：谈不上守住，时间到算失败；打死首领仍算赢（ARC-R322）
             // 开局时每栋都是上一局留下、还没修的废墟（ARC-R324）：同样没有堡垒可守
-            if (!Terrain.HasFort || Terrain.FortBuildingMask == 0) { EndMatch(PvePhase.Lost); return; }
+            if (!Terrain.HasFort || Terrain.FortBuildingMask.IsEmpty) { EndMatch(PvePhase.Lost); return; }
             EndMatch(PvePhase.TimeUp);
             var env = Rules.Weapons[MatchRuleSet.WeaponEnvironment];
             float full = Rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield;
@@ -314,13 +322,14 @@ namespace StarStaker.Sim
         /// <summary>有实体被摧毁时（Die 调它）：象限被毁改地形，八个都没了即失败；首领被击杀即胜利（PVE-01）。</summary>
         void PveDeath(int source, int target)
         {
+            if (target == PveShipEntity) { if (MatchRunning) EndMatch(PvePhase.Lost); return; }   // 运输船被打掉：占领失败（TPL-R16）
             if (E[target].Kind == EntityKind.Structure)
             {
                 int octant = target - octFirst;
                 FortBuildingsLost++;
-                Terrain.SetFortBuildings(Terrain.FortBuildingMask & ~(1 << octant)); StepFortPower(); // 这个象限的墙不再挡路、挡弹道，也不再吸收伤害（PVE-07）
+                Terrain.SetFortBuildings(Terrain.FortBuildingMask.Without(octant)); StepFortPower(); // 这个象限的墙不再挡路、挡弹道，也不再吸收伤害（PVE-07）
                 Emit(MatchEventType.FortBuildingDestroyed, source, octant, E[target].M.Pos);
-                if (Terrain.FortBuildingMask == 0 && MatchRunning) EndMatch(PvePhase.Lost);
+                if (Terrain.FortBuildingMask.IsEmpty && MatchRunning && !Rules.Pve.Build.Enabled) EndMatch(PvePhase.Lost);   // 当场建造的那一局输赢看运输船（TPL-R16）
                 return;
             }
             if (E[target].Faction != Rules.WildFaction) return;

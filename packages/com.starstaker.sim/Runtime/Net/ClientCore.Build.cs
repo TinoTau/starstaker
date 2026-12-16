@@ -1,0 +1,101 @@
+// 客户端：当场建造（对局模版 5b-2，TPL-R15）。发请求（WriteBuildPlace、WriteBuildRemove），收新的一座（SFortLayout）、结果（SBuild）、能花的素材（SFunds）。
+using System;
+using System.IO;
+using System.Text;
+
+namespace StarStaker.Sim.Net
+{
+    public sealed partial class ClientCore
+    {
+        /// <summary>产区里此刻当场建出来的那一座（没有是 null）；每换一次 FortLayoutSeq 加一（画面据此重建）。</summary>
+        public Blueprint FortLayout; public int FortLayoutSeq;
+        /// <summary>最近一次放、拆的结果：做的是什么（Proto.BuildPlace、BuildRemove）、成没成、没成的原因；每收到一次 BuildSeq 加一。</summary>
+        public int BuildAction; public bool BuildOk; public string BuildReason = ""; public int BuildSeq;
+        /// <summary>此刻能拿来建造的素材（按素材序号）；没收到过是 null。</summary>
+        public int[] BuildFunds;
+        /// <summary>停车场里收着的车（单位编号，按造出来的先后；TPL-R44）；没收到过是空的。</summary>
+        public int[] Garage = new int[0];
+        /// <summary>机器人车间门口展示位上模特的单位（TPL-R50）；没有是 -1。</summary>
+        public int ShowcaseUnit = -1;
+        MemoryStream layoutBytes;
+
+        /// <summary>在 (x, z) 放自己存的堡垒 fortId 里的第 building 栋，转 quarterTurns 个直角。结果由 SBuild 回来。</summary>
+        public int WriteBuildPlace(byte[] dst, string fortId, int building, float x, float z, int quarterTurns)
+        {
+            var w = new W(dst); w.U8(Proto.CBuild); w.U8(Proto.BuildPlace); w.Text(fortId); w.U8(building); w.F32(x); w.F32(z); w.U8(quarterTurns & 3);
+            return w.N;
+        }
+
+        /// <summary>在 (x, z) 摆一台机器人（which：这一局能出的第几种，Rules.Pods.PodUnitDefs 的下标）。结果由 SBuild 回来。</summary>
+        public int WriteBuildRobot(byte[] dst, int which, float x, float z)
+        {
+            var w = new W(dst); w.U8(Proto.CBuild); w.U8(Proto.BuildRobot); w.U8(which); w.F32(x); w.F32(z);
+            return w.N;
+        }
+
+        /// <summary>从停车场选收着的第 index 台停到车位上（TPL-R44、R45）。结果由 SBuild 回来。</summary>
+        public int WriteBuildPickVehicle(byte[] dst, int index)
+        {
+            var w = new W(dst); w.U8(Proto.CBuild); w.U8(Proto.BuildPickVehicle); w.U8(index);
+            return w.N;
+        }
+
+        /// <summary>拆掉产区里的第 building 栋。</summary>
+        public int WriteBuildRemove(byte[] dst, int building)
+        {
+            var w = new W(dst); w.U8(Proto.CBuild); w.U8(Proto.BuildRemove); w.U8(building);
+            return w.N;
+        }
+
+        void ReadFortLayout(ref R r)
+        {
+            int flags = r.U8(), n = r.U16();
+            var piece = new byte[n]; r.Bytes(piece, 0, n);
+            r.Done();
+            if (!Welcomed || Terrain == null) throw new ProtocolException("a fortress layout arrived before the terrain");
+            if (!Rules.Pve.Build.Enabled) throw new ProtocolException("a fortress layout arrived in rule set '" + Rules.Name + "', which does not allow building");
+            if ((flags & 1) != 0) layoutBytes = new MemoryStream();
+            if (layoutBytes == null) throw new ProtocolException("a later piece of a fortress layout arrived without its first piece");
+            layoutBytes.Write(piece, 0, n);
+            if ((flags & 2) == 0) return;
+            string all = Encoding.UTF8.GetString(layoutBytes.ToArray());
+            layoutBytes = null;
+            int cut = all.IndexOf('\n');
+            if (cut < 0) throw new ProtocolException("a fortress layout has no health line");
+            string health = all.Substring(0, cut), text = all.Substring(cut + 1);
+            try
+            {
+                FortLayout = text.Length == 0 ? null : Blueprint.Parse(text);
+                BuiltFort.Apply(Rules, Terrain, FortLayout, health);   // 和服务器同一个函数：场地、每栋的血量上限两边一样
+            }
+            catch (Exception e) when (e is FormatException || e is ArgumentException) { throw new ProtocolException("the fortress layout from the server cannot be used: " + e.Message); }
+            FortLayoutSeq++; TerrainVersionSeen++;
+        }
+
+        void ReadBuild(ref R r)
+        {
+            BuildAction = r.U8(); BuildOk = r.U8() != 0; BuildReason = r.Text();
+            r.Done(); BuildSeq++;
+        }
+
+        void ReadGarage(ref R r)
+        {
+            int n = r.U8();
+            var units = new int[n];
+            for (int k = 0; k < n; k++) { units[k] = r.U16(); if (units[k] >= Rules.Units.Length || Rules.Units[units[k]].Vehicle == null) throw new ProtocolException("the parking lists unit " + units[k] + ", which is not a vehicle of this match"); }
+            int show = r.U16();
+            r.Done();
+            if (show != 0xFFFF && show >= Rules.Units.Length) throw new ProtocolException("the showcase names unit " + show + ", which this match does not have");
+            Garage = units; ShowcaseUnit = show == 0xFFFF ? -1 : show;
+        }
+
+        void ReadFunds(ref R r)
+        {
+            int n = r.U8();
+            var have = new int[n];
+            for (int m = 0; m < n; m++) have[m] = (int)r.U32();
+            r.Done();
+            BuildFunds = have;
+        }
+    }
+}

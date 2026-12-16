@@ -12,9 +12,9 @@ namespace StarStaker.Sim
             if (weakTick == Tick) return weakWall;
             weakTick = Tick; weakWall = -1;
             float least = float.MaxValue;
-            int among = Terrain.FortSiegeMask; // 先外墙、后功能设施（ARC-R43）
+            var among = Terrain.FortSiegeMask; // 先外墙、后功能设施（ARC-R43）
             for (int k = 0; k < Terrain.FortBuildings; k++)
-                if ((among & (1 << k)) != 0 && E[octFirst + k].Alive && E[octFirst + k].Shield < least) { least = E[octFirst + k].Shield; weakWall = k; }
+                if (among.Has(k) && E[octFirst + k].Alive && E[octFirst + k].Shield < least) { least = E[octFirst + k].Shield; weakWall = k; }
             return weakWall;
         }
 
@@ -30,7 +30,7 @@ namespace StarStaker.Sim
             var w = Rules.Weapons[def.Weapon];
             bool melee = w.ProjectileSpeed <= 0f, flying = def.FlyHeight > 0f;
             int corner = civ.TargetWeakest && (!flying || civ.AirGroundCoordinated) ? WeakestFortBuilding() : -1;
-            if ((Tick + i) % retargetTicks == 0 || (E[i].SiegeBuilding >= 0 && (Terrain.FortSiegeMask & (1 << E[i].SiegeBuilding)) == 0))
+            if ((Tick + i) % retargetTicks == 0 || (E[i].SiegeBuilding >= 0 && !Terrain.FortSiegeMask.Has(E[i].SiegeBuilding)))
                 E[i].SiegeBuilding = Terrain.NearestSiegeBuilding(E[i].M.Pos, p.SiegeApproach, corner, out E[i].SiegePos);
             if (E[i].SiegeBuilding < 0)
             {

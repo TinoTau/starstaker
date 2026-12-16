@@ -177,15 +177,15 @@ namespace StarStaker.Sim.Tests
             var r = Quiet(Pve(Landform.Plain, 1));
             int n = Simulation.FortBuildingCount(r);
             r.Pve.Fort.StartHealth = string.Join(",", System.Linq.Enumerable.Repeat("0.5", n));
-            r.Pve.Fort.RepairStock = string.Join(",", System.Linq.Enumerable.Repeat("1000", r.Materials.Length));
             Log log; int p;
             var s = Indoors(r, out log, out p);
+            s.SetWarehouse(p, System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(1000, r.Materials.Length)));   // 修堡垒花的是他带进对局的仓库（TPL-R35）
             var t = s.Terrain;
             int cmd = s.FortBuildingEntity(t.CommandBuilding);
             Stand(s, p, 2);
             Assert.True(s.Sheltered(p));
             Assert.Equal(0.5f, s.E[cmd].Shield / WallFull, 3);
-            Assert.Equal(0, s.FortRepairMask);
+            Assert.True(s.FortRepairMask.IsEmpty);
             // 走出去站在指挥室门口：开始修
             WalkOut(s, p);
             Stand(s, p, 1);

@@ -19,7 +19,7 @@ namespace StarStaker.P0c
     {
         enum BodyKind { Colony, GasGiant, Extreme, TooSmall, DecorMoon, ColonyMoon, Station, Home, Closed }
         enum Mode { Space, Orbit, Warp, TransitDown, TransitUp, Low }
-        struct Zone { public Vector3 Dir; public int Landform; public float Spin; public int Seed; public bool Empty; public Blueprint Layout; }
+        struct Zone { public Vector3 Dir; public int Landform; public float Spin; public int Seed; public bool Empty; public byte[] Outline; }   // Outline：堡垒的粗略轮廓（ZoneOutline），没有是 null
         sealed class Body
         {
             public string Name; public BodyKind Kind; public int Env, Parent = -1, Seed;
@@ -65,8 +65,13 @@ namespace StarStaker.P0c
         public Action<ZoneId> OnLand;
         /// <summary>在空间站旁边按 O 靠站。</summary>
         public Action OnDock;
-        /// <summary>自己的产区里立着的那一座（没有是 null）：轨道上看到的布局用它画。</summary>
-        [NonSerialized] public Blueprint MyLayout;
+        /// <summary>游戏给的：自己选中的那一个产区是哪一号（没有是 None，TPL-R37）。</summary>
+        [NonSerialized] public ZoneId MyZone = ZoneId.None;
+        /// <summary>
+        /// 游戏给的：有主人的产区（自己的、别人的）堡垒的粗略轮廓，从服务器每颗星球一份的记录里来（还没取到、没有主人是 null）。
+        /// TPL-R38：“别人的产区还是要画轮廓的……可以异步更新轮廓，不需要那么精确”；TPL-R42、R43：每颗星球一个记录、五分钟更新——取到了游戏调 OutlinesChanged 重画。
+        /// </summary>
+        [NonSerialized] public Func<ZoneId, byte[]> OwnedOutline;
         /// <summary>用游戏的那台镜头（不给就找场景里的主镜头）。</summary>
         public Camera UseCamera;
         /// <summary>从哪开始：-2 在空间站旁边；-1 在木卫三的轨道上；0 以上在木卫三的轨道上、对着这一号产区。</summary>
@@ -265,11 +270,28 @@ namespace StarStaker.P0c
                 if (!ok) continue;
                 // 第几号是什么地貌、有没有人、立着什么，都按 ColonyWorld（服务器开这一号的产区用的是同一张表）
                 var slot = new ZoneId(colony, zones.Count + 1);
-                var layout = slot == ColonyWorld.MyZone ? MyLayout : ColonyWorld.Fort(slot);
-                if (layout != null && layout.Parts.Length == 0) layout = null;
-                zones.Add(new Zone { Dir = d, Landform = (int)ColonyWorld.LandformOf(slot), Spin = (float)rng.NextDouble() * 360f, Seed = zones.Count, Empty = layout == null, Layout = layout });
+                var outline = OutlineOf(slot);
+                zones.Add(new Zone { Dir = d, Landform = (int)ColonyWorld.LandformOf(slot), Spin = (float)rng.NextDouble() * 360f, Seed = zones.Count, Empty = outline == null, Outline = outline });
             }
             b.Zones = zones.ToArray();
+        }
+
+        readonly Dictionary<ZoneId, byte[]> builtInOutlines = new Dictionary<ZoneId, byte[]>();
+
+        /// <summary>这一号堡垒的轮廓（没有堡垒是 null）：有主人的按服务器的记录，别的按 ColonyWorld（占位堡垒、土著堡垒；同一段 ZoneOutline 本机算）。</summary>
+        byte[] OutlineOf(ZoneId slot)
+        {
+            var outline = OwnedOutline != null ? OwnedOutline(slot) : null;
+            if (outline == null && !builtInOutlines.TryGetValue(slot, out outline)) { outline = ZoneOutline.Of(ColonyWorld.Fort(slot)); builtInOutlines[slot] = outline; }
+            return ZoneOutline.Empty(outline) ? null : outline;
+        }
+
+        /// <summary>游戏取到了新的轮廓记录：各颗殖民星球上的产区照新的重画（轨道上的远眺图、低空的轮廓都跟着变）。</summary>
+        public void OutlinesChanged()
+        {
+            foreach (var b in bodies)
+                if (b.Zones != null)
+                    for (int i = 0; i < b.Zones.Length; i++) { var outline = OutlineOf(b.IdOf(i)); b.Zones[i].Outline = outline; b.Zones[i].Empty = outline == null; }
         }
 
         /// <summary>平近点角为 m 时在轨道上的位置（相对它绕的那个天体）。</summary>

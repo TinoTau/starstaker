@@ -100,6 +100,9 @@ static partial class Program
         if (bots < 0) { int slots = 0; for (int f = 0; f < rules.Factions.Length; f++) slots += rules.Factions[f].Players; bots = rules.Pve.Active ? 0 : slots - 1; }
         var host = new ArenaHost(rules, Math.Max(0, Math.Min(15, bots)));
         host.VehicleSource = id => vehicles != null ? vehicles.Blueprint(id) : null;   // 对局里造载具（ARC-R250）：玩家存过的载具从这里取
+        // 对局里当场建造（TPL-R15、R21、R24）：只能用自己存的堡垒；进场时把自己的仓库带进对局
+        host.FortSource = (who, id) => forts != null ? forts.BlueprintOf(id, who) : null;
+        host.WarehouseSource = who => estates != null ? (int[])estates.Get(who).Materials.Clone() : null;
         return host;
     }
 
@@ -174,8 +177,9 @@ static partial class Program
         levels = new LevelStore(Path.Combine(dataDir, "levels.db"));
         vehicles = new BlueprintStore(Path.Combine(dataDir, "vehicles.db"), "vehicle");
         forts = new BlueprintStore(Path.Combine(dataDir, "forts.db"), "fortress");   // 玩家的堡垒（ARC-R299、R303）
-        estates = new EstateStore(Path.Combine(dataDir, "zones.db"), MatchRuleSet.Create("pve-zone").Materials.Length);   // 每人的产区、地主仓库、钱包与挂单（ARC-R314 至 R318、R339）；库文件沿用原来的名字 zones.db
+        estates = new EstateStore(Path.Combine(dataDir, "zones.db"), MatchRuleSet.Create("pve-zone").Materials);   // 每人的产区、地主仓库、钱包与挂单（ARC-R314 至 R318、R339）；库文件沿用原来的名字 zones.db
         telemetry = new Recorder(recordStore);
+        StartOutlines();   // 每颗星球一份堡垒轮廓的记录，每 5 分钟更新（TPL-R42、R43）
         gameVersion = typeof(Program).Assembly.GetName().Version.ToString(); recordGroup = group;
         AddRoom("", host);
         activityContext = new RecordContext { GameVersion = gameVersion, Protocol = Proto.Version, RuleSet = "", TuningId = "", Tuning = "", Group = group, MatchId = "" };

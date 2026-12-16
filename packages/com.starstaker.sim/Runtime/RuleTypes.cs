@@ -237,6 +237,9 @@ namespace StarStaker.Sim
         public SidePlace Place;
     }
 
+    /// <summary>素材的类别（TPL-R19）。</summary>
+    public enum MaterialClass : byte { Common = 0, Advanced = 1, Rare = 2, BossPart = 3 }
+
     /// <summary>
     /// 摆位：一方的玩家放在哪（TPL-R01：“把对应的玩家或者土著放在对应的进攻或者防御位置上”）。括号里是放不了时退到哪。
     /// </summary>

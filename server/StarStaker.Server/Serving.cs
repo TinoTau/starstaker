@@ -51,7 +51,12 @@ static partial class Program
                         if (k == 0) continue;
                         if (room.Host.SessionCount > 0 || room.Host.ParkedCount > 0) room.EmptySinceMs = -1;   // 有人在建筑的内部世界里（身体停放着）：外面这一局不关
                         else if (room.EmptySinceMs < 0) room.EmptySinceMs = now;
-                        else if (now - room.EmptySinceMs > RoomIdleSec * 1000) { rooms.RemoveAt(k); Console.WriteLine("room closed: " + room.Key); }
+                        else if (now - room.EmptySinceMs > RoomIdleSec * 1000)
+                        {
+                            rooms.RemoveAt(k); Console.WriteLine("room closed: " + room.Key);
+                            try { if (room.Closed != null) room.Closed(); }
+                            catch (Exception e) when (e is InvalidOperationException || e is ArgumentException) { Console.WriteLine("room " + room.Key + ": closing it failed: " + e.Message); }
+                        }
                     }
                     if (telemetry.Failed != telemetryFailedSeen) { telemetryFailedSeen = telemetry.Failed; Console.WriteLine("telemetry: " + telemetryFailedSeen + " records could not be stored: " + telemetry.LastError); }
                 }

@@ -56,13 +56,16 @@ namespace StarStaker.P0c
             DrawRaw(m, mat, Matrix4x4.TRS(new Vector3(at.X, at.Y, at.Z), up, Vector3.one) * local, c);
         }
 
+        /// <summary>只画给这一台镜头（null：所有镜头）。停车场菜单的模型图用它画进一张图里（TPL-R48、R49）。</summary>
+        public Camera OnlyFor;
+
         void DrawRaw(Mesh m, Material mat, Matrix4x4 trs, Color c)
         {
             if (m == null || mat == null) return;
             if (Lensed(m, ref trs, c)) return;
             if (Alpha < 1f && ghost != null) { mat = ghost; c.a *= Alpha; }
             mpb.SetColor(BaseColor, c); mpb.SetColor(ColorId, c);
-            Graphics.DrawMesh(m, trs, mat, 0, null, 0, mpb, ShadowCastingMode.Off, false);
+            Graphics.DrawMesh(m, trs, mat, 0, OnlyFor, 0, mpb, ShadowCastingMode.Off, false);
         }
 
         static Matrix4x4 Trs(Vector3 p, float yawDeg, Vector3 s) { return Matrix4x4.TRS(p, Quaternion.Euler(0, yawDeg, 0), s); }

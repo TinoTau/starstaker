@@ -32,16 +32,17 @@ namespace StarStaker.Sim
             return at;
         }
 
-        /// <summary>造这辆要花的素材，按 Materials 的序号（PvE，ARC-R251、R256 的占位数字：每个零件按它的种类）。PvP 不花（ARC-R257）。客户端拿它显示价钱。</summary>
+        /// <summary>造这辆要花的素材，按 Materials 的序号（PvE；TPL-R32：每个零件收普通素材，份数是 ARC-R256 的占位数字，另加一根稀有素材做的操纵杆）。PvP 不花（ARC-R257）。客户端拿它显示价钱。</summary>
         public int[] VehicleCost(Blueprint bp)
         {
             var cost = new int[Materials.Length];
             if (!Pve.Active) return cost;
             foreach (var p in bp.Parts)
             {
-                int material, count; PartCost.Of(p, this, out material, out count);   // 与堡垒零件同一张价目
+                int material, count; PartCost.Of(p, this, out material, out count, true);   // 与堡垒零件同一张价目
                 cost[material] += (int)Math.Ceiling(count * Vehicles.BuildCostScale);
             }
+            cost[Vehicles.CostStickMaterial] += (int)Math.Ceiling(Vehicles.CostStickCount * Vehicles.BuildCostScale);   // 操纵杆：稀有素材做的（TPL-R32）
             return cost;
         }
     }
@@ -52,13 +53,14 @@ namespace StarStaker.Sim
         public int VehicleFirst;
 
         /// <summary>这一局能不能造载具、留几个位置：有玩家自家的堡垒（现在只有 PvE 对局）。</summary>
-        public static int VehicleSlotCount(MatchRuleSet rules) { return rules.Pve.Active ? rules.Vehicles.BuildSlots : 0; }
+        public static int VehicleSlotCount(MatchRuleSet rules) { return rules.Pve.Active || rules.ShowsZoneKeeps ? rules.Vehicles.BuildSlots : 0; }   // 游历也留着：停车场的车停出来（TPL-R44）
 
         void InitVehicleBuild()
         {
             if (Driving == null) InitCars(new Vec3[0], null);   // 上车、下车的记录（试验场、内部世界已经有了就不重来）
             for (int k = 0; k < VehicleSlotCount(Rules); k++)
                 Spawn(VehicleFirst + k, EntityKind.Monster, CarFaction, (short)MatchRuleSet.UnitCar, Terrain.MainRoom, new Vec2(0f, 0f), false);
+            InitGarage();
         }
 
         /// <summary>
@@ -75,19 +77,17 @@ namespace StarStaker.Sim
                 if ((uint)unit < (uint)Rules.Units.Length && Rules.Units[unit].Vehicle != null)
                 {
                     why = VehicleRefusal.NoRoom;
-                    for (int k = 0; k < VehicleSlotCount(Rules) && slot < 0; k++) if (!E[VehicleFirst + k].Alive && !E[VehicleFirst + k].Deployed) slot = VehicleFirst + k;
-                    if (slot >= 0 && !WorkshopDoor(Rules.Units[unit].Radius, out at)) slot = -1;   // 车间门口都被挡住了：没地方出车
+                    // 产区已经有 16 台：最早的那台拆掉、素材退回（TPL-R47），先看付不付得起这一台，付不起就什么都不拆
+                    if (ZoneCarCount() >= Rules.Vehicles.BuildSlots && CanPayVehicle(player, Rules.Units[unit].Vehicle)) RemoveEarliestCar();
+                    for (int k = 0; k < VehicleSlotCount(Rules) && slot < 0; k++) if (!CarInSlot(k)) slot = VehicleFirst + k;   // 正被人开着的车不在场上，它的位子也不是空的
+                    if (slot >= 0 && !WorkshopDoor(WorkingVehicleWorkshop(), Rules.Units[unit].Radius, out at)) slot = -1;   // 车间门口都被挡住了：没地方出车
                     if (slot >= 0 && !PayForVehicle(player, Rules.Units[unit].Vehicle)) { why = VehicleRefusal.NoMaterials; slot = -1; }
                 }
             }
             if (slot < 0) { Emit(MatchEventType.VehicleRefused, player, (int)why, (uint)player < (uint)Count ? E[player].M.Pos : new Vec2(0f, 0f)); return -1; }
-            Spawn(slot, EntityKind.Monster, E[player].Faction, (short)unit, Terrain.MainRoom, at, true);
-            float y = Terrain.Ground(Terrain.MainRoom, at.X, at.Z, Rules.Units[unit].Radius, Terrain.FortTop + 50f);
-            E[slot].M.Y = y; E[slot].M.PeakY = y; E[slot].IsCar = true;
-            var w = Terrain.Fort.Units[WorkingVehicleWorkshop()];
-            E[slot].M.Facing = (float)Math.Atan2(at.Z - (w.Min.Z + w.Max.Z) * 0.5f, at.X - (w.Min.X + w.Max.X) * 0.5f);   // 车头背对车间（从车间开出去）
             int ticks = Ticks(Rules.Vehicles.BuildSec);
-            E[slot].ReadyTick = Tick + ticks;
+            ParkVehicle(slot, E[player].Faction, unit, at, BuildingCentre(WorkingVehicleWorkshop()), Tick + ticks);   // 车头背对车间（从车间开出去）
+            CarBuilt(slot, SlotOf[player]);
             Emit(MatchEventType.VehicleBuilt, slot, unit, at, ticks);
             return slot;
         }
@@ -104,7 +104,7 @@ namespace StarStaker.Sim
         /// <summary>活着的守方玩家、这一局能造载具：差的只是车间。</summary>
         bool FortBuilder(int player)
         {
-            return (uint)player < (uint)Count && E[player].Kind == EntityKind.Player && E[player].Alive && E[player].Deployed && VehicleSlotCount(Rules) > 0
+            return (uint)player < (uint)Count && E[player].Kind == EntityKind.Player && E[player].Alive && E[player].Deployed && Rules.Pve.Active && VehicleSlotCount(Rules) > 0
                 && E[player].Faction == Rules.Pve.Defenders;
         }
 
@@ -118,24 +118,45 @@ namespace StarStaker.Sim
         }
 
 
-        bool PayForVehicle(int player, Blueprint bp)
+        bool CanPayVehicle(int player, Blueprint bp)
         {
             var cost = Rules.VehicleCost(bp);
-            bool free = true; foreach (int c in cost) if (c > 0) free = false;
-            if (free) return true;
             int q = SlotOf[player];
-            if (MaterialsOf == null || q < 0) return false;
-            for (int m = 0; m < cost.Length; m++) if (MaterialsOf[q][m] < cost[m]) return false;
-            for (int m = 0; m < cost.Length; m++) MaterialsOf[q][m] -= cost[m];
-            BagSerial[q]++;
+            if (q < 0) return false;
+            var have = BuildFundsOf(q);
+            for (int m = 0; m < cost.Length; m++) if (cost[m] > 0 && have[m] < cost[m]) return false;
             return true;
         }
 
-        /// <summary>车间门口：车间那栋的外包范围中心，朝堡垒中心挪出车间的半边、车的半径、再空一米（ARC-R252“堡垒车间里造好开出来”）。没有车间就在堡垒中心。</summary>
-        bool WorkshopDoor(float radius, out Vec2 at)
+        bool PayForVehicle(int player, Blueprint bp)
         {
-            var u = Terrain.Fort.Units[WorkingVehicleWorkshop()];
-            var c = new Vec2((u.Min.X + u.Max.X) * 0.5f, (u.Min.Z + u.Max.Z) * 0.5f);
+            // 从带进对局的仓库扣（TPL-R34“所有pve对局都需要把仓库带进对局”；原来是从背包扣，ARC-R251），记在建造的账上、打完时结
+            if (!CanPayVehicle(player, bp)) return false;
+            ChargeBuild(SlotOf[player], Rules.VehicleCost(bp), 1);
+            return true;
+        }
+
+        /// <summary>在 slot 号载具位摆一辆停着的车（faction 那一方的，单位 unit）：贴地，车头背对 from（从那里开出来），到 readyTick 才坐得进去。造车和上一局留下的车（ZoneKeep.cs）同一段。</summary>
+        void ParkVehicle(int slot, int faction, int unit, Vec2 at, Vec2 from, int readyTick)
+        {
+            Spawn(slot, EntityKind.Monster, faction, (short)unit, Terrain.MainRoom, at, true);
+            float y = Terrain.Ground(Terrain.MainRoom, at.X, at.Z, Rules.Units[unit].Radius, Terrain.FortTop + 50f);
+            E[slot].M.Y = y; E[slot].M.PeakY = y; E[slot].IsCar = true;
+            E[slot].M.Facing = (float)Math.Atan2(at.Z - from.Z, at.X - from.X);
+            E[slot].ReadyTick = readyTick;
+        }
+
+        /// <summary>堡垒第 b 栋外包范围的中心（地面上的那一点）。</summary>
+        Vec2 BuildingCentre(int b) { var u = Terrain.Fort.Units[b]; return new Vec2((u.Min.X + u.Max.X) * 0.5f, (u.Min.Z + u.Max.Z) * 0.5f); }
+
+        /// <summary>
+        /// 车间门口（b：哪一栋车间）：那栋的外包范围中心，朝堡垒中心挪出车间的半边、半径 radius 的东西、再空一米（ARC-R252“堡垒车间里造好开出来”）；
+        /// 朝堡垒中心的那一面先试，四面都被挡住返回 false（at 是车间中心）。造车、上一局留下的车和机器人回到车间旁边（ZoneKeep.cs）都用它。
+        /// </summary>
+        bool WorkshopDoor(int b, float radius, out Vec2 at)
+        {
+            var u = Terrain.Fort.Units[b];
+            var c = BuildingCentre(b);
             float hx = (u.Max.X - u.Min.X) * 0.5f + radius + WorkshopDoorGap, hz = (u.Max.Z - u.Min.Z) * 0.5f + radius + WorkshopDoorGap;
             // 朝堡垒中心的那一面排在最前（原来的做法），其余三面依次试
             Vec2 d = Terrain.FortCentre - c;

@@ -118,7 +118,7 @@ namespace StarStaker.P0c
                 if (instBuf.Length < k) instBuf = new Matrix4x4[1023];
                 list.CopyTo(at, instBuf, 0, k);
                 if (lensMode == LensOut) for (int i = 0; i < k; i++) Lensed(m, ref instBuf[i], c);   // 成批画的（方块体）都在屋外：往外看时跟着缩小
-                Graphics.DrawMeshInstanced(m, 0, lit, instBuf, k, mpb, ShadowCastingMode.Off, false);
+                Graphics.DrawMeshInstanced(m, 0, lit, instBuf, k, mpb, ShadowCastingMode.Off, false, 0, OnlyFor);
             }
         }
 
@@ -165,7 +165,7 @@ namespace StarStaker.P0c
             // 朝向：正面伸出的一小块
             Draw(box, lit, Trs(p + Vector3.up * (h * 0.7f), yaw, Vector3.one) * Matrix4x4.TRS(new Vector3(radius, 0, 0), Quaternion.identity, new Vector3(d * 0.5f, 0.18f, 0.18f)), new Color(0.14f, 0.15f, 0.18f));
             if (crest) Draw(box, lit, Trs(p + Vector3.up * (h + 0.3f), yaw, new Vector3(d * 0.25f, 0.6f, d * 0.9f)), new Color(0.95f, 0.78f, 0.2f));   // 头冠
-            DrawBar(p + Vector3.up * (h + (crest ? ChiefBarAbove : 0.35f)), crest ? ChiefBarWidth : 1.0f, shield01, faction);
+            if (shield01 >= 0f) DrawBar(p + Vector3.up * (h + (crest ? ChiefBarAbove : 0.35f)), crest ? ChiefBarWidth : 1.0f, shield01, faction);   // 小于 0：不画血条（展示位上的模特，TPL-R50）
         }
 
         /// <summary>
@@ -285,12 +285,37 @@ namespace StarStaker.P0c
                 var c = PartColor(parts[i]);
                 if (i == selected) c = Color.Lerp(c, new Color(1f, 0.95f, 0.5f), 0.55f);
                 DrawRaw(box, lit, PartMatrix(parts[i]), c);
+                if (plotHalf > 0f) DrawDoorSpot(parts[i]);
             }
             if (hasGhost)
             {
                 float keep = Alpha; Alpha = 0.45f;
                 DrawRaw(box, lit, PartMatrix(ghost), PartColor(ghost));
                 Alpha = keep;
+            }
+        }
+
+        /// <summary>编辑器里的堡垒（默认的数值，和规则集一样）：设施门口那一块多大。</summary>
+        static readonly FortRules EditorFort = new FortRules();
+
+        /// <summary>
+        /// 编辑器里画出载具车间门口的车位、机器人车间门口的展示位（TPL-R44、R50：别的零件不能压它们，FortParking）：地上一块淡色的方块，四边描黄边。
+        /// </summary>
+        void DrawDoorSpot(BlueprintPart p)
+        {
+            if (p.Class != PartClass.Facility || (p.Kind != FacilityKind.VehicleWorkshop && p.Kind != FacilityKind.Workshop)) return;
+            var b = Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll);
+            FortParking.Spot s;
+            if (!FortParking.SpotOf(b, -1, FortParking.SizeOf(p.Kind, EditorFort), out s)) return;
+            float y = b.Min.Y + 0.02f, yaw = -Mathf.Atan2(s.Out.Z, s.Out.X) * Mathf.Rad2Deg, side = s.Half * 2f;
+            var rot = Quaternion.Euler(0f, yaw, 0f);
+            var at = new Vector3(s.Centre.X, y, s.Centre.Z);
+            DrawRaw(box, unlit, Matrix4x4.TRS(at, rot, new Vector3(side, 0.01f, side)), p.Kind == FacilityKind.VehicleWorkshop ? new Color(0.42f, 0.5f, 0.56f) : new Color(0.52f, 0.46f, 0.4f));
+            Color edge = new Color(0.95f, 0.8f, 0.3f);
+            for (int k = 0; k < 4; k++)
+            {
+                var r2 = rot * Quaternion.Euler(0f, 90f * k, 0f);
+                DrawRaw(box, unlit, Matrix4x4.TRS(at + r2 * new Vector3(s.Half, 0.005f, 0f), r2, new Vector3(0.12f, 0.012f, side)), edge);
             }
         }
 

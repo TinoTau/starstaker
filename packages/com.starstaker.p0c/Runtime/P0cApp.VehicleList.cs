@@ -90,7 +90,7 @@ namespace StarStaker.P0c
                 {
                     var cost = core.Rules.VehicleCost(bp);
                     var sb = new StringBuilder();
-                    for (int m = 0; m < cost.Length; m++) if (cost[m] > 0) sb.Append(cost[m]).Append(' ').Append(core.Rules.Materials[m]).Append("  ");
+                    for (int m = 0; m < cost.Length; m++) if (cost[m] > 0) sb.Append(cost[m]).Append(' ').Append(MaterialZh(m)).Append("  ");   // 普通素材、稀有素材（操纵杆），TPL-R32
                     GUILayout.Label((sb.Length == 0 ? "free" : sb.ToString()) + " | power " + VehiclePower(bp).ToString("0"), small, GUILayout.Width(200));   // 开着时耗堡垒的电（ARC-R274）
                     if (GUILayout.Button("build", GUILayout.Width(70))) { int n = core.WriteBuildVehicle(gearBuf, f[0]); NetSend(gearBuf, n); }
                 }

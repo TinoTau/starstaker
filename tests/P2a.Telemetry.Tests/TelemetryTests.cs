@@ -225,7 +225,7 @@ namespace StarStaker.Telemetry.Tests
             p.Tuning = new[] { "Pve.MatchSec=40", "Pve.BossLastSec=10", "Pve.Animals.FirstSec=1000", "Pve.SpawnBasePerSec=0", "Pve.SpawnRampPerMin=0", "Pve.EliteEverySec=1000", "Pve.HurricaneEverySec=1000" };
             var rules = MatchRuleSet.Create("pve-zone", p);
             const string who = "guest:0123456789abcdef", landlord = "guest:landlord-0001";
-            using (var zones = new EstateStore(TempFile("zones.db"), rules.Materials.Length))
+            using (var zones = new EstateStore(TempFile("zones.db"), rules.Materials))
             {
                 var host = new ArenaHost(rules, 0);
                 // 服务器就是这么接的：结算整个交给仓库（没有产区的人第一次结算时开一个）
@@ -255,13 +255,15 @@ namespace StarStaker.Telemetry.Tests
             var layout = Blueprints.Fort(rules.Pve.Fort);
             int buildings = Bake.Run(layout, new Vec3(0f, 0f, 0f)).Units.Length, mats = rules.Materials.Length;
             const string landlord = "guest:landlord-0002";
-            using (var zones = new EstateStore(TempFile("zones3.db"), mats))
+            using (var zones = new EstateStore(TempFile("zones3.db"), rules.Materials))
             {
-                Assert.Empty(EstateStore.State(zones.Open(landlord)).Layout.Parts);   // 新产区：没有堡垒（ARC-R320）
+                zones.Claim(ColonyWorld.Of("Ganymede", 2), landlord);   // 产区按星球 + 编号存（TPL-R37）：先有一个产区，才有地方立堡垒
+                Assert.Empty(EstateStore.State(zones.Get(landlord)).Layout.Parts);   // 新产区：没有堡垒（ARC-R320）
                 zones.Change(landlord, z => { z.Layout = layout.ToText(); for (int m = 0; m < mats; m++) z.Materials[m] = 10; return true; });
                 var health = new float[buildings]; for (int b = 0; b < buildings; b++) health[b] = b == 0 ? 0.5f : 1f;
                 var spent = new float[mats]; spent[0] = 0.4f;
-                var settled = new PveSettlement { Landlord = new int[mats], BuildingHealth = health, RepairSpent = spent };
+                var settled = new PveSettlement { Landlord = new int[mats], BuildingHealth = health };
+                settled.Carried.Add(new PveCarry { Player = landlord, Materials = new int[mats], Coins = 0, Repair = spent });   // 修堡垒花的记在修的那个人名下（TPL-R35；原来是整局一份、从地主仓库扣）
                 // 局内修了 0.4 份：不满一份，仓库不少，零头记着（ARC-R333）；损伤写回零件（ARC-R324）
                 zones.Settle(landlord, layout.ToText(), settled);
                 var z1 = zones.Get(landlord);
@@ -286,7 +288,7 @@ namespace StarStaker.Telemetry.Tests
                 zones.Settle(null, null, settled);
                 Assert.NotNull(zones.Get("guest:visitor-0001"));
                 // 捡到的钱进各自的钱包；地上没捡、按规矩送给地主的进地主的钱包（ARC-R345）
-                settled.Carried[0].Coins = 30; settled.LandlordCoins = 200;
+                settled.Carried[1].Coins = 30; settled.LandlordCoins = 200;   // [0] 是上面加的地主那一条（修堡垒的账），[1] 是访客
                 zones.Settle(landlord, layout.ToText(), settled);
                 Assert.Equal(30, zones.Coins("guest:visitor-0001")); Assert.Equal(200, zones.Coins(landlord)); Assert.Equal(200, zones.Get(landlord).Coins);
             }
@@ -296,10 +298,10 @@ namespace StarStaker.Telemetry.Tests
         public void TheExchangeSellsFromTheWarehouseBuysCheapestFirstAndTaxesTheSeller()
         {
             // ARC-R339、R340：挂单卖（素材从仓库进挂单）、从最低价的开始买、卖家所得扣税 15%、撤单退回
-            using (var zones = new EstateStore(TempFile("zones-exchange.db"), 3))
+            using (var zones = new EstateStore(TempFile("zones-exchange.db"), new[] { "m0", "m1", "m2" }))
             {
                 const string seller = "guest:seller-00001", cheap = "guest:seller-00002", buyer = "guest:buyer-000001";
-                foreach (string who in new[] { seller, cheap, buyer }) { zones.Create(who, "plain", 1, "fort"); zones.AddMaterials(who, new[] { 10, 0, 0 }); }
+                foreach (string who in new[] { seller, cheap, buyer }) zones.AddMaterials(who, new[] { 10, 0, 0 });   // 仓库跟人走：没有产区的人也有（TPL-R37）
                 long dear = zones.Sell(seller, 0, 6, 20);
                 zones.Sell(cheap, 0, 4, 10);
                 Assert.Equal(4, zones.Get(seller).Materials[0]); Assert.Equal(2, zones.Book().Count);
@@ -330,9 +332,9 @@ namespace StarStaker.Telemetry.Tests
             var layout = Blueprints.Fort(rules.Pve.Fort);
             int mats = rules.Materials.Length;
             const string landlord = "guest:landlord-0003", market = "test:market";
-            using (var zones = new EstateStore(TempFile("zones-buy-repair.db"), mats))
+            using (var zones = new EstateStore(TempFile("zones-buy-repair.db"), rules.Materials))
             {
-                zones.Open(landlord);
+                zones.Claim(ColonyWorld.Of("Ganymede", 3), landlord);
                 var health = new float[layout.Parts.Length]; for (int i = 0; i < health.Length; i++) health[i] = 0.5f;
                 zones.Change(landlord, z => { z.Layout = layout.ToText(); z.Health = EstateStore.HealthText(health); return true; });
                 var need = ZoneRepair.Need(layout, health, rules);
@@ -428,13 +430,16 @@ namespace StarStaker.Telemetry.Tests
         public void PlacingInTheZoneTakesOnlyWhatTheWarehouseHasAndRefundsNegativePrices()
         {
             // ARC-R317 多退少补：不够扣就什么都不变，回每种差多少；负的价钱退回仓库
-            using (var zones = new EstateStore(TempFile("zones2.db"), 3))
+            using (var zones = new EstateStore(TempFile("zones2.db"), new[] { "m0", "m1", "m2" }))
             {
                 const string who = "guest:0123456789abcdef";
-                Assert.Null(zones.Get(who));
-                var z = zones.Create(who, "plain", 7, "fort-a");
-                Assert.Equal(new[] { 0, 0, 0 }, z.Materials);
-                Assert.Equal("fort-a", zones.Create(who, "desert", 9, "other").Layout);   // 已经有了：不覆盖
+                Assert.False(zones.Get(who).Slot.Valid);   // 还没有产区（TPL-R37）：只有一个空的仓库
+                Assert.Throws<InvalidOperationException>(() => zones.Spend(who, new[] { 0, 0, 0 }, "", "fort-a"));   // 没有产区：没有地方落
+                var slot = ColonyWorld.Of("Ganymede", 4);
+                zones.Claim(slot, who, "fort-a");
+                var z = zones.Get(who);
+                Assert.Equal(slot, z.Slot); Assert.Equal(new[] { 0, 0, 0 }, z.Materials);
+                Assert.Throws<InvalidOperationException>(() => zones.Claim(slot, who, "other")); Assert.Equal("fort-a", zones.Get(who).Layout);   // 已经有主人了：不覆盖
                 zones.AddMaterials(who, new[] { 5, 1, 0 });
                 Assert.Equal(new[] { 0, 2, 0 }, zones.Spend(who, new[] { 4, 3, 0 }, "fort-a", "fort-b"));
                 Assert.Equal("fort-a", zones.Get(who).Layout); Assert.Equal(new[] { 5, 1, 0 }, zones.Get(who).Materials);

@@ -174,7 +174,7 @@ namespace StarStaker.Sim
         /// <summary>一个单位的身体有多高：自己定了就用自己的（载具），没定的按人的身高。</summary>
         public float HeightOf(UnitDef u) { return u.Height > 0f ? u.Height : BodyHeight; }
 
-        void ApplyFortHealth() { if (Simulation.FortBuildingCount(this) == 0) return; Units[UnitFortBuilding].MaxShield = BuildingHealth.PerBuilding(Pve.FortHealth, Simulation.FortBuildingCount(this)); }
+        internal void ApplyFortHealth() { if (Simulation.FortBuildingCount(this) == 0) return; Units[UnitFortBuilding].MaxShield = BuildingHealth.PerBuilding(Pve.FortHealth, Simulation.FortBuildingCount(this)); }
 
         /// <summary>这一局套用的数值覆盖（MatchParams.Tuning），按套用的次序。</summary>
         public string[] Tuning = new string[0];

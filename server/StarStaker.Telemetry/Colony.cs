@@ -1,64 +1,171 @@
-// 殖民星球上哪个产区归谁（产区用“星球 + 1 到 60 的编号”来指，TPL-R06）（STN-R51：无主产区要向空间站登记、打赢占领的那一局才归你；一个玩家可以有多个产区）。
-// 这一版只记“归谁”：占下来的产区里的堡垒、仓库还没有按号数存（每人仍只有 zones 表里的那一个产区的内容）。
+// 殖民星球上的产区（产区用“星球 + 1 到 60 的编号”来指，TPL-R06）：归谁，和它的内容——地貌、地形种子、立着的那一座、每块零件的损伤、是不是自动维修（TPL-R37：产区的内容按星球 + 编号存）。
+// 无主产区要向空间站登记、打赢占领的那一局才归你；一个玩家可以有多个产区（STN-R51、R53）。没有主人的产区这里没有行：地貌、种子按编号算（ColonyWorld）。
+// r404 以前每人一份的“我的产区”是测试数据，不搬，打开存档时删掉（TPL-R40，见 Estates.cs 的 ClearTestSaves）。
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using StarStaker.Sim;
 
 namespace StarStaker.Telemetry
 {
     public sealed partial class EstateStore
     {
+        /// <summary>一个有主人的产区存着的样子。Health：每块零件的耐久，逗号分隔（空的是全满）。</summary>
+        public sealed class ColonyZone { public string Planet; public int Number; public string Owner, Landform, Layout, Health = ""; public int Seed; public bool AutoRepair; public ZoneId Slot { get { return ColonyWorld.Of(Planet, Number); } } }
+
+        const string ZoneColumns = "planet, number, owner, landform, seed, layout, health, autorepair";
+        static readonly string EmptyLayout = new Blueprint { Name = "zone" }.ToText();
+
         void CreateColony()
         {
             using (var c = db.CreateCommand())
             {
-                c.CommandText = "CREATE TABLE IF NOT EXISTS colony_zones (planet TEXT NOT NULL, number INTEGER NOT NULL, owner TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY (planet, number))";
+                c.CommandText = "CREATE TABLE IF NOT EXISTS colony_zones (planet TEXT NOT NULL, number INTEGER NOT NULL, owner TEXT NOT NULL, since TEXT NOT NULL, landform TEXT NOT NULL, seed INTEGER NOT NULL, layout TEXT NOT NULL, health TEXT NOT NULL DEFAULT '', autorepair INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (planet, number));"
+                    // 留在产区上的机器人和载具（对局模版 5f-3，TPL-R17、R37、R41）：一行一台，kind 是 robot（what：兵种的名字）或 vehicle（what：蓝图文字），seq 是先后；
+                    // 停车场车位上该停的那一台（TPL-R44）的 kind 是 vehicle-shown-driven（地主最后开过的）或 vehicle-shown-built（最后造的）；
+                    // 机器人车间展示位上的模特（TPL-R50）是一行 robot-shown（what：兵种的名字），它不是一台机器人
+                    + "CREATE TABLE IF NOT EXISTS zone_keeps (planet TEXT NOT NULL, number INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, what TEXT NOT NULL, PRIMARY KEY (planet, number, seq))";
                 c.ExecuteNonQuery();
             }
         }
 
-        /// <summary>这一号产区归谁；没有主人返回 null。</summary>
-        public string ColonyOwner(string planet, int number)
+        void InsertZone(ZoneId slot, string owner, string landform, int seed, string layout, string health, bool autoRepair)
         {
-            lock (gate)
-                using (var c = db.CreateCommand())
-                {
-                    c.CommandText = "SELECT owner FROM colony_zones WHERE planet = $p AND number = $s";
-                    c.Parameters.AddWithValue("$p", planet); c.Parameters.AddWithValue("$s", number);
-                    var o = c.ExecuteScalar();
-                    return o == null || o is DBNull ? null : (string)o;
-                }
-        }
-
-        /// <summary>这一号产区归 owner 了（占领成功）。已经有主人的会报错：先到先得，不在这里换主人。</summary>
-        public void SetColonyOwner(string planet, int number, string owner)
-        {
-            CheckKey(owner);
-            if (string.IsNullOrEmpty(planet) || number < 1) throw new ArgumentException("a zone is a planet and a number from 1");
-            lock (gate)
+            using (var c = db.CreateCommand())
             {
-                using (var c = db.CreateCommand())
-                {
-                    c.CommandText = "INSERT OR IGNORE INTO colony_zones (planet, number, owner, since) VALUES ($p, $s, $o, $t)";
-                    c.Parameters.AddWithValue("$p", planet); c.Parameters.AddWithValue("$s", number); c.Parameters.AddWithValue("$o", owner);
-                    c.Parameters.AddWithValue("$t", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
-                    if (c.ExecuteNonQuery() == 0) throw new InvalidOperationException("zone " + planet + ":" + number + " already has an owner");
-                }
+                c.CommandText = "INSERT OR IGNORE INTO colony_zones (planet, number, owner, since, landform, seed, layout, health, autorepair) VALUES ($p, $n, $o, $t, $l, $s, $y, $h, $a)";
+                c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number); c.Parameters.AddWithValue("$o", owner);
+                c.Parameters.AddWithValue("$t", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+                c.Parameters.AddWithValue("$l", landform); c.Parameters.AddWithValue("$s", seed); c.Parameters.AddWithValue("$y", layout); c.Parameters.AddWithValue("$h", health ?? ""); c.Parameters.AddWithValue("$a", autoRepair ? 1 : 0);
+                if (c.ExecuteNonQuery() == 0) throw new InvalidOperationException("zone " + slot + " already has an owner");
             }
         }
 
-        /// <summary>全部有主人的产区：星球、编号、主人。</summary>
-        public sealed class ColonyZone { public string Planet; public int Number; public string Owner; }
-        public List<ColonyZone> ColonyOwners()
+        /// <summary>有主人的产区里合条件的（where 里用 $v 代一个值；null 是全部），按得到的先后排。调用的人拿着 gate。</summary>
+        List<ColonyZone> ReadZones(string where, object value)
         {
             var list = new List<ColonyZone>();
+            using (var c = db.CreateCommand())
+            {
+                c.CommandText = "SELECT " + ZoneColumns + " FROM colony_zones" + (where == null ? "" : " WHERE " + where) + " ORDER BY since, rowid";
+                if (value != null) c.Parameters.AddWithValue("$v", value);
+                using (var r = c.ExecuteReader())
+                    while (r.Read()) list.Add(new ColonyZone { Planet = r.GetString(0), Number = r.GetInt32(1), Owner = r.GetString(2), Landform = r.GetString(3), Seed = r.GetInt32(4), Layout = r.GetString(5), Health = r.GetString(6), AutoRepair = r.GetInt64(7) != 0 });
+            }
+            return list;
+        }
+
+        string OwnerOf(ZoneId slot)
+        {
+            using (var c = db.CreateCommand())
+            {
+                c.CommandText = "SELECT owner FROM colony_zones WHERE planet = $p AND number = $s";
+                c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$s", slot.Number);
+                var o = c.ExecuteScalar();
+                return o == null || o is DBNull ? null : (string)o;
+            }
+        }
+
+        /// <summary>这一号产区归谁；没有主人返回 null。</summary>
+        public string ColonyOwner(ZoneId slot) { lock (gate) return OwnerOf(slot); }
+
+        /// <summary>这一号产区存着的样子；没有主人返回 null。</summary>
+        public ColonyZone Zone(ZoneId slot)
+        {
+            lock (gate) { var list = ReadZones("planet = $v AND number = " + slot.Number.ToString(CultureInfo.InvariantCulture), slot.PlanetName); return list.Count == 0 ? null : list[0]; }
+        }
+
+        /// <summary>
+        /// 这一号产区归 owner 了（占领成功，STN-R51）。已经有主人的会报错：先到先得，不在这里换主人。
+        /// layout：占下来时立着的那一座（null 是空地）；health：每块零件的耐久。地貌、种子是这一号本来的（ColonyWorld）。
+        /// </summary>
+        /// kept：占下来时还在的机器人、载具、车位上该停的、展示位上的模特，留在这一号上（5f-3、停车场；null 是没有）。
+        public void Claim(ZoneId slot, string owner, string layout = null, string health = "", ZoneKeeps kept = null)
+        {
+            CheckKey(owner);
+            if (!slot.Valid) throw new ArgumentException("a zone is a planet and a number from 1 to " + ColonyWorld.Zones);
+            Atomic(() => { InsertZone(slot, owner, ColonyWorld.LandformOf(slot).ToString().ToLowerInvariant(), ColonyWorld.SeedOf(slot), layout ?? EmptyLayout, health, false); WriteKept(slot, kept ?? new ZoneKeeps()); return 0; });
+        }
+
+        /// <summary>这一号产区上留着的（机器人、载具按留下的先后，车位上该停的、展示位上的模特）。没有主人、什么都没留：都是空的。</summary>
+        public ZoneKeeps Kept(ZoneId slot)
+        {
+            var k = new ZoneKeeps(); var r = new List<string>(); var v = new List<string>();
             lock (gate)
                 using (var c = db.CreateCommand())
                 {
-                    c.CommandText = "SELECT planet, number, owner FROM colony_zones ORDER BY planet, number";
-                    using (var r = c.ExecuteReader()) while (r.Read()) list.Add(new ColonyZone { Planet = r.GetString(0), Number = r.GetInt32(1), Owner = r.GetString(2) });
+                    c.CommandText = "SELECT kind, what FROM zone_keeps WHERE planet = $p AND number = $n ORDER BY seq";
+                    c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number);
+                    using (var rd = c.ExecuteReader())
+                        while (rd.Read())
+                        {
+                            string kind = rd.GetString(0), what = rd.GetString(1);
+                            if (kind == KeptRobot) { r.Add(what); continue; }
+                            if (kind == KeptRobotShown) { k.RobotShown = what; continue; }
+                            if (kind == KeptShownDriven || kind == KeptShownBuilt) { k.Shown = v.Count; k.ShownByLandlord = kind == KeptShownDriven; }
+                            v.Add(what);
+                        }
                 }
-            return list;
+            k.Robots = r.ToArray(); k.Vehicles = v.ToArray();
+            return k;
         }
+
+        /// <summary>车位上该停的换成留着的第 index 台载具，记成“地主最后开过的”（游历里地主开了车，TPL-R44）。留着的车不动；没有这一台就不改。</summary>
+        public void SetShown(ZoneId slot, int index)
+        {
+            Atomic(() =>
+            {
+                var seqs = new List<long>();
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "SELECT seq FROM zone_keeps WHERE planet = $p AND number = $n AND kind <> $r AND kind <> $m ORDER BY seq";
+                    c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number); c.Parameters.AddWithValue("$r", KeptRobot); c.Parameters.AddWithValue("$m", KeptRobotShown);
+                    using (var rd = c.ExecuteReader()) while (rd.Read()) seqs.Add(rd.GetInt64(0));
+                }
+                if (index < 0 || index >= seqs.Count) return 0;
+                for (int k = 0; k < seqs.Count; k++)
+                    using (var c = db.CreateCommand())
+                    {
+                        c.CommandText = "UPDATE zone_keeps SET kind = $k WHERE planet = $p AND number = $n AND seq = $s";
+                        c.Parameters.AddWithValue("$k", k == index ? KeptShownDriven : KeptVehicle); c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number); c.Parameters.AddWithValue("$s", seqs[k]);
+                        c.ExecuteNonQuery();
+                    }
+                return 0;
+            });
+        }
+
+        const string KeptRobot = "robot", KeptVehicle = "vehicle", KeptShownDriven = "vehicle-shown-driven", KeptShownBuilt = "vehicle-shown-built", KeptRobotShown = "robot-shown";
+
+        /// <summary>这一号产区上留着的换成这一份（一局打完时留下来的就是全部：上一局留的要么还在、要么已经被打掉）。调用的人在 Atomic 里。</summary>
+        void WriteKept(ZoneId slot, ZoneKeeps kept)
+        {
+            using (var c = db.CreateCommand())
+            {
+                c.CommandText = "DELETE FROM zone_keeps WHERE planet = $p AND number = $n";
+                c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number);
+                c.ExecuteNonQuery();
+            }
+            int seq = 0;
+            Action<string, string> row = (kind, what) =>
+            {
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "INSERT INTO zone_keeps (planet, number, seq, kind, what) VALUES ($p, $n, $s, $k, $w)";
+                    c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number); c.Parameters.AddWithValue("$s", seq++);
+                    c.Parameters.AddWithValue("$k", kind); c.Parameters.AddWithValue("$w", what);
+                    c.ExecuteNonQuery();
+                }
+            };
+            foreach (string what in kept.Robots ?? new string[0]) row(KeptRobot, what);
+            var vehicles = kept.Vehicles ?? new string[0];
+            for (int k = 0; k < vehicles.Length; k++) row(k == kept.Shown ? (kept.ShownByLandlord ? KeptShownDriven : KeptShownBuilt) : KeptVehicle, vehicles[k]);
+            if (kept.RobotShown != null) row(KeptRobotShown, kept.RobotShown);
+        }
+
+        /// <summary>全部有主人的产区，按得到的先后排。</summary>
+        public List<ColonyZone> ColonyOwners() { lock (gate) return ReadZones(null, null); }
+
+        /// <summary>这个人的产区，按得到的先后排（第一个是“默认的那一个”）。</summary>
+        public List<ColonyZone> ZonesOf(string player) { CheckKey(player); lock (gate) return ReadZones("owner = $v", player); }
     }
 }
