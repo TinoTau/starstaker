@@ -143,19 +143,10 @@ namespace StarStaker.P0c
         {
             var b = bodies[orbitBody];
             orbitYaw += md.x * 0.15f; orbitPitch = Mathf.Clamp(orbitPitch + md.y * 0.15f, -80f, 80f);
-            // 自己的产区上方有标记，点标记镜头就转过去（OrbitMarks，TPL-R53）；没在拖动时吸附到最近的产区。N 对准下一个有建筑的产区（Claude 先定的键，留着）
+            // 自己的产区上方有标记，点标记镜头就转过去（OrbitMarks，TPL-R53）；没在拖动时吸附到最近的产区。N 键和左右方向键去掉了（TPL-R54）
             if (!dragging) SnapToZone(b, Mathf.Min(0.05f, Time.unscaledDeltaTime));
-            // 左右方向键：上一号、下一号产区（一号一号地看，不用拿鼠标找）
-            int stepZone = (kb.rightArrowKey.wasPressedThisFrame ? 1 : 0) - (kb.leftArrowKey.wasPressedThisFrame ? 1 : 0);
-            if (stepZone != 0) AimAt(b, ((selZone < 0 ? (stepZone > 0 ? -1 : 0) : selZone) + stepZone + b.Zones.Length) % b.Zones.Length);
             // L：降到低空，在准星对着的产区上空（STN-R40、R49）
             if ((kb.lKey.wasPressedThisFrame || askLow) && selZone >= 0) { askLow = false; EnterLow(orbitBody, selZone, ZoneSize * 0.5f, ZoneSize * 0.2f); return; }
-            if (kb.nKey.wasPressedThisFrame)
-                for (int k = 1; k <= b.Zones.Length; k++)
-                {
-                    int i = ((selZone < 0 ? -1 : selZone) + k) % b.Zones.Length;
-                    if (!b.Zones[i].Empty) { AimAt(b, i); break; }
-                }
             // 准星对准的产区
             selZone = -1;
             Vector3 camP = OrbitCamPos(b, 1f), dir = (b.Pos - camP).normalized;

@@ -21,6 +21,8 @@ namespace StarStaker.Sim
         public int FortBuildings { get { return Fort == null ? 0 : Fort.Units.Length; } }
         public BuildingSet FortBuildingMask;       // 还在的建筑：第 k 位对应第 k 栋
         public BuildingSet FortWallBits;           // 哪几栋是外墙（其余是功能设施）；由蓝图决定，不变
+        public BuildingSet FortDefenderBits;       // 哪几栋归守方玩家；其余归土著（Pve.Fort.NativeParts，TPL-R55）。别的对局是全部
+        public bool FortBuildingIsNative(int b) { return (uint)b < (uint)FortBuildings && !FortDefenderBits.Has(b); }
         public bool FortBuildingAlive(int b) { return FortBuildingMask.Has(b); }
 
         // ---- 门（ARC-R305、R307）：堡垒蓝图里的门零件，第 k 扇是 FortDoorPart[k] 号零件。开着的门不挡路、不挡弹道；关着的就是一块墙 ----
@@ -66,7 +68,8 @@ namespace StarStaker.Sim
         }
         public bool FortBuildingIsWall(int b) { return FortWallBits.Has(b); }
         /// <summary>土著与机器人此刻可以去拆的建筑（ARC-R43）：还有外墙就只有外墙；外墙全部拆完之后才是功能设施。</summary>
-        public BuildingSet FortSiegeMask { get { var walls = FortBuildingMask & FortWallBits; return !walls.IsEmpty ? walls : FortBuildingMask; } }
+        /// 只算归守方玩家的（土著不拆自己的，TPL-R55）。
+        public BuildingSet FortSiegeMask { get { var mine = FortBuildingMask & FortDefenderBits; var walls = mine & FortWallBits; return !walls.IsEmpty ? walls : mine; } }
 
         /// <summary>
         /// 在 centre 处放一座堡垒：整平地面，清掉范围里的天然障碍，把围墙的蓝图定型在这里，全部外墙都在。
@@ -140,7 +143,7 @@ namespace StarStaker.Sim
             HasFort = false; FortCentre = spawn; FortHalf = 0f;
             FortBase = FieldHeight(spawn.X, spawn.Z); FortTop = FortBase;
             Fort = new Baked { Solids = new SolidSet(new Solid[0]), Units = new BuildingUnit[0], UnitOfSolid = new int[0], Parts = new BlueprintPart[0], Origin = new Vec3(spawn.X, FortBase, spawn.Z) };
-            FortWallBits = BuildingSet.None; FortDoorPart = new int[0]; FortDoorOpen = 0; FortBuildingMask = BuildingSet.None;
+            FortWallBits = BuildingSet.None; FortDefenderBits = BuildingSet.None; FortDoorPart = new int[0]; FortDoorOpen = 0; FortBuildingMask = BuildingSet.None;
             ClearFortRooms();
         }
 
@@ -159,9 +162,13 @@ namespace StarStaker.Sim
         void AdoptFort(Baked baked, FortRules f)
         {
             Fort = baked;
+            if (Fort.Units.Length > MaxFortBuildings) throw new InvalidOperationException("the fortress has " + Fort.Units.Length + " buildings; a fortress holds at most " + MaxFortBuildings);
+            // 归属（TPL-R55）：用到前 NativeParts 块零件的建筑归土著。玩家建的不许和土著的连成一栋（BuiltFort.Check），所以一栋不会两边都有
+            if (f.NativeParts < 0 || f.NativeParts > Fort.Parts.Length) throw new ArgumentException("Pve.Fort.NativeParts is " + f.NativeParts + "; the fortress has " + Fort.Parts.Length + " parts");
+            FortDefenderBits = BuildingSet.First(Fort.Units.Length);
+            for (int i = 0; i < f.NativeParts; i++) FortDefenderBits = FortDefenderBits.Without(Fort.UnitOfSolid[i]);
             InitFortFloat(f);   // 空中堡垒（ARC-R398、R399）：浮空组开局浮在固定的高度；之后的坠落与升回在 FortFloat.cs
             PlaceFortRooms(f.Command);   // 每座功能设施的壳，指挥室室内几处的位置（ARC-R370、R358）：下面重建方块体时用
-            if (Fort.Units.Length > MaxFortBuildings) throw new InvalidOperationException("the fortress has " + Fort.Units.Length + " buildings; a fortress holds at most " + MaxFortBuildings);
             FortWallBits = BuildingSet.None;
             for (int b = 0; b < Fort.Units.Length; b++) if (Fort.Units[b].Class == PartClass.Wall) FortWallBits = FortWallBits.With(b);
             var doors = new System.Collections.Generic.List<int>();

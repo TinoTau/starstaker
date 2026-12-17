@@ -106,7 +106,9 @@ namespace StarStaker.Sim
                 {
                     // 土著堡垒（占位的样子）：前后都有墙排，有的多一排，有的带一间屋
                     uint h = Hash(Mix(z) + 7000);
-                    for (int w = 0; w <= (int)(h % 2u); w++) { bp = Put(bp, Row, at.X, at.Z + 14f + 6f * w, rules, ground); bp = Put(bp, Row, at.X, at.Z - 14f - 6f * w, rules, ground); }
+                    // 墙顶上有武器（TPL-R58：“被占领之前，土著堡垒外墙上也应该有武器，会攻击玩家和玩家的载具和机器人”）
+                    string armed = ArmedRow().ToText();
+                    for (int w = 0; w <= (int)(h % 2u); w++) { bp = Put(bp, armed, at.X, at.Z + 14f + 6f * w, rules, ground); bp = Put(bp, armed, at.X, at.Z - 14f - 6f * w, rules, ground); }
                     if ((h >> 4) % 2u == 0u) bp = Put(bp, Hall, at.X + 20f, at.Z, rules, ground);
                 }
                 else
@@ -119,6 +121,19 @@ namespace StarStaker.Sim
                 forts[z] = bp;
                 return bp;
             }
+        }
+
+        /// <summary>土著的一排墙：三段墙，墙顶上一门火炮、两门激光炮（占位的样子和数量）。</summary>
+        static Blueprint ArmedRow()
+        {
+            var row = Blueprint.Parse(Row); var parts = new List<BlueprintPart>(row.Parts);
+            var kinds = new[] { VehicleKind.Cannon, VehicleKind.Laser, VehicleKind.Laser };
+            for (int k = 0; k < kinds.Length; k++)
+            {
+                var arm = kinds[k] == VehicleKind.Cannon ? new Vec3(0.5f, 0.25f, 0.2f) : new Vec3(0.3f, 0.2f, 0.2f);
+                parts.Add(new BlueprintPart { Class = PartClass.Vehicle, Vehicle = kinds[k], Group = -1, Pos = new Vec3(-8f + 8f * k, 6f + arm.Y, 0f), Half = arm });
+            }
+            return new Blueprint { Name = "colony-armed-row", Version = row.Version, Parts = parts.ToArray() };
         }
 
         static Blueprint Put(Blueprint current, string piece, float x, float z, MatchRuleSet rules, Terrain ground)

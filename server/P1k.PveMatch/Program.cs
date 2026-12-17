@@ -223,8 +223,8 @@ static partial class Program
         ms.Sort();
         double sum = 0; foreach (double m in ms) sum += m;
         long total = 0; foreach (var s in sessions) total += s.BytesDown;
-        float fort = 0f;
-        for (int k = 0; k < sim.Terrain.FortBuildings; k++) fort += sim.E[sim.FortBuildingEntity(k)].Shield;
+        float fort = 0f, fortFull = 0f;   // 守方的堡垒：只算守方玩家的建筑（土著的另算，TPL-R58）
+        for (int k = 0; k < sim.Terrain.FortBuildings; k++) { if (sim.Terrain.FortBuildingIsNative(k)) continue; fort += sim.E[sim.FortBuildingEntity(k)].Shield; fortFull += sim.FortBuildingFull(k); }
         double levels = 0;
         if (sim.GrowthOn) for (int q = 0; q < players; q++) for (int d = 0; d < Rog.Dims; d++) levels += sim.RogMain[q][d];
         return new Row
@@ -232,7 +232,7 @@ static partial class Program
             Landform = lf.ToString().ToLowerInvariant(), Civ = civ, Seed = seed, Outcome = sim.Phase, Seconds = sim.MatchTick / (double)rules.TickHz,
             Kills = sim.NativeKills, Elites = sim.ElitesSpawned, ElitesKilled = log.ElitesKilled, FortBuildingsLost = sim.FortBuildingsLost, Broken = sim.PartsBroken, Severed = sim.PartsSevered,
             PlayerDeaths = log.PlayerDeaths, PlayerKills = log.PlayerKills, RobotsLost = log.RobotsLost, Captured = log.Captured, Displaced = log.Displaced, Eaten = log.Eaten, PeakUnits = peak,
-            FortLeft01 = fort / (sim.Terrain.FortBuildings * rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield),
+            FortLeft01 = fort / fortFull,
             Elements = sim.GrowthOn ? sim.ElementsDropped : 0, LevelsPerPlayer = levels / players,
             Boss01 = sim.Phase == PvePhase.Won ? 0f : sim.BossLeft01,
             EliteTtk = log.EliteTtkN > 0 ? log.EliteTtkSum / log.EliteTtkN : -1, BossTtk = sim.Phase == PvePhase.Won && bossFirstHit >= 0 ? (sim.Tick - bossFirstHit) / (double)rules.TickHz : -1,

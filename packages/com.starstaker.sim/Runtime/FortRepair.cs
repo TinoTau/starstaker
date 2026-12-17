@@ -30,11 +30,10 @@ namespace StarStaker.Sim
             }
             float[] health = Terrain.FortStartHealth;   // 条数、取值在场地那里查过；废墟的那几栋场地已经按废墟放了（Fortress.cs AdoptFort）
             if (health == null) return;
-            float full = Rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield;
             for (int k = 0; k < n; k++)
             {
                 int e = octFirst + k;
-                E[e].Shield = full * health[k];
+                E[e].Shield = FortBuildingFull(k) * health[k];
                 // 上一局打成废墟、还没修的：开局就是废墟（不发“被毁”事件，不算这一局毁的；全是废墟时时间到算失败，见 TimeUp）
                 if (health[k] <= 0f) { E[e].Alive = false; FortDown[k] |= BuildingDown.Destroyed; }
             }
@@ -69,6 +68,7 @@ namespace StarStaker.Sim
             {
                 int e = octFirst + k;
                 if (!E[e].Alive || E[e].Shield >= full) continue;
+                if (Terrain.FortBuildingIsNative(k)) continue;   // 土著的建筑玩家不修（TPL-R55）
                 if ((FortDown[k] & BuildingDown.Constructing) != 0) continue;   // 还在建的不修：它的血跟着建造进度涨，挨打直接扣（TPL-R15）
                 var u = Terrain.Fort.Units[k];
                 float want = Math.Min(f.RepairNearPerSec * dt, 1f - E[e].Shield / full), frac = 0f;
@@ -94,9 +94,8 @@ namespace StarStaker.Sim
         /// <summary>每栋此刻的耐久（0 到 1）：结算时存进产区（R324）。</summary>
         public float[] FortBuildingHealth()
         {
-            float full = Rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield;
             var h = new float[Terrain.FortBuildings];
-            for (int k = 0; k < h.Length; k++) { int e = octFirst + k; h[k] = E[e].Alive ? Math.Max(0f, Math.Min(1f, E[e].Shield / full)) : 0f; }
+            for (int k = 0; k < h.Length; k++) { int e = octFirst + k; h[k] = E[e].Alive ? Math.Max(0f, Math.Min(1f, E[e].Shield / FortBuildingFull(k))) : 0f; }
             return h;
         }
     }

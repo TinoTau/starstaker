@@ -329,9 +329,12 @@ namespace StarStaker.Sim
                     r.Landform = ColonyWorld.LandformOf(t.ZoneId); r.TerrainSeed = ColonyWorld.SeedOf(t.ZoneId);
                     if (t.Contest == ContestKind.Pve)
                     {
-                        // 占领无主产区的那一局（STN-R51、R52）：没有堡垒，没有地主，打完不自动再开
-                        if (ColonyWorld.IsNative(t.ZoneId)) throw new ArgumentException("zone " + t.ZoneId + " has a native fortress: claiming it by assault is not built yet (TPL-R03, R04)");
-                        r.Pve.Fort.Layout = Forts.None; r.Pve.HasLandlord = false; r.Pve.RematchAfterSec = 0f;
+                        // 占领无主产区的那一局（STN-R51、R52）：没有地主，打完不自动再开。空地上没有堡垒；
+                        // 立着土著堡垒的（TPL-R03、R55）：土著堡垒开局就在，它的零件排在布局最前面、归土著，玩家当场建的接在后面
+                        r.Pve.HasLandlord = false; r.Pve.RematchAfterSec = 0f;
+                        var native = ColonyWorld.IsNative(t.ZoneId) ? ColonyWorld.Fort(t.ZoneId) : null;
+                        r.Pve.Fort.Layout = native == null ? Forts.None : Forts.RegisterZone(native, ZoneState.Rules(r.Landform, r.TerrainSeed));
+                        r.Pve.Fort.NativeParts = native == null ? 0 : native.Parts.Length;
                         return;
                     }
                     // 游历：占位堡垒、土著堡垒的那几个立着堡垒，别的是空地

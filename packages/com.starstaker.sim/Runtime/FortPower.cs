@@ -114,20 +114,26 @@ namespace StarStaker.Sim
             int n = FortDown.Length;
             if (n == 0) return;
             var f = Rules.Pve.Fort;
-            float supply = 0f, demand = 0f;
+            // 两张网（TPL-R55、R57 第 2 条）：土著的建筑只吃土著的能源（网 1），守方玩家的只吃自己的（网 0）；开着的载具在玩家那张网上
+            float supply = 0f, demand = 0f, nativeSupply = 0f;
             for (int b = 0; b < n; b++)
             {
                 FortDown[b] &= ~(BuildingDown.Destroyed | BuildingDown.Unpowered);
                 if (!Terrain.FortBuildingAlive(b)) FortDown[b] |= BuildingDown.Destroyed;
-                if (Terrain.Fort.Units[b].Kind == FacilityKind.Energy && FortDown[b] == BuildingDown.None) supply += f.EnergyOutput;
+                if (Terrain.Fort.Units[b].Kind == FacilityKind.Energy && FortDown[b] == BuildingDown.None) { if (Terrain.FortBuildingIsNative(b)) nativeSupply += f.EnergyOutput; else supply += f.EnergyOutput; }
             }
-            float left = supply; bool cut = false;
+            float left = supply, nativeLeft = nativeSupply; bool cut = false, nativeCut = false;
             for (int c = 0; c <= (int)PowerClass.Other; c++)
                 for (int b = 0; b < n; b++)
                 {
                     PowerClass cls; float want = PowerWanted(b, out cls);
                     if (c == (int)PowerClass.Hover) { want = (FortDown[b] & BuildingDown.Destroyed) != 0 ? 0f : FloatPowerNow(b); cls = PowerClass.Hover; }
                     if (want <= 0f || (int)cls != c) continue;
+                    if (Terrain.FortBuildingIsNative(b))
+                    {
+                        if (!nativeCut && want <= nativeLeft) { nativeLeft -= want; continue; }
+                        nativeCut = true; FortDown[b] |= BuildingDown.Unpowered; continue;
+                    }
                     demand += want;
                     if (!cut && want <= left) { left -= want; continue; }
                     cut = true; FortDown[b] |= BuildingDown.Unpowered;

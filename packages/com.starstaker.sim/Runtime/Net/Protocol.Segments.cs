@@ -102,9 +102,8 @@ namespace StarStaker.Sim.Net
             for (int i = sim.Pods[f].First; i < sim.Pods[f].First + rules.Pods.TotalUnits; i++) if (sim.E[i].Alive) robots++;
             w.U8((int)sim.Phase); w.U16(sim.MatchTicksLeft); w.U16(sim.MonstersAlive); w.U16(Math.Min(65535, sim.NativeKills));
             w.U8(sim.ElitesSpawned); w.U8(Math.Min(255, sim.AnimalsCaptured)); w.U8(robots); w.U8(sim.Pods[f].Waiting);
-            float octFull = rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield;
             w.U8(sim.Terrain.FortBuildings);   // 外墙有几栋由围墙的蓝图决定，不是固定的八个
-            for (int k = 0; k < sim.Terrain.FortBuildings; k++) { w.U8(Math.Min(255, (int)Math.Ceiling(255f * sim.E[sim.FortBuildingEntity(k)].Shield / octFull)));   // 封顶 255：满耐久时浮点误差会算出 255.00002，向上取整成 256、写成一个字节就成了 0（七栋时出过）
+            for (int k = 0; k < sim.Terrain.FortBuildings; k++) { w.U8(Math.Min(255, (int)Math.Ceiling(255f * sim.E[sim.FortBuildingEntity(k)].Shield / sim.FortBuildingFull(k))));   // 封顶 255：满耐久时浮点误差会算出 255.00002，向上取整成 256、写成一个字节就成了 0（七栋时出过）
                 w.U8((int)sim.FortDown[k]); w.U8((int)Math.Round(255f * sim.FortArmDeploy01(k))); }
             w.Buildings(sim.FortRepairMask);   // 正在修的建筑（ARC-R328）
             w.U16(sim.PortalMask);             // v89：指挥室里能用的传送门（ARC-R30）

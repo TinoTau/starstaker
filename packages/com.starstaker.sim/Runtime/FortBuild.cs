@@ -85,6 +85,14 @@ namespace StarStaker.Sim
             // 一栋一栋建：还没有能源设施、指挥室、电不够都不拦（建成了没电的就是不工作）；别的问题照旧拦
             foreach (var problem in placed.Problems) if (placed.Spec == null || !placed.Spec.Missing.Contains(problem)) return problem;
             if (placed.Removed > 0) return "it overlaps a building that is already there";
+            // 土著堡垒（TPL-R55，TPL-R57 第 6 条）：玩家建的不能压、也不能粘到土著的建筑上（粘上就和它成了一栋）；土著的那几块要一直排在最前面
+            int native = rules.Pve.Fort.NativeParts;
+            if (native > 0)
+            {
+                var nb = Bake.Run(placed.Result, new Vec3(0f, 0f, 0f));
+                for (int i = 0; i < native; i++) if (placed.OldIndex[i] != i) return "the natives' fortress cannot be changed";
+                for (int i = native; i < nb.UnitOfSolid.Length; i++) for (int j = 0; j < native; j++) if (nb.UnitOfSolid[i] == nb.UnitOfSolid[j]) return "it touches the natives' fortress";
+            }
             if (Bake.Run(placed.Result, new Vec3(0f, 0f, 0f)).Units.Length > Terrain.MaxFortBuildings) return "a fortress holds at most " + Terrain.MaxFortBuildings + " buildings";   // 技术上的顶，玩家实际碰不到（TPL-R25、R26）
             for (int m = 0; m < placed.Pay.Length; m++)   // 兑换从自己的仓库扣（TPL-R21）：不够就放不了
             {
@@ -135,9 +143,9 @@ namespace StarStaker.Sim
         /// <summary>每栋建筑此刻的血（0 到 1；废墟是 0）。</summary>
         float[] BuildingFractions()
         {
-            float full = Rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield; int n = Terrain.FortBuildings;
+            int n = Terrain.FortBuildings;
             var h = new float[n];
-            for (int k = 0; k < n; k++) h[k] = E[octFirst + k].Alive && Terrain.FortBuildingAlive(k) ? Math.Min(1f, E[octFirst + k].Shield / full) : 0f;
+            for (int k = 0; k < n; k++) h[k] = E[octFirst + k].Alive && Terrain.FortBuildingAlive(k) ? Math.Min(1f, E[octFirst + k].Shield / FortBuildingFull(k)) : 0f;
             return h;
         }
         /// <summary>每块零件此刻的血、还要多少步建成（服务器把这两样连同 FortLayout 发给客户端，客户端照着 ApplyFortLayout）。</summary>
@@ -217,6 +225,7 @@ namespace StarStaker.Sim
             if (Ended) return "the match is over";
             if ((uint)by >= (uint)Count || !E[by].Alive || E[by].Kind != EntityKind.Player) return "only a living player can take a building down";
             if (FortLayout == null || (uint)building >= (uint)Terrain.FortBuildings) return "there is no such building";
+            if (Terrain.FortBuildingIsNative(building)) return "that building is the natives': it can only be destroyed or infiltrated";   // TPL-R55
             var unit = Terrain.Fort.Units[building];
             // 拆的距离和放的一样（TPL-R31“还是恢复成20米吧”；TPL-R25 的“看攻击距离”作废）：人离这一栋的边不超过 Build.Reach
             float reach = Rules.Pve.Build.Reach;
@@ -281,7 +290,7 @@ namespace StarStaker.Sim
                 partBuildLeft = (int[])partLeft.Clone();
                 for (int k = 0; k < Terrain.FortBuildings; k++)
                 {
-                    Spawn(octFirst + k, EntityKind.Structure, Rules.Pve.Defenders, MatchRuleSet.UnitFortBuilding, Terrain.MainRoom, Terrain.FortBuildingCorner(k, 0f), true);
+                    Spawn(octFirst + k, EntityKind.Structure, FortBuildingFaction(k), FortBuildingUnit(k), Terrain.MainRoom, Terrain.FortBuildingCorner(k, 0f), true);
                     E[octFirst + k].M.Y = Terrain.Fort.Units[k].Min.Y;
                 }
             }

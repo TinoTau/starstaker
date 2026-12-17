@@ -114,6 +114,11 @@ namespace StarStaker.Sim
         public float RepairPriceScale = 1f;      // R325 按零件价钱的比例修：修回 x 成花价钱的 x 成 × 这个倍数（占位 1）
         /// <summary>开局时每栋的耐久（R324 打坏多少留多少）：逗号分隔，按建筑编号，0 到 1；空的是全满。服务器按产区存着的填（ZoneRepair.PerBuilding）。</summary>
         public string StartHealth = "";
+        /// <summary>
+        /// 土著的那几块零件（TPL-R55：进攻占领有土著堡垒的无主产区）：布局里排在最前面的这么多块是土著堡垒的，玩家当场建的接在后面。
+        /// 用到这几块零件的建筑归土著（Terrain.FortBuildingIsNative）；0 是整座都归守方玩家（别的对局都是 0）。
+        /// </summary>
+        public int NativeParts = 0;
         /// <summary>开局时从地主仓库带进来、局内维修能花的素材（R329）：逗号分隔，按素材序号；空的是没有（局内修不了）。</summary>
 
     }
@@ -143,6 +148,7 @@ namespace StarStaker.Sim
         /// 堡垒的总耐久，平均分给每一栋建筑（ARC-R44）。64000 是换成“按栋”之前八个象限各 8000 的总和（PVE-70），先保持不变（ARC-R46），占位。
         /// </summary>
         public float FortHealth = 64000f;
+        public float NativeFortHealth = 64000f;   // 土著堡垒的总耐久（TPL-R58：土著自己的一份，按土著的栋数平摊）；占位，和玩家的一样
         /// <summary>这一局的文明等级（MatchParams.CivLevel）。0：没有土著，不开对局。</summary>
         public int CivLevel;
         public bool Active { get { return Enabled && CivLevel > 0; } }

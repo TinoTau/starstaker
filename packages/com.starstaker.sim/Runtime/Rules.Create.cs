@@ -90,6 +90,7 @@ namespace StarStaker.Sim
             u[UnitAnimalHigh]    = new UnitDef { Name = "energy-animal-high", MaxShield = 100f, Speed = 9f, Radius = 0.7f, SightRange = 25f, Weapon = WeaponNone, Brain = UnitBrain.Animal };
             // 堡垒的一个象限（PVE-07、08）：2000 耐久，按“20 只小怪（每秒 5）围攻 20 秒”算出；不恢复
             u[UnitFortBuilding]        = new UnitDef { Name = "fortress-building", MaxShield = 16000f /* 由 ApplyFortHealth 按 Pve.FortHealth ÷ 建筑数 改写（ARC-R44）；这里只是没有 PvE 的规则集里的默认值 */, Radius = 1f, Weapon = WeaponNone };
+            u[UnitNativeBuilding]      = new UnitDef { Name = "native-building", MaxShield = 16000f /* 由 ApplyFortHealth 按 Pve.NativeFortHealth ÷ 土著的栋数 改写（TPL-R58） */, Radius = 1f, Weapon = WeaponNone };
             u[UnitShip]          = new UnitDef { Name = "transport-ship", MaxShield = 30000f /* 占位（SQD-03）：归档没有给运输船的耐久；30000 是自动对局里两边胜率持平、平均 12 分钟一局的值（docs/reports/2026-12-11-02-squad-balance.md） */, Radius = 2.5f, Weapon = WeaponNone, Immovable = true, Brain = UnitBrain.Inert, Structure = true };
             // 内部世界的占位小车（ARC-R99，用户 2026-12-12：“内部世界载具先做一个占位吧……只需要一个能驾驶的小车就可以进行一些验证了”）。数值全是占位。
             // 停着的时候是场上的一个单位（不动、不出手）；玩家坐进去之后，玩家自己就用这个单位（它的护盾就是车的血量）
@@ -174,7 +175,15 @@ namespace StarStaker.Sim
         /// <summary>一个单位的身体有多高：自己定了就用自己的（载具），没定的按人的身高。</summary>
         public float HeightOf(UnitDef u) { return u.Height > 0f ? u.Height : BodyHeight; }
 
-        internal void ApplyFortHealth() { if (Simulation.FortBuildingCount(this) == 0) return; Units[UnitFortBuilding].MaxShield = BuildingHealth.PerBuilding(Pve.FortHealth, Simulation.FortBuildingCount(this)); }
+        /// 两边各算各的（TPL-R58：“土著堡垒就属于土著阵营，拥有独立的血量，分摊给每个土著建筑”）：玩家的总耐久只按玩家的栋数分，土著的（Pve.NativeFortHealth）只按土著的栋数分。
+        internal void ApplyFortHealth()
+        {
+            int natives, mine = Simulation.FortBuildingCount(this, out natives);
+            if (mine > 0) Units[UnitFortBuilding].MaxShield = BuildingHealth.PerBuilding(Pve.FortHealth, mine);
+            if (natives > 0) Units[UnitNativeBuilding].MaxShield = BuildingHealth.PerBuilding(Pve.NativeFortHealth, natives);
+        }
+        /// <summary>一栋建筑的满耐久：土著的、玩家的各是各的。</summary>
+        public float FortBuildingFull(bool native) { return Units[native ? UnitNativeBuilding : UnitFortBuilding].MaxShield; }
 
         /// <summary>这一局套用的数值覆盖（MatchParams.Tuning），按套用的次序。</summary>
         public string[] Tuning = new string[0];

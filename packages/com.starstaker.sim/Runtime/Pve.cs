@@ -104,7 +104,18 @@ namespace StarStaker.Sim
         }
 
         /// <summary>这套规则的堡垒有几栋外墙：围墙的蓝图定型出来的建筑单位数（与 Terrain.PlaceFortress 用的是同一份蓝图、同一段定型）。</summary>
-        public static int FortBuildingCount(MatchRuleSet rules) { return Forts.IsNone(rules.Pve.Fort.Layout) ? 0 : Bake.Run(Blueprints.Fort(rules.Pve.Fort), new Vec3(0f, 0f, 0f)).Units.Length; }
+        public static int FortBuildingCount(MatchRuleSet rules) { int natives; return FortBuildingCount(rules, out natives) + natives; }
+        /// <summary>同上，分两边数（TPL-R58）：返回归守方玩家的栋数，natives 是归土著的（用到前 Pve.Fort.NativeParts 块零件的）。</summary>
+        public static int FortBuildingCount(MatchRuleSet rules, out int natives)
+        {
+            natives = 0;
+            if (Forts.IsNone(rules.Pve.Fort.Layout)) return 0;
+            var baked = Bake.Run(Blueprints.Fort(rules.Pve.Fort), new Vec3(0f, 0f, 0f));
+            var native = new bool[baked.Units.Length];
+            for (int i = 0; i < rules.Pve.Fort.NativeParts && i < baked.UnitOfSolid.Length; i++) native[baked.UnitOfSolid[i]] = true;
+            foreach (bool x in native) if (x) natives++;
+            return baked.Units.Length - natives;
+        }
 
         void InitPve(int idx)
         {
@@ -122,7 +133,7 @@ namespace StarStaker.Sim
             if (Terrain.FortBuildings > BuildingHitTick.Length) throw new InvalidOperationException("the fortress has " + Terrain.FortBuildings + " wall buildings; the wall-under-attack record holds " + BuildingHitTick.Length);
             for (int k = 0; k < Terrain.FortBuildings; k++)
             {
-                Spawn(idx++, EntityKind.Structure, p.Defenders, MatchRuleSet.UnitFortBuilding, Terrain.MainRoom, Terrain.FortBuildingCorner(k, 0f), true);
+                Spawn(idx++, EntityKind.Structure, FortBuildingFaction(k), FortBuildingUnit(k), Terrain.MainRoom, Terrain.FortBuildingCorner(k, 0f), true);
                 // 整平了地的堡垒都在 FortBase；产区里的堡垒每栋各自贴地（ARC-R316），取这一栋自己的墙脚
                 E[octFirst + k].M.Y = Forts.IsZone(p.Fort.Layout) ? Terrain.Fort.Units[k].Min.Y : Terrain.FortBase;
             }
@@ -314,10 +325,15 @@ namespace StarStaker.Sim
             if (!Terrain.HasFort || Terrain.FortBuildingMask.IsEmpty) { EndMatch(PvePhase.Lost); return; }
             EndMatch(PvePhase.TimeUp);
             var env = Rules.Weapons[MatchRuleSet.WeaponEnvironment];
-            float full = Rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield;
             for (int k = 0; k < Terrain.FortBuildings; k++)
-                if (E[octFirst + k].Alive) Damage(-1, -1, 0, octFirst + k, env, full * rng.Range(p.RetreatDamageMinFrac, p.RetreatDamageMaxFrac), 0, 0, -1);
+                if (E[octFirst + k].Alive && !Terrain.FortBuildingIsNative(k)) Damage(-1, -1, 0, octFirst + k, env, FortBuildingFull(k) * rng.Range(p.RetreatDamageMinFrac, p.RetreatDamageMaxFrac), 0, 0, -1);
         }
+
+        /// <summary>第 k 栋归哪个阵营：土著的建筑是土著阵营（墙上的武器打玩家、玩家打得到它，TPL-R55），别的归守方玩家。</summary>
+        short FortBuildingUnit(int k) { return (short)(Terrain.FortBuildingIsNative(k) ? MatchRuleSet.UnitNativeBuilding : MatchRuleSet.UnitFortBuilding); }
+        /// <summary>第 k 栋的满耐久（土著的、玩家的各是各的，TPL-R58）。</summary>
+        public float FortBuildingFull(int k) { return Rules.FortBuildingFull(Terrain.FortBuildingIsNative(k)); }
+        int FortBuildingFaction(int k) { return Terrain.FortBuildingIsNative(k) ? Rules.WildFaction : Rules.Pve.Defenders; }
 
         /// <summary>有实体被摧毁时（Die 调它）：象限被毁改地形，八个都没了即失败；首领被击杀即胜利（PVE-01）。</summary>
         void PveDeath(int source, int target)
@@ -326,7 +342,7 @@ namespace StarStaker.Sim
             if (E[target].Kind == EntityKind.Structure)
             {
                 int octant = target - octFirst;
-                FortBuildingsLost++;
+                if (!Terrain.FortBuildingIsNative(octant)) FortBuildingsLost++;   // 土著的建筑被打毁不算守方损失的（TPL-R58）
                 Terrain.SetFortBuildings(Terrain.FortBuildingMask.Without(octant)); StepFortPower(); // 这个象限的墙不再挡路、挡弹道，也不再吸收伤害（PVE-07）
                 Emit(MatchEventType.FortBuildingDestroyed, source, octant, E[target].M.Pos);
                 if (Terrain.FortBuildingMask.IsEmpty && MatchRunning && !Rules.Pve.Build.Enabled) EndMatch(PvePhase.Lost);   // 当场建造的那一局输赢看运输船（TPL-R16）

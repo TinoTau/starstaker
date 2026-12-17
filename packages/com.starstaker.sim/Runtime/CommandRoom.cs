@@ -116,7 +116,7 @@ namespace StarStaker.Sim
                 if (part.Class != PartClass.Facility) continue;
                 FortRoomOfPart[i] = rooms.Count;
                 rooms.Add(MakeRoom(i, c));
-                if (part.Kind == FacilityKind.Command && CommandRoom < 0) { CommandRoom = rooms.Count - 1; CommandPart = i; CommandBuilding = Fort.UnitOfSolid[i]; }
+                if (part.Kind == FacilityKind.Command && CommandRoom < 0 && !FortBuildingIsNative(Fort.UnitOfSolid[i])) { CommandRoom = rooms.Count - 1; CommandPart = i; CommandBuilding = Fort.UnitOfSolid[i]; }   // 土著的指挥室不给玩家用（TPL-R55）
             }
             FortRooms = rooms.ToArray();
             foreach (var room in FortRooms)
@@ -261,6 +261,8 @@ namespace StarStaker.Sim
         {
             if (IsDriving(i) && Terrain.FortRoomKeepsOut(E[i].M.Room, E[i].M.Pos, Rules.Units[E[i].Unit].Radius, E[i].M.Y)) { E[i].M.Pos = from; E[i].M.Vel = new Vec2(0f, 0f); return; }
             int now = Terrain.FortRoomAt(E[i].M.Room, E[i].M.Pos, E[i].M.Y);
+            // 土著的设施玩家进不去（TPL-R55，§147 第 4 条“设施的屋子只有堡垒所属阵营的玩家进得去”）：这一步进了土著的屋就退回去
+            if (now >= 0 && now != wasIn && Terrain.FortBuildingIsNative(Terrain.FortRooms[now].Building)) { E[i].M.Pos = from; E[i].M.Vel = new Vec2(0f, 0f); return; }
             if (now != wasIn) Emit(MatchEventType.CommandRoomDoor, i, now >= 0 ? 1 : 0, E[i].M.Pos);   // 进出哪一间设施都发（B：1 进、0 出）
         }
 

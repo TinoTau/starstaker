@@ -224,6 +224,7 @@ namespace StarStaker.Sim
                 BuffDeath(target);
                 return;
             }
+            if (E[target].Kind == EntityKind.Structure) return;   // 土著的建筑（TPL-R58）不是怪物：打毁了不掉怪物的东西
             if (E[target].Faction != Rules.WildFaction || sourceFaction < 0 || Rules.IsHostile(sourceFaction, Rules.Pve.Defenders)) return;
             var g = Rules.Growth;
             Vec2 at = E[target].M.Pos; int room = E[target].M.Room;

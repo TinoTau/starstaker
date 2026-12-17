@@ -17,11 +17,12 @@ namespace StarStaker.Sim
             var t = Terrain;
             if (t.FortDoorPart.Length == 0) return;
             var f = Rules.Pve.Fort;
-            int own = Rules.Pve.Defenders, room = Terrain.MainRoom, mask = t.FortDoorOpen;
+            int room = Terrain.MainRoom, mask = t.FortDoorOpen;
             for (int k = 0; k < t.FortDoorPart.Length; k++)
             {
                 int part = t.FortDoorPart[k], b = t.Fort.UnitOfSolid[part];
                 if (!t.FortBuildingAlive(b)) continue;   // 那一栋成了废墟：门跟着没了（方块体已经不在）
+                int own = FortBuildingFaction(b);        // 门归那一栋的阵营（TPL-R55：土著的门玩家开不了）
                 bool working = FortDown.Length != t.FortBuildings || FortBuildingWorking(b);
                 if (!working) continue;                    // 没电、被渗透：门停在原样
                 var s = t.Fort.Solids.Items[part];

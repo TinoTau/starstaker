@@ -122,7 +122,7 @@ namespace StarStaker.Sim.Tests
         }
 
         // TPL-R04、R05：土卫二 5 级文明，60 个产区里有几个无主产区立着土著堡垒（不是每个都有）；木卫三（1 级）上没有。
-        // 土著堡垒的产区能降落参观，船落在堡垒外的空地上（土著堡垒没有港口）；占领它的那一局还没做，开不出来。
+        // 土著堡垒的产区能降落参观，船落在堡垒外的空地上（土著堡垒没有港口）；占领它的那一局开得出来，土著堡垒开局就在（TPL-R55，NativeClaimTests）。
         [Fact]
         public void EnceladusIsLevelFiveAndSomeOfItsEmptyZonesHoldNativeFortresses()
         {
@@ -141,7 +141,7 @@ namespace StarStaker.Sim.Tests
                 Assert.True(t.FortBuildings > 0, "zone " + slot + ": the native fortress has no buildings");
                 Assert.True(t.PortRoom < 0, "zone " + slot + ": a native fortress has no port");
                 Assert.Equal(ShipLandingKind.OpenGround, t.ShipLandingKind);
-                Assert.Throws<ArgumentException>(() => MatchRuleSet.Create(ColonyWorld.ClaimName(slot)));
+                Assert.Equal(ColonyWorld.Fort(slot).Parts.Length, MatchRuleSet.Create(ColonyWorld.ClaimName(slot)).Pve.Fort.NativeParts);
             }
             Assert.InRange(natives, 3, 20);
         }

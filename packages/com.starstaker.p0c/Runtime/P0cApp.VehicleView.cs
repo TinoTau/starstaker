@@ -207,7 +207,7 @@ namespace StarStaker.P0c
                 int unit = a.Owner == core.Entity ? core.Unit : -1;
                 RemoteEntity oe; if (unit < 0 && core.GetRemote(a.Owner, clockMs, out oe)) unit = oe.Unit;
                 var fort = core.Terrain != null ? core.Terrain.Fort : null;
-                if (unit == MatchRuleSet.UnitFortBuilding && fort != null && fort.Parts != null)
+                if ((unit == MatchRuleSet.UnitFortBuilding || unit == MatchRuleSet.UnitNativeBuilding) && fort != null && fort.Parts != null)
                 {
                     // 堡垒墙上的攻击组件开的火（ARC-R298）：第 part 块是堡垒蓝图里的那一块，光从它的顶上出去（与模拟里一样）
                     if (a.Part < 0 || a.Part >= fort.Parts.Length || fort.Parts[a.Part].Vehicle != VehicleKind.Laser || !Bake.IsAttachment(fort.Parts[a.Part])) { armShots.RemoveAt(i); continue; }

@@ -59,7 +59,7 @@ namespace StarStaker.Sim
                         E[i].Target = NearestHostilePlayer(E[i].M.Room, E[i].M.Pos, def.SightRange, f);
                         // 隔着堡垒的墙够不着的玩家不算（2026-12-15 Unity 里看到：首领盯着墙里的人站着不动、也不拆墙）：当作没看到，去拆墙
                         if (E[i].Target >= 0 && Terrain.FortSolidHit(E[i].M.Pos, E[i].M.Y + Rules.SightHeight, E[E[i].Target].M.Pos, E[E[i].Target].M.Y + Rules.SightHeight) >= 0) E[i].Target = -1;
-                        if (E[i].Target < 0 && Terrain.FortBuildingMask.IsEmpty) E[i].Target = NearestHostile(E[i].M.Room, E[i].M.Pos, def.AggroRange, f, f, true);
+                        if (E[i].Target < 0 && Terrain.FortSiegeMask.IsEmpty) E[i].Target = NearestHostile(E[i].M.Room, E[i].M.Pos, def.AggroRange, f, f, true);
                     }
                     else
                     {
