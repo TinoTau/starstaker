@@ -83,7 +83,7 @@ namespace StarStaker.Sim
         {
             int n = 0;
             for (float t = p.EliteEverySec; t < p.MatchSec - p.BossLastSec; t += p.EliteEverySec) n++;
-            return n;
+            return p.Timed || p.Pvp ? n : Math.Max(1, n);   // 不限时的局精英一直来（位置循环用，见 StepPve）：至少留一波的位置
         }
 
         static int MaxEliteGroup(PveRules p)
@@ -100,7 +100,7 @@ namespace StarStaker.Sim
         static int PveEntityCount(MatchRuleSet rules)
         {
             var p = rules.Pve;
-            return p.MaxMonsters + EliteWaves(p) * MaxEliteGroup(p) + p.BossSquadMax + p.Animals.MaxAlive + (p.Build.Enabled ? Terrain.MaxFortBuildings : FortBuildingCount(rules)) + (p.Ship ? 1 : 0);
+            return p.MaxMonsters + EliteWaves(p) * MaxEliteGroup(p) + p.BossSquadMax + p.Animals.MaxAlive + (p.Build.Enabled ? Terrain.MaxFortBuildings : FortBuildingCount(rules)) + (p.Ship ? 1 : 0) + GarrisonSlots(rules);
         }
 
         /// <summary>这套规则的堡垒有几栋外墙：围墙的蓝图定型出来的建筑单位数（与 Terrain.PlaceFortress 用的是同一份蓝图、同一段定型）。</summary>
@@ -131,19 +131,16 @@ namespace StarStaker.Sim
             for (int k = 0; k < animalCount; k++) Spawn(idx++, EntityKind.Monster, Rules.NeutralFaction, MatchRuleSet.UnitAnimalLow, Terrain.MainRoom, new Vec2(0, 0), false);
             octFirst = idx;
             if (Terrain.FortBuildings > BuildingHitTick.Length) throw new InvalidOperationException("the fortress has " + Terrain.FortBuildings + " wall buildings; the wall-under-attack record holds " + BuildingHitTick.Length);
-            for (int k = 0; k < Terrain.FortBuildings; k++)
-            {
-                Spawn(idx++, EntityKind.Structure, FortBuildingFaction(k), FortBuildingUnit(k), Terrain.MainRoom, Terrain.FortBuildingCorner(k, 0f), true);
-                // 整平了地的堡垒都在 FortBase；产区里的堡垒每栋各自贴地（ARC-R316），取这一栋自己的墙脚
-                E[octFirst + k].M.Y = Forts.IsZone(p.Fort.Layout) ? Terrain.Fort.Units[k].Min.Y : Terrain.FortBase;
-            }
-            if (p.Build.Enabled) idx = octFirst + Terrain.MaxFortBuildings;   // 当场建造：建筑的位置按上限留好（FortBuild.cs）
-            // 守方的运输船（Pve.Ship）：停在船的落点上，是个打得着的东西；被打掉就输了（见 PveDeath）
-            if (p.Ship) { PveShipEntity = idx; Spawn(idx++, EntityKind.Monster, p.Defenders, MatchRuleSet.UnitShip, Terrain.MainRoom, Terrain.ShipLanding, true); }
+            for (int k = 0; k < Terrain.FortBuildings; k++) SpawnFortBuilding(k);
+            idx = octFirst + (p.Build.Enabled ? Terrain.MaxFortBuildings : Terrain.FortBuildings);   // 当场建造：建筑的位置按上限留好（FortBuild.cs）
+            // 运输船（Pve.Ship）：停在船的落点上，是个打得着的东西，归带它来的那一方（占领局是守方玩家，产区 PvP 是进攻方）；被打掉，它的主人就输了（见 PveDeath）
+            if (p.Ship) { PveShipEntity = idx; Spawn(idx++, EntityKind.Monster, p.ShipFaction, MatchRuleSet.UnitShip, Terrain.MainRoom, Terrain.ShipLanding, true); }
+            InitGarrison(ref idx);   // 有土著堡垒的占领局：驻军的位置（别的对局是 0 个，NativeGarrison.cs）
             InitFortPower();
             InitFortArms();   // 堡垒上的攻击组件（ARC-R298）
             InitFortRepair(); // 上一局留下的损伤、带进来的维修素材（ARC-R324、R329）
-            InitBuildFunds();   // 仓库带进对局（所有 PvE，TPL-R34）
+            if (p.Pvp) SquadSpawns = Terrain.SquadSpawns;   // 产区 PvP 双方的固定复活点（场地定的，Terrain.PlaceSpawnRings）
+            if (p.Warehouse) InitBuildFunds();   // 仓库带进对局（所有 PvE；PvP 禁用仓库，TPL-R34）
             if (p.Build.Enabled) InitFortBuild();
             animals = new AnimalState[animalCount];
             displaced = new bool[SlotEntity.Length]; displaceTo = new Vec2[SlotEntity.Length];
@@ -162,10 +159,11 @@ namespace StarStaker.Sim
                 // 小队全员入场时开战（PVE-63）；人没到齐时钟不走
                 int present = 0;
                 for (int q = 0; q < SlotEntity.Length; q++) if (E[SlotEntity[q]].Deployed) present++;
-                if (present < p.Party) return;
+                if (p.Pvp ? !BothSidesReady() : present < p.Party) return;   // 产区 PvP：双方各到齐 Party 个人（人数一样，TPL-R80）
                 Phase = PvePhase.Swarm;
                 nextEliteTick = Ticks(p.EliteEverySec); nextAnimalTick = Ticks(p.Animals.FirstSec); nextHurricaneTick = Ticks(p.HurricaneEverySec);
                 for (int f = 0; f < Pods.Length; f++) Pods[f].NextProduceTick = Tick + Ticks(Rules.Pods.ProduceEverySec); // 车间从对局开始时开工
+                PlaceGarrison();   // 有土著堡垒的：驻军上岗
                 EmitPhase(0, 0);
             }
             if (!MatchRunning) return;
@@ -173,6 +171,28 @@ namespace StarStaker.Sim
             float t = MatchTick * Dt;
             if (fortField.TerrainVersion != Terrain.Version) fortField.Build(Terrain, (int)Math.Floor(Terrain.FortCentre.X / Terrain.NavCell), (int)Math.Floor(Terrain.FortCentre.Z / Terrain.NavCell));
 
+            if (p.Pvp) StepPvp(); else StepNatives(t);   // 进攻的是谁：别的玩家（Pve.Pvp.cs），还是土著
+            StepZoneEvent(t);
+            StepBossGrow();   // 首领的变身读条走完就巨大化（ARC-R475）
+            if (Rules.Pve.Build.Enabled) StepConstruction();   // 当场建造的建筑往前建一步（FortBuild.cs）
+            StepFortPower();
+            StepFortFloat();  // 空中堡垒的坠落与升回（ARC-R403、R406）
+            StepFortArms();   // 堡垒上的攻击组件（ARC-R296 至 R298；原来占位的炮台 StepTurrets 删掉了）
+            StepFortRepair(); // 己方玩家在附近的建筑每秒恢复 4%（ARC-R328）
+            if (!p.Pvp && MatchTick >= nextAnimalTick)
+            {
+                nextAnimalTick = MatchTick + Ticks(rng.Range(p.Animals.EveryMinSec, p.Animals.EveryMaxSec));
+                SpawnAnimal();
+            }
+            if (MatchRunning && NativeFortTaken()) EndMatch(PvePhase.Won);   // 有土著堡垒的占领局：拿下了就赢（TPL-R04、R55）
+            if (MatchRunning && p.Pvp) PvpVerdict();   // 产区 PvP：外墙全毁、决战里全灭（Pve.Pvp.cs）
+            if (MatchRunning && Rules.Pve.Timed && MatchTick >= MatchTotalTicks) TimeUp();
+        }
+
+        /// <summary>土著这一步来多少（PvE）：小怪越往后越密，精英一波一波来，最后一段首领登场。</summary>
+        void StepNatives(float t)
+        {
+            var p = Rules.Pve;
             // 小怪：越往后越密；同时在场有上限
             spawnAcc += (p.SpawnBasePerSec + p.SpawnRampPerMin * t / 60f) * p.SpawnMul(p.Party) * Dt;
             // 3 级文明起按小队来（PVE-111）：攒够一队才一起进场，每一队换一处边界；1、2 级一只一只来，四面都有
@@ -185,7 +205,7 @@ namespace StarStaker.Sim
                 if (MonstersAlive < p.MonsterCap) SpawnSwarm(t);
             }
             int bossAt = Ticks(p.MatchSec) - Ticks(p.BossLastSec);
-            if (Phase == PvePhase.Swarm && MatchTick >= bossAt)
+            if (Phase == PvePhase.Swarm && MatchTick >= bossAt && !Rules.Pve.HasNativeFort)   // 有土著堡垒的：首领是驻军，守在指挥室旁，派来的兵里不出首领（第六十五节第 5 条）
             {
                 // 最后一段：首领登场，不再来精英
                 Phase = PvePhase.Boss;
@@ -201,51 +221,64 @@ namespace StarStaker.Sim
             else if (Phase == PvePhase.Swarm && MatchTick >= nextEliteTick)
             {
                 nextEliteTick += Ticks(p.EliteEverySec);
-                int per = p.Behaviour.EliteGroup + p.PartyEliteExtra[p.Party], squads = p.Behaviour.EliteSquads * p.PartySquadMul[p.Party], n = per * squads, first = eliteFirst + ElitesSpawned;
+                int per = p.Behaviour.EliteGroup + p.PartyEliteExtra[p.Party], squads = p.Behaviour.EliteSquads * p.PartySquadMul[p.Party], n = per * squads, first = eliteFirst + eliteNext % eliteCount, placed = 0;
                 int side = squadSide;
                 for (int q = 0; q < squads; q++)
                 {
                     // 每一队从自己的一侧来：成队进攻的文明（3 级起）这一刻集中在 squadSide 那一侧，后面的队依次换到对面、两旁
                     Vec2 at = BigEntry(Rules.Units[p.NativeElite].Radius, 0f);
-                    for (int k = 0; k < per; k++) Place(first + q * per + k, p.NativeElite, FindFree(Terrain.MainRoom, at, p.LandingSpread));
+                    for (int k = 0; k < per; k++)
+                    {
+                        // 位置循环用：不限时的局（有土著堡垒的占领局）精英比开局留的波数多，从头再用；那个位置上的还活着，这一只就不来。
+                        // 原来一直往后写，写出精英的位置，把首领、能源动物、建筑的实体盖掉（审查 r420 至 r440 X2）。限时的局每个位置只用一次，和原来一样
+                        int e = eliteFirst + (eliteNext + q * per + k) % eliteCount; Vec2 land = FindFree(Terrain.MainRoom, at, p.LandingSpread);
+                        if (E[e].Alive) continue;
+                        Place(e, p.NativeElite, land); placed++;
+                    }
                     if (q == 0) side = squadSide;
                     squadSide = (side + (q + 1) * 2 + (q + 1) / 2) % 4;
                 }
                 squadSide = side;
-                ElitesSpawned += n;
-                EmitPhase(n, first);
+                eliteNext += n; ElitesSpawned += placed;
+                EmitPhase(placed, first);
             }
-            StepZoneEvent(t);
-            StepBossGrow();   // 首领的变身读条走完就巨大化（ARC-R475）
-            if (Rules.Pve.Build.Enabled) StepConstruction();   // 当场建造的建筑往前建一步（FortBuild.cs）
-            StepFortPower();
-            StepFortFloat();  // 空中堡垒的坠落与升回（ARC-R403、R406）
-            StepFortArms();   // 堡垒上的攻击组件（ARC-R296 至 R298；原来占位的炮台 StepTurrets 删掉了）
-            StepFortRepair(); // 己方玩家在附近的建筑每秒恢复 4%（ARC-R328）
-            if (MatchTick >= nextAnimalTick)
-            {
-                nextAnimalTick = MatchTick + Ticks(rng.Range(p.Animals.EveryMinSec, p.Animals.EveryMaxSec));
-                SpawnAnimal();
-            }
-            if (MatchRunning && MatchTick >= MatchTotalTicks) TimeUp();
         }
 
-        void EmitPhase(int count, int entity)
+        /// <summary>
+        /// 有土著堡垒的占领局（TPL-R04、R55）：土著的外墙每一段被毁或被渗透（可以混着）、土著的设施每一座被渗透或被毁，就拿下了。
+        /// 指挥室不能渗透、只能打毁（ARC-R354）。别的对局（没有土著的建筑）一直是 false。
+        /// </summary>
+        public bool NativeFortTaken()
         {
-            if (Events == null) return;
-            var e = new MatchEvent { Tick = Tick, Type = MatchEventType.PvePhase, A = (int)Phase, B = count, C = entity };
-            Events.OnEvent(in e);
+            if (!NativeFortStanding) return false;
+            for (int k = 0; k < Terrain.FortBuildings; k++) if (Terrain.FortBuildingIsNative(k) && !NativeBuildingTaken(k)) return false;
+            return true;
         }
 
-        void EmitZone(ZoneEvent kind, ZoneStage stage, Vec2 at, float range)
+        /// <summary>这一局立着土著堡垒、每栋的状态也有了（胜负、代打找目标先问这一句）。</summary>
+        public bool NativeFortStanding { get { return Rules.Pve.HasNativeFort && Terrain.HasFort && FortDown.Length == Terrain.FortBuildings; } }
+
+        /// <summary>还没拿下的土著建筑几栋（没有土著堡垒是 0）。</summary>
+        public int NativeBuildingsLeft()
         {
-            if (Events == null) return;
-            var e = new MatchEvent { Tick = Tick, Type = MatchEventType.ZoneEvent, A = (int)kind, B = (int)stage, X = at.X, Z = at.Z, V = range };
-            Events.OnEvent(in e);
+            int n = 0;
+            if (NativeFortStanding) for (int k = 0; k < Terrain.FortBuildings; k++) if (Terrain.FortBuildingIsNative(k) && !NativeBuildingTaken(k)) n++;
+            return n;
         }
+
+        /// <summary>第 k 栋（土著的）此刻拿下了没有。</summary>
+        public bool NativeBuildingTaken(int k) { return NativeBuildingTaken(Terrain.Fort.Units[k], Terrain.FortBuildingAlive(k), FortDown[k]); }
+
+        /// <summary>一栋土著建筑拿下了没有：打毁了，或者被渗透了（指挥室只能打毁，ARC-R354）。胜负（NativeFortTaken）、代打、客户端的界面（还剩几段、几座）用的是这同一条。</summary>
+        public static bool NativeBuildingTaken(BuildingUnit u, bool alive, BuildingDown down) { return !alive || ((down & BuildingDown.Infiltrated) != 0 && !u.IsCommand); }
+
+        void EmitPhase(int count, int entity) { Emit(MatchEventType.PvePhase, (int)Phase, count, new Vec2(0f, 0f), entity); }
+
+        void EmitZone(ZoneEvent kind, ZoneStage stage, Vec2 at, float range) { Emit(MatchEventType.ZoneEvent, (int)kind, (int)stage, at, 0, range); }
 
         /// <summary>把一个不在场的实体编号换成 unit、放到 at 处上场。</summary>
         int squadSerial;
+        int eliteNext;   // 下一只精英用精英位置里的第几个（循环用）
 
         /// <summary>
         /// 成队的小怪追玩家的范围有限（PVE-114）：从盯上玩家的那一刻所在的位置算，追出 SquadChaseDist 就放弃，
@@ -301,18 +334,22 @@ namespace StarStaker.Sim
             MonstersAlive++;
         }
 
-        /// <summary>对局结束。Won：守方打死首领而胜；TimeUp：守到时间到，也是守方胜（PVE-58）；Lost：土著胜。土著与能源动物退场（PVE-01：首领撤退）。</summary>
+        /// <summary>
+        /// 对局结束（产区上的对局只有这一个出口）。Won：守方胜（PvE 打死首领、拿下土著堡垒；产区 PvP 打掉对方的船、决战里全灭对方）；TimeUp：守到时间到，也是守方胜（PVE-58）；
+        /// Lost：进攻的一方胜（土著，或产区 PvP 的进攻方玩家）。土著与能源动物退场（PVE-01：首领撤退）。
+        /// </summary>
         void EndMatch(PvePhase outcome)
         {
             Phase = outcome;
             Ended = true;
-            Winner = outcome == PvePhase.Lost ? Rules.WildFaction : Rules.Pve.Defenders;
+            Winner = outcome == PvePhase.Lost ? (Rules.Pve.Pvp ? Rules.Pve.Attackers : Rules.WildFaction) : Rules.Pve.Defenders;
             for (int i = monFirst; i < octFirst; i++) E[i].Alive = false;
+            for (int k = 0; k < garCount; k++) E[garFirst + k].Alive = false;   // 驻军排在建筑和船后面，不在上面那一段里
             MonstersAlive = 0;
             HurricaneOn = false;
             SettleLoot(outcome != PvePhase.Lost);
             EmitPhase(0, 0);
-            if (Events != null) { var e = new MatchEvent { Tick = Tick, Type = MatchEventType.MatchEnd, A = Winner, B = (int)outcome }; Events.OnEvent(in e); }
+            Emit(MatchEventType.MatchEnd, Winner, (int)outcome, new Vec2(0f, 0f));
         }
 
         /// <summary>时间到（PVE-01）：首领撤退，堡垒还在的每个象限随机损失一部分耐久。先定结局，再结算损伤：这时被打穿的象限不改结局。</summary>
@@ -322,11 +359,10 @@ namespace StarStaker.Sim
             if (anyGrown) { EndMatch(PvePhase.TimeUp); return; }   // 巨大化以后超时：首领直接逃跑，玩家胜利（ARC-R472）
             // 产区里还没有堡垒（ARC-R320 新产区没有初始堡垒）：谈不上守住，时间到算失败；打死首领仍算赢（ARC-R322）
             // 开局时每栋都是上一局留下、还没修的废墟（ARC-R324）：同样没有堡垒可守
-            if (!Terrain.HasFort || Terrain.FortBuildingMask.IsEmpty) { EndMatch(PvePhase.Lost); return; }
+            if (!Terrain.HasFort || (Terrain.FortBuildingMask & Terrain.FortDefenderBits).IsEmpty) { EndMatch(PvePhase.Lost); return; }   // 只看守方玩家的（土著的建筑不算，审查 D13）
             EndMatch(PvePhase.TimeUp);
-            var env = Rules.Weapons[MatchRuleSet.WeaponEnvironment];
             for (int k = 0; k < Terrain.FortBuildings; k++)
-                if (E[octFirst + k].Alive && !Terrain.FortBuildingIsNative(k)) Damage(-1, -1, 0, octFirst + k, env, FortBuildingFull(k) * rng.Range(p.RetreatDamageMinFrac, p.RetreatDamageMaxFrac), 0, 0, -1);
+                if (E[octFirst + k].Alive && !Terrain.FortBuildingIsNative(k)) EnvDamage(octFirst + k, FortBuildingFull(k) * rng.Range(p.RetreatDamageMinFrac, p.RetreatDamageMaxFrac));
         }
 
         /// <summary>第 k 栋归哪个阵营：土著的建筑是土著阵营（墙上的武器打玩家、玩家打得到它，TPL-R55），别的归守方玩家。</summary>
@@ -335,23 +371,31 @@ namespace StarStaker.Sim
         public float FortBuildingFull(int k) { return Rules.FortBuildingFull(Terrain.FortBuildingIsNative(k)); }
         int FortBuildingFaction(int k) { return Terrain.FortBuildingIsNative(k) ? Rules.WildFaction : Rules.Pve.Defenders; }
 
+        /// <summary>第 k 栋的实体上场（开局、当场建造重新定型以后）：整平了地的堡垒都在 FortBase；产区里的堡垒每栋各自贴地（ARC-R316），取这一栋自己的墙脚。</summary>
+        void SpawnFortBuilding(int k)
+        {
+            int e = octFirst + k;
+            Spawn(e, EntityKind.Structure, FortBuildingFaction(k), FortBuildingUnit(k), Terrain.MainRoom, Terrain.FortBuildingCorner(k, 0f), true);
+            E[e].M.Y = Forts.IsZone(Rules.Pve.Fort.Layout) ? Terrain.Fort.Units[k].Min.Y : Terrain.FortBase;
+        }
+
         /// <summary>有实体被摧毁时（Die 调它）：象限被毁改地形，八个都没了即失败；首领被击杀即胜利（PVE-01）。</summary>
         void PveDeath(int source, int target)
         {
-            if (target == PveShipEntity) { if (MatchRunning) EndMatch(PvePhase.Lost); return; }   // 运输船被打掉：占领失败（TPL-R16）
+            if (target == PveShipEntity) { if (MatchRunning) EndMatch(E[target].Faction == Rules.Pve.Defenders ? PvePhase.Lost : PvePhase.Won); return; }   // 运输船被打掉，它的主人输：占领失败（TPL-R16）；产区 PvP 是守方赢（TPL-R12）
             if (E[target].Kind == EntityKind.Structure)
             {
                 int octant = target - octFirst;
                 if (!Terrain.FortBuildingIsNative(octant)) FortBuildingsLost++;   // 土著的建筑被打毁不算守方损失的（TPL-R58）
                 Terrain.SetFortBuildings(Terrain.FortBuildingMask.Without(octant)); StepFortPower(); // 这个象限的墙不再挡路、挡弹道，也不再吸收伤害（PVE-07）
                 Emit(MatchEventType.FortBuildingDestroyed, source, octant, E[target].M.Pos);
-                if (Terrain.FortBuildingMask.IsEmpty && MatchRunning && !Rules.Pve.Build.Enabled) EndMatch(PvePhase.Lost);   // 当场建造的那一局输赢看运输船（TPL-R16）
+                if (Terrain.FortBuildingMask.IsEmpty && MatchRunning && !Rules.Pve.Build.Enabled && !Rules.Pve.Pvp) EndMatch(PvePhase.Lost);   // 当场建造的那一局输赢看运输船（TPL-R16）；产区 PvP 只看外墙、每步判一次（StepPvp）
                 return;
             }
             if (E[target].Faction != Rules.WildFaction) return;
             NativeKills++;
             if (target >= monFirst && target < monFirst + monCount) MonstersAlive--;
-            if (IsBoss(target) && BossesAlive == 0 && MatchRunning) EndMatch(PvePhase.Won); // 首领（小队）全部打死才算赢
+            if (IsBoss(target) && BossesAlive == 0 && MatchRunning && !Rules.Pve.HasNativeFort) EndMatch(PvePhase.Won); // 首领（小队）全部打死才算赢；有土著堡垒的占领局打死首领不算赢（第六十五节第 4 条）
         }
 
     }

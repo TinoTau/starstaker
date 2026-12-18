@@ -202,6 +202,8 @@ namespace StarStaker.Sim.Net
             }
             if (Rules.Pve.Active) { if (Proto.ReadPve(ref r, Rules.ArenaSize, tick, ref Pve) && Rules.Growth.Enabled) Proto.ReadGrowth(ref r, Rules.ArenaSize, ref Growth); }
             else if (Rules.Growth.Enabled && r.U8() != 0) Proto.ReadGrowth(ref r, Rules.ArenaSize, ref Growth);   // 开了成长的 PvP 对局（协议 38）
+            // 产区 PvP 进了决战（开战了、离决战的时间走完了）：自己这份地形上的安全区也失效，和服务器同一个函数（TPL-R99）
+            if (Rules.Pve.Pvp && Terrain != null && !Terrain.SafeZonesEnded && Pve.Phase == PvePhase.Swarm && Pve.TicksLeft == 0) Terrain.EndSafeZones();
             r.Done();
         }
 

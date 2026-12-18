@@ -61,7 +61,7 @@ namespace StarStaker.Sim
                 if (t.Contest == ContestKind.Pvp && side.Role == SideRole.Symmetric) throw new ArgumentException("template '" + t.Name + "': PvP on a zone is the landlord defending the fortress against players landing from transport ships; there are no equal sides on a zone");
             }
             if (owners > 1) throw new ArgumentException("template '" + t.Name + "': a zone holds one fortress with one owner, not " + owners);
-            if (t.Contest == ContestKind.Pvp && (defenders != 1 || attackers < 1)) throw new ArgumentException("template '" + t.Name + "': PvP on a zone needs the landlord as the one defender and at least one attacking side");
+            if (t.Contest == ContestKind.Pvp && (defenders != 1 || attackers != 1)) throw new ArgumentException("template '" + t.Name + "': PvP on a zone needs the landlord as the one defender and one attacking side");
         }
 
         // ---------------- 一 地形 ----------------
@@ -190,7 +190,19 @@ namespace StarStaker.Sim
         static void ContestStep(MatchRuleSet r, MatchTemplate t)
         {
             if (t.OpenJoin) r.DynamicJoin = true;   // 联网的玩法：座位开局是空的，玩家握手后入场
-            if (t.Contest == ContestKind.Pve) { r.Pve.Enabled = true; foreach (var side in t.Sides) if (side.Ship && side.Role == SideRole.Defend) r.Pve.Ship = true; }   // 主动 PvE 对局（PVE-01 起）：文明等级（MatchParams.CivLevel）大于 0 时开
+            // 产区对局：主动 PvE（PVE-01 起，文明等级 MatchParams.CivLevel 大于 0 时开），和产区 PvP（地主守、别的玩家乘船攻；第九十一节）——同一套
+            bool zonePvp = t.Ground == GroundKind.Zone && t.Contest == ContestKind.Pvp;
+            if (t.Contest == ContestKind.Pve || zonePvp)
+            {
+                r.Pve.Enabled = true;
+                for (int f = 0; f < t.Sides.Length; f++)
+                {
+                    var side = t.Sides[f];
+                    if (side.Ship && side.Role == (zonePvp ? SideRole.Attack : SideRole.Defend)) { r.Pve.Ship = true; r.Pve.ShipFaction = f; }   // 船归带它来的那一方
+                    if (zonePvp && side.Role == SideRole.Defend) r.Pve.Defenders = f;
+                    if (zonePvp && side.Role == SideRole.Attack) r.Pve.Attackers = f;
+                }
+            }
             switch (t.Win)
             {
                 case WinKind.Default: break;
@@ -306,7 +318,7 @@ namespace StarStaker.Sim
             if (t.Infiltration.HasValue) r.Infiltration.Mode = t.Infiltration.Value;
             if (t.ShowsZoneKeeps) r.ShowsZoneKeeps = true;   // 游历看得到停车场里的车、展示位上的模特（TPL-R43、R44、R50）
             if (t.ArriveByShip) r.ArriveByShip = true;   // 游历是坐运输船来的：落在港口、堡垒外面的空地或产区边上那片沼泽森林里，走回船边或港口才能走（STN-R33、R35）
-            if (t.Ground == GroundKind.Zone && t.Contest != ContestKind.Pve) r.Pve.Enabled = false;   // 没有 PvE 对局（给了文明等级就报错）；堡垒照样按 Pve.Fort 的尺寸放
+            if (t.Ground == GroundKind.Zone && t.Contest == ContestKind.None) r.Pve.Enabled = false;   // 没有对局（给了文明等级就报错）；堡垒照样按 Pve.Fort 的尺寸放
         }
 
         // ---------------- 四 产区数据 ----------------
@@ -335,6 +347,9 @@ namespace StarStaker.Sim
                         var native = ColonyWorld.IsNative(t.ZoneId) ? ColonyWorld.Fort(t.ZoneId) : null;
                         r.Pve.Fort.Layout = native == null ? Forts.None : Forts.RegisterZone(native, ZoneState.Rules(r.Landform, r.TerrainSeed));
                         r.Pve.Fort.NativeParts = native == null ? 0 : native.Parts.Length;
+                        r.Pve.Timed = native == null;   // 有土著堡垒的：不限时，赢看土著堡垒拿没拿下、输看船（TPL-R55）
+                        if (native == null) return;
+                        r.Infiltration.Mode = InfiltrationMode.Infiltrate;   // 土著的建筑可以渗透（TPL-R04、R55）；关卡第四步才挂，现在只有测试开关“直接渗透成功”进得去
                         return;
                     }
                     // 游历：占位堡垒、土著堡垒的那几个立着堡垒，别的是空地

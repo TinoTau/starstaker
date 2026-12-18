@@ -198,7 +198,7 @@ namespace StarStaker.Sim
                 for (int q = 0; q < SlotEntity.Length && !gone; q++)
                 {
                     int p = SlotEntity[q];
-                    if (q == Pickups[k].HolderPlus1 - 1) continue;
+                    if (q == Pickups[k].HolderPlus1 - 1 || !PickupOpenTo(k, q)) continue;
                     if (!E[p].Alive || !E[p].Deployed || E[p].M.Room != Pickups[k].Room || Vec2.DistSq(E[p].M.Pos, Pickups[k].Pos) > pr2) continue;
                     if (Pickups[k].IsMaterial)
                     {
@@ -239,6 +239,12 @@ namespace StarStaker.Sim
                     if (PackUsed(q) >= Rules.Equip.PackSlots) { RefusePickup(q, p, Pickups[k].Dim); continue; } // 元素也占背包的一格（EQP-67）
                     Carry[q][Pickups[k].Dim] = true; BagSerial[q]++; gone = true;
                     Emit(MatchEventType.ElementTaken, p, Pickups[k].Dim, Pickups[k].Pos);
+                    if (Pickups[k].SidePlus1 != 0)
+                    {
+                        // 只归一方的元素（TPL-R85）：这个人捡过了；这一方在场的人都捡过了才消失
+                        Pickups[k].Taken |= 1u << q;
+                        for (int o = 0; o < SlotEntity.Length && gone; o++) if (E[SlotEntity[o]].Deployed && PickupOpenTo(k, o)) gone = false;
+                    }
                 }
                 if (gone) Pickups[k] = Pickups[--PickupCount];
             }

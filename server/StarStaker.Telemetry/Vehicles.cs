@@ -35,6 +35,25 @@ namespace StarStaker.Telemetry
             if (!have.Contains("complete")) using (var c = db.CreateCommand()) { c.CommandText = "ALTER TABLE vehicles ADD COLUMN complete INTEGER NOT NULL DEFAULT 1"; c.ExecuteNonQuery(); }
         }
 
+        /// <summary>
+        /// 新存一份用的编号（TPL-R60：“一模一样的也是两份蓝图，根本不需要去重”）：不按内容算，每存一次一个新的、库里没有的 16 位十六进制编号。
+        /// 原来按内容算（Blueprint.ContentId），别人先存过一模一样的，自己存的那份就进不了自己的列表。
+        /// </summary>
+        public string NewId()
+        {
+            lock (gate)
+                for (;;)
+                {
+                    string id = Guid.NewGuid().ToString("N").Substring(0, 16);
+                    using (var c = db.CreateCommand())
+                    {
+                        c.CommandText = "SELECT COUNT(*) FROM vehicles WHERE id = $i";
+                        c.Parameters.AddWithValue("$i", id);
+                        if ((long)c.ExecuteScalar() == 0) return id;
+                    }
+                }
+        }
+
         /// <summary>存一辆（零件已经验证过的）。complete：合不合堡垒或载具的规矩（不合的只有存的人自己拿得到，TPL-R53）。同一份蓝图已经在了：不重复存，返回 null（算成功），added 是 false。超了数量返回原因。</summary>
         public string Add(string id, string name, string owner, string blueprint, DateTime now, out bool added, bool complete = true)
         {

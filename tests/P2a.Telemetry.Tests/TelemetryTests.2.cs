@@ -477,5 +477,21 @@ namespace StarStaker.Telemetry.Tests
             }
             using (var forts = new BlueprintStore(old, "fortress")) Assert.Equal("old fort", forts.Blueprint("00000000000000b1"));
         }
+
+        // TPL-R59“进局时冻结仓库”：一局押着的，别的对局押不上、局外动不了；放开以后才行。只有押着它的那一局放得开
+        [Fact]
+        public void AWarehouseHeldByOneMatchCannotBeUsedElsewhereUntilReleased()
+        {
+            object a = new object(), b = new object(); string who = "guest:locktest-" + Guid.NewGuid().ToString("N");
+            Assert.False(WarehouseLocks.Held(who));
+            Assert.True(WarehouseLocks.Hold(who, a)); Assert.True(WarehouseLocks.Hold(who, a));   // 同一局再进：照样带
+            Assert.False(WarehouseLocks.Hold(who, b));                                             // 别的对局：带不进
+            Assert.Throws<InvalidOperationException>(() => WarehouseLocks.CheckFree(who));       // 交易所卖、局外修建：不行
+            WarehouseLocks.Release(who, b); Assert.True(WarehouseLocks.Held(who));                 // 不是押着它的那一局：放不开
+            WarehouseLocks.Release(who, a); Assert.False(WarehouseLocks.Held(who));
+            WarehouseLocks.CheckFree(who);
+            Assert.True(WarehouseLocks.Hold(who, b));
+            WarehouseLocks.Release(who, b);
+        }
     }
 }

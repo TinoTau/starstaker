@@ -176,5 +176,37 @@ namespace StarStaker.Sim.Tests
             int robots = 0; for (int i = 0; i < s.Count; i++) if (s.E[i].Kind == EntityKind.Robot && s.E[i].Alive) robots++;
             Assert.Equal(2, robots);   // 模特不是一台机器人
         }
+
+        // 游历里地主坐进留下来的哪一台，报的是存着的第几台（审查 12-17 第三节：原来房间关掉时按模拟里的下标存，读不了的蓝图跳过以后对错车），
+        // 一坐进去就报（原来等房间关掉，异常关闭、服务器重启就丢了）
+        [Fact]
+        public void TheHostReportsTheStoredCarTheLandlordGetsIntoRightAway()
+        {
+            var r = Pve(); var host = new StarStaker.Sim.Net.ArenaHost(r, 0); const string Landlord = "guest:aaaaaaaa";
+            host.LandlordKey = Landlord;
+            var skipped = host.PlaceKept(new ZoneKeeps { Vehicles = new[] { "not a blueprint", Vehicles.Buggy().ToText(), Vehicles.Crawler().ToText() }, Shown = -1 });
+            Assert.Single(skipped);
+            int drove = -1, reports = 0; host.LandlordDroveKept = k => { drove = k; reports++; };
+            var buf = new byte[StarStaker.Sim.Net.Proto.MaxMessage]; double now = 0;
+            var pipe = new InnerTests.NetPipe { Now = now };
+            int id = host.Connect(pipe); host.SetSessionKey(id, Landlord);
+            host.Receive(id, buf, pipe.Core.WriteHello(buf, r.Pve.Defenders, StarStaker.Sim.Net.Proto.TierNone, "p"), now);
+            Action<int> tick = n => { for (int k = 0; k < n; k++) { now += 1000.0 / r.TickHz; host.Tick(now); } };
+            tick(10);
+            var s = host.Sim; int me = pipe.Core.Entity; Assert.True(me >= 0);
+            FortParking.Spot spot; Assert.True(s.ParkingSpot(out spot));
+            Beside(s, me, spot.Centre + spot.Out * (spot.Half + 2f));
+            if (s.E[s.ParkedCar].Unit != r.Units.Length - 1) Assert.Null(s.PickVehicle(me, 0));   // 车位上换成 crawler（存着的第 3 台，模拟里的第 2 台）
+            tick(1);
+            Assert.Equal(r.Units.Length - 1, s.E[s.ParkedCar].Unit);
+            Assert.Equal(0, reports);   // 还没开：不报
+            int car = s.ParkedCar; uint seq = 0;
+            Beside(s, me, s.E[car].M.Pos + new Vec2(r.Units[s.E[car].Unit].Radius + 0.8f, 0f)); s.E[me].M.Y = s.E[car].M.Y;
+            for (int t = 0; t < 5; t++) { s.SubmitInput(me, InputCmd.From(new Vec2(0f, 0f), 0f, 0), seq++, 0, -1f); tick(1); }
+            s.SubmitInput(me, InputCmd.From(new Vec2(0f, 0f), 0f, InputCmd.Jump), seq++, 0, -1f); tick(1);
+            for (int t = 0; t < 2; t++) { s.SubmitInput(me, InputCmd.From(new Vec2(0f, 0f), 0f, 0), seq++, 0, -1f); tick(1); }
+            Assert.True(s.IsDriving(me));
+            Assert.Equal(2, drove); Assert.Equal(1, reports);   // 存着的第 3 台（下标 2），不是模拟里的下标 1
+        }
     }
 }

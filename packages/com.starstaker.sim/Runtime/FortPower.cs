@@ -32,11 +32,14 @@ namespace StarStaker.Sim
         public bool FortBuildingWorking(int b) { return FortDown[b] == BuildingDown.None; }
 
         /// <summary>有没有一座正在工作的、种类是 kind 的设施。</summary>
-        public bool AnyFacilityWorking(FacilityKind kind)
+        public bool AnyFacilityWorking(FacilityKind kind) { return WorkingFacility(kind) >= 0; }
+
+        /// <summary>守方自己的第一座正在工作（建好了、没毁、有电、没被渗透）的 kind 设施是哪一栋；没有返回 -1。只算守方玩家的（土著的车间不给玩家出舱、造车，TPL-R58）。</summary>
+        int WorkingFacility(FacilityKind kind)
         {
             for (int b = 0; b < FortDown.Length; b++)
-                if (Terrain.Fort.Units[b].Kind == kind && Terrain.Fort.Units[b].Class == PartClass.Facility && FortBuildingWorking(b)) return true;
-            return false;
+                if (Terrain.Fort.Units[b].Class == PartClass.Facility && Terrain.Fort.Units[b].Kind == kind && FortBuildingWorking(b) && !Terrain.FortBuildingIsNative(b)) return b;
+            return -1;
         }
 
         /// <summary>
@@ -62,7 +65,7 @@ namespace StarStaker.Sim
         float PowerWanted(int b, out PowerClass cls)
         {
             cls = PowerClass.Other;
-            if ((FortDown[b] & BuildingDown.Destroyed) != 0) return 0f;
+            if ((FortDown[b] & (BuildingDown.Destroyed | BuildingDown.Constructing)) != 0) return 0f;   // 还在建的不用电（第二十七节第 2 条；审查 D5）
             float want = BuildingPower(Terrain.Fort, b, Rules, out cls);
             // 指挥室（ARC-R366）：只有复活点时不耗电；有传送门时按绑了载具的扇数耗电，排在最前（ARC-R38、R54）
             if (b == Terrain.CommandBuilding) { int bound = PortalsBound(); if (bound > 0) { cls = PowerClass.Portal; want += bound * Rules.Pve.Fort.Command.PortalPower; } }

@@ -13,37 +13,63 @@ namespace StarStaker.Sim.Net
         public Func<string, string, string> FortSource;
         /// <summary>玩家的身份 → 他仓库里的素材（按素材序号）。入场时取一次，带进对局（TPL-R21）。</summary>
         public Func<string, int[]> WarehouseSource;
-        /// <summary>没打完就走的人这一局建造净花掉的（按身份）：打完时一起结；都走了没打完就不结（ARC-R332）。</summary>
-        readonly Dictionary<string, int[]> leftSpent = new Dictionary<string, int[]>();
-        readonly Dictionary<string, float[]> leftRepair = new Dictionary<string, float[]>();
+        /// <summary>
+        /// 这个人的仓库不再押在这一局里（TPL-R59“进局时冻结仓库”）：服务器解冻，交易所、局外修建、别的对局又能用。
+        /// 时机：没打完就走、这一局也没有等着打完再扣的账；打完结算以后；房间关掉时（ReleaseWarehouses）。
+        /// </summary>
+        public Action<string> WarehouseRelease;
+        readonly HashSet<string> holding = new HashSet<string>();
+        /// <summary>没打完就走的人这一局建造净花掉的、修堡垒花掉的（按身份，一人一份 PveCarry 的 Spent、Repair）：打完时一起结；都走了没打完就不结（ARC-R332）。</summary>
+        readonly Dictionary<string, PveCarry> leftEarly = new Dictionary<string, PveCarry>();
 
         /// <summary>入场：把他的仓库带进对局。没有身份的人没有仓库（只能花这一局投进船里的）。</summary>
         void BringWarehouse(Session s, int entity)
         {
             if (entity >= 0 && s.Key != null && s.Key == LandlordKey) Sim.LandlordSlot = Sim.SlotOf[entity];   // 地主进场了（对局、游历都算：停车场记他最后开的那一台，TPL-R44）
-            if (entity < 0 || !Rules.Pve.Active) return;   // 所有 PvE 对局都带仓库；PvP 没有（TPL-R34）
+            if (entity < 0 || !Rules.Pve.Warehouse) return;   // 所有 PvE 对局都带仓库；PvP 没有（TPL-R34）
             int[] have = s.Key != null && WarehouseSource != null ? WarehouseSource(s.Key) : null;
-            Sim.SetWarehouse(entity, have ?? new int[Rules.Materials.Length]);
+            if (s.Key != null && WarehouseSource != null) holding.Add(s.Key);
+            have = have == null ? new int[Rules.Materials.Length] : (int[])have.Clone();
+            // 这一局早先进来过：那时花的打完才从服务器仓库扣（leftEarly），现在带进来的要先减掉，不然退出再进就又是满的（审查 S2）
+            PveCarry was;
+            if (s.Key != null && leftEarly.TryGetValue(s.Key, out was)) for (int m = 0; m < have.Length; m++) have[m] -= was.Spent[m] + (int)Math.Ceiling(was.Repair[m] - 1e-4f);
+            for (int m = 0; m < have.Length; m++) if (have[m] < 0) have[m] = 0;
+            Sim.SetWarehouse(entity, have);
         }
 
         /// <summary>没打完就走：记下他花的，等打完时结。</summary>
         void RememberSpent(string key, int entity)
         {
-            if (key == null || !Rules.Pve.Active || Sim.Ended) return;
-            int[] spent = Sim.BuildSpentOf[Sim.SlotOf[entity]], sum;
-            if (!leftSpent.TryGetValue(key, out sum)) leftSpent[key] = sum = new int[spent.Length];
-            for (int m = 0; m < spent.Length; m++) sum[m] += spent[m];
-            float[] repair = Sim.RepairSpentOf[Sim.SlotOf[entity]], total;
-            if (!leftRepair.TryGetValue(key, out total)) leftRepair[key] = total = new float[repair.Length];
-            for (int m = 0; m < repair.Length; m++) total[m] += repair[m];
+            if (key == null || !Rules.Pve.Warehouse || Sim.Ended) return;
+            int q = Sim.SlotOf[entity], mats = Rules.Materials.Length;
+            PveCarry sum;
+            if (!leftEarly.TryGetValue(key, out sum)) leftEarly[key] = sum = new PveCarry { Player = key, Materials = new int[mats], Spent = new int[mats], Repair = new float[mats] };
+            for (int m = 0; m < mats; m++) { sum.Spent[m] += Sim.BuildSpentOf[q][m]; sum.Repair[m] += Sim.RepairSpentOf[q][m]; }
+        }
+
+        /// <summary>走了的人：这一局没有等着打完再扣的账，就把他的仓库放开（TPL-R59）。</summary>
+        void ReleaseIfSettled(string key)
+        {
+            if (key == null || !holding.Contains(key)) return;
+            PveCarry was;
+            if (leftEarly.TryGetValue(key, out was)) { foreach (int x in was.Spent) if (x != 0) return; foreach (float x in was.Repair) if (x != 0f) return; }
+            holding.Remove(key);
+            if (WarehouseRelease != null) WarehouseRelease(key);
+        }
+
+        /// <summary>这一局押着的仓库全部放开：打完结算以后、房间关掉时（服务器调）。</summary>
+        public void ReleaseWarehouses()
+        {
+            var keys = new List<string>(holding); holding.Clear();
+            if (WarehouseRelease != null) foreach (string k in keys) WarehouseRelease(k);
         }
 
         /// <summary>打完时：还在场的人各自花的，加上早走的人花的。</summary>
         void AddSpent(List<PveCarry> carried)
         {
-            if (!Rules.Pve.Active) return;
-            foreach (var kv in leftSpent) carried.Add(new PveCarry { Player = kv.Key, Materials = new int[Rules.Materials.Length], Coins = 0, Spent = kv.Value, Repair = leftRepair[kv.Key] });
-            leftSpent.Clear(); leftRepair.Clear();
+            if (!Rules.Pve.Warehouse) return;
+            carried.AddRange(leftEarly.Values);
+            leftEarly.Clear();
         }
 
         void ReceiveBuild(Session s, ref R r, double nowMs)
@@ -56,9 +82,12 @@ namespace StarStaker.Sim.Net
             r.Done();
             if (float.IsNaN(x) || float.IsNaN(z) || float.IsInfinity(x) || float.IsInfinity(z)) throw new ProtocolException("a building was placed at a position that is not a number");
             if (s.Entity < 0) return;
-            string why; int[] moved;
-            if (action == Proto.BuildPickVehicle) why = Sim.PickVehicle(s.Entity, building);
-            else if (action == Proto.BuildRobot) why = !Rules.Pve.Active ? "robots are placed only in PvE matches" : building >= Rules.Pods.PodUnitDefs.Length ? "there is no robot number " + building + " in this match" : Sim.PlaceRobot(s.Entity, Rules.Pods.PodUnitDefs[building], x, z);
+            string why = null; int[] moved;
+            bool soon = nowMs - s.LastBuildMs < Rules.Pve.Build.RequestGapSec * 1000.0;   // 限频（RequestGapSec）
+            if (!soon) s.LastBuildMs = nowMs;
+            if (soon) why = "too many build requests: wait a moment";
+            else if (action == Proto.BuildPickVehicle) why = Sim.PickVehicle(s.Entity, building);
+            else if (action == Proto.BuildRobot) why = !Rules.Pve.Warehouse ? "robots are placed only in PvE matches" : building >= Rules.Pods.PodUnitDefs.Length ? "there is no robot number " + building + " in this match" : Sim.PlaceRobot(s.Entity, Rules.Pods.PodUnitDefs[building], x, z);
             else if (!Rules.Pve.Build.Enabled) why = "this match does not allow building";
             else if (action == Proto.BuildRemove) why = Sim.RemoveBuilding(s.Entity, building, out moved);
             else
@@ -67,22 +96,34 @@ namespace StarStaker.Sim.Net
                 if (text == null) why = "that is not one of your saved fortresses";
                 else
                 {
-                    var bp = Blueprint.Parse(text);
-                    int count = BuildPiece.Count(bp);
-                    why = building >= count ? "that fortress has " + count + " buildings; there is no number " + building : Sim.PlaceBuilding(s.Entity, BuildPiece.Of(bp, building), x, z, turns & 3, out moved);
+                    // 读不了的蓝图（存的时候的格式后来改了等）：回他一句放不了，不让异常关掉整个房间（审查第三节；局外摆放 PlaceKept 那边是跳过）
+                    Blueprint piece = null;
+                    try
+                    {
+                        var bp = Blueprint.Parse(text); int count = BuildPiece.Count(bp);
+                        if (building >= count) why = "that fortress has " + count + " buildings; there is no number " + building; else piece = BuildPiece.Of(bp, building);
+                    }
+                    catch (Exception e) when (Unreadable(e)) { why = "that fortress cannot be read: " + e.Message; }
+                    if (piece != null) why = Sim.PlaceBuilding(s.Entity, piece, x, z, turns & 3, out moved);
                 }
             }
-            if (why == null && action != Proto.BuildRobot && action != Proto.BuildPickVehicle) for (int k = 0; k < sessionList.Count; k++) if (sessionList[k].Hello) SendFortLayout(sessionList[k], nowMs);
+            if (why == null && action != Proto.BuildRobot && action != Proto.BuildPickVehicle)
+            {
+                byte[] layout = FortLayoutBytes();   // 整座的文字只算一次，发给每条连接（审查第三节：原来每条连接各算一遍）
+                for (int k = 0; k < sessionList.Count; k++) if (sessionList[k].Hello) SendFortLayout(sessionList[k], nowMs, layout);
+            }
             var w = new W(buf);
             w.U8(Proto.SBuild); w.U8(action); w.U8(why == null ? 1 : 0); w.Text(why ?? "");
             SendTo(s, w.N, nowMs);
         }
 
-        /// <summary>产区里此刻的那一座（当场建造的对局才发），走可靠通道；大的分几片。</summary>
-        void SendFortLayout(Session s, double nowMs)
+        /// <summary>产区里此刻的那一座：每栋的血、蓝图文字（SendFortLayout 发的内容）。</summary>
+        byte[] FortLayoutBytes() { return Encoding.UTF8.GetBytes(Sim.FortHealthText() + "\n" + (Sim.FortLayout == null ? "" : Sim.FortLayout.ToText())); }
+
+        /// <summary>产区里此刻的那一座（当场建造的对局才发；all 是 FortLayoutBytes），走可靠通道；大的分几片。</summary>
+        void SendFortLayout(Session s, double nowMs, byte[] all)
         {
             if (!Rules.Pve.Build.Enabled) return;
-            byte[] all = Encoding.UTF8.GetBytes(Sim.FortHealthText() + "\n" + (Sim.FortLayout == null ? "" : Sim.FortLayout.ToText()));
             for (int at = 0; ; )
             {
                 int n = Math.Min(Proto.LayoutChunk, all.Length - at);
@@ -113,7 +154,7 @@ namespace StarStaker.Sim.Net
         /// <summary>他能拿来建造的素材变了（进场、投进船里、放了、拆了）：发给他。</summary>
         void SendFundsIfChanged(Session s, double nowMs)
         {
-            if (s.Entity < 0 || !Rules.Pve.Active) return;
+            if (s.Entity < 0 || !Rules.Pve.Warehouse) return;
             int[] have = Sim.BuildFundsOf(Sim.SlotOf[s.Entity]);
             bool same = s.FundsSent != null;
             for (int m = 0; same && m < have.Length; m++) same = have[m] == s.FundsSent[m];

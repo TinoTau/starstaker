@@ -111,6 +111,7 @@ namespace StarStaker.Sim
             if (!E[target].Alive) return;
             if (Untouchable(target)) return;   // 人在内部世界里（外面的身体，ARC-R214）、躲在指挥室里（ARC-R372）：什么伤害都不算
             if (MatchOver) return;   // 分出胜负之后不再有伤害（SQD-12）：结算画面出来以后场上不再死人
+            if (Rules.PlayersUnhurtForTest && E[target].Kind == EntityKind.Player) { EmitHit(source, target, shotSeq, projId, HitVerdict.SafeZone, 0f); return; }   // 测试开关：玩家不受伤害、照样能出手
             if (E[target].GrowTick > 0) { GrowHit(source, target); EmitHit(source, target, shotSeq, projId, HitVerdict.SafeZone, 0f); return; }   // 变身读条：无敌，玩家的命中只算次数（ARC-R475）
             var c = new DamageCtx { Source = source, SourceFaction = sourceFaction, SourceBand = sourceBand, Target = target, Amount = amount, Class = w.Class, Flags = w.Flags, Part = part };
             for (int s = 0; s < DamageStages.Length; s++)
@@ -125,6 +126,9 @@ namespace StarStaker.Sim
             if (c.Amount <= 0f) return;
             if (RogMain != null && source >= 0 && SlotOf[source] >= 0) c.Amount = CrossRamp(source, target, c.Amount, w);
             E[target].Shield -= c.Amount;
+            // 守方的建筑挨了对方玩家一方的打（产区 PvP）：记下哪一栋、从哪打来的——守方没有目标时往那里去（WorldView.WallAlarm；土著拆墙在 NativeAdvance 里记）
+            if (E[target].Kind == EntityKind.Structure && sourceFaction >= 0 && sourceFaction < Rules.Factions.Length && E[target].Faction == Rules.Pve.Defenders && Rules.IsHostile(sourceFaction, E[target].Faction))
+            { int b = target - octFirst; BuildingHitTick[b] = Tick; BuildingHitAt[b] = source >= 0 ? E[source].M.Pos : E[target].M.Pos; }
             if (tallyOn) dmgTally += c.Amount;
             lastDamageHit = true;
             if (RogMain != null && source >= 0)

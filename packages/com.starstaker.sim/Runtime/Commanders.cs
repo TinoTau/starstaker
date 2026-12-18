@@ -18,6 +18,9 @@ namespace StarStaker.Sim
         {
             if (v.Tick % PlayerMotor.Ticks(ThinkSec, v.TickHz) != 0) return;
             if (v.PodCharges <= 0 || v.PodUnitsRemaining <= 0 || (Enabled != null && !Enabled())) return;
+            // 产区 PvP：投在哪、落地后去哪由这一方是攻是守定（WorldView.ZonePodSpot），不看参照的那个角色
+            Vec2 spot, rally;
+            if (v.Rules.Pve.Pvp) { if (v.ZonePodSpot(out spot, out rally)) sink.SubmitDeployPod(v.Faction, spot, rally); return; }
             // 投放参照：指定的那个角色；没有指定（联网房间：座位上的人随时进出）就用己方此刻任何一名活着的玩家
             int anchor = anchorEntity >= 0 ? anchorEntity : v.AnyAlivePlayer();
             Entity a;
@@ -79,6 +82,7 @@ namespace StarStaker.Sim
                     if (r.Target >= 0) continue;   // 正在打：不打扰
                     int foe = v.NearestHostileFor(robots[k], GatherRange);
                     if (foe >= 0 && onFoe[foe] < GatherMax) { onFoe[foe]++; Entity f; v.TryGet(foe, out f); want = f.M.Pos; slack = GatherSlack; }   // 名额满了的不去，留在自己的格子上
+                    else if (v.Rules.Pve.Pvp && v.SiegeSpot(r.M.Pos, out want)) slack = GatherSlack;   // 产区 PvP 的进攻方：不铺开，去拆最近的一段外墙（GDD-12“产区攻墙”）
                     else
                     {
                         double a = angles[0] + 2.0 * Math.PI * k / n;   // 第一格在排第一的那台机器人自己的方向上：它只需要径向走，整个圆不会无故转动

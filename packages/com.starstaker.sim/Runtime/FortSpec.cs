@@ -82,6 +82,7 @@ namespace StarStaker.Sim
             }
             for (int i = 0; i < baked.LiftGroup.Length; i++) { if (baked.LiftGroup[i] >= 0) s.FloatingParts++; if (Bake.IsFloat(bp.Parts[i])) s.Floats++; }
             foreach (var p in bp.Parts) if (p.Class == PartClass.Door) s.Doors++;
+            if (s.Floats > Terrain.MaxFortFloats) s.Problems.Add(s.Floats + " float components; a fortress holds at most " + Terrain.MaxFortFloats);   // 当场建造放第 33 件时原来会让模拟抛异常（审查 S5）
             if (s.Doors > Terrain.MaxFortDoors) s.Problems.Add(s.Doors + " doors; a fortress holds at most " + Terrain.MaxFortDoors);
             if (s.Buildings > Terrain.MaxFortBuildings) s.Problems.Add(s.Buildings + " buildings; a fortress holds at most " + Terrain.MaxFortBuildings);
             for (int b = 0; b < baked.Units.Length; b++)
@@ -91,7 +92,7 @@ namespace StarStaker.Sim
                 if (u.Class == PartClass.Facility && u.Kind == FacilityKind.Energy) { s.Energy++; s.Supply += f.EnergyOutput; }
                 if (u.Class == PartClass.Facility && u.Kind == FacilityKind.Workshop) s.Workshops++;
                 if (u.Class == PartClass.Facility && u.Kind == FacilityKind.VehicleWorkshop) s.VehicleWorkshops++;
-                if (u.Class == PartClass.Facility && u.Kind == FacilityKind.Command)
+                if (u.IsCommand)
                 {
                     s.Commands++;
                     if (u.InnerLevel != null) s.Problems.Add("a command room cannot carry an inner world (it is a room of its own; enemies cannot enter or infiltrate it)");   // ARC-R354
@@ -117,22 +118,37 @@ namespace StarStaker.Sim
         {
             var spec = FortSpec.Of(bp, rules);
             if (!spec.Valid) throw new ArgumentException("fortress '" + bp.Name + "' is not valid: " + string.Join("; ", spec.Problems.ToArray()));
-            return Put(RegisteredPrefix, bp);
+            return Put(RegisteredPrefix + bp.ContentId(), bp);
         }
 
         /// <summary>落在产区里的那一份（ZoneFort，坐标是产区里的位置）：登记的名字是 zone:编号，对局按原样放、不整平（R316）。查的是产区的规矩（FortSpec zone）。</summary>
         public const string ZonePrefix = "zone:";
         public static string RegisterZone(Blueprint bp, MatchRuleSet rules, bool unfinished = false)
         {
-            var spec = FortSpec.Of(bp, rules, null, true);
-            // unfinished：对局里一栋一栋当场建到一半的（FortBuild.cs）——只差“还缺东西”的那几条时照样登记
-            if (unfinished ? spec.Problems.Count > spec.Missing.Count : !spec.Valid) throw new ArgumentException("the fortress standing in this zone is not valid: " + string.Join("; ", spec.Problems.ToArray()));
-            return Put(ZonePrefix, bp);
+            CheckZone(bp, rules, unfinished);
+            return Put(ZonePrefix + bp.ContentId(), bp);
         }
 
-        static string Put(string prefix, Blueprint bp)
+        /// <summary>
+        /// 对局里当场建的那一座（每放、拆一栋换一座，BuiltFort.Apply）：按这一局的规则集名字登记在一个固定的名字下，换一座就顶掉上一座——登记表里一局只占一份。
+        /// 原来按内容编号登记，每放一栋多一份整座的布局，最多 4096 份，长时间运行内存会涨（代码审查 12-17 第三节）。服务器和客户端算出来是同一个名字。
+        /// 当场建造只在占领那一局（TPL-R16），一号产区同时只有一局占领，名字不会撞。
+        /// </summary>
+        public static string RegisterBuilt(Blueprint bp, MatchRuleSet rules, MatchRuleSet zoneRules)
         {
-            string name = prefix + bp.ContentId();
+            CheckZone(bp, zoneRules, true);
+            return Put(ZonePrefix + "built:" + rules.Name, bp);
+        }
+
+        /// <summary>产区的规矩（FortSpec zone）。unfinished：对局里一栋一栋当场建到一半的（FortBuild.cs）——只差“还缺东西”的那几条时照样过。</summary>
+        static void CheckZone(Blueprint bp, MatchRuleSet rules, bool unfinished)
+        {
+            var spec = FortSpec.Of(bp, rules, null, true);
+            if (unfinished ? spec.Problems.Count > spec.Missing.Count : !spec.Valid) throw new ArgumentException("the fortress standing in this zone is not valid: " + string.Join("; ", spec.Problems.ToArray()));
+        }
+
+        static string Put(string name, Blueprint bp)
+        {
             registered.Put(name, Sim.Blueprint.Parse(bp.ToText()));   // 存一份自己的：登记以后调用方再改它的那份不影响这里
             return name;
         }

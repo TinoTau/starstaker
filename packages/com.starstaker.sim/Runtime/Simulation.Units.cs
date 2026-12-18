@@ -47,7 +47,7 @@ namespace StarStaker.Sim
                 bool robot = E[i].Kind == EntityKind.Robot || E[i].Posted;   // 守卫按机器人的指令规则走（守在一点）
                 bool canFight = !(robot && E[i].Order == RobotOrderKind.Repair);
 
-                if ((Tick + i) % retargetTicks == 0 || (E[i].Target >= 0 && (!ValidTarget(E[i].Target) || E[E[i].Target].M.Room != E[i].M.Room)))
+                if ((Tick + i) % retargetTicks == 0 || (E[i].Target >= 0 && (!ValidTarget(E[i].Target) || E[E[i].Target].M.Room != E[i].M.Room || NativesIgnore(f, E[i].Target))))
                 {
                     if (!canFight) E[i].Target = -1;
                     else if (robot && E[i].Order == RobotOrderKind.Attack && ValidTarget(E[i].OrderTarget) && E[E[i].OrderTarget].M.Room == E[i].M.Room && Vis[f][E[i].OrderTarget]
@@ -59,7 +59,8 @@ namespace StarStaker.Sim
                         E[i].Target = NearestHostilePlayer(E[i].M.Room, E[i].M.Pos, def.SightRange, f);
                         // 隔着堡垒的墙够不着的玩家不算（2026-12-15 Unity 里看到：首领盯着墙里的人站着不动、也不拆墙）：当作没看到，去拆墙
                         if (E[i].Target >= 0 && Terrain.FortSolidHit(E[i].M.Pos, E[i].M.Y + Rules.SightHeight, E[E[i].Target].M.Pos, E[E[i].Target].M.Y + Rules.SightHeight) >= 0) E[i].Target = -1;
-                        if (E[i].Target < 0 && Terrain.FortSiegeMask.IsEmpty) E[i].Target = NearestHostile(E[i].M.Room, E[i].M.Pos, def.AggroRange, f, f, true);
+                        // 守岗位的（有土著堡垒时的驻军）不去拆墙：没看到玩家就打岗位附近别的，运输船落在首领够得着的地方它就来打（TPL-R57 第 6 条）
+                        if (E[i].Target < 0 && (Terrain.FortSiegeMask.IsEmpty || E[i].Posted)) E[i].Target = NearestHostile(E[i].M.Room, E[i].M.Pos, def.AggroRange, f, f, true);
                     }
                     else
                     {
@@ -156,10 +157,16 @@ namespace StarStaker.Sim
                             else { float full = MaxShieldOf(i); if (E[i].Shield < full) E[i].Shield = Math.Min(full, E[i].Shield + full * Rules.RobotRepairPerSec * Dt); }
                             break;
                     }
+                    // 产区 PvP 进攻方的机器人（GDD-12“产区攻墙”）：没有可打的单位，守方的建筑就在跟前（SiegeApproach 以内）——拆它，和土著拆堡垒是同一段；玩家亲自下了指令、还在赶路的不管
+                    Vec2 wallAt;
+                    if (Rules.Pve.Pvp && f == Rules.Pve.Attackers && (desired.LenSq == 0f || !E[i].PlayerOrdered) && Terrain.HasFort && !Terrain.FortSiegeMask.IsEmpty
+                        && Terrain.NearestSiegeBuilding(E[i].M.Pos, Rules.Pve.SiegeApproach, -1, out wallAt) >= 0) desired = NativeAdvance(i, def);
                 }
-                else if (f == Rules.WildFaction && Terrain.HasFort) desired = NativeAdvance(i, def); // 土著没有可打的单位：去拆堡垒（PVE-08、10）
-                // 没有堡垒、守方只有一艘运输船（占领无主产区，TPL-R16）：土著没有可打的单位就朝船去，走近了船就是它们的目标
-                else if (f == Rules.WildFaction && PveShipEntity >= 0 && E[PveShipEntity].Alive) desired = SteerTo(i, Terrain.FortCentre, fortField);   // 船停在产区的出生点（没有堡垒时的“堡垒中心”）：照去堡垒中心的那张寻路场走，绕得过崖和水
+                else if (f == Rules.WildFaction && Terrain.HasFort && !Terrain.FortSiegeMask.IsEmpty) desired = NativeAdvance(i, def); // 土著没有可打的单位：去拆堡垒（PVE-08、10）
+                // 守方有一艘运输船（占领无主产区，TPL-R16）、要拆的都拆完了（或者还没建）：朝船去，走近了船就是它们的目标（第二十七节第 8 条“建筑都没了又回头去打船”；TPL-R57 第 5 条最后打船）。
+                // 没有堡垒时船停在出生点上，就是“堡垒中心”，按那张距离场走；建过东西（废墟也算有堡垒）就直接朝船走——原来朝废墟中心去、停在那里不打船（审查 S6）
+                else if (f == Rules.WildFaction && PveShipEntity >= 0 && E[PveShipEntity].Alive) desired = Terrain.HasFort ? SteerTo(i, E[PveShipEntity].M.Pos) : SteerTo(i, Terrain.FortCentre, fortField);   // 船停在产区的出生点（没有堡垒时的“堡垒中心”）：照去堡垒中心的那张寻路场走，绕得过崖和水
+                else if (f == Rules.WildFaction && Terrain.HasFort) desired = NativeAdvance(i, def);   // 没有船（守产区的 PvE）：堡垒都拆完了，照旧朝堡垒中心
                 float speed = def.Speed * Rules.Equip.SpeedMul(AttrOf(i, Attr.Speed)) * PartMul(i, PartEffect.SpeedMul);
                 if (E[i].Posted && t < 0)
                 {

@@ -1,4 +1,5 @@
 // 四 产区数据（对局模版第四步，TPL-R01）：这一局用哪块地、上面立着什么——服务器这边的来源收在这一处。
+//   产区 PvP（mode=pvp）也走 zone=：守方的堡垒就是地主存着的那一座，带着上一局留下的损伤。
 //   内置的那一座（什么都不给）；自己存的一座堡垒（fort=编号）；有主人的产区（zone=星球名:编号，或 zone=mine 自己最早的那一个：地貌、种子、立着的那一座、上一局留下的损伤都是存着的，TPL-R37）。
 //   星球上没有主人的产区（mode=colony、claim 的 planet=、number=）和测试场景由模版自己带（MatchTemplates.cs、Battlefield.cs 的 ZoneStep），不经过这里。
 // 能不能换产区数据看入口的模版（MatchEntry.ZoneSwappable：产区数据是“内置的那一座”的才能换）。
@@ -25,7 +26,7 @@ static partial class Program
     static ZonePick PickZone(IQueryCollection q, MatchEntry entry)
     {
         var zp = new ZonePick();
-        bool pve = entry.ZonePve && entry.Key == "pve", visit = entry.Key == "visit";
+        bool pve = entry.ZonePve && entry.Key == "pve", visit = entry.Key == "visit", pvp = entry.Key == "pvp";
         // 玩家搭的堡垒（ARC-R303 建房时选）：按编号取出蓝图、登记（与客户端同一个 Forts.Register），规则集用 Pve.Fort.Layout 选它
         zp.FortSet = null;
         if (q.ContainsKey("fort"))
@@ -56,20 +57,23 @@ static partial class Program
             var stored = estates.Zone(zp.Slot);
             if (stored == null) throw new ArgumentException("zone " + zp.Slot + " has no owner: land there with mode=colony");
             // 别人的产区只能游历（ARC-R432：游历是让玩家互相参观产区）
-            if (stored.Owner != who && !visit) throw new ArgumentException("zone " + zp.Slot + " is not yours: you can only visit it (mode=visit)");
+            // 产区 PvP：进攻的是别人的产区，守的是自己的（TPL-R87：不让打自己的；测试期的对象用 /colony/test-rival 生成）
+            if (pvp && (stored.Owner == who) != (q["side"].ToString() == "def")) throw new ArgumentException(stored.Owner == who ? "zone " + zp.Slot + " is yours: you defend it (side=def), you cannot attack it" : "zone " + zp.Slot + " is not yours: only its landlord defends it");
+            if (stored.Owner != who && !visit && !pvp) throw new ArgumentException("zone " + zp.Slot + " is not yours: you can only visit it (mode=visit) or attack it (mode=pvp)");
             zp.Landlord = stored.Owner;
             var z = ZoneOf(stored.Owner, zp.Slot);
             zp.Landform = z.Landform.ToString().ToLowerInvariant(); zp.Seed = z.Seed; zp.Layout = z.Layout.ToText();
             // 上一局留下的损伤开局就在（ARC-R324）；游历也按存着的损伤显示（STN-R43：废墟就是废墟，港口是废墟船就落空地）
-            if ((pve || visit) && z.Layout.Parts.Length > 0)
+            if ((pve || visit || pvp) && z.Layout.Parts.Length > 0)
             {
                 var per = ZoneRepair.PerBuilding(z.Layout, z.Health);
                 if (per != null) zp.Sets.Add("Pve.Fort.StartHealth=" + ZoneRepair.ListText(per));
             }
             // PvE：仓库带进对局是每个人进场时带自己的（ArenaHost.BringWarehouse，TPL-R34、R35），不再按产区另带一份维修素材
-            if (pve && z.Layout.Parts.Length > 0)
+            if (pve)
             {
-                // 一局打完回大厅再开下一局：房间的规则集是开房时按产区定的（损伤、带进去的素材），自动再开一局会用过时的（Claude 先定）
+                // 一局打完回大厅再开下一局：房间的规则集是开房时按产区定的（损伤、带进去的素材），自动再开一局会用过时的（Claude 先定）。
+                // 空地产区也一样（审查 D4：原来只在有堡垒时关掉，空地产区 20 秒后再开一局，不摆回留下的机器人和车，打完把它们冲掉）
                 zp.Sets.Add("Pve.RematchAfterSec=0");
             }
             // 里面还没建堡垒的产区（ARC-R320）：没有堡垒地打，时间到算失败（ARC-R322）；游历就是一片空地

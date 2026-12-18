@@ -112,7 +112,7 @@ namespace StarStaker.Sim
             if (res.Finisher > 0)
             {
                 amount *= 1f + Rules.FinisherMulPerLayer * res.Finisher;
-                if (Events != null) { var fe = new MatchEvent { Tick = Tick, Type = MatchEventType.Finisher, A = i, B = res.Finisher, X = E[i].M.Pos.X, Z = E[i].M.Pos.Z, V = amount }; Events.OnEvent(in fe); }
+                Emit(MatchEventType.Finisher, i, res.Finisher, E[i].M.Pos, 0, amount);
             }
             bool staggers = res.Finisher > 0 && w.Momentum && w.StaggerSec > 0f;
             if (Tick < E[i].DodgeBuffUntil) { var bw = DodgeBuffSource(i, w); if (bw != null) { if (bw != w) CrossUsed(i, amount * (bw.DodgeBuffMul - 1f)); amount *= bw.DodgeBuffMul; } } // 闪避后伤害提高（GDD-02-R005.2）
@@ -120,12 +120,20 @@ namespace StarStaker.Sim
             float chargeForCross = res.FiredHeavy && w.ChargeMaxSec > 0f ? res.Charge01 : -1f;
             if (growth) SixFire(i, res, w, def.Weapon, amount);
             var dir = new Vec2((float)Math.Cos(E[i].M.Facing), (float)Math.Sin(E[i].M.Facing));
-            if (Terrain.Mech != null && w.ProjectileSpeed <= 0f && !w.Hitscan) MechMelee(E[i].M.Room, prePos, preY, dir, w.Range * rmul + res.Lunged);   // 近战打开关（ARC-R65）
-            if (Terrain.Mech != null && w.Hitscan)
+            if (w.ProjectileSpeed <= 0f && !w.Hitscan)
             {
-                // 激光这类出手即到的：沿枪口的方向（含俯仰）照出去的那一段经过开关就算（照射与横扫都按正中的这一条线）
+                float reach = w.Range * rmul + res.Lunged, hy = preY + Rules.SightHeight;
+                if (Terrain.Mech != null) MechMelee(E[i].M.Room, prePos, preY, dir, reach);   // 近战打开关（ARC-R65）
+                HitFortAlong(i, E[i].Faction, BandOf(i), w, amount, seq, 0, prePos, hy, prePos + dir * reach, hy);   // 近战拆建筑（TPL-R71）
+            }
+            if (w.Hitscan)
+            {
+                // 激光这类出手即到的：沿枪口的方向（含俯仰）照出去的那一段经过开关就算（照射与横扫都按正中的这一条线）。
+                // 拆建筑（TPL-R71）：横扫按这一条线；照射在 FireBeam 里，照到人就停在人身上（和子弹一样不穿过去）
                 float bp = c.AutoPitch ? 0f : c.PitchRad, flat = (float)Math.Cos(bp) * w.Range * rmul, by0 = E[i].M.Y + Rules.SightHeight;
-                MechShot(E[i].M.Room, E[i].M.Pos, by0, E[i].M.Pos + dir * flat, by0 + (float)Math.Sin(bp) * w.Range * rmul);
+                Vec2 end = E[i].M.Pos + dir * flat; float endY = by0 + (float)Math.Sin(bp) * w.Range * rmul;
+                if (Terrain.Mech != null) MechShot(E[i].M.Room, E[i].M.Pos, by0, end, endY);
+                if (res.FiredHeavy) HitFortAlong(i, E[i].Faction, BandOf(i), w, amount, seq, 0, E[i].M.Pos, by0, end, endY);
             }
             // 延迟补偿：出手者当时看到的画面比服务器现在晚多少个 tick（有上限）
             // 出手没带画面时间（服务器上的机器人玩家）或上限为 0：回退量为 0，按上一个 tick 结束时的位置判定

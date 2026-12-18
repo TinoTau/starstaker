@@ -139,6 +139,7 @@ namespace StarStaker.Sim
             for (int k = 0; k < t.FortColumns; k++)
             {
                 Vec2 up; float upY;
+                if (t.FortBuildingIsNative(t.Fort.UnitOfSolid[t.FortFloatPart[k]])) continue;   // 土著的光柱玩家用不了（TPL-R58）
                 if (!t.FortColumnOn(k) || !t.FortColumnTop(k, out up, out upY) || Math.Abs(upY - E[e].M.Y) > Rules.Pve.Fort.EdgeStep) continue;
                 float d = Vec2.DistSq(E[e].M.Pos, up);
                 if (d < best) { best = d; top = up; down = t.FortColumnBase(k); }
@@ -250,6 +251,7 @@ namespace StarStaker.Sim
                     for (int k = 0; k < t.FortColumns && at < 0; k++)
                     {
                         Vec2 up; float upY;
+                        if (!test && t.FortBuildingIsNative(t.Fort.UnitOfSolid[t.FortFloatPart[k]])) continue;   // 土著的光柱不把玩家送上去（TPL-R58；从光柱渗透是第四步的事）
                         if (!t.FortColumnOn(k) || !t.FortColumnTop(k, out up, out upY)) continue;
                         Vec2 down = t.FortColumnBase(k); float downY = t.FortColumnBaseY(k);
                         if (Vec2.DistSq(E[i].M.Pos, down) <= r2 && Math.Abs(E[i].M.Y - downY) < f.ColumnReachY) { at = k; top = false; other = up; otherY = upY; }

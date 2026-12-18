@@ -12,6 +12,7 @@ namespace StarStaker.P0c
     public sealed partial class P0cApp
     {
         bool parkingOpen;
+        StarStaker.Sim.Terrain parkSpotTerrain; int parkSpotVersion; bool parkSpotOk; FortParking.Spot parkSpot;
 
         /// <summary>自己此刻站在车位旁边（这一局有停车场的话）。</summary>
         bool AtParking
@@ -19,8 +20,13 @@ namespace StarStaker.P0c
             get
             {
                 if (core.Rules == null || core.Terrain == null || core.Entity < 0 || !core.Alive || Simulation.VehicleSlotCount(core.Rules) == 0) return false;
-                FortParking.Spot spot;
-                return FortParking.Find(core.Terrain, FacilityKind.VehicleWorkshop, core.Rules.Pve.Fort, out spot) && Vec2.DistSq(core.Predicted.Pos, spot.Centre) <= Simulation.ParkingReach * Simulation.ParkingReach;
+                // 车位在哪只在地形变了（放、拆、毁了一栋）时重找（审查 12-17 第三节“停车场每帧找车位”）
+                if (parkSpotTerrain != core.Terrain || parkSpotVersion != core.Terrain.Version)
+                {
+                    parkSpotTerrain = core.Terrain; parkSpotVersion = core.Terrain.Version;
+                    parkSpotOk = FortParking.Find(core.Terrain, FacilityKind.VehicleWorkshop, core.Rules.Pve.Fort, out parkSpot);
+                }
+                return parkSpotOk && Vec2.DistSq(core.Predicted.Pos, parkSpot.Centre) <= Simulation.ParkingReach * Simulation.ParkingReach;
             }
         }
 
@@ -30,13 +36,10 @@ namespace StarStaker.P0c
             if (parkingOpen)
             {
                 if (!AtParking || kb.gKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame) { parkingOpen = false; return true; }
-                PrepareThumbs();
                 return true;
             }
-            if (parkingOpen) PrepareThumbs();   // 点了屏幕上的按钮打开的：模型图在这里画（不在界面那一段里画）
             if (!kb.gKey.wasPressedThisFrame || !AtParking) return false;
             parkingOpen = true;
-            PrepareThumbs();
             return true;
         }
 
@@ -49,21 +52,41 @@ namespace StarStaker.P0c
         // ---- 模型图
         Camera thumbCam;
         readonly Dictionary<string, RenderTexture> thumbs = new Dictionary<string, RenderTexture>();   // 按蓝图的内容认：同一种车只画一次
+        readonly Dictionary<int, string> thumbIdOfUnit = new Dictionary<int, string>();               // 单位 → 蓝图内容编号：每台车只算一次（审查 12-17 第三节“每帧对每台车算 ContentId”）
+        MatchRuleSet thumbRules;
         const int ThumbW = 192, ThumbH = 128;
         static readonly Vector3 ThumbStage = new Vector3(0f, -5000f, 0f);   // 画模型图的地方：远在场地底下，只给模型图的那台镜头画
 
         /// <summary>菜单里每一台的模型图都备好（每帧的按键那一段里调：镜头画图不放在界面那一段里）。</summary>
         void PrepareThumbs()
         {
-            foreach (int u in core.Garage) { var bp = core.Rules.Units[u].Vehicle; if (bp != null) Thumb(bp, core.Rules.Units[u].Radius); }
+            if (core.Rules == null || core.Garage == null) return;
+            if (thumbRules != core.Rules) { thumbRules = core.Rules; thumbIdOfUnit.Clear(); }   // 同一条连接上重开了一局：同一个单位编号可能换了车
+            foreach (int u in core.Garage) { var bp = core.Rules.Units[u].Vehicle; if (bp != null) Thumb(u, bp, core.Rules.Units[u].Radius); }
         }
 
-        /// <summary>这一种车的模型图（没画过就现画一张）。</summary>
-        Texture Thumb(Blueprint bp, float radius)
+        string ThumbId(int unit, Blueprint bp)
         {
-            string id = bp.ContentId();
+            string id;
+            if (!thumbIdOfUnit.TryGetValue(unit, out id)) { id = bp.ContentId(); thumbIdOfUnit[unit] = id; }
+            return id;
+        }
+
+        /// <summary>这台车的模型图已经画好、还在（显存里的图丢了要重画）。</summary>
+        RenderTexture ThumbReady(int unit, Blueprint bp)
+        {
             RenderTexture rt;
-            if (thumbs.TryGetValue(id, out rt) && rt != null) return rt;
+            return thumbs.TryGetValue(ThumbId(unit, bp), out rt) && rt != null && rt.IsCreated() ? rt : null;
+        }
+
+        /// <summary>这一种车的模型图（没画过、或者显存里的图丢了就现画一张）。</summary>
+        Texture Thumb(int unit, Blueprint bp, float radius)
+        {
+            string id = ThumbId(unit, bp);
+            var rt = ThumbReady(unit, bp);
+            if (rt != null) return rt;
+            RenderTexture old;
+            if (thumbs.TryGetValue(id, out old) && old != null) { old.Release(); Destroy(old); }
             if (thumbCam == null)
             {
                 var go = new GameObject("ParkingThumbCamera");
@@ -85,6 +108,18 @@ namespace StarStaker.P0c
             thumbCam.targetTexture = null;
             thumbs[id] = rt;
             return rt;
+        }
+
+        /// <summary>
+        /// 停车场的状态和模型图全清：模型图的显存和那台镜头都放掉（审查 12-17 第三节“RenderTexture 和缩略图相机不释放”）。
+        /// 换一局时（ConnectTo：单位编号换了，下一局同一个编号可能是别的车）和退出时（OnDestroy）调。
+        /// </summary>
+        void ParkingReset()
+        {
+            parkingOpen = false; parkSpotTerrain = null;
+            foreach (var rt in thumbs.Values) if (rt != null) { rt.Release(); Destroy(rt); }
+            thumbs.Clear(); thumbIdOfUnit.Clear(); thumbRules = null;
+            if (thumbCam != null) { Destroy(thumbCam.gameObject); thumbCam = null; }
         }
 
         /// <summary>车位旁的提示；菜单开着时是一格一格的模型图，点图就选（TPL-R48、R49）。</summary>
@@ -110,9 +145,8 @@ namespace StarStaker.P0c
                 var bp = core.Rules.Units[core.Garage[k]].Vehicle;
                 if (bp == null) continue;
                 var cell = new Rect(box.x + 20f + (k % cols) * cw, box.y + 40f + (k / cols) * ch, ThumbW, ThumbH);
-                RenderTexture pic;
-                bool drawn = thumbs.TryGetValue(bp.ContentId(), out pic) && pic != null;
-                if (drawn ? GUI.Button(cell, pic, GUIStyle.none) : GUI.Button(cell, bp.Name)) { PickParked(k); return; }   // 图还没画好的那一帧先写名字
+                var pic = ThumbReady(core.Garage[k], bp);
+                if (pic != null ? GUI.Button(cell, pic, GUIStyle.none) : GUI.Button(cell, bp.Name)) { PickParked(k); return; }   // 图还没画好（或要重画）的那一帧先写名字
             }
             if (GUI.Button(new Rect(box.x + box.width * 0.5f - 100f, box.yMax - 44f, 200f, 34f), T("close (G / Esc)", "关上（G 或 Esc）"))) parkingOpen = false;
         }

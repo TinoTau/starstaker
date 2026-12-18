@@ -157,7 +157,7 @@ namespace StarStaker.Sim.Net
             if (Alive && (buttons & (InputCmd.Light | InputCmd.Heavy)) != 0)
             {
                 var lw = Rules.Weapons[Rules.Units[Unit].Weapon];
-                if (lw.LungeMax > 0f && Predicted.LungeCd <= 1 && Predicted.SafeLeft <= 1)
+                if (lw.LungeMax > 0f && Predicted.LungeCd <= 1)   // 无敌时按攻击就解除无敌、照常出手（TPL-R83），突进也照常
                 {
                     var ldir = new Vec2((float)Math.Cos(aimRad), (float)Math.Sin(aimRad));
                     int lt = MeleeTargetOnScreen(Predicted.Pos, Predicted.Y, ldir, lw.Range + lw.LungeMax, nowMs);

@@ -182,6 +182,10 @@ namespace StarStaker.Sim
         public string InnerLevel;
         /// <summary>闯入的方式（ARC-R211）；没挂关卡时无意义。</summary>
         public InnerEntry InnerEntry;
+        /// <summary>是指挥室（只能打毁、不能渗透、不挂内部关卡，ARC-R354）。</summary>
+        public bool IsCommand { get { return Class == PartClass.Facility && Kind == FacilityKind.Command; } }
+        /// <summary>外包范围在水平面上的中心。</summary>
+        public Vec2 Centre { get { return new Vec2((Min.X + Max.X) * 0.5f, (Min.Z + Max.Z) * 0.5f); } }
     }
 
     /// <summary>一份蓝图定型的结果：全部方块体（外部是任意朝向的，ARC-R01）、分成的建筑单位、每块方块体属于哪一栋。</summary>

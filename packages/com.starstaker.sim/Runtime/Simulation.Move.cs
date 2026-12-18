@@ -232,14 +232,7 @@ namespace StarStaker.Sim
                         dead = true;
                     }
                 }
-                else if (!arc && Terrain.HasFort)
-                {
-                    // 直射弹道撞上了堡垒的墙：伤害记到那个象限上（同一条伤害管线；自己人的子弹过不了阵营那一关）
-                    int solidHit = Terrain.FortSolidHit(a, pya, b, pyb), octant = solidHit < 0 ? -1 : Terrain.Fort.UnitOfSolid[solidHit];
-                    // 打中的是浮空组件：扣它自己的耐久（ARC-R405、R409），不算在那栋外墙上
-                    if (solidHit >= 0 && Bake.IsFloat(Terrain.Fort.Parts[solidHit])) { DamageFloat(Array.IndexOf(Terrain.FortFloatPart, solidHit), Proj[p].Faction, Proj[p].Damage); octant = -1; }
-                    if (octant >= 0) Damage(Proj[p].Owner, Proj[p].Faction, Proj[p].Band, octFirst + octant, Rules.Weapons[Proj[p].Weapon], Proj[p].Damage, Proj[p].ShotSeq, Proj[p].Id, -1);
-                }
+                else if (!arc) HitFortAlong(Proj[p].Owner, Proj[p].Faction, Proj[p].Band, Rules.Weapons[Proj[p].Weapon], Proj[p].Damage, Proj[p].ShotSeq, Proj[p].Id, a, pya, b, pyb);   // 直射弹道撞上堡垒的墙
                 if (dead)
                 {
                     // 榴弹落地、撞到掩体或天花板：在上一个位置爆炸（不会炸在掩体里面）

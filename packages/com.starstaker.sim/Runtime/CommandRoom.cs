@@ -92,7 +92,7 @@ namespace StarStaker.Sim
         /// <summary>有指挥室而且它还在（没被打成废墟）：进得去、能在里面复活。</summary>
         public bool CommandRoomOpen { get { return CommandBuilding >= 0 && FortBuildingAlive(CommandBuilding); } }
         public float CommandScale { get { return commandRules.Scale; } }
-        public float CommandSafeSec { get { return commandRules.SafeSec; } }
+        public float CommandSafeSec { get { return SafeZonesEnded ? 0f : commandRules.SafeSec; } }   // 决战以后走出指挥室不再给无敌（EndSafeZones）
 
         /// <summary>指挥室自己的坐标里的一点（x 朝大门、z 朝左右）换成地面坐标。</summary>
         public Vec2 CommandPoint(float lx, float lz) { return FortRooms[CommandRoom].Point(lx, lz); }

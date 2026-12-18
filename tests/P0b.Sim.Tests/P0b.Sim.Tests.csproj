@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../server/StarStaker.Sim/StarStaker.Sim.csproj" />
+    <ProjectReference Include="../../server/StarStaker.Telemetry/StarStaker.Telemetry.csproj" />   <!-- 占领成功的整条路：结算存进产区（ClaimChainTests） -->
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../server/P0c.NetBench/NetHarness.cs" Link="NetHarness.cs" />

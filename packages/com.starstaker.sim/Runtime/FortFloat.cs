@@ -124,7 +124,7 @@ namespace StarStaker.Sim
         public void DamageFloat(int k, int faction, float amount)
         {
             if ((uint)k >= (uint)FloatHealth.Length || (Terrain.FortFloatsGone & (1 << k)) != 0 || amount <= 0f) return;
-            if (!Rules.IsHostile(faction, Rules.Pve.Defenders)) return;
+            if (!Rules.IsHostile(faction, FortBuildingFaction(Terrain.Fort.UnitOfSolid[Terrain.FortFloatPart[k]]))) return;   // 按这件所在那一栋的阵营（土著的浮空组件玩家打得动，TPL-R58）
             FloatHealth[k] -= amount;
             if (FloatHealth[k] > 0f) return;
             FloatHealth[k] = 0f;

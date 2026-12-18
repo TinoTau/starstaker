@@ -137,7 +137,8 @@ namespace StarStaker.Sim.Tests
             for (int k = 0; k < 15; k++) { s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), 0f, InputCmd.Heavy), seq++, 0, -1f); s.Step(); }
             Assert.True(s.E[a].M.ChargeTicks > 0, "hammer did not charge");
             Kill(s, a, b);
-            while (!s.E[a].Alive) { s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), 0f, InputCmd.Heavy), seq++, 0, -1f); s.Step(); }
+            // 倒下以后还按着一会儿再松开（TPL-R83 以后，复活那一刻还按着重击就是在安全区里按攻击：解除无敌、重新蓄力——那是新的一下，不是这条测试要看的）
+            for (int dead = 0; !s.E[a].Alive; dead++) { s.SubmitInput(a, InputCmd.From(new Vec2(0, 0), 0f, dead < 30 ? InputCmd.Heavy : (byte)0), seq++, 0, -1f); s.Step(); }
             s.E[a].M.SafeLeft = 0;
             Assert.Equal(0, s.E[a].M.ChargeTicks);
             for (int k = 0; k < 5; k++)

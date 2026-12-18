@@ -36,7 +36,7 @@ namespace StarStaker.Sim
         public int[] VehicleCost(Blueprint bp)
         {
             var cost = new int[Materials.Length];
-            if (!Pve.Active) return cost;
+            if (!Pve.Warehouse) return cost;
             foreach (var p in bp.Parts)
             {
                 int material, count; PartCost.Of(p, this, out material, out count, true);   // 与堡垒零件同一张价目
@@ -70,7 +70,7 @@ namespace StarStaker.Sim
         public int BuildVehicle(int player, int unit)
         {
             var why = FortBuilder(player) ? VehicleRefusal.NoWorkshop : VehicleRefusal.NotHere;   // 人对、堡垒里没有正常工作的车间：说清是缺车间（ARC-R252）
-            int slot = -1; Vec2 at = new Vec2(0f, 0f);
+            int slot = -1, shop = WorkingFacility(FacilityKind.VehicleWorkshop); Vec2 at = new Vec2(0f, 0f);
             if (MayBuildVehicles(player))
             {
                 why = VehicleRefusal.NotAVehicle;
@@ -78,15 +78,17 @@ namespace StarStaker.Sim
                 {
                     why = VehicleRefusal.NoRoom;
                     // 产区已经有 16 台：最早的那台拆掉、素材退回（TPL-R47），先看付不付得起这一台，付不起就什么都不拆
-                    if (ZoneCarCount() >= Rules.Vehicles.BuildSlots && CanPayVehicle(player, Rules.Units[unit].Vehicle)) RemoveEarliestCar();
+                    // 车间门口出不了车也什么都不拆（审查 D9：原来先拆了最早那台才发现门口堵着）
+                    Vec2 door;
+                    if (ZoneCarCount() >= Rules.Vehicles.BuildSlots && CanPayVehicle(player, Rules.Units[unit].Vehicle) && WorkshopDoor(shop, Rules.Units[unit].Radius, out door)) RemoveEarliestCar();
                     for (int k = 0; k < VehicleSlotCount(Rules) && slot < 0; k++) if (!CarInSlot(k)) slot = VehicleFirst + k;   // 正被人开着的车不在场上，它的位子也不是空的
-                    if (slot >= 0 && !WorkshopDoor(WorkingVehicleWorkshop(), Rules.Units[unit].Radius, out at)) slot = -1;   // 车间门口都被挡住了：没地方出车
+                    if (slot >= 0 && !WorkshopDoor(shop, Rules.Units[unit].Radius, out at)) slot = -1;   // 车间门口都被挡住了：没地方出车
                     if (slot >= 0 && !PayForVehicle(player, Rules.Units[unit].Vehicle)) { why = VehicleRefusal.NoMaterials; slot = -1; }
                 }
             }
             if (slot < 0) { Emit(MatchEventType.VehicleRefused, player, (int)why, (uint)player < (uint)Count ? E[player].M.Pos : new Vec2(0f, 0f)); return -1; }
             int ticks = Ticks(Rules.Vehicles.BuildSec);
-            ParkVehicle(slot, E[player].Faction, unit, at, BuildingCentre(WorkingVehicleWorkshop()), Tick + ticks);   // 车头背对车间（从车间开出去）
+            ParkVehicle(slot, E[player].Faction, unit, at, Terrain.Fort.Units[shop].Centre, Tick + ticks);   // 车头背对车间（从车间开出去）
             CarBuilt(slot, SlotOf[player]);
             Emit(MatchEventType.VehicleBuilt, slot, unit, at, ticks);
             return slot;
@@ -98,34 +100,21 @@ namespace StarStaker.Sim
         /// </summary>
         public bool MayBuildVehicles(int player)
         {
-            return FortBuilder(player) && WorkingVehicleWorkshop() >= 0;
+            return FortBuilder(player) && WorkingFacility(FacilityKind.VehicleWorkshop) >= 0;
         }
 
         /// <summary>活着的守方玩家、这一局能造载具：差的只是车间。</summary>
         bool FortBuilder(int player)
         {
-            return (uint)player < (uint)Count && E[player].Kind == EntityKind.Player && E[player].Alive && E[player].Deployed && Rules.Pve.Active && VehicleSlotCount(Rules) > 0
+            return (uint)player < (uint)Count && E[player].Kind == EntityKind.Player && E[player].Alive && E[player].Deployed && Rules.Pve.Warehouse && VehicleSlotCount(Rules) > 0
                 && E[player].Faction == Rules.Pve.Defenders;
-        }
-
-        /// <summary>第一座正常工作的载具车间是哪一栋；没有返回 -1。ARC-R385：载具只在载具车间造，机器人车间只出机器人。</summary>
-        int WorkingVehicleWorkshop()
-        {
-            if (!Terrain.HasFort) return -1;
-            for (int b = 0; b < Terrain.Fort.Units.Length; b++)
-                if (Terrain.Fort.Units[b].Kind == FacilityKind.VehicleWorkshop && FortBuildingWorking(b)) return b;
-            return -1;
         }
 
 
         bool CanPayVehicle(int player, Blueprint bp)
         {
-            var cost = Rules.VehicleCost(bp);
             int q = SlotOf[player];
-            if (q < 0) return false;
-            var have = BuildFundsOf(q);
-            for (int m = 0; m < cost.Length; m++) if (cost[m] > 0 && have[m] < cost[m]) return false;
-            return true;
+            return q >= 0 && BuiltFort.Short(Rules, Rules.VehicleCost(bp), BuildFundsOf(q)) == null;
         }
 
         bool PayForVehicle(int player, Blueprint bp)
@@ -146,9 +135,6 @@ namespace StarStaker.Sim
             E[slot].ReadyTick = readyTick;
         }
 
-        /// <summary>堡垒第 b 栋外包范围的中心（地面上的那一点）。</summary>
-        Vec2 BuildingCentre(int b) { var u = Terrain.Fort.Units[b]; return new Vec2((u.Min.X + u.Max.X) * 0.5f, (u.Min.Z + u.Max.Z) * 0.5f); }
-
         /// <summary>
         /// 车间门口（b：哪一栋车间）：那栋的外包范围中心，朝堡垒中心挪出车间的半边、半径 radius 的东西、再空一米（ARC-R252“堡垒车间里造好开出来”）；
         /// 朝堡垒中心的那一面先试，四面都被挡住返回 false（at 是车间中心）。造车、上一局留下的车和机器人回到车间旁边（ZoneKeep.cs）都用它。
@@ -156,7 +142,7 @@ namespace StarStaker.Sim
         bool WorkshopDoor(int b, float radius, out Vec2 at)
         {
             var u = Terrain.Fort.Units[b];
-            var c = BuildingCentre(b);
+            var c = u.Centre;
             float hx = (u.Max.X - u.Min.X) * 0.5f + radius + WorkshopDoorGap, hz = (u.Max.Z - u.Min.Z) * 0.5f + radius + WorkshopDoorGap;
             // 朝堡垒中心的那一面排在最前（原来的做法），其余三面依次试
             Vec2 d = Terrain.FortCentre - c;

@@ -161,6 +161,7 @@ namespace StarStaker.P0c
             else Line(ref y, mode == Mode.Warp ? L("in subspace nothing can be hit on the way", "亚空间里不会撞到沿途的星球") : L("the flight over the wilderness stands in for loading", "飞越荒野的这一段就是加载"));
 
             if (mode == Mode.Orbit) OrbitMarks(w, h);
+            if (mode == Mode.Low) LowButtons(w, h);
             if (mode == Mode.Orbit)
             {
                 GUI.DrawTexture(new Rect(w * 0.5f - 1f, h * 0.5f - 7f, 2f, 14f), Texture2D.whiteTexture);
@@ -201,7 +202,8 @@ namespace StarStaker.P0c
                     if (Vector3.Dot(d, toCam) < 0.2f) continue;   // 在星球背面
                     Vector3 sp = cam.WorldToScreenPoint(b.Pos + d * (b.R + 3f));
                     if (sp.z <= 0f) continue;
-                    var r = new Rect(sp.x - 22f, h - sp.y - 52f, 44f, 44f);
+                    float k = Mathf.Max(1f, Screen.height / 720f);   // 屏幕像素换成界面坐标（OnGUI 里按这个缩放过；高于 720 像素时原来画偏、点偏，审查客户端第 5 条）
+                    var r = new Rect(sp.x / k - 22f, h - sp.y / k - 52f, 44f, 44f);
                     if (GUI.Button(r, "<b>" + L("ME", "我") + "</b>")) AimAt(b, i);
                 }
             }

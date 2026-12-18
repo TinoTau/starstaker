@@ -77,6 +77,7 @@ namespace StarStaker.Sim
         }
         public bool DynamicJoin;                   // 席位初始为空，玩家随时加入和退出（ARE-02）
         public float SafeInvulnSec = 0f;           // 入场或复活后在安全区内的无敌时限（ARE-18）；0 为无
+        public bool PlayersUnhurtForTest;          // 测试开关：玩家什么伤害都不受，照样能出手（用户 2026-12-18“有必要的话让玩家无敌来打完”）；正式规则集都不开
         public float RoundSec = 0f;                // 回合长度（ARE-06）；0 为不分回合
         public int RoundsPerTerrain = 0;           // 每多少个回合轮换地形（MAP-04）；0 为不轮换
         public string[] TerrainTemplates;          // 地形模板（MAP-02）；为空时用随机墙段

@@ -107,13 +107,11 @@ namespace StarStaker.Sim.Tests
             Vec2 a = s.E[p].M.Pos; Vec2 dir = (t.CommandDoorOut - t.CommandDoor).Normalized;
             for (int k = 0; k < r.TickHz / 2; k++) { s.SubmitInput(p, InputCmd.From(dir, 0f, 0), seq++, 0, -1f); s.Step(); }
             Assert.InRange((s.E[p].M.Pos - a).Len, r.Units[Rifle].Speed * 0.5f * 0.8f, r.Units[Rifle].Speed * 0.5f * 1.05f);
-            // 无敌期间：小怪打不动他；按攻击打不出去
+            // 无敌期间：小怪打不动他（按攻击会解除无敌，TPL-R83：放到这条测试的最后看）
             int g = Native(s, r.Pve.NativeGrunt, s.E[p].M.Pos.X + dir.X * 1.2f, s.E[p].M.Pos.Z + dir.Z * 1.2f);
             Stand(s, p, 4);
             Assert.Equal(full, s.E[p].Shield); Assert.True(s.E[p].M.SafeLeft > 0);
             s.E[g].Alive = false;
-            Press(s, p, 0f, InputCmd.Light, 5);
-            Assert.Equal(0, s.E[p].M.AttackCd); Assert.Equal(0, s.E[p].M.WindLeft); Assert.Equal(0, s.ProjCount);
             // 回屋里再出来：还是那一份接着数，不重新给
             int left = s.E[p].M.SafeLeft;
             WalkIn(s, p);
@@ -142,6 +140,11 @@ namespace StarStaker.Sim.Tests
             Assert.True(s.E[p].Alive); Assert.True(s.Sheltered(p));
             WalkOut(s, p);
             Assert.InRange(s.E[p].M.SafeLeft, s.Ticks(c.SafeSec) - 3 * r.TickHz, s.Ticks(c.SafeSec));
+            // 还在门口的无敌里按攻击：无敌当场解除，这一下照常打出去（TPL-R83；原来这里查的是“按攻击打不出去”）
+            int shots = s.ProjCount;
+            Press(s, p, 0f, InputCmd.Light, 5);
+            Assert.Equal(0, s.E[p].M.SafeLeft);
+            Assert.True(s.E[p].M.AttackCd > 0 || s.E[p].M.WindLeft > 0 || s.ProjCount > shots, "attacking ends the protection and the attack goes out");
         }
 
         // ARC-R352：“全部指挥室被毁就不能复活”；ARC-R362：指挥室被毁、玩家全倒下“不算，继续到时间到”

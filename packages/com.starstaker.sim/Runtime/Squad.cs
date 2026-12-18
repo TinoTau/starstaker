@@ -168,12 +168,22 @@ namespace StarStaker.Sim
         /// <summary>每方的出生点（[阵营][第几个]）；每个座位选的是第几个。</summary>
         public Vec2[][] SquadSpawns = new Vec2[0][];
         public int[] SpawnChoice = new int[0];
+        /// <summary>产区 PvP：“自动挑”的序号（线上也是这个数）。</summary>
+        public const int AutoSpawn = 255;
+        /// <summary>这个座位选的复活点；产区 PvP 里没选过是 -1（自动）。</summary>
+        public int SpawnChoiceOf(int slot) { return slot >= 0 && slot < SpawnChoice.Length ? SpawnChoice[slot] : -1; }
 
         /// <summary>玩家选出生点（SQD-11）：下一次出生（入场、复活）时生效。不是自己一方有的序号就不理。</summary>
+        /// 产区 PvP（TPL-R80“给几个固定的复活点”）：同一条指令；没选过、或选了 AutoSpawn 的人去附近对方玩家最少的那一个（FixedSpawn）。
         public void SubmitSpawnChoice(int entity, int point)
         {
             if ((uint)entity >= (uint)Count || E[entity].Kind != EntityKind.Player || SlotOf[entity] < 0) return;
             int f = E[entity].Faction;
+            if (Rules.Pve.Pvp)
+            {
+                if (SpawnChoice.Length != SlotEntity.Length) { SpawnChoice = new int[SlotEntity.Length]; for (int s = 0; s < SpawnChoice.Length; s++) SpawnChoice[s] = -1; }
+                if (point == AutoSpawn) { SpawnChoice[SlotOf[entity]] = -1; return; }
+            }
             if ((uint)f >= (uint)SquadSpawns.Length || SquadSpawns[f] == null || (uint)point >= (uint)SquadSpawns[f].Length) return;
             SpawnChoice[SlotOf[entity]] = point;
         }
@@ -224,9 +234,8 @@ namespace StarStaker.Sim
         /// </summary>
         void ShowdownRobots()
         {
-            var env = Rules.Weapons[MatchRuleSet.WeaponEnvironment];
             for (int i = 0; i < Count; i++)
-                if (E[i].Kind == EntityKind.Robot && E[i].Alive) Damage(-1, -1, 0, i, env, 1e9f, 0, 0, -1);
+                if (E[i].Kind == EntityKind.Robot && E[i].Alive) EnvDamage(i, 1e9f);
             for (int f = 0; f < Pods.Length; f++) { Pods[f].Charges = 0; Pods[f].Remaining = 0; }
             drops.Clear();
         }

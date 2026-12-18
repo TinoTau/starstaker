@@ -23,6 +23,16 @@ namespace StarStaker.Sim
         public BuildingSet FortWallBits;           // 哪几栋是外墙（其余是功能设施）；由蓝图决定，不变
         public BuildingSet FortDefenderBits;       // 哪几栋归守方玩家；其余归土著（Pve.Fort.NativeParts，TPL-R55）。别的对局是全部
         public bool FortBuildingIsNative(int b) { return (uint)b < (uint)FortBuildings && !FortDefenderBits.Has(b); }
+        /// <summary>
+        /// 守方自己的第一座还立着（不是废墟）的 kind 设施是哪一栋；没有返回 -1。没电、被渗透的也算立着。留下来的机器人、车停在它旁边，车位、展示位在它门口
+        /// （土著的不算，TPL-R58）。模拟（ZoneKeep）和客户端（FortParking.Find）用的是这同一段。
+        /// </summary>
+        public int StandingFacility(FacilityKind kind)
+        {
+            if (!HasFort) return -1;
+            for (int b = 0; b < Fort.Units.Length; b++) if (Fort.Units[b].Kind == kind && FortBuildingAlive(b) && !FortBuildingIsNative(b)) return b;
+            return -1;
+        }
         public bool FortBuildingAlive(int b) { return FortBuildingMask.Has(b); }
 
         // ---- 门（ARC-R305、R307）：堡垒蓝图里的门零件，第 k 扇是 FortDoorPart[k] 号零件。开着的门不挡路、不挡弹道；关着的就是一块墙 ----
@@ -229,7 +239,7 @@ namespace StarStaker.Sim
             if (FortBuildingAloft(b, out aloft))   // 浮在空中的、粘着浮空组件的外墙：入口在它的光柱地面那一头（ARC-R411、R419；有几件就有几处，这里给第一处）
                 for (int k = 0; k < FortFloatPart.Length; k++) if (Fort.UnitOfSolid[FortFloatPart[k]] == b && (FortFloatsGone & (1 << k)) == 0) return FortColumnBase(k);
             var u = Fort.Units[b];
-            Vec2 c = new Vec2((u.Min.X + u.Max.X) * 0.5f, (u.Min.Z + u.Max.Z) * 0.5f);
+            Vec2 c = u.Centre;
             Vec2 d = c - FortCentre;
             float len = (float)Math.Sqrt(d.X * d.X + d.Z * d.Z);
             d = len > 1e-4f ? new Vec2(d.X / len, d.Z / len) : new Vec2(0f, 1f);
@@ -280,9 +290,8 @@ namespace StarStaker.Sim
         {
             for (int w = 0; w < FortBuildings; w++)
             {
-                var u = Fort.Units[w];
-                float cx = (u.Min.X + u.Max.X) * 0.5f, cz = (u.Min.Z + u.Max.Z) * 0.5f;
-                if (FortBuildingIsWall(w) && cx >= FortCentre.X == east && cz >= FortCentre.Z == north) return w;
+                Vec2 c = Fort.Units[w].Centre;
+                if (FortBuildingIsWall(w) && c.X >= FortCentre.X == east && c.Z >= FortCentre.Z == north) return w;
             }
             return -1;
         }

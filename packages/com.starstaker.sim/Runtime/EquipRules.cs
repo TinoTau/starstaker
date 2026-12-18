@@ -84,7 +84,7 @@ namespace StarStaker.Sim
         /// 防具是他那种副武器的一套（side：A 套 0、B 套 1）里的 SetPiecesMax 件，从这一套的第 first 件起转着取；
         /// 项链是一条指定他这种主武器的特性项链（清单里合适的那些里的第 trait 条，转着取；没有合适的就不戴）。全部取自装备清单，随机数由调用的一方给。
         /// </summary>
-        public Loadout BotOutfit(int unit, int secondary, int side, int first, int trait)
+        public Loadout BotOutfit(int unit, int secondary, int side, int first, int trait, int setPieces = -1, bool necklace = true)
         {
             var pieces = new System.Collections.Generic.List<Item>(); var necklaces = new System.Collections.Generic.List<Item>();
             MainWeapon mine = CrossRules.OfUnit(unit);
@@ -103,8 +103,9 @@ namespace StarStaker.Sim
             }
             var lo = new Loadout { Secondary = secondary };
             lo.Items[(int)Slot.Weapon] = Loadout.Parse(WeaponItem(unit)).Items[(int)Slot.Weapon]; // 手上的主武器也是清单里的一件实物
-            for (int k = 0; k < pieces.Count && k < SetPiecesMax; k++) { var it = pieces[(first + k) % pieces.Count]; lo.Items[(int)it.Slot] = it; }
-            if (necklaces.Count > 0) lo.Items[(int)Slot.Necklace] = necklaces[trait % necklaces.Count];
+            int wear = setPieces < 0 ? SetPiecesMax : Math.Min(setPieces, SetPiecesMax);   // 对手档案：套装只穿几件（不给是穿满）、不戴项链
+            for (int k = 0; k < pieces.Count && k < wear; k++) { var it = pieces[(first + k) % pieces.Count]; lo.Items[(int)it.Slot] = it; }
+            if (necklace && necklaces.Count > 0) lo.Items[(int)Slot.Necklace] = necklaces[trait % necklaces.Count];
             return lo;
         }
         public int SetPiecesMax = 4;                // 一套最多算 4 件（最高的效果是 4 件；第 5 件不再有别的效果）

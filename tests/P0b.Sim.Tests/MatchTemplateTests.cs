@@ -51,7 +51,7 @@ namespace StarStaker.Sim.Tests
             foreach (string name in MatchRuleSet.Names)
             {
                 var t = MatchRuleSet.TemplateOf(name); var r = MatchRuleSet.Create(name);
-                Assert.Equal(t.Contest == ContestKind.Pve, r.Pve.Enabled);
+                Assert.Equal(t.Contest == ContestKind.Pve || (t.Ground == GroundKind.Zone && t.Contest == ContestKind.Pvp), r.Pve.Enabled);   // 产区对局：主动 PvE，和产区 PvP（r442，同一套）
                 Assert.Equal(t.Win == WinKind.Squad, r.Squad.Active);
                 if (t.Win == WinKind.None) Assert.Equal("none", r.WinEvaluator);
                 if (t.Win == WinKind.CageRounds) { Assert.Equal(180f, r.RoundSec); Assert.Equal(10, r.RoundsPerTerrain); }
@@ -119,14 +119,16 @@ namespace StarStaker.Sim.Tests
             Assert.Throws<ArgumentException>(() => MatchRuleSet.Create(zonePvp(new[] { landlord() })));
             // 堡垒的主人却是进攻方
             Assert.Throws<ArgumentException>(() => MatchRuleSet.Create(zonePvp(new[] { new TemplateSide { Who = SideWho.Players, Role = SideRole.Attack, Seats = 4, Ship = true, OwnsFort = true }, attacker(true) })));
-            // 地主守、别人乘运输船进攻：模版是成立的（对局本身——登陆、打什么算赢、结算——还没有做）
+            // 两方进攻（r442：产区 PvP 是地主一方对进攻的一方）
+            Assert.Throws<ArgumentException>(() => MatchRuleSet.Create(zonePvp(new[] { landlord(), attacker(true), attacker(true) })));
+            // 地主守、别人乘运输船进攻：模版是成立的（对局本身见 ZonePvpTests）
             var r = MatchRuleSet.Create(zonePvp(new[] { landlord(), attacker(true) }));
-            Assert.Equal(2, r.Factions.Length); Assert.Equal(SidePlace.CommandRoom, r.Factions[0].Place);
-            // 现有的名字里没有产区上的 PvP；名字里带 zone 的那三个测试场景不是产区
+            Assert.Equal(2, r.Factions.Length); Assert.Equal(SidePlace.CommandRoom, r.Factions[0].Place); Assert.Equal(SidePlace.OwnShip, r.Factions[1].Place);
+            // 现有的名字里产区上的 PvP 只有 pvp-zone 一个（r442 以前一个都没有）；名字里带 zone 的那三个测试场景不是产区
             foreach (string name in MatchRuleSet.Names)
             {
                 var t = MatchRuleSet.TemplateOf(name);
-                Assert.False(t.Ground == GroundKind.Zone && t.Contest == ContestKind.Pvp, name);
+                Assert.Equal(name == "pvp-zone", t.Ground == GroundKind.Zone && t.Contest == ContestKind.Pvp);
                 if (name.StartsWith("zone-4v4")) { Assert.Equal(GroundKind.Walls, t.Ground); Assert.False(MatchRuleSet.Create(name).LandformTerrain); }
             }
         }
@@ -150,7 +152,7 @@ namespace StarStaker.Sim.Tests
                 if (e.ZoneSwappable) swappable.Add(e.Key);
                 if (e.ZonePve) zonePve.Add(e.Key);
             }
-            Assert.Equal(new[] { "pve", "infiltration", "visit" }, swappable.ToArray());
+            Assert.Equal(new[] { "pve", "pvp", "infiltration", "visit" }, swappable.ToArray());   // 产区 PvP 也换得了产区数据（zone=：打的是地主存着的那一座）
             Assert.Equal(new[] { "pve", "infiltration" }, zonePve.ToArray());
             var z = ColonyWorld.Of("Enceladus", 5);
             Assert.Equal(ColonyWorld.RuleName(z), MatchEntries.Find("colony").RuleSetFor(null, null, z));

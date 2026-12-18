@@ -68,7 +68,7 @@ namespace StarStaker.P0c
                 view.DrawMarker(at, dim == Pickup.FlaskCharge ? new Color(1f, 0.35f, 0.4f) : RogColors[dim % 3], 0.7f);
             }
             view.DrawIn(view.Room);
-            if (g.Squad && g.SpawnPoints != null)
+            if ((g.Squad || ZonePvpMatch) && g.SpawnPoints != null && g.SpawnPoints.Length > 1)
                 for (int k = 0; k < g.SpawnPoints.Length; k++)   // 己方的出生点：地上一个标记，选中的那个更亮（占位的画法）
                     view.DrawMarker(new Vector3(g.SpawnPoints[k].X, GroundY(g.SpawnPoints[k].X, g.SpawnPoints[k].Z), g.SpawnPoints[k].Z), k == g.SpawnChoice ? new Color(0.4f, 1f, 0.5f) : new Color(0.8f, 0.8f, 0.8f), k == g.SpawnChoice ? 1.2f : 0.8f);
             if (g.Squad && core.Rules.Squad.HasFlag)

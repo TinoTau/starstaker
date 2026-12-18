@@ -114,6 +114,7 @@ namespace StarStaker.Sim
 
         // ---- 肉鸽元素（GDD-04-R010；来源是 PVE-74：小怪概率掉，精英必掉）----
         public float ElementDropChance = 0.05f;  // 占位：每只小怪掉一个元素的概率
+        public float RobotElementChance = 0.1f;  // 占位（TPL-R78“具体掉落速度需要经过测试来调整”）：有机器人的 PvP 里，对方的一台机器人被打掉时掉一个元素的概率
         public int EliteElements = 1;            // 每只精英掉这么多个（总数到了上限就不掉）
         /// <summary>一局最多掉这么多个元素（PVE-83）：单人 15 个，够两个 6 级加一个 3 级；每多一个人多 50%。</summary>
         public int MaxElementsSolo = 15;

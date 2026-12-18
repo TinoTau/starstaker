@@ -76,7 +76,7 @@ namespace StarStaker.Sim.Tests
             var spent = s.RepairSpentOf[s.SlotOf[me]];
             Assert.Contains(spent, v => v > 0.999f);                       // 有一种素材正好花完了 1 份
             foreach (float v in spent) Assert.True(v <= 1.0001f);          // 哪一种都没有超支
-            Assert.InRange(Health(s, 0), 0.501f, 0.75f);                    // 修了一点，没修满
+            Assert.Equal(0.60f, Health(s, 0), 3);                           // 修了一点，没修满（花完 1 份修到 0.60，确定的数；审查第四节：原来是 0.501 至 0.75）
             Assert.False(s.FortRepairMask.Has(0));   // 修不动了：不亮标志
             float stopped = Health(s, 0);
             for (int k = 0; k < s.Rules.TickHz; k++) { Put(s, me, u.Max.X + 1f, (u.Min.Z + u.Max.Z) * 0.5f); s.Step(); }
@@ -173,6 +173,33 @@ namespace StarStaker.Sim.Tests
             z.Health = null; z.AutoRepair = false;
             back = ZoneState.Parse(z.ToText());
             Assert.False(back.AutoRepair); Assert.Null(back.Health);
+        }
+
+        // 谁修谁付，两个人（TPL-R35；审查第四节“只测了一个人”）：只有一个人在旁边，记在他的账上；两个人都在，按席位先后第一个付得起的人付；
+        // 前面那个人仓库空了，换后面的人付
+        [Fact]
+        public void WithTwoPlayersTheFirstOneBesideTheBuildingWhoCanPayPays()
+        {
+            int n = Buildings;
+            var tuning = new[] { "Pve.Fort.StartHealth=" + Repeat("0.5", n), "Pve.SpawnBasePerSec=0", "Pve.SpawnRampPerMin=0", "Pve.Animals.FirstSec=100000",
+                "Pve.EliteEverySec=50000", "Pve.HurricaneEverySec=100000", "Pve.Fort.WeaponsFire=false", "Pods.ProduceEverySec=100000" };
+            var r = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = 3, TerrainSeed = 1, CivLevel = 1, Party = 2, DynamicJoin = true, Tuning = tuning });
+            var s = new Simulation(r);
+            int a = Outdoors.Out(s, s.JoinPlayer(0, MatchRuleSet.UnitRifle)), b = Outdoors.Out(s, s.JoinPlayer(0, MatchRuleSet.UnitRifle));
+            s.SetWarehouse(a, Enumerable.Repeat(1, r.Materials.Length).ToArray()); s.SetWarehouse(b, Enumerable.Repeat(1000, r.Materials.Length).ToArray());   // a 只带了每种 1 份
+            Assert.True(s.SlotOf[a] < s.SlotOf[b]);
+            var u = s.Terrain.Fort.Units[0];
+            float x = u.Max.X + 1f, z = (u.Min.Z + u.Max.Z) * 0.5f, far = u.Max.X + 60f;
+            Func<int, float> spent = e => s.RepairSpentOf[s.SlotOf[e]].Sum();
+            Action<bool, bool> second = (nearA, nearB) => { for (int k = 0; k < s.Rules.TickHz; k++) { Put(s, a, nearA ? x : far, z); Put(s, b, nearB ? x : far, z); s.Step(); } };
+            for (int k = 0; k < 3; k++) s.Step();
+            second(false, true);   // 只有 b 在旁边：b 付
+            Assert.Equal(0f, spent(a)); float bOnly = spent(b); Assert.True(bOnly > 0f);
+            second(true, true);    // 两个人都在：席位在前的 a 付，b 不再花
+            Assert.True(spent(a) > 0f); Assert.Equal(bOnly, spent(b), 4);
+            for (int k = 0; k < 4; k++) second(true, true);   // a 带的那 1 份花完了：换 b 付
+            Assert.Contains(s.RepairSpentOf[s.SlotOf[a]], v => v > 0.999f); foreach (float v in s.RepairSpentOf[s.SlotOf[a]]) Assert.True(v <= 1.0001f);
+            Assert.True(spent(b) > bOnly);
         }
     }
 }

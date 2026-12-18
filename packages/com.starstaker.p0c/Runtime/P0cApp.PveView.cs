@@ -135,7 +135,7 @@ namespace StarStaker.P0c
             if (inf.Mode == InfiltrationMode.None || t == null || !t.HasFort || health01 == null) return;
             for (int b = 0; b < t.Fort.Units.Length && b < health01.Length; b++)
             {
-                if (!Simulation.EntranceOpenFor(inf.Mode, t.Fort.Units[b], health01[b] > 0f, down != null && b < down.Length ? down[b] : BuildingDown.None)) continue;
+                if (!Simulation.EntranceOpenFor(core.Rules, t, b, health01[b] > 0f, down != null && b < down.Length ? down[b] : BuildingDown.None)) continue;
                 if (!t.FortEntranceReachable(b)) continue;   // 浮着的建筑里只有粘着浮空组件的外墙能从地面进（ARC-R419）
                 var c = new Vec2((t.Fort.Units[b].Min.X + t.Fort.Units[b].Max.X) * 0.5f, (t.Fort.Units[b].Min.Z + t.Fort.Units[b].Max.Z) * 0.5f);
                 int g; bool aloft = t.FortLift.Length > 0 && t.FortBuildingAloft(b, out g);

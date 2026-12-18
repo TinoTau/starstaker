@@ -63,7 +63,7 @@ namespace StarStaker.Sim
         /// <summary>这名玩家此刻站在守方那艘运输船旁（占领无主产区的那一局；船还在）。</summary>
         public bool AtClaimShip(int player)
         {
-            return PveShipEntity >= 0 && E[PveShipEntity].Alive && E[player].Alive && E[player].M.Room == Terrain.MainRoom && Terrain.AtShip(E[player].M.Pos);
+            return PveShipEntity >= 0 && Rules.Pve.Warehouse && E[PveShipEntity].Alive && E[player].Alive && E[player].M.Room == Terrain.MainRoom && Terrain.AtShip(E[player].M.Pos);
         }
 
         public void SubmitInteract(int entity) { cmds.Add(new Cmd { Kind = CmdKind.Interact, Robot = entity }); }
@@ -83,7 +83,7 @@ namespace StarStaker.Sim
                 for (int m = 0; m < MaterialsOf[q].Length; m++) { moved += MaterialsOf[q][m]; StoredOf[q][m] += MaterialsOf[q][m]; MaterialsOf[q][m] = 0; }
                 if (moved == 0) return;
                 BagSerial[q]++;
-                if (Events != null) { var e = new MatchEvent { Tick = Tick, Type = MatchEventType.Stored, A = player, C = moved, X = E[player].M.Pos.X, Z = E[player].M.Pos.Z }; Events.OnEvent(in e); }
+                Emit(MatchEventType.Stored, player, 0, E[player].M.Pos, moved);
                 return;
             }
             int k = PortalUnder(player);
@@ -93,6 +93,16 @@ namespace StarStaker.Sim
             E[player].M.Vel = new Vec2(0f, 0f); E[player].M.VelY = 0f;
             E[player].M.Warps = (byte)((E[player].M.Warps + 1) & MotorState.WarpMask);   // 客户端预测不做传送：靠这个认出是服务器送走的（与传送装置同一条）
             Emit(MatchEventType.PortalUsed, player, k, to);
+        }
+
+        /// <summary>这名玩家没打完就走、背包和投进去的素材、钱已经带出对局（ARC-R364）：席位上清零，同一个人再进这个席位不会再带一次。</summary>
+        public void EmptyPockets(int player)
+        {
+            int q = SlotOf[player];
+            if (q < 0) return;
+            Array.Clear(MaterialsOf[q], 0, MaterialsOf[q].Length);
+            if (StoredOf != null) Array.Clear(StoredOf[q], 0, StoredOf[q].Length);
+            CoinsOf[q] = 0;
         }
 
         /// <summary>这个席位带出对局的素材：背包里的加上存进储物箱的（ARC-R363）。</summary>

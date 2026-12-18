@@ -22,6 +22,11 @@ namespace StarStaker.P0c
             var kb = Keyboard.current;
             var mouse = Mouse.current;
             var ts = Touchscreen.current;
+            if (mouse != null) TrackPress(mouse);
+            if (parkingOpen) PrepareThumbs();   // 停车场菜单的模型图：每帧在这里备好（不靠键盘那一段：手机上没有键盘）
+            // 交互键 G、或点屏幕上的“投入”按钮（P0cApp.Hud.cs）：在指挥室里，站在储物箱旁是存素材，站在传送门上是传送；占领时站在船边是把素材投进船（ARC-R375、TPL-R20）
+            ZonePvpSend();   // 产区 PvP：屏幕上“投运兵舱”“从车间出兵”的按钮
+            if (depositTap) { depositTap = false; if ((InCommandRoom || AtClaimShip) && core.Entity >= 0) { int gn = core.WriteInteract(sendBuf); NetSend(sendBuf, gn); } }
             if (kb != null)
             {
                 float x = (kb.dKey.isPressed ? 1 : 0) - (kb.aKey.isPressed ? 1 : 0);
@@ -34,7 +39,7 @@ namespace StarStaker.P0c
                 if (kb.bKey.wasPressedThisFrame && core.Rules != null && core.Rules.Pve.Active && core.Entity >= 0) { int bn = core.WriteBeacon(sendBuf, core.Predicted.Pos); NetSend(sendBuf, bn); } // PvE：把信标放到自己脚下
                 // 交互键 G（ARC-R375）：在指挥室里，站在储物箱旁是存素材，站在传送门上是传送
                 bool parkingKey = ParkingKeys(kb);   // 产区的停车场：车位旁按 G 开菜单（TPL-R44）；这一下 G 归停车场
-                if (!parkingKey && kb.gKey.wasPressedThisFrame && (InCommandRoom || AtClaimShip)) { int gn = core.WriteInteract(sendBuf); NetSend(sendBuf, gn); }
+                if (!parkingKey && kb.gKey.wasPressedThisFrame && (InCommandRoom || AtClaimShip)) depositTap = true;
                 if (InStation) StationKeys(kb);
                 if (CameByShip && !parkingKey) ZoneShipKeys(kb);   // 产区里：船边按 G 回空间站，指挥室里按 G 开 PvE（STN-R35、R37）   // 空间站：走到功能物件跟前按 G；去向面板开着时按 1 至 4 选（V0.27.5）
                 if (kb.qKey.wasPressedThisFrame) flyDir = -1;
@@ -75,7 +80,7 @@ namespace StarStaker.P0c
             bool commanding = ReadCommandInput(kb, mouse, ts);
             bool close = CloseView && mouse != null && kb != null;
             bool choosing = ColumnAsksMe();   // 站在光柱图案里等着点图示（ARC-R425、R427）：放开鼠标让他点，这时不出手
-            bool wantLock = close && !showScore && !choosing && !stationLeaveOpen && !(InStation && gearOpen) && !zonePveOpen && !zoneShipOpen && !parkingOpen;   // 空间站里开着去向面板、换装备的界面：放开鼠标
+            bool wantLock = close && !showScore && !choosing && !stationLeaveOpen && !(InStation && gearOpen) && !zonePveOpen && !zoneShipOpen && !parkingOpen && !buildPanel && !BuildBusy;   // 建造的面板、放置和拆除时也放开鼠标：按钮点得到（审查 S8）   // 空间站里开着去向面板、换装备的界面：放开鼠标
             Cursor.lockState = wantLock ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = !wantLock;
             if (close)
@@ -175,7 +180,9 @@ namespace StarStaker.P0c
                     }
                 }
                 // 当场建造的虚影放在哪（P0cApp.Build.cs）：鼠标射线和自己身体中心那层地面的交点。不用上面的瞄准吸附（TPL-R30：虚影不跟着准星吸到土著身上）
-                Vector3 gro = meInv * (ray.origin - meW), grd = meInv * ray.direction;
+                // 近景视角下放置、拆除时鼠标是放开的（审查 S8），视角转不了：虚影跟着鼠标指针，不跟屏幕中心的准星（不然准星指着天就永远放不了）
+                var gray = close && !wantLock ? cam.ScreenPointToRay(mouse.position.ReadValue()) : ray;
+                Vector3 gro = meInv * (gray.origin - meW), grd = meInv * gray.direction;
                 aimGroundOk = !SideView && Mathf.Abs(grd.y) > 1e-4f && -gro.y / grd.y > 0f;
                 if (aimGroundOk)
                 {
@@ -196,8 +203,8 @@ namespace StarStaker.P0c
                 }
                 bool arcWeapon = core.Rules.Weapons[core.Rules.UnitDefAt(core.Unit).Weapon].ArcGravity > 0f;
                 // 装备界面开着的时候，鼠标是在点界面，不出手
-                if (mouse.leftButton.isPressed && GUIUtility.hotControl == 0 && !gearOpen && !commanding && !choosing && !BuildBusy && !buildPanel) inButtons |= InputCmd.Light;   // 正在放建筑、正在拆、开着兑换面板：左键是放下、拆掉、点界面
-                if (mouse.rightButton.isPressed && !arcWeapon && !gearOpen && !commanding) inButtons |= InputCmd.Heavy; // 榴弹炮没有重击
+                if (MouseFires(mouse) && !gearOpen && !commanding && !choosing && !BuildBusy && !buildPanel) inButtons |= InputCmd.Light;   // 正在放建筑、正在拆、开着兑换面板：左键是放下、拆掉、点界面
+                if (mouse.rightButton.isPressed && !arcWeapon && !gearOpen && !commanding && !choosing && !BuildBusy && !buildPanel) inButtons |= InputCmd.Heavy; // 榴弹炮没有重击
 #if UNITY_EDITOR
                 // 测试键（只在编辑器里有）：J 等于按住左键，K 等于按住右键。远程操作电脑做测试时按不住鼠标右键，蓄力重击只能这样测
                 if (kb != null && kb.jKey.isPressed && !gearOpen && !commanding) inButtons |= InputCmd.Light;
@@ -228,6 +235,7 @@ namespace StarStaker.P0c
                 bool began = t.press.wasPressedThisFrame;
                 if (began)
                 {
+                    if (OnBuildBar(p)) { uiTouch = id; continue; }   // 按在上方那排建造按钮上：这一下是点按钮，不当作摇杆
                     if (DodgeRect.Contains(p)) { dodgeLatch = true; continue; }
                     if (GearRect.Contains(p)) { gearOpen = !gearOpen; continue; }
                     if (SecondaryRect.Contains(p)) { secondaryTouch = id; continue; }
@@ -237,6 +245,7 @@ namespace StarStaker.P0c
                     if (p.x < Screen.width * 0.5f && moveTouch < 0) { moveTouch = id; moveOrigin = p; }
                     else if (p.x >= Screen.width * 0.5f && aimTouch < 0) { aimTouch = id; aimOrigin = p; }
                 }
+                if (id == uiTouch) { uiSeen = true; continue; }
                 if (id == heavyTouch) { inButtons |= InputCmd.Heavy; heavySeen = true; continue; }
                 if (id == secondaryTouch) { inButtons |= InputCmd.Secondary; secondarySeen = true; continue; }
                 if (id == moveTouch)
@@ -249,7 +258,7 @@ namespace StarStaker.P0c
                 {
                     aimSeen = true;
                     Vector2 d = p - aimOrigin;
-                    if (d.magnitude > dead) { inAim = Mathf.Atan2(d.y, d.x); inButtons |= InputCmd.Light; }
+                    if (d.magnitude > dead) { inAim = Mathf.Atan2(d.y, d.x); if (!BuildBusy && !buildPanel) inButtons |= InputCmd.Light; }   // 正在放、正在拆、开着兑换面板：瞄准摇杆只是转虚影的朝向，不出手（审查 12-17 第三节）
                 }
             }
             if (!moveSeen) moveTouch = -1;
@@ -258,8 +267,38 @@ namespace StarStaker.P0c
             heavySeen = false;
             if (!secondarySeen) secondaryTouch = -1;
             secondarySeen = false;
+            if (!uiSeen) uiTouch = -1;
+            uiSeen = false;
         }
 
-        int heavyTouch = -1; bool heavySeen;
+        int heavyTouch = -1; bool heavySeen; int uiTouch = -1; bool uiSeen;
+
+        // ---- 左键出手（审查 12-17 第三节“点新按钮那一帧会开一枪”）
+        // “这一下左键按下归界面还是归场地”只有这一处（TrackPress）：开火（MouseFires）、放下一栋、拆掉一栋、摆机器人（BuildClick）都问它。
+        // 界面（OnGUI）收到按下和新输入系统报“这一帧按下”不一定在同一帧：Unity 里看到界面先收到、新输入系统晚一两帧（2026-12-18 r441 的 trace）。
+        // 所以不按帧对，按时刻对：按下以后读到的那一帧，往前 GuiPressWindowSec 以内界面接走过一次按下，这一下就算点在界面上。
+        int pressFrame = -1; bool pressOnGui, pressLanded; float guiPressAt = float.NegativeInfinity;
+        const float GuiPressWindowSec = 0.2f;
+
+        /// <summary>每帧一次（ReadInput 开头）。pressLanded：刚按下的那一下落在场地上（不在界面上），只在按下后紧接着的那一帧为真。</summary>
+        void TrackPress(Mouse mouse)
+        {
+            var b = mouse.leftButton;
+            pressLanded = false;
+            if (b.wasPressedThisFrame) { pressFrame = Time.frameCount; pressOnGui = false; return; }   // 这一帧的界面还没画：下一帧再定
+            if (pressFrame >= 0)
+            {
+                pressOnGui = GUIUtility.hotControl != 0 || Time.unscaledTime - guiPressAt <= GuiPressWindowSec;
+                pressLanded = !pressOnGui && Time.frameCount == pressFrame + 1;   // 隔了几帧才读到（播镜头时不读输入）：这一下作废，不在很久以后补一枪
+                pressFrame = -1;
+            }
+            else if (!b.isPressed) pressOnGui = false;
+        }
+
+        /// <summary>左键此刻算不算出手：落在场地上的那一下（按下又松开得很快的也算），或者不在界面上按住不放。</summary>
+        bool MouseFires(Mouse mouse) { return pressLanded || (pressFrame < 0 && mouse.leftButton.isPressed && !pressOnGui && GUIUtility.hotControl == 0); }
+
+        /// <summary>界面这一帧接走了一次鼠标按下（OnGUI 末尾调）：按钮接了按下的事件会把它标成 Used。</summary>
+        void NoteGuiPress(bool mouseDown) { if (mouseDown && Event.current.type == EventType.Used) guiPressAt = Time.unscaledTime; }
     }
 }

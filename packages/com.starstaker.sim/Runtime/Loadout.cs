@@ -235,11 +235,10 @@ namespace StarStaker.Sim
                     // 换了主武器：出手相关的运动状态清零（弹匣、热量、前摇、连发、势能、连招、蓄力），位置与移动不动
                     ChangeUnit(player, weapon.Unit);
                 }
-                // 这把武器自带的肉鸽等级（R005）；测试用的开局等级（Growth.Start…）比它高时取高的，和开局时一样
-                var g = Rules.Growth;
-                RogMain[q][Rog.Range] = (byte)Math.Max(standard ? 0 : weapon.RogRange, Math.Max(g.StartMainLevel, g.StartRange));
-                RogMain[q][Rog.Speed] = (byte)Math.Max(standard ? 0 : weapon.RogSpeed, Math.Max(g.StartMainLevel, g.StartSpeed));
-                RogMain[q][Rog.Track] = (byte)Math.Max(standard ? 0 : weapon.RogTrack, Math.Max(g.StartMainLevel, g.StartTrack));
+                // 这把武器自带的肉鸽等级（R005）；开局等级（整局的 Growth.Start…、这个席位自己的 SetSeatLevels）比它高时取高的，和开局时一样
+                RogMain[q][Rog.Range] = (byte)Math.Max(standard ? 0 : weapon.RogRange, SeatStartMain(q, Rog.Range));
+                RogMain[q][Rog.Speed] = (byte)Math.Max(standard ? 0 : weapon.RogSpeed, SeatStartMain(q, Rog.Speed));
+                RogMain[q][Rog.Track] = (byte)Math.Max(standard ? 0 : weapon.RogTrack, SeatStartMain(q, Rog.Track));
             }
             var necklace = lo.Items[(int)Slot.Necklace];
             SetCross(player, !standard && necklace != null && !necklace.SetNecklace ? necklace.CrossTrait : -1); // 特性项链的交叉特性：手上的主武器正是它指定的那种才生效

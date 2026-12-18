@@ -150,6 +150,7 @@ namespace StarStaker.P0c
         }
 
         /// <summary>PvE 对局的信息界面。</summary>
+        bool depositTap;   // 这一帧要按一下交互（投入素材）：G 键或屏幕上的按钮（下一帧 ReadInput 里发出去）
         void HudPve(float w, float h)
         {
             ClayStyles();
@@ -163,24 +164,44 @@ namespace StarStaker.P0c
             // ---- 左上：对局状态 ----
             Panel(new Rect(12f, 12f, 244f, 124f));
             float y = 22f;
-            Row(24f, ref y, 220f, T("civ", "文明"), rules.Pve.CivLevel + "  " + rules.Landform);
-            Row(24f, ref y, 220f, T("time left", "剩余时间"), (left / 60).ToString("00") + ":" + (left % 60).ToString("00"));
-            Row(24f, ref y, 220f, T("chief", "首领"), pv.Phase == PvePhase.Swarm ? "in " + Clock(Mathf.Max(0, left - (int)rules.Pve.BossLastSec)) : pv.Phase == PvePhase.Boss ? "ON THE FIELD" : pv.Phase == PvePhase.None ? "waiting" : "-");
-            Row(24f, ref y, 220f, T("monsters", "怪物"), pv.Monsters.ToString());
-            Row(24f, ref y, 220f, T("robots", "机器人"), pv.Robots + " / " + rules.Pods.TotalUnits + "   pod " + pv.PodWaiting);
+            int bars = pv.BarId == null ? 0 : pv.Bars;   // 在场的首领几只（每只一条血条）
+            bool natives = rules.Pve.HasNativeFort;   // 进攻占领有土著堡垒的产区（TPL-R55）：首领是驻军，守在指挥室旁，不是倒计时登场
+            if (rules.Pve.Pvp) ZonePvpRows(ref y, left);   // 产区 PvP：攻守、决战、外墙、船（P0cApp.ZonePvp.cs）
+            else
+            {
+                Row(24f, ref y, 220f, T("civ", "文明"), rules.Pve.CivLevel + "  " + rules.Landform);
+                Row(24f, ref y, 220f, T("time left", "剩余时间"), rules.Pve.Timed ? (left / 60).ToString("00") + ":" + (left % 60).ToString("00") : T("no limit", "不限时"));   // 有土著堡垒的占领局不限时（TPL-R55）
+                Row(24f, ref y, 220f, T("chief", "首领"), natives ? (pv.Phase == PvePhase.None ? "waiting" : bars > 0 ? T("guarding", "守着指挥室") : T("defeated", "打死了"))
+                    : pv.Phase == PvePhase.Swarm ? "in " + Clock(Mathf.Max(0, left - (int)rules.Pve.BossLastSec)) : pv.Phase == PvePhase.Boss ? "ON THE FIELD" : pv.Phase == PvePhase.None ? "waiting" : "-");
+                Row(24f, ref y, 220f, T("monsters", "怪物"), pv.Monsters.ToString());
+            }
+            Row(24f, ref y, 220f, T("robots", "机器人"), pv.Robots + " / " + rules.Pods.TotalUnits + (rules.Pve.Pvp ? T("   pods ", "   可投 ") : "   pod ") + pv.PodWaiting);
 
             // ---- 顶部居中：堡垒的八个象限；首领在场时每只一条血条 ----
             const float BossBarStep = 40f;   // 每条首领血条（名字一行、条一行）占多高
-            int bars = pv.BarId == null ? 0 : pv.Bars;
             float cx = w * 0.5f - 260f;
+            if (!(rules.Pve.Pvp && !PvpDefending))   // 产区 PvP 的进攻方不看这一条（TPL-R89“3不留”）：左上角的“外墙 N / M”够了
+            {
             Panel(new Rect(cx, 12f, 520f, 54f + bars * BossBarStep));
-            int standing = 0;
-            for (int k = 0; k < pv.FortBuilding01.Length; k++) if (pv.FortBuilding01[k] > 0f) standing++;
+            // 每栋数一遍：自己这边立着几栋、共几栋（土著的不算）；土著的外墙、设施各还有几栋没拿下（Simulation.NativeBuildingTaken，和胜负同一条）
+            int standing = 0, mine = 0, wallsLeft = 0, facilitiesLeft = 0;
+            var terrain = core.Terrain;
+            for (int k = 0; k < pv.FortBuilding01.Length; k++)
+            {
+                bool native = terrain != null && terrain.HasFort && k < terrain.FortBuildings && terrain.FortBuildingIsNative(k);
+                var down = pv.FortDown != null && k < pv.FortDown.Length ? pv.FortDown[k] : StarStaker.Sim.BuildingDown.None;
+                if (native) { var u = terrain.Fort.Units[k]; if (!Simulation.NativeBuildingTaken(u, pv.FortBuilding01[k] > 0f, down)) { if (u.Class == StarStaker.Sim.PartClass.Wall) wallsLeft++; else facilitiesLeft++; } continue; }
+                mine++;
+                if (pv.FortBuilding01[k] > 0f) standing++;
+            }
             // 占领无主产区（TPL-R16）：没有堡垒，要守的是那艘运输船
+            // 船边投入素材也给一个按钮（TPL-R20 的投入键；TPL-R30、R53 考虑手机）：和停车场的提示按钮同一个位置的画法
+            if (core.Rules.Pve.Ship && AtClaimShip && GUI.Button(new Rect(w * 0.5f - 200f, h - 230f, 400f, 34f), T("put your materials into the ship (G)", "把背包里的素材投进运输船（G）"))) depositTap = true;
             if (core.Rules.Pve.Ship && pv.FortBuilding01.Length == 0) GUI.Label(new Rect(cx + 14f, 18f, 220f, 20f), (AtClaimShip ? T("G: put your materials into the ship", "G：把背包里的素材投进运输船") : T("keep your ship alive", "守住运输船：被打掉算失败")), inkBold);
-            else GUI.Label(new Rect(cx + 14f, 18f, 220f, 20f), T("fortress buildings  ", "堡垒建筑  ") + standing + " / " + pv.FortBuilding01.Length, inkBold);
+            else if (natives) GUI.Label(new Rect(cx + 14f, 18f, 340f, 20f), T("to take: walls ", "还没拿下：外墙 ") + wallsLeft + T(", facilities ", " 段、设施 ") + facilitiesLeft + T("", " 座") + T("   yours ", "   你的 ") + standing + "/" + mine, inkBold);   // 拿下土著堡垒就赢（TPL-R04、R55）
+            else GUI.Label(new Rect(cx + 14f, 18f, 220f, 20f), T("fortress buildings  ", "堡垒建筑  ") + standing + " / " + mine, inkBold);
             // 供电与耗电（统一架构 A3）：耗电超过供电时有建筑被断电
-            GUI.Label(new Rect(cx + 240f, 18f, 270f, 20f), T("power  ", "电力  ") + pv.PowerSupply + " / " + T("needed ", "需要 ") + pv.PowerDemand, inkBold);
+            GUI.Label(new Rect(cx + (natives ? 360f : 240f), 18f, natives ? 150f : 270f, 20f), T("power  ", "电力  ") + pv.PowerSupply + " / " + T("needed ", "需要 ") + pv.PowerDemand, inkBold);
             // 每栋一格：外墙在前、设施在后；格子里的字是设施的种类；断电、被渗透的在格子下面标出来（占位的画法）
             float slot = Mathf.Min(62f, 492f / Mathf.Max(1, pv.FortBuilding01.Length));
             for (int k = 0; k < pv.FortBuilding01.Length; k++)
@@ -188,8 +209,9 @@ namespace StarStaker.P0c
                 var r = new Rect(cx + 14f + k * slot, 42f, slot - 4f, 12f);
                 Fill(r, ClayGrey);
                 bool down = pv.FortDown != null && (pv.FortDown[k] & (StarStaker.Sim.BuildingDown.Unpowered | StarStaker.Sim.BuildingDown.Infiltrated)) != 0;
-                if (pv.FortBuilding01[k] > 0f) Fill(new Rect(r.x, r.y, r.width * Mathf.Clamp01(pv.FortBuilding01[k]), r.height), down ? ClayGrey * 0.7f : pv.FortBuilding01[k] > 0.5f ? ClayGreen : ClayAmber);
                 var unit = core.Terrain != null && core.Terrain.Fort != null && k < core.Terrain.Fort.Units.Length ? core.Terrain.Fort.Units[k] : null;
+                bool nativeCell = unit != null && core.Terrain.FortBuildingIsNative(k);   // 土著的：红色，拿下了（被渗透）是灰的
+                if (pv.FortBuilding01[k] > 0f) Fill(new Rect(r.x, r.y, r.width * Mathf.Clamp01(pv.FortBuilding01[k]), r.height), down ? ClayGrey * 0.7f : nativeCell ? ClayRed : pv.FortBuilding01[k] > 0.5f ? ClayGreen : ClayAmber);
                 string tag = unit == null || unit.Class != StarStaker.Sim.PartClass.Facility || unit.Kind == StarStaker.Sim.FacilityKind.None ? "" : T(StarStaker.Sim.Facilities.Of(unit.Kind).Short, StarStaker.Sim.Facilities.Of(unit.Kind).ShortZh);
                 if (pv.FortDown != null && pv.FortBuilding01[k] > 0f)
                 {
@@ -206,6 +228,7 @@ namespace StarStaker.P0c
                 GUI.Label(new Rect(cx + 14f, by, 300f, 20f), ChiefName(pv.BarIndex[k]) + "   " + Mathf.RoundToInt(pv.Bar01[k] * 100f) + "%", inkBold);
                 Fill(new Rect(cx + 14f, by + 22f, 492f, 12f), ClayGrey);
                 Fill(new Rect(cx + 14f, by + 22f, 492f * Mathf.Clamp01(pv.Bar01[k]), 12f), ClayRed);
+            }
             }
 
             // ---- 右上：战果 ----
@@ -240,7 +263,8 @@ namespace StarStaker.P0c
             // ---- 右下：按键提示与小地图 ----
             Panel(new Rect(w - 196f, h - 300f, 184f, 92f));
             GUI.Label(new Rect(w - 184f, h - 294f, 170f, 20f), T("Tab  hold: free mouse, stats", "Tab  按住：松开鼠标、计分"), ink);
-            GUI.Label(new Rect(w - 184f, h - 276f, 170f, 20f), T("B  beacon here", "B  在此放信标"), ink);
+            GUI.Label(new Rect(w - 184f, h - 276f, 170f, 20f), rules.Pve.Pvp ? T("B  drop a pod here", "B  运兵舱投到脚下") : T("B  beacon here", "B  在此放信标"), ink);
+            ZonePvpButtons(w, h);
             GUI.Label(new Rect(w - 184f, h - 258f, 170f, 20f), T("4 5 6  level secondary", "4 5 6  升级副武器"), ink);
             GUI.Label(new Rect(w - 184f, h - 240f, 170f, 20f), T("7 8 9  drop element   V view", "7 8 9  丢下元素   V 视角"), ink);
             if (Event.current.type == EventType.Repaint) MiniMap(new Rect(w - 196f, h - 196f, 184f, 184f));
@@ -257,7 +281,9 @@ namespace StarStaker.P0c
             // ---- 结局与本局素材（PVE-75：只显示，不入库）----
             if (over)
             {
-                string text = pv.Phase == PvePhase.Won ? T("VICTORY: the chief is dead", "胜利：首领被击杀") : pv.Phase == PvePhase.Lost ? (core.Terrain != null && !core.Terrain.HasFort ? T("DEFEAT: time is up and there is no fortress to hold", "失败：时间到，没有堡垒可守") : T("DEFEAT: the fortress has fallen", "失败：堡垒被毁")) : T("HELD: time is up, the chief retreats", "守住了：时间到，首领撤退");
+                string text = rules.Pve.Pvp ? ZonePvpResult() : pv.Phase == PvePhase.Won ? (core.Rules.Pve.HasNativeFort ? T("VICTORY: the natives' fortress is taken", "胜利：土著堡垒拿下了") : T("VICTORY: the chief is dead", "胜利：首领被击杀"))
+                    : pv.Phase == PvePhase.Lost ? (core.Rules.Pve.Ship && (pv.TicksLeft > 0 || !core.Rules.Pve.Timed) ? T("DEFEAT: the transport ship was destroyed", "失败：运输船被打掉了")   // 占领时船被打掉就输（TPL-R16）；原来不分原因都写“时间到”
+                    : core.Terrain != null && !core.Terrain.HasFort ? T("DEFEAT: time is up and there is no fortress to hold", "失败：时间到，没有堡垒可守") : T("DEFEAT: the fortress has fallen", "失败：堡垒被毁")) : T("HELD: time is up, the chief retreats", "守住了：时间到，首领撤退");
                 string list = "";
                 if (g.Seen && g.Materials != null)
                     for (int k = 0; k < g.Materials.Length && k < rules.Materials.Length; k++) if (g.Materials[k] > 0) list += (list.Length > 0 ? "    " : "") + rules.Materials[k] + " x" + g.Materials[k];
@@ -267,7 +293,8 @@ namespace StarStaker.P0c
                 GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 10f, 580f, 30f), text, inkBig);
                 inkBig.alignment = a0;
                 GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 42f, 580f, 20f), T("kills ", "击杀 ") + pv.Kills + T("    energy animals ", "    能源动物 ") + pv.Captured + (rules.Pve.RematchAfterSec > 0f ? T("    next match in about ", "    下一局约 ") + rules.Pve.RematchAfterSec + " s" : ""), inkCentre);
-                GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 66f, 580f, 50f), T("materials in your pack (they go to your warehouse when the match ends): ", "背包里的素材（结算时带回你的仓库）：") + (list.Length > 0 ? list : T("none", "无")), ink);
+                if (rules.Pve.Pvp) ZonePvpAfter(w, h);
+                else GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 66f, 580f, 50f), T("materials in your pack (they go to your warehouse when the match ends): ", "背包里的素材（结算时带回你的仓库）：") + (list.Length > 0 ? list : T("none", "无")), ink);
             }
         }
 

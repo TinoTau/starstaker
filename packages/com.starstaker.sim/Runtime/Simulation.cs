@@ -335,7 +335,7 @@ namespace StarStaker.Sim
         /// <summary>每台机器人带 3 级肉鸽的那个维度（加 1；0 为还没投放过）。投放时随机定，用自己的随机数，不打乱别处的随机序列。</summary>
         byte[] robotRog; Rng robotRogRng;
 
-        /// <summary>解析并检查机器人的强化配置：单项 0 到 10，一个运兵舱合计不超过 20（GDD-06-R003.2、R004.1）。</summary>
+        /// <summary>解析并检查机器人的强化配置：单项 0 到 10，一个运兵舱合计不超过 15、只有四项（TPL-R91、R92；原 GDD-06-R003.2、R004.1 是六项 20 点）。</summary>
         void InitRobotEnhance()
         {
             string text = Rules.Pods.PodEnhance ?? "";
@@ -349,7 +349,8 @@ namespace StarStaker.Sim
                 {
                     if (a.Level < 0 || a.Level > Rules.Equip.AttrMax) throw new ArgumentException("Pods.PodEnhance pod " + k + ": " + Attr.Names[a.Attr] + " " + a.Level + " is outside 0 to " + Rules.Equip.AttrMax);
                     if (row[a.Attr] != 0) throw new ArgumentException("Pods.PodEnhance pod " + k + " names " + Attr.Names[a.Attr] + " twice");
-                    // 充能速度、充能次数是副武器的属性，落在机器人身上没有效果（用户 2026-12-11：“充能速度充能次数是副武器的，对PvP机器人无效即可”）：可以写，不起作用。
+                    // 充能速度、充能次数是副武器的属性，机器人用不了副武器：不是强化的词条（TPL-R91“舍弃掉副武器强化的词条”，取代 12-11 的“可以写，不起作用”）
+                    if (a.Attr == Attr.ChargeSpeed || a.Attr == Attr.ChargeCount) throw new ArgumentException("Pods.PodEnhance pod " + k + ": " + Attr.Names[a.Attr] + " is a secondary-weapon attribute; robots carry no secondary weapon, so it is not a robot enhancement");
                     // 滞空是玩家那种跳跃滞空（失重）：机器人靠它跳过水面到另一个岛（TryRobotJump，PVE-132）
                     row[a.Attr] = (byte)a.Level; total += a.Level;
                 }
@@ -359,10 +360,14 @@ namespace StarStaker.Sim
             robotEnhance = new byte[E.Length][];
         }
 
+        static bool IsPlain(byte[] row) { foreach (byte v in row) if (v != 0) return false; return true; }
+
         /// <summary>第 pod 个投放的运兵舱里的机器人 e 带上那一舱的强化；护盾按强化后的上限给满。</summary>
         void EnhanceRobot(int e, int pod)
         {
             if (robotRog == null) { robotRog = new byte[E.Length]; robotRogRng = new Rng(Rules.Seed ^ 0x524F424F); }
+            // 随机一个肉鸽维度 3 级只属于带强化的机器人（TPL-R93、R98“pve和双船的机器人都去掉3级肉鸽”）：这一舱没有强化的——临时机器人、PvE 的机器人——没有
+            if (robotEnhance == null || IsPlain(podEnhance[pod % podEnhance.Length])) { robotRog[e] = 0; if (robotEnhance != null) robotEnhance[e] = podEnhance[pod % podEnhance.Length]; return; }
             robotRog[e] = (byte)(1 + robotRogRng.Range(0, Rog.Dims));
             if (robotEnhance == null) return;
             robotEnhance[e] = podEnhance[pod % podEnhance.Length];
@@ -406,7 +411,7 @@ namespace StarStaker.Sim
             return m;
         }
 
-        /// <summary>room 号房间里 near 附近 spread 以内一处放得下人的地方；找不到返回 near。</summary>
+        /// <summary>room 号房间里 near 附近 spread 以内一处放得下人的地方：不被挡、也不在设施的屋子里（屋子只有玩家本人进得去，ARC-R354）；找不到返回 near。</summary>
         Vec2 FindFree(int room, Vec2 near, float spread)
         {
             for (int k = 0; k < 64; k++)
@@ -414,7 +419,7 @@ namespace StarStaker.Sim
                 var p = new Vec2(near.X + rng.Range(-spread, spread), near.Z + rng.Range(-spread, spread));
                 float m = Rules.SpawnEdgeMargin;
                 if (p.X < m || p.Z < m || p.X > Rules.ArenaSize - m || p.Z > Rules.ArenaSize - m) continue;
-                if (!Terrain.CircleBlocked(room, p.X, p.Z, Rules.SpawnClearRadius)) return p;
+                if (!Terrain.CircleBlocked(room, p.X, p.Z, Rules.SpawnClearRadius) && !Terrain.FortRoomKeepsOut(room, p, Rules.SpawnClearRadius)) return p;
             }
             return near;
         }

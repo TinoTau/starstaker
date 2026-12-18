@@ -5,7 +5,7 @@
 // 从产区的运输船进入行星轨道，降落和靠站交回给游戏（OnLand、OnDock）。
 // 星系的组成、距离、公转周期、飞船速度、星球大小、产区在轨道上的画法全是占位，不是规则。
 // 宇宙：鼠标转向（点一下画面锁定，Esc 松开），W 前进，S 后退，Shift 加速（仅供测试）；T 快速旅行；M 星图；[ ] 调时间流速；靠近星球按 O 进入轨道。
-// 轨道：鼠标绕着星球看，准星对准一个产区，回车降落；Backspace 离开轨道。产区里按 Backspace 起飞。
+// 轨道：按住拖动转星球、松开吸到产区，点底下的按钮降落、降到低空、离开轨道（TPL-R53；回车、L、Backspace 照留）。产区里按 Backspace 起飞。
 using System;
 using System.Collections.Generic;
 using UnityEngine;

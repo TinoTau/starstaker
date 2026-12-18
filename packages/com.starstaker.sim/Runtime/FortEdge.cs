@@ -12,7 +12,7 @@ namespace StarStaker.Sim
     public sealed partial class Terrain
     {
         /// <summary>脚底在 y 的这一点是不是踩在浮在空中的堡垒上：浮空组里一块顶面是平的零件的顶上，或浮着的设施屋里的地板上。tol：高度差在这以内算。</summary>
-        public bool OnAirFort(int room, Vec2 p, float y, float tol)
+        public bool OnAirFort(int room, Vec2 p, float y, float tol, bool defendersOnly = false)
         {
             if (room != MainRoom || FortLift.Length == 0) return false;
             var items = Fort.Solids.Items;
@@ -20,6 +20,7 @@ namespace StarStaker.Sim
             {
                 int g = Fort.LiftGroup[i];
                 if (g < 0 || FortLift[g] <= 0f || !FortBuildingAlive(Fort.UnitOfSolid[i]) || FortFloatGone(i)) continue;
+                if (defendersOnly && FortBuildingIsNative(Fort.UnitOfSolid[i])) continue;   // 守方自己的空中堡垒（TPL-R58：土著的不算）
                 var s = items[i];
                 if (s.AxisY.Y < 0.99f) continue;
                 float dx = p.X - s.Centre.X, dz = p.Z - s.Centre.Z;
@@ -70,7 +71,7 @@ namespace StarStaker.Sim
         /// <summary>faction 一方的单位脚底在 y 的这一点是不是踩在自己一方浮着的堡垒上（堡垒属于守方，ARC-R422）。</summary>
         static bool OnOwnAirFort(Terrain t, MatchRuleSet rules, int faction, int room, Vec2 p, float y)
         {
-            return t.FortLift.Length > 0 && rules.Pve != null && faction == rules.Pve.Defenders && t.OnAirFort(room, p, y, 0.05f);
+            return t.FortLift.Length > 0 && rules.Pve != null && faction == rules.Pve.Defenders && t.OnAirFort(room, p, y, 0.05f, true);
         }
     }
 }

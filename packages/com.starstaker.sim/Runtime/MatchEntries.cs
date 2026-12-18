@@ -61,6 +61,7 @@ namespace StarStaker.Sim
             Fixed("planet", "mini-planet"),                       // 迷你星球
             Fixed("cylinder", "cylinder-arena", false),           // 圆筒（只有启动参数能开，保留作对照）
             Fixed("pve", "pve-zone"),                             // 主动 PvE
+            Fixed("pvp", "pvp-zone"),                             // 产区 PvP（测试期：对面是代打，side= 选攻守、foe= 选对手档案；第九十九节）
             Fixed("infiltration", "pve-infiltration-test"),       // 渗透测试
             Fixed("visit", "zone-visit"),                         // 游历（自己的产区、内置的那一座）
             Fixed("airfort", AirFortScene.RuleSet),               // 空中堡垒的演示场景（ARC-R434）

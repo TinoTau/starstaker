@@ -133,7 +133,7 @@ namespace StarStaker.Sim
         // ---------- 规则集的身份：名字 + MatchParams。按名字取规则集只有这一个入口 ----------
         public static readonly string[] Names =
         {
-            "shell-arena", "mini-planet", "cylinder-arena", "station", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "inner-side-test", "inner-puzzle-test", "inner-box-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pve-zone-400robots", "pve-infiltration-test", "zone-visit", "vehicle-yard", AirFortScene.RuleSet, LandingScene.RuinRules, LandingScene.FullRules,
+            "shell-arena", "mini-planet", "cylinder-arena", "station", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "inner-side-test", "inner-puzzle-test", "inner-box-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pvp-zone", "pve-zone-400robots", "pve-infiltration-test", "zone-visit", "vehicle-yard", AirFortScene.RuleSet, LandingScene.RuinRules, LandingScene.FullRules,
         };
 
         /// <summary>按名字取规则集（各量取默认值）。不认识的名字直接报错。</summary>
@@ -152,13 +152,19 @@ namespace StarStaker.Sim
             r.Landform = p.Landform; r.TerrainSeed = p.TerrainSeed;
             if (r.Yard.Enabled && r.Landform != Landform.Yard) throw new ArgumentException("rule set '" + name + "' is the vehicle yard; its ground is the yard landform, not " + r.Landform);
             if (p.CivLevel < 0 || p.CivLevel >= r.Pve.Civ.Length) throw new ArgumentException("civilisation level " + p.CivLevel + " is not one of 0 to " + (r.Pve.Civ.Length - 1));
-            if (p.CivLevel > 0 && !r.Pve.Enabled) throw new ArgumentException("rule set '" + name + "' has no PvE match, so it takes no civilisation level");
+            if (p.CivLevel > 0 && (!r.Pve.Enabled || r.Pve.Pvp)) throw new ArgumentException("rule set '" + name + "' has no PvE match, so it takes no civilisation level");
             r.Pve.CivLevel = p.CivLevel;
             int seats = r.Factions[r.Pve.Defenders].Players;
-            if (p.CivLevel > 0 ? (p.Party < 1 || p.Party > seats) : p.Party != 0)
+            if (r.Pve.Pvp)
+            {
+                // 产区 PvP：Party 是每一方几个人（TPL-R80“双方人数必须一致，最多4v4”）：双方都到齐这么多人才开战；0 当 1
+                seats = Math.Min(seats, r.Factions[r.Pve.Attackers].Players);
+                if (p.Party < 0 || p.Party > seats) throw new ArgumentException("PvP on a zone is 1v1 to " + seats + "v" + seats + " with the same number on both sides; got " + p.Party + " a side");
+            }
+            else if (p.CivLevel > 0 ? (p.Party < 1 || p.Party > seats) : p.Party != 0)
                 throw new ArgumentException(p.CivLevel > 0 ? "a PvE match needs a party of 1 to " + seats + " players, got " + p.Party : "party size " + p.Party + " was given but no PvE match is opened (civilisation level 0)");
             r.Pve.Party = p.Party;
-            if (r.Pve.Active) for (int f = 0; f < r.Factions.Length; f++) r.Factions[f].HasPods = true; // 开了对局才有车间与运兵舱
+            if (r.Pve.Warehouse) for (int f = 0; f < r.Factions.Length; f++) r.Factions[f].HasPods = true; // 开了 PvE 对局才有车间与运兵舱（产区 PvP 的机器人是另一类，后面一步做）
             r.Tuning = p.Tuning ?? new string[0];
             for (int k = 0; k < r.Tuning.Length; k++) ApplyTuning(r, r.Tuning[k]);
             if (r.LandformTerrain) r.ApplyLandform();
@@ -228,6 +234,14 @@ namespace StarStaker.Sim
                     else if (int.TryParse(part, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out n)) at = n;
                     else if (Enum.TryParse(part, true, out lf)) at = (int)lf;
                     if (at < 0 || at >= list.Length || list.GetValue(at) == null) throw new ArgumentException("tuning '" + item + "': no element '" + part + "' in that table");
+                    var et = list.GetType().GetElementType();
+                    if (last && et.IsPrimitive)
+                    {
+                        // 一列数里的一个（例：Pve.GarrisonByCiv.5=8）：按下标改这一个
+                        try { list.SetValue(Convert.ChangeType(text, et, System.Globalization.CultureInfo.InvariantCulture), at); }
+                        catch (Exception ex) when (ex is FormatException || ex is InvalidCastException || ex is OverflowException) { throw new ArgumentException("tuning '" + item + "': '" + text + "' is not a valid " + et.Name); }
+                        return;
+                    }
                     if (last) throw new ArgumentException("tuning '" + item + "' stops at a table element; name a field of it");
                     o = list.GetValue(at);
                     continue;
@@ -311,6 +325,7 @@ namespace StarStaker.Sim
             // 产区里立着玩家落下的那一座（ARC-R316，可以在产区的任何地方）：出生在它的中心，与内置那一座摆在出生点时一样
             if (Forts.IsZone(Pve.Fort.Layout)) spawn = ZoneFort.SpawnPoint(Bake.Run(Forts.Blueprint(Pve.Fort.Layout), new Vec3(0f, 0f, 0f)), ZoneFort.SpawnClear);
             for (int f = 0; f < Factions.Length; f++) Factions[f].Spawn = spawn;
+            if (Pve.Pvp) { float x0, z0, x1, z1; ZoneFort.LandingPatch(this, out x0, out z0, out x1, out z1); Factions[Pve.Attackers].Spawn = new Vec2((x0 + x1) * 0.5f, (z0 + z1) * 0.5f); }   // 产区 PvP 的进攻方：进攻方落点（船落在那，Terrain.PlaceShip）
             Ceiling = Landform == Landform.Ruins ? OctagonCeiling : Land.FlightCeiling;
         }
 

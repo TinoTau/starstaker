@@ -1,4 +1,4 @@
-// PvE：土著拆堡垒、信标、地貌的招牌事件、能源动物（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：WeakestFortBuilding、NativeAdvance、DefaultBeacon、BeaconValid、PlaceBeacon、StepZoneEvent、SetWater、Shore、Displace、StepHurricane……
+// PvE：土著拆堡垒、信标、地貌的招牌事件、能源动物（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：WeakestFortBuilding、NativeAdvance、DefaultBeacon、BeaconValid、PlaceBeacon、StepZoneEvent、SetWater、Displace、StepHurricane……
 using System;
 
 namespace StarStaker.Sim
@@ -70,6 +70,7 @@ namespace StarStaker.Sim
         Vec2 DefaultBeacon(int f)
         {
             if (!Terrain.HasFort) return Rules.Factions[f].Spawn;
+            if (Rules.Pve.Ship && f == Rules.Pve.ShipFaction && (Rules.Pve.HasNativeFort || Rules.Pve.Pvp)) return Terrain.ShipLanding;   // 有土著堡垒的占领局：“堡垒旁”是土著的堡垒，玩家的运兵舱默认落在自己的船旁（TPL-R58）
             // 产区里的堡垒可以贴着边落（ARC-R316）：落点不出场地
             float edge = Rules.EdgeBuffer, a = Rules.ArenaSize;
             return new Vec2(Math.Max(edge, Math.Min(a - edge, Terrain.FortCentre.X)), Math.Max(edge, Math.Min(a - edge, Terrain.FortCentre.Z - Terrain.FortHalf - Rules.Pods.DefaultBeaconOutside)));
@@ -137,22 +138,7 @@ namespace StarStaker.Sim
             // 水涨上来漫过了站着的单位（PVE-55）：送回最近站过的岸上。飞着的、悬停的脚不在水里，不受影响
             var cause = Rules.Pve.Lands[(int)Rules.Landform].Event;
             for (int i = 0; i < Count; i++)
-                if (Body(i) && Tick >= E[i].CarryEndTick && next - E[i].M.Y > Terrain.DeepWaterDepth) Displace(i, Shore(E[i].LastDry, Rules.Units[E[i].Unit].Radius), cause);
-        }
-
-        /// <summary>离 p 最近、放得下一个单位的干地：p 自己就行时返回 p；否则一圈一圈往外找（步长与圈数是 Pve.ShoreStep、ShoreRings）。</summary>
-        Vec2 Shore(Vec2 p, float radius)
-        {
-            var r = Rules.Pve;
-            if (!Terrain.CircleBlocked(Terrain.MainRoom, p.X, p.Z, radius)) return p;
-            for (int ring = 1; ring <= r.ShoreRings; ring++)
-                for (int k = 0; k < r.ShoreDirections; k++)
-                {
-                    float a = 6.2831853f * k / r.ShoreDirections;
-                    float x = p.X + (float)Math.Cos(a) * ring * r.ShoreStep, z = p.Z + (float)Math.Sin(a) * ring * r.ShoreStep;
-                    if (x > r.SpawnEdgeInset && z > r.SpawnEdgeInset && x < Rules.ArenaSize - r.SpawnEdgeInset && z < Rules.ArenaSize - r.SpawnEdgeInset && !Terrain.CircleBlocked(Terrain.MainRoom, x, z, radius)) return new Vec2(x, z);
-                }
-            throw new InvalidOperationException("no dry ground within " + r.ShoreRings * r.ShoreStep + " m of (" + p.X + ", " + p.Z + ") to put a unit swept by the water");
+                if (Body(i) && Tick >= E[i].CarryEndTick && next - E[i].M.Y > Terrain.DeepWaterDepth) Displace(i, NearestFree(E[i].LastDry, Rules.Units[E[i].Unit].Radius), cause);
         }
 
         /// <summary>
@@ -210,9 +196,8 @@ namespace StarStaker.Sim
             }
             if (Terrain.HasFort && Math.Abs(HurricanePos.X - Terrain.FortCentre.X) < Terrain.FortHalf + p.HurricaneRadius && Math.Abs(HurricanePos.Z - Terrain.FortCentre.Z) < Terrain.FortHalf + p.HurricaneRadius)
             {
-                var env = Rules.Weapons[MatchRuleSet.WeaponEnvironment];
                 for (int k = 0; k < Terrain.FortBuildings; k++)
-                    if (E[octFirst + k].Alive) Damage(-1, -1, 0, octFirst + k, env, p.HurricaneFortDps * Dt, 0, 0, -1);
+                    if (E[octFirst + k].Alive) EnvDamage(octFirst + k, p.HurricaneFortDps * Dt);
             }
         }
 
@@ -240,17 +225,16 @@ namespace StarStaker.Sim
             }
             WormHeadX = WormCentreX - p.WormStretch + (phase - p.WormWarnSec) / p.WormPassSec * (2f * p.WormStretch + p.WormBody);
             if (WormStage == ZoneStage.Warning) { WormStage = ZoneStage.Start; EmitZone(ZoneEvent.Sandworm, ZoneStage.Start, new Vec2(WormHeadX, Terrain.Curve(0, WormCentreX)), p.WormStretch); }
-            var env = Rules.Weapons[MatchRuleSet.WeaponEnvironment];
             for (int i = 0; i < Count; i++)
             {
                 if (!Body(i) || Rules.Units[E[i].Unit].FlyHeight > 0f) continue;
                 Vec2 at = E[i].M.Pos;
                 if (at.X > WormHeadX + p.WormHead || at.X < WormHeadX - p.WormBody || !Terrain.Quicksand(at.X, at.Z)) continue;
                 if (E[i].M.Y > Terrain.FieldHeight(at.X, at.Z) + p.WormAirClear) continue;
-                if (!IsBoss(i)) { Damage(-1, -1, 0, i, env, p.WormDamage, 0, 0, -1); continue; }
+                if (!IsBoss(i)) { EnvDamage(i, p.WormDamage); continue; }
                 if (wormBitBossCycle == wormCycle) continue;
                 wormBitBossCycle = wormCycle;
-                Damage(-1, -1, 0, i, env, p.WormBossFraction * MaxShieldOf(i), 0, 0, -1);
+                EnvDamage(i, p.WormBossFraction * MaxShieldOf(i));
             }
         }
         int wormBitBossCycle = -1; // 这一轮沙虫已经咬过首领
@@ -306,7 +290,7 @@ namespace StarStaker.Sim
         {
             E[i].Alive = false;
             AnimalsCaptured++;
-            if (Events != null) { var e = new MatchEvent { Tick = Tick, Type = MatchEventType.AnimalCaptured, A = by, B = i, C = E[i].Unit == MatchRuleSet.UnitAnimalHigh ? 1 : 0, X = E[i].M.Pos.X, Z = E[i].M.Pos.Z }; Events.OnEvent(in e); }
+            Emit(MatchEventType.AnimalCaptured, by, i, E[i].M.Pos, E[i].Unit == MatchRuleSet.UnitAnimalHigh ? 1 : 0);
         }
 
         /// <summary>

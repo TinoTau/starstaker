@@ -33,22 +33,23 @@ namespace StarStaker.Sim
         }
 
         /// <summary>
-        /// 在 (x, z) 摆一台机器人行不行（不看场上的名额——那只有服务器的模拟知道）：这局能不能建、是不是能摆的兵种、离得够不够近、付不付得起。
-        /// 行返回 null。服务器的模拟（PlaceRobot）和客户端的虚影用的是这同一个函数。
+        /// 在 (x, z) 摆一台机器人行不行（不看场上的名额——那只有服务器的模拟知道）：这局能不能建、是不是能摆的兵种、离得够不够近、付不付得起、
+        /// 在不在产区里、落点有没有东西挡着、是不是在设施的屋子里。行返回 null。服务器的模拟（PlaceRobot）和客户端的虚影用的是这同一个函数
+        ///（原来后三条只在 PlaceRobot 里，虚影不提示，点了才被服务器拒）。
         /// </summary>
-        public static string CheckRobot(MatchRuleSet rules, int unit, float x, float z, Vec2 from, int[] funds)
+        public static string CheckRobot(MatchRuleSet rules, Terrain t, int unit, float x, float z, Vec2 from, int[] funds)
         {
             var b = rules.Pve.Build;
-            if (!rules.Pve.Active) return "robots are placed only in PvE matches";
+            if (!rules.Pve.Warehouse) return "robots are placed only in PvE matches";
             if (Array.IndexOf(rules.Pods.PodUnitDefs, unit) < 0) return "that is not a robot this match can field";
             float dx = from.X - x, dz = from.Z - z;
             if (dx * dx + dz * dz > b.Reach * b.Reach) return "too far: stand within " + b.Reach.ToString("0", CultureInfo.InvariantCulture) + " m of where it goes";
-            var cost = RobotCost(rules);
-            for (int m = 0; m < cost.Length; m++)
-            {
-                int have = funds != null && m < funds.Length ? funds[m] : 0;
-                if (cost[m] > have) return "not enough " + rules.Materials[m] + ": it costs " + cost[m] + ", you have " + have;
-            }
+            string poor = BuiltFort.Short(rules, RobotCost(rules), funds);
+            if (poor != null) return poor;
+            float edge = rules.SpawnEdgeMargin;
+            if (x < edge || z < edge || x > rules.ArenaSize - edge || z > rules.ArenaSize - edge) return "that is outside the zone";
+            if (t.CircleBlocked(Terrain.MainRoom, x, z, rules.SpawnClearRadius)) return "something is in the way";
+            if (t.FortRoomKeepsOut(Terrain.MainRoom, new Vec2(x, z), rules.SpawnClearRadius)) return "robots cannot be placed inside a building";   // 设施的屋子只有玩家本人进得去（ARC-R354、R358；TPL-R58；审查 D8）
             return null;
         }
 
@@ -58,16 +59,13 @@ namespace StarStaker.Sim
         /// </summary>
         public string PlaceRobot(int by, int unit, float x, float z)
         {
-            if (!Rules.Pve.Active) return "robots are placed only in PvE matches";
-            if (Ended) return "the match is over";
-            if ((uint)by >= (uint)Count || !E[by].Alive || E[by].Kind != EntityKind.Player) return "only a living player can place a robot";
+            if (!Rules.Pve.Warehouse) return "robots are placed only in PvE matches";
+            string who = LivingBuilder(by, "place a robot");
+            if (who != null) return who;
             int f = E[by].Faction, q = SlotOf[by];
             if (!Rules.Factions[f].HasPods) return "your side has no robots in this match";
-            string why = CheckRobot(Rules, unit, x, z, E[by].M.Pos, BuildFundsOf(q));
+            string why = CheckRobot(Rules, Terrain, unit, x, z, E[by].M.Pos, BuildFundsOf(q));
             if (why != null) return why;
-            float edge = Rules.SpawnEdgeMargin;
-            if (x < edge || z < edge || x > Rules.ArenaSize - edge || z > Rules.ArenaSize - edge) return "that is outside the zone";
-            if (Terrain.CircleBlocked(Terrain.MainRoom, x, z, Rules.SpawnClearRadius)) return "something is in the way";
             var pr = Rules.Pods; int first = Pods[f].First, free = -1, fielded = 0;
             for (int i = first; i < first + pr.TotalUnits; i++) { if (E[i].Alive || podOf[i] != 0) fielded++; else if (free < 0) free = i; }
             if (fielded + Pods[f].Waiting >= pr.TotalUnits)
@@ -86,6 +84,19 @@ namespace StarStaker.Sim
             return null;
         }
 
+        /// <summary>
+        /// 付钱的人走了（席位 q 空出来，之后可能换人）：他付的机器人、车记成“付钱的人不在这一局的账上”——被挤掉的机器人不退（和上一局留下来的一样，TPL-R42），
+        /// 拆掉的车退进产区主人的仓库（TPL-R47）。不能按席位退给后来坐进来的人（代码审查 12-17 第三节）。LeavePlayer 调。
+        /// </summary>
+        void ForgetPayer(int q)
+        {
+            int seat = q + 1;
+            for (int i = 0; i < robotPayer.Length; i++) if (robotPayer[i] == seat) robotPayer[i] = 0;
+            for (int k = 0; k < waitingPayers.Count; k++) if (waitingPayers[k] == seat) waitingPayers[k] = 0;
+            for (int k = 0; k < carPayer.Length; k++) if (carPayer[k] == seat) carPayer[k] = 0;
+            for (int g = 0; g < garage.Count; g++) if (garage[g].Payer == seat) { var c = garage[g]; c.Payer = 0; garage[g] = c; }
+        }
+
         /// <summary>名额满了被挤掉的那一台：从场上拿走（不算被打倒），它的素材全部退给当初付钱的人（TPL-R32“被移除的机器人素材全部返还”）。</summary>
         void RemoveRobot(int i)
         {
@@ -100,7 +111,7 @@ namespace StarStaker.Sim
         /// </summary>
         bool PayForWorkshopRobot(int f)
         {
-            if (!Rules.Pve.Active) return true;
+            if (!Rules.Pve.Warehouse) return true;
             var cost = RobotCost(Rules);
             bool free = true; foreach (int c in cost) if (c > 0) free = false;
             if (free) { waitingPayers.Add(0); return true; }   // 价钱是 0 的规则集：不用人付
@@ -108,9 +119,7 @@ namespace StarStaker.Sim
             {
                 int e = SlotEntity[q];
                 if (e < 0 || E[e].Kind != EntityKind.Player || E[e].Faction != f || !E[e].Deployed) continue;
-                var have = BuildFundsOf(q); bool can = true;
-                for (int m = 0; m < cost.Length; m++) if (have[m] < cost[m]) can = false;
-                if (!can) continue;
+                if (BuiltFort.Short(Rules, cost, BuildFundsOf(q)) != null) continue;
                 ChargeBuild(q, cost, 1); waitingPayers.Add(q + 1);
                 return true;
             }

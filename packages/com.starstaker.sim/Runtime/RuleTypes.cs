@@ -197,12 +197,13 @@ namespace StarStaker.Sim
         public float DefaultBeaconOutside = 12f; // 占位：默认落点在堡垒南墙外这么远
         public int[] PodUnitDefs = { MatchRuleSet.UnitRobotMelee }; // 每个运兵舱的兵种（GDD-06-R029）；按投放次序循环使用
         /// <summary>
-        /// 每个运兵舱里机器人的强化（GDD-06-R003、R004：六项属性——移速、滞空、护盾上限、护盾恢复、充能速度、充能次数——合计最多 20 点、单项上限 10；
+        /// 每个运兵舱里机器人的强化（GDD-06-R003、R004；TPL-R91、R92 改过：四项属性——移速、滞空、护盾上限、护盾恢复——合计最多 15 点、单项上限 10；
+        /// 机器人用不了副武器，充能速度、充能次数不是强化的词条，写了报错；
         /// 强化不提高基础战斗力与肉鸽等级，R003.4）。写法同装备的词条：一个运兵舱一段，用分号分开，按投放次序循环，如 "speed4+shield6+regen10;regen5"；空为不强化。
         /// 和 PodUnitDefs 一样，是“准备阶段的配置”在规则集里的占位：机器人资产与强化的制作做出来之后改成从那里来。
         /// </summary>
         public string PodEnhance = "";
-        public int EnhanceMaxPoints = 20;      // GDD-06-R003.2、R004.1
+        public int EnhanceMaxPoints = 15;      // TPL-R92“把20点降为15点”（原来 20：GDD-06-R003.2、R004.1）
     }
 
     [Flags]

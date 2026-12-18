@@ -1,0 +1,4 @@
+label,tuning,attack,defend,players,landform,seed,winner,how,seconds,walls_left,fort_pct,ship_pct,robots_lost_att,robots_lost_def,players_down_att,players_down_def,pods,elements,showdown
+ladder1,,maxed,novice,2,Plain,1,att,wipe,1228.3,2,75.0,100.0,50,82,14,79,15,9,1
+ladder1,,maxed,novice,2,Plain,7920,att,walls,316.3,0,47.0,100.0,45,70,2,55,13,11,0
+ladder1,,maxed,novice,2,Plain,15839,att,walls,229.5,0,48.8,100.0,22,50,0,31,10,4,0

@@ -127,6 +127,7 @@ namespace StarStaker.Sim
             E[i].Kills = E[i].Deaths = E[i].RoundKills = E[i].RoundDeaths = 0;
             E[i].Golden = false; prevRoundGolden[i] = false;
             inCount[SlotOf[i]] = 0;
+            ForgetPayer(SlotOf[i]);   // 他付的机器人、车不再按这个席位退（会换人）
             Emit(MatchEventType.Left, i, 0, E[i].M.Pos);
             if (Rules.RoundSec > 0f) UpdateGolden();
         }

@@ -16,14 +16,43 @@ namespace StarStaker.Sim
         public bool Near(Vec2 p) { return Kind != ShipLandingKind.None && ZoneFort.AtShip(p, Pos, Yaw); }
     }
 
+    /// <summary>
+    /// 场地上的一块安全区，归一方：一个圆（At、Radius），或者一个长方形（At 是中心，HalfX、HalfZ 是半边长；Radius 为 0）。
+    /// Ruin 不是 -1：堡垒的那一栋成了废墟以后才有（产区 PvP 守方的指挥室废墟，TPL-R82）。
+    /// </summary>
+    public struct SafeRing
+    {
+        public Vec2 At; public float Radius, HalfX, HalfZ; public int Faction, Ruin;
+        public bool Contains(Vec2 p) { return Overlaps(p.X, p.Z, 0f); }
+        /// <summary>半径 r 的身体站在 (x, z) 碰不碰得到它。</summary>
+        public bool Overlaps(float x, float z, float r)
+        {
+            float dx = x - At.X, dz = z - At.Z;
+            if (Radius > 0f) return dx * dx + dz * dz <= (Radius + r) * (Radius + r);
+            return Math.Abs(dx) < HalfX + r && Math.Abs(dz) < HalfZ + r;
+        }
+    }
+
     public enum ShipLandingKind : byte { None = 0, Port = 1, OpenGround = 2, Wild = 3 }
 
     public sealed partial class Terrain
     {
         /// <summary>运输船停在哪（船身中心）、是哪一种落点；不是坐船来的玩法是 None。</summary>
         public Vec2 ShipLanding; public ShipLandingKind ShipLandingKind;
-        /// <summary>守方运输船周围的安全区（占领无主产区，TPL-R23）：半径（0 是没有）、是哪一方的。和规则集里的安全区是同一套逻辑（PlayerMotor.InsideOwnSafeZone）。</summary>
-        public float ShipSafeRadius; public int ShipSafeFaction = -1;
+        /// <summary>
+        /// 场地自己带的安全区，各归一方：占领局运输船周围的那一圈（TPL-R23）；产区 PvP 进攻方船边的几个复活点、守方的指挥室废墟（TPL-R80 至 R82）。
+        /// 和规则集里的安全区（八角笼的红门、蓝门）是同一套规矩（PlayerMotor.InsideOwnSafeZone、Blocked）：入场、复活后在里面无敌，时限 SafeInvulnSec，
+        /// 走出去或按攻击就没有了；对方玩家走不进来（TPL-R81“都按安全区域的规则进行复活”）。
+        /// </summary>
+        public SafeRing[] SafeRings = new SafeRing[0];
+        /// <summary>
+        /// 产区 PvP 进了决战：安全区失效（TPL-R99“决战开始后安全区失效”）——场地带的那几圈都撤掉（对方走得进来、里面的人不再无敌），走出指挥室也不再给无敌。
+        /// 服务器在决战开始那一步调；客户端收到“决战开始了”时对自己那份地形调同一个函数，人的运动两端算的才一样。
+        /// </summary>
+        public bool SafeZonesEnded;
+        public void EndSafeZones() { SafeZonesEnded = true; SafeRings = new SafeRing[0]; }
+        /// <summary>第 k 块此刻有没有（等某一栋成了废墟才有的，那一栋还立着时没有）。</summary>
+        public bool SafeRingOn(int k) { return SafeRings[k].Ruin < 0 || !FortBuildingAlive(SafeRings[k].Ruin); }
         /// <summary>船身朝哪（弧度；落在港口上时跟着高台转，别处是 0）。</summary>
         public float ShipYaw;
         /// <summary>p 在不在自动定的那艘船边（没挑落点的人的船）。挑了落点的人看 SpotFor(...).Near。</summary>
@@ -95,6 +124,20 @@ namespace StarStaker.Sim
             ShipLanding = Spawn; ShipLandingKind = ShipLandingKind.None;
             if (!rules.ArriveByShip) return;
             ShipYaw = 0f;
+            float x0, z0, x1, z1; ZoneFort.LandingPatch(rules, out x0, out z0, out x1, out z1);
+            if (rules.Pve.Pvp)
+            {
+                // 产区 PvP：进攻方的船强行着陆在进攻方落点（WLD-52、57）——那块长方形的正中；正中放不下（水、天然障碍）就在长方形里找离正中最近、放得下的一处
+                Vec2 mid = new Vec2((x0 + x1) * 0.5f, (z0 + z1) * 0.5f), best = mid; float bestD = float.MaxValue;
+                for (float x = x0 + ZoneFort.ShipHalfLong; x <= x1 - ZoneFort.ShipHalfLong; x += 4f)
+                    for (float z = z0 + ZoneFort.ShipHalfLong; z <= z1 - ZoneFort.ShipHalfLong; z += 4f)
+                    {
+                        var p = new Vec2(x, z); float d = Vec2.DistSq(p, mid);
+                        if (d < bestD && ShipFits(p)) { bestD = d; best = p; }
+                    }
+                ShipLanding = best; ShipLandingKind = ShipLandingKind.Wild;
+                return;
+            }
             int port = PortRoom;
             if (port >= 0)
             {
@@ -104,7 +147,6 @@ namespace StarStaker.Sim
                 return;
             }
             bool fort = rules.HasFortress && !Forts.IsNone(rules.Pve.Fort.Layout);
-            float x0, z0, x1, z1; ZoneFort.LandingPatch(rules, out x0, out z0, out x1, out z1);
             if (!fort && ShipFits(Spawn)) { ShipLanding = Spawn; ShipLandingKind = ShipLandingKind.OpenGround; return; }
             if (fort)
                 for (int back = 0; back < 3; back++)
@@ -116,6 +158,63 @@ namespace StarStaker.Sim
                         if (ShipFits(p)) { ShipLanding = p; ShipLandingKind = ShipLandingKind.OpenGround; return; }
                     }
             ShipLanding = new Vec2((x0 + x1) * 0.5f, (z0 + z1) * 0.5f); ShipLandingKind = ShipLandingKind.Wild;
+        }
+
+        /// <summary>
+        /// 场地带的安全区，和产区 PvP 双方复活的地方（TPL-R80 至 R82）：
+        ///   占领局：船周围一整圈（TPL-R23；只有玩家一方，没有人被挡在外面）。
+        ///   产区 PvP 进攻方：船边几个固定复活点，各带一小圈安全区——不是船周围一整圈，船在圈外，守方的近战照样够得着它。
+        ///   产区 PvP 守方：指挥室还在就在指挥室里复活（ARC-R350）；被打毁以后，指挥室废墟那块地变成守方的安全区，在那里复活（TPL-R82“没有的话就把指挥室废墟变成安全区域”）；
+        ///   蓝图里根本没有指挥室的堡垒：堡垒中心一小圈（TPL-R84 确认）。
+        /// 复活点记在 SquadSpawns 里（每方几个出生点，和小队、双船是同一张表）。个数、距离、半径是占位。
+        /// </summary>
+        void PlaceSpawnRings(MatchRuleSet rules)
+        {
+            var p = rules.Pve; var rings = new System.Collections.Generic.List<SafeRing>();
+            if (p.Ship && !p.Pvp) rings.Add(new SafeRing { At = ShipLanding, Radius = p.ShipSafeRadius, Faction = p.ShipFaction, Ruin = -1 });
+            if (p.Pvp)
+            {
+                SquadSpawns = new Vec2[rules.Factions.Length][];
+                SquadSpawns[p.Attackers] = SpawnRing(ShipLanding, p.PvpShipSpawnRing, p.PvpSpawnPoints);
+                foreach (var at in SquadSpawns[p.Attackers]) rings.Add(new SafeRing { At = at, Radius = p.PvpSpawnSafeRadius, Faction = p.Attackers, Ruin = -1 });
+                if (CommandBuilding >= 0)
+                {
+                    var u = Fort.Units[CommandBuilding];
+                    SquadSpawns[p.Defenders] = new[] { u.Centre };
+                    rings.Add(new SafeRing { At = u.Centre, HalfX = (u.Max.X - u.Min.X) * 0.5f, HalfZ = (u.Max.Z - u.Min.Z) * 0.5f, Faction = p.Defenders, Ruin = CommandBuilding });
+                }
+                else
+                {
+                    SquadSpawns[p.Defenders] = new[] { HasFort ? FortCentre : Spawn };
+                    rings.Add(new SafeRing { At = SquadSpawns[p.Defenders][0], Radius = p.PvpSpawnSafeRadius, Faction = p.Defenders, Ruin = -1 });
+                }
+            }
+            SafeRings = rings.ToArray();
+        }
+
+        /// <summary>围着 centre、离它 ring 米、等角度分开的 n 个站得住的点。</summary>
+        Vec2[] SpawnRing(Vec2 centre, float ring, int n)
+        {
+            var pts = new Vec2[n];
+            for (int k = 0; k < n; k++)
+            {
+                pts[k] = centre;
+                for (int turn = 0; turn < 12; turn++)
+                {
+                    double a = 6.283185307179586 * k / n + 1.5707963267948966 + turn * 0.17453292519943295 * (turn % 2 == 0 ? 1 : -1);   // 先正着转 10 度的倍数，再反着
+                    var q = new Vec2(centre.X + (float)Math.Cos(a) * ring, centre.Z + (float)Math.Sin(a) * ring);
+                    if (SpawnStands(q)) { pts[k] = q; break; }
+                }
+            }
+            return pts;
+        }
+
+        bool SpawnStands(Vec2 q)
+        {
+            if (q.X < 2f || q.Z < 2f || q.X > Size - 2f || q.Z > Size - 2f || CircleBlocked(MainRoom, q.X, q.Z, 1f)) return false;
+            if (WaterLevel != NoWater && FieldHeight(q.X, q.Z) < WaterLevel) return false;
+            for (int k = 0; k < FortRooms.Length; k++) if (FortRooms[k].Touches(q, 1f)) return false;
+            return true;
         }
 
         static readonly float[] LandDirX = { 1f, 0f, -1f, 0f }, LandDirZ = { 0f, 1f, 0f, -1f };   // 东、北、西、南

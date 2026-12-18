@@ -1,0 +1,5 @@
+label,tuning,attack,defend,players,landform,seed,winner,how,seconds,walls_left,fort_pct,ship_pct,robots_lost_att,robots_lost_def,players_down_att,players_down_def,pods,elements,showdown
+fort6k,Pve.FortHealth=6400,skilled,skilled,2,Plain,1,att,wipe,1253.3,4,98.9,100.0,30,20,20,23,13,3,1
+fort6k,Pve.FortHealth=6400,skilled,skilled,2,Plain,7920,def,wipe,1268.1,2,75.0,100.0,30,58,17,23,13,8,1
+fort6k,Pve.FortHealth=6400,skilled,skilled,2,Plain,15839,def,wipe,1260.3,3,87.5,77.3,30,79,18,24,13,9,1
+fort6k,Pve.FortHealth=6400,skilled,skilled,2,Plain,23758,att,wipe,1276.0,2,74.9,99.1,40,43,15,36,14,10,1

@@ -20,7 +20,7 @@ namespace StarStaker.P0c
             if (kb == null || mouse == null) return;
             bool locked = Cursor.lockState == CursorLockMode.Locked;
             // 轨道上不锁鼠标（TPL-R53：考虑移动端，尽量不用快捷键）：按住拖动转星球，松开吸附到最近的产区；产区上的标记和底下的按钮直接点
-            bool drag = mode == Mode.Orbit;
+            bool drag = mode == Mode.Orbit || mode == Mode.Low;   // 低空也一样（TPL-R60：“照轨道：按住拖动飞、底下按钮”）
             if (drag && locked) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; locked = false; }
             if (!drag && !locked && mouse.leftButton.wasPressedThisFrame && !showTravel) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; }
             if (kb.escapeKey.wasPressedThisFrame) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
@@ -28,7 +28,9 @@ namespace StarStaker.P0c
             if (kb.rightBracketKey.wasPressedThisFrame) timeIdx = Mathf.Min(TimeScales.Length - 1, timeIdx + 1);
             if (kb.mKey.wasPressedThisFrame) showMap = !showMap;
             Vector2 md = locked || (drag && mouse.leftButton.isPressed) ? mouse.delta.ReadValue() : Vector2.zero;
-            dragging = drag && mouse.leftButton.isPressed;
+            dragging = drag && mouse.leftButton.isPressed && GUIUtility.hotControl == 0;
+            if (dragging && mouse.leftButton.wasPressedThisFrame) dragFrom = mouse.position.ReadValue();
+            if (mode == Mode.Low) md = Vector2.zero;   // 低空的拖动按离按下那一点有多远来飞（LowStep），不按每帧移动的量转
 
             switch (mode)
             {
@@ -94,7 +96,7 @@ namespace StarStaker.P0c
             orbitBody = i; selZone = -1; mode = Mode.Orbit;
             Vector3 rel = shipPos - bodies[i].Pos;
             orbitYaw = Mathf.Atan2(rel.x, rel.z) * Mathf.Rad2Deg; orbitPitch = Mathf.Asin(Mathf.Clamp(rel.normalized.y, -1f, 1f)) * Mathf.Rad2Deg;
-            Say(L("in orbit over " + bodies[i].Name + ": aim at a zone, Enter to land", "在" + NameOf(bodies[i]) + "的轨道上：准星对准一个产区，回车降落"));
+            Say(L("in orbit over " + bodies[i].Name + ": drag to turn it, it snaps to a zone; press Land", "在" + NameOf(bodies[i]) + "的轨道上：按住拖动转星球，松开吸到产区；点“降落”"));
         }
 
         void SpaceStep(Keyboard kb, Vector2 md, float dt)

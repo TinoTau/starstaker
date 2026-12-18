@@ -19,6 +19,37 @@ namespace StarStaker.Sim
         }
         /// <summary>主动 PvE：玩家守堡垒，土著来攻（土著那一方不占阵营表，是野怪）。</summary>
         static MatchTemplate PveOnZone(string name) { var t = OnZone(name, ContestKind.Pve, SideWho.Players, SideRole.Defend); t.Growth = GrowthKind.On; return t; }
+        /// <summary>
+        /// 产区 PvP（TPL-R10 至 R12、R78；第九十一节）：地主一方守、拥有堡垒（读地主存的那一座和损伤，和守自己的产区一样走调参）；别的玩家一方乘运输船落在进攻方落点（WLD-52、57）。
+        /// 没有土著；仓库、当场建造、渗透都关（TPL-R34、R12）；20 分钟进决战（TPL-R11）；双方各 100 台机器人、10 个运兵舱（第九十六节）。
+        /// </summary>
+        /// <summary>产区 PvP 的临时机器人相对基础数值的血量、伤害倍数（占位）。</summary>
+        public const float TempRobotShield = 0.5f, TempRobotDamage = 0.4f;
+        static MatchTemplate PvpOnZone(string name)
+        {
+            var t = OnZone(name, ContestKind.Pvp, SideWho.Players, SideRole.Defend);
+            t.Sides[0].Pods = true;   // 双方都带临时机器人和运兵舱（GDD-06-R001.3：每方 100 台）
+            t.Sides = new[] { t.Sides[0], new TemplateSide { Who = SideWho.Players, Role = SideRole.Attack, Seats = 4, Ship = true, Pods = true } };
+            t.Growth = GrowthKind.On; t.ArriveByShip = true;
+            t.Detail = r =>
+            {
+                var p = r.Pve;
+                p.MatchSec = 1200f; p.Timed = false;   // 20 分钟进决战（TPL-R11）；之后不限时，打到分出胜负
+                r.SafeInvulnSec = 30f;                 // 入场、复活后 30 秒无敌，和八角笼安全区一套逻辑（TPL-R80）
+                p.RematchAfterSec = 0f;                // 打完不自动再开（WLD-105：要不要继续由地主选，入口那一步做）
+                p.MaxMonsters = 0; p.Animals.MaxAlive = 0;   // 没有土著、没有能源动物：不留它们的位置
+                // 机器人（GDD-06-R001.3、R024、R027、R028；和 PvE 的机器人是两类，TPL-R34）：每方 100 台、10 个运兵舱分批投，直接投放、没有车间持续生产；
+                // 开局 2 次、每 60 秒充 1 次、最多攒 5 次（规则库的默认数）。投在哪见 Pve.Pvp.cs 的 PvpPodRefuse
+                var pods = new PodRules(); pods.PodUnitDefs = r.Pods.PodUnitDefs; r.Pods = pods;
+                // 运兵舱里投下来的是临时机器人：没有强化，所以也没有随机 3 级的肉鸽维度（TPL-R89、R93；只有带强化的机器人有，Simulation.EnhanceRobot）
+                // 临时机器人不必威胁单个玩家（TPL-R89）：按“精英怪物标准”定的血和伤害在这里打折（占位，第一百零五节；以后回来调平衡）。
+                // 强化机器人做出来以后在这个底子上靠 15 点词条和 3 级肉鸽变强。这一局没有土著，爪和弹只有机器人在用
+                foreach (int robot in new[] { UnitRobotMelee, UnitRobotRanged }) r.Units[robot].MaxShield *= TempRobotShield;
+                r.Weapons[WeaponClaw].Damage *= TempRobotDamage; r.Weapons[WeaponBolter].Damage *= TempRobotDamage;        // 运兵舱里投下来的是临时机器人：没有强化，也没有随机 3 级的肉鸽维度（TPL-R89、R93）
+                r.Units[UnitShip].MaxShield = 8000f;   // 船的血量：先用双船的数（占位，第四步按自动对局的数据调）
+            };
+            return t;
+        }
         /// <summary>游历：没有对抗，都是访客，坐运输船来，建筑的入口是安保测试。</summary>
         static MatchTemplate VisitOnZone(string name) { var t = OnZone(name, ContestKind.None, SideWho.Visitors, SideRole.Visit); t.Infiltration = InfiltrationMode.SecurityTest; t.ArriveByShip = true; t.ShowsZoneKeeps = true; return t; }
         /// <summary>八角笼那一套回合的弯曲场地（壳中斗、迷你星球、圆筒）。</summary>
@@ -86,6 +117,7 @@ namespace StarStaker.Sim
                     return t;
                 // ---- 产区上的：主动 PvE、渗透测试、空中堡垒演示、游历、降落测试场景
                 case "pve-zone": return PveOnZone(name);
+                case "pvp-zone": return PvpOnZone(name);
                 case "pve-infiltration-test": t = PveOnZone(name); t.Infiltration = InfiltrationMode.Infiltrate; return t;
                 case AirFortScene.RuleSet:
                     t = PveOnZone(name); t.Growth = GrowthKind.Off; t.Zone = ZoneSource.AirFortScene;
@@ -111,7 +143,7 @@ namespace StarStaker.Sim
                 case "solid-yard": return new MatchTemplate { Name = name, Ground = GroundKind.Yard, Size = 48f, OpenJoin = true, Sides = new[] { Team(4, 5, 24), Team(4, 43, 24) } };
                 case "vehicle-yard": return OnVehicleYard(name, null);
                 // ---- 性能与网络测试用的场景（没有玩法入口、没有堡垒、没有输赢）。名字里的 zone 是历史叫法：它们不是产区的 PvP——
-                //      产区的 PvP 只有“地主守堡垒、别人乘运输船登陆进攻”一种（TPL-R10、DSH-07），还没有做
+                //      产区的 PvP 只有“地主守堡垒、别人乘运输船登陆进攻”一种（TPL-R10、DSH-07）：上面的 pvp-zone
                 case "arena-4v4": return new MatchTemplate { Name = name, Ground = GroundKind.Walls, Size = 60f, WallDensity = 0.002f, Contest = ContestKind.Pvp, Sides = new[] { Team(4, 12, 30), Team(4, 48, 30) } };
                 case "arena-4v4v4v4": return new MatchTemplate { Name = name, Ground = GroundKind.Walls, Size = 80f, WallDensity = 0.002f, Contest = ContestKind.Pvp, Sides = new[] { Team(4, 12, 40), Team(4, 68, 40), Team(4, 40, 12), Team(4, 40, 68) } };
                 case "raid-12v4": return new MatchTemplate { Name = name, Ground = GroundKind.Walls, Size = 80f, WallDensity = 0.002f, Contest = ContestKind.Pvp, Sides = new[] { Team(12, 14, 40), Team(4, 66, 40) } };

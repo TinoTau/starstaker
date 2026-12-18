@@ -5,6 +5,7 @@
 //   防守，没有指挥室或没有堡垒       堡垒中心；没有堡垒是产区的出生点                         CommandRoom 退到出生点
 //   访客（游历）                     各人自己的运输船旁边（STN-R51）                          SidePlace.OwnShip
 //   带着运输船占领无主产区的守方     一队共用的那艘船旁边（STN-R56、TPL-R16）                 SidePlace.OwnShip
+//   产区 PvP 的进攻方                 一队共用的那艘船旁边；船落在进攻方落点（WLD-52、57）       SidePlace.OwnShip（落点：Terrain.PlaceShip）
 //   对等的两方、多方                 各自的出生点                                             SidePlace.Spawn
 //   八角笼、壳中斗、迷你星球、圆筒   己方安全区（笼子是红门、蓝门）                           SidePlace.SafeZone
 //   战术小队、双船                   自己选的小队出生点（船边）                               SidePlace.SquadSpawn
@@ -12,7 +13,6 @@
 //   进攻的土著                       从荒野的边上涌进来（WLD-46）；群岛从别的岛上来            下面的 EdgePoint、GroundEntry、BigEntry
 //
 // 哪一方用哪一种由搭战场的流程定（Battlefield.cs 的 PlaceStep，按模版的地形和这一方的角色），记在规则集的 FactionSetup.Place 上；这里照着放。
-// 进攻的玩家带运输船落在进攻方落点（WLD-52、57）还没有对局用到，到第五步加在这里。
 using System;
 
 namespace StarStaker.Sim
@@ -30,11 +30,13 @@ namespace StarStaker.Sim
                 case SidePlace.OwnShip:
                 {
                     // 坐运输船来的：出现在自己那艘船旁边（STN-R51 各有各的船），不在指挥室里；船停在港口高台上时就在台面上、船的旁边（台面是空的，不用再找空位）
+                    if (Rules.Pve.Pvp) return FixedSpawn(i, room);   // 产区 PvP 的进攻方：船边那几个固定复活点里的一个（TPL-R80）
                     var ship = ShipOf(i);
                     return ship.Kind == ShipLandingKind.Port ? ship.Doorstep : FindFree(room, ship.Doorstep, 1.5f);
                 }
                 case SidePlace.CommandRoom:
                     if (UsesCommandRoom(i) && Terrain.CommandRoomOpen) return CommandSpawn(i);   // 有指挥室的堡垒：守方在指挥室里出生、复活（ARC-R350、R351）
+                    if (Rules.Pve.Pvp) return FixedSpawn(i, room);   // 产区 PvP：指挥室被打毁，守方在指挥室的废墟上复活，那块地是守方的安全区（TPL-R82）；没有指挥室的堡垒在堡垒中心
                     break;
                 case SidePlace.SafeZone:
                     // 有安全区则在己方安全区内（ARE-04）
@@ -62,6 +64,15 @@ namespace StarStaker.Sim
                     break;
             }
             return FindFree(room, Rules.Factions[f].Spawn, Rules.SpawnSpread);   // 这一方的出生点附近
+        }
+
+        /// <summary>己方几个固定复活点里的一个：玩家自己选的，否则附近对方玩家最少的那一个（避免被堵，TPL-R80；和代打在小队里挑出生点是同一个 QuietestSpawn）。</summary>
+        Vec2 FixedSpawn(int i, int room)
+        {
+            int f = E[i].Faction;
+            int pick = SpawnChoiceOf(SlotOf[i]);   // 自己选的那一个（SubmitSpawnChoice）；没选过、选了自动、序号不在这一方的点里：附近对方玩家最少的
+            if (pick < 0 || pick >= SquadSpawns[f].Length) pick = QuietestSpawn(f, Rules.Pve.PvpSpawnQuietRadius);
+            return FindFree(room, SquadSpawns[f][pick], 1.5f);
         }
 
         // ---------------- 进攻的土著从哪里进来 ----------------

@@ -31,7 +31,7 @@ namespace StarStaker.Sim
         public int[] KeptRobotUnits()
         {
             var list = new List<int>();
-            if (!Rules.Pve.Active) return list.ToArray();
+            if (!Rules.Pve.Warehouse) return list.ToArray();   // 产区 PvP 的机器人是临时的（另一类，TPL-R34），不留在产区上
             int f = Rules.Pve.Defenders;
             if (!Rules.Factions[f].HasPods) return list.ToArray();
             var pr = Rules.Pods;
@@ -48,7 +48,7 @@ namespace StarStaker.Sim
         /// </summary>
         public void PlaceKept(int[] robotUnits)
         {
-            if (!Rules.Pve.Active) return;   // 只在 PvE 对局里摆：对局之外机器人收着（TPL-R49），游历时只有展示位上的模特
+            if (!Rules.Pve.Warehouse) return;   // 只在 PvE 对局里摆：对局之外机器人收着（TPL-R49），游历时只有展示位上的模特；产区 PvP 里也收着（两类机器人不混用，TPL-R79）
             int f = Rules.Pve.Defenders;
             var taken = new List<Vec3>();   // 已经摆下的（x、z、半径）：一个挨一个，不叠在一起
             if (Rules.Factions[f].HasPods && robotUnits != null)
@@ -76,8 +76,8 @@ namespace StarStaker.Sim
         /// </summary>
         Vec2 KeepSpot(FacilityKind kind, float radius, List<Vec3> taken)
         {
-            int b = StandingFacility(kind);
-            if (b < 0) b = StandingFacility(FacilityKind.Command);
+            int b = Terrain.StandingFacility(kind);
+            if (b < 0) b = Terrain.StandingFacility(FacilityKind.Command);
             Vec2 from;   // 车间、指挥室都是屋子，里面进不去（FortRoomKeepsOut）：从它外面挨着的那一圈找起
             if (b >= 0) WorkshopDoor(b, radius, out from);
             else from = Rules.Factions[Rules.Pve.Defenders].Spawn;
@@ -86,20 +86,13 @@ namespace StarStaker.Sim
             return at;
         }
 
-        /// <summary>堡垒里第一座还立着（不是废墟）的 kind 设施是哪一栋；没有返回 -1。没电、被渗透的也算立着：留下来的东西只是停在旁边。</summary>
-        int StandingFacility(FacilityKind kind)
-        {
-            if (!Terrain.HasFort) return -1;
-            for (int b = 0; b < Terrain.Fort.Units.Length; b++)
-                if (Terrain.Fort.Units[b].Kind == kind && Terrain.FortBuildingAlive(b)) return b;
-            return -1;
-        }
-
         /// <summary>
-        /// 离 from 最近的一处放得下半径 radius 的空地（不被地形、建筑挡住，不在哪一座功能设施的外包范围里——屋子里面进不去，不出产区，不和 taken 里已经摆下的叠在一起）：
-        /// 从 from 起每圈往外 1 米找。找不到返回 from。
+        /// 离 from 最近的一处放得下半径 radius 的空地（不被地形、建筑、深水、陡坡挡住，不在哪一座功能设施的外包范围里——屋子里面进不去，不出产区，
+        /// 不和 taken 里已经摆下的叠在一起；taken 为 null 是没有）：从 from 起每圈往外 1 米找。找不到返回 from。
+        /// “最近的空地”只有这一处：留下来的机器人回车间旁、落点被压住的机器人、涨水漫过的单位回岸上（原来另有一段 Shore，r436 并进来）都用它。
+        /// 随机散开的（运兵舱、首领小队、驻军）用 FindFree。
         /// </summary>
-        Vec2 NearestFree(Vec2 from, float radius, List<Vec3> taken)
+        public Vec2 NearestFree(Vec2 from, float radius, List<Vec3> taken = null)
         {
             float edge = Rules.SpawnEdgeMargin;
             for (int ring = 0; ring <= (int)Rules.ArenaSize; ring++)
@@ -112,7 +105,7 @@ namespace StarStaker.Sim
                     if (p.X < edge || p.Z < edge || p.X > Rules.ArenaSize - edge || p.Z > Rules.ArenaSize - edge) continue;
                     if (Terrain.CircleBlocked(Terrain.MainRoom, p.X, p.Z, radius) || InsideABuilding(p, radius)) continue;
                     bool clear = true;
-                    foreach (var t in taken) { float dx = t.X - p.X, dz = t.Y - p.Z, gap = t.Z + radius; if (dx * dx + dz * dz < gap * gap) { clear = false; break; } }
+                    if (taken != null) foreach (var t in taken) { float dx = t.X - p.X, dz = t.Y - p.Z, gap = t.Z + radius; if (dx * dx + dz * dz < gap * gap) { clear = false; break; } }
                     if (clear) return p;
                 }
             }

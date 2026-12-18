@@ -110,9 +110,39 @@ namespace StarStaker.Telemetry
             var z = new Estate { Player = player, Landform = "plain", Layout = EmptyLayout, Coins = CoinsOf(player) };
             var mine = slot.Valid ? ReadZones("planet = $v AND number = " + slot.Number.ToString(CultureInfo.InvariantCulture), slot.PlanetName) : ReadZones("owner = $v", player);
             if (slot.Valid && (mine.Count == 0 || mine[0].Owner != player)) throw new InvalidOperationException("zone " + slot + " is not yours");
-            if (mine.Count > 0) { var c = mine[0]; z.Slot = c.Slot; z.Landform = c.Landform; z.Seed = c.Seed; z.Layout = c.Layout; z.Health = c.Health; z.AutoRepair = c.AutoRepair; }
+            if (mine.Count > 0) Fill(z, mine[0]);
             ReadWarehouse(player, out z.Materials, out z.RepairOwed);
             return z;
+        }
+
+        /// <summary>
+        /// 进 PvE 对局时押下这个人的仓库并读出来（TPL-R59）：押和读在同一把锁里，和卖、局外修建、维修之间没有空当（它们在同一把锁里先问 WarehouseLocks.CheckFree）。
+        /// 被别的对局押着返回 null（这一局能花的只有投进船里的）。
+        /// </summary>
+        public int[] HoldWarehouse(string player, object match)
+        {
+            CheckKey(player);
+            lock (gate) return WarehouseLocks.Hold(player, match) ? (int[])Read(player, default(ZoneId)).Materials.Clone() : null;
+        }
+
+        static void Fill(Estate z, ColonyZone c) { z.Slot = c.Slot; z.Landform = c.Landform; z.Seed = c.Seed; z.Layout = c.Layout; z.Health = c.Health; z.AutoRepair = c.AutoRepair; }
+
+        /// <summary>
+        /// 这个人眼里的这一号产区（看别人的产区、去游历时用，TPL-R37）：内容是这一号存着的，仓库和钱包是这个人的；不管这一号是不是他的。没有主人返回 null。
+        /// 原来服务器 Api.cs 里手拼一份（代码审查 12-17 第三节），和 Read 是同一段。
+        /// </summary>
+        public Estate Seen(string player, ZoneId slot)
+        {
+            CheckKey(player);
+            lock (gate)
+            {
+                var list = ReadZones("planet = $v AND number = " + slot.Number.ToString(CultureInfo.InvariantCulture), slot.PlanetName);
+                if (list.Count == 0) return null;
+                var z = new Estate { Player = player, Coins = CoinsOf(player) };
+                Fill(z, list[0]);
+                ReadWarehouse(player, out z.Materials, out z.RepairOwed);
+                return z;
+            }
         }
 
         void Write(Estate z)
@@ -174,6 +204,7 @@ namespace StarStaker.Telemetry
             if (pay.Length != materialCount) throw new ArgumentException("a price comes as " + materialCount + " counts, got " + pay.Length);
             return Atomic(() =>
             {
+                WarehouseLocks.CheckFree(player);   // 局外修建从仓库扣：仓库押在对局里时不行（TPL-R59）
                 var z = Read(player, slot);
                 if (!z.Slot.Valid) throw new InvalidOperationException("player " + player + " has no zone");
                 if (z.Layout != expectLayout) throw new InvalidOperationException("the fortress in this zone changed while the price was worked out; try again");
@@ -231,30 +262,50 @@ namespace StarStaker.Telemetry
         /// <summary>一名玩家带出对局的进他自己的仓库和钱包（ARC-R319、R345）。打完时每人一次（Settle）；没打完就退出的人退出时一次（ARC-R364）。</summary>
         public void TakeHome(PveCarry c)
         {
-            AddMaterials(c.Player, c.Materials); AddCoins(c.Player, c.Coins);
-            // 对局里当场建造净花掉的从他的仓库扣（TPL-R21）；负的是拆了别人放的、退给他的。仓库里不够扣的（对局期间在别处花掉了）扣到 0 为止
-            if (c.Spent != null) Change(c.Player, z => { for (int m = 0; m < z.Materials.Length; m++) z.Materials[m] = Math.Max(0, z.Materials[m] - c.Spent[m]); return true; });
-            // 局内修堡垒花的（带小数）从修的那个人的仓库扣：整份扣、零头记着（ARC-R333；TPL-R35：和建造同一本账，谁修谁付）
-            if (c.Repair != null) Change(c.Player, z => { ZoneRepair.Charge(z.Materials, z.RepairOwed, c.Repair); return true; });
+            if (c.Materials.Length != materialCount) throw new ArgumentException("materials come as " + materialCount + " counts, got " + c.Materials.Length);
+            if (c.Coins < 0) throw new ArgumentException("cannot add a negative amount");
+            Change(c.Player, z =>   // 一个人带回来的是一笔事务（审查第三节）
+            {
+                for (int m = 0; m < materialCount; m++) { if (c.Materials[m] < 0) throw new ArgumentException("cannot add a negative amount"); z.Materials[m] += c.Materials[m]; }
+                z.Coins += c.Coins;
+                // 对局里当场建造净花掉的从他的仓库扣（TPL-R21）；负的是拆了别人放的、退给他的。仓库里不够扣的（对局期间在别处花掉了）扣到 0 为止
+                if (c.Spent != null) for (int m = 0; m < materialCount; m++) z.Materials[m] = Math.Max(0, z.Materials[m] - c.Spent[m]);
+                // 局内修堡垒花的（带小数）从修的那个人的仓库扣：整份扣、零头记着（ARC-R333；TPL-R35：和建造同一本账，谁修谁付）
+                if (c.Repair != null) ZoneRepair.Charge(z.Materials, z.RepairOwed, c.Repair);
+                return true;
+            });
         }
 
-        public void Settle(string landlord, string layoutAtStart, PveSettlement settled, ZoneId slot = default(ZoneId))
+        /// <param name="claimBy">占领无主产区的那一局（slot 是占的那一号；landlord 是 null）：守方赢了、这一号还没有主人，就归他——打完时立着的那一座带着损伤、
+        /// 留下的机器人和载具一起存进这一号（TPL-R04、R37、R41）。返回这一次占下来没有。</param>
+        /// 整份结算是一个事务（代码审查 12-17 第三节“结算分好几笔事务”）：中途出错就全部不算，不会有人拿了、有人没拿。
+        public bool Settle(string landlord, string layoutAtStart, PveSettlement settled, ZoneId slot = default(ZoneId), string claimBy = null)
         {
-            foreach (var c in settled.Carried) TakeHome(c);
-            if (landlord == null) return;
-            Change(landlord, z =>
+            return Atomic(() =>
             {
-                for (int m = 0; m < z.Materials.Length; m++) z.Materials[m] += settled.Landlord[m];
-                z.Coins += settled.LandlordCoins;
-                if (layoutAtStart != null && z.Layout == layoutAtStart && settled.BuildingHealth.Length > 0)
-                    z.Health = HealthText(ZoneRepair.PerPart(Blueprint.Parse(z.Layout), settled.BuildingHealth));
-                if (z.AutoRepair) Repair(z);
-                // 留在产区上的机器人和载具（5f-3）：在自己产区开的 PvE（layoutAtStart 不是 null），不论输赢都换成这一局打完时的（TPL-R41）
-                if (layoutAtStart != null && z.Slot.Valid) WriteKept(z.Slot, settled.Kept);
-                // 产区满 16 台时拆掉的上一局留下来的车，素材退进主人的仓库（TPL-R47）
-                for (int m = 0; m < z.Materials.Length && m < settled.LandlordRefund.Length; m++) z.Materials[m] += settled.LandlordRefund[m];
-                return true;
-            }, slot);
+                foreach (var c in settled.Carried) TakeHome(c);
+                if (claimBy != null)
+                {
+                    if (!settled.DefendersWon || OwnerOf(slot) != null) return false;   // 没打赢、或者已经有主人（先到先得，不在这里换主人）
+                    Claim(slot, claimBy, settled.BuiltLayout, settled.BuiltLayout == null ? "" : HealthText(settled.BuiltPartHealth), settled.Kept);
+                    return true;
+                }
+                if (landlord == null) return false;
+                Change(landlord, z =>
+                {
+                    for (int m = 0; m < z.Materials.Length; m++) z.Materials[m] += settled.Landlord[m];
+                    z.Coins += settled.LandlordCoins;
+                    if (layoutAtStart != null && z.Layout == layoutAtStart && settled.BuildingHealth.Length > 0)
+                        z.Health = HealthText(ZoneRepair.PerPart(Blueprint.Parse(z.Layout), settled.BuildingHealth));
+                    if (z.AutoRepair) Repair(z);
+                    // 留在产区上的机器人和载具（5f-3）：在自己产区开的 PvE（layoutAtStart 不是 null），不论输赢都换成这一局打完时的（TPL-R41）
+                    if (layoutAtStart != null && z.Slot.Valid) WriteKept(z.Slot, settled.Kept);
+                    // 产区满 16 台时拆掉的上一局留下来的车，素材退进主人的仓库（TPL-R47）
+                    for (int m = 0; m < z.Materials.Length && m < settled.LandlordRefund.Length; m++) z.Materials[m] += settled.LandlordRefund[m];
+                    return true;
+                }, slot);
+                return false;
+            });
         }
 
         public void Dispose() { db.Dispose(); }

@@ -8,7 +8,7 @@ namespace P0b.Sim.Tests
     public class NativeClaimTests
     {
         sealed class Log : IEventSink { public readonly System.Collections.Generic.List<MatchEvent> All = new System.Collections.Generic.List<MatchEvent>(); public void OnEvent(in MatchEvent e) { All.Add(e); } }
-        static ZoneId FirstNative() { foreach (var z in ColonyWorld.All()) if (ColonyWorld.IsNative(z)) return z; throw new InvalidOperationException("no native zone"); }
+        static ZoneId FirstNative() { return ColonyWorld.FirstNative(); }
 
         internal static Simulation Claim(out int player)
         {
@@ -69,7 +69,7 @@ namespace P0b.Sim.Tests
             Assert.True(t.FortSiegeMask.Has(mine));
             for (int b = 0; b < t.FortBuildings; b++) if (b != mine) Assert.False(t.FortSiegeMask.Has(b));
             int theirs = mine == 0 ? 1 : 0;
-            Assert.NotNull(s.RemoveBuilding(a, theirs, out int[] back));
+            Assert.Contains("that building is the natives'", s.RemoveBuilding(a, theirs, out int[] back));   // 审查第四节：原来只断言 NotNull，不看原因
             // 贴着土著的外墙接一段不分组的墙：会和它连成一栋，不行（TPL-R57 第 6 条）。放的位置不吸附到格子上，才贴得正好
             s.Rules.Pve.Fort.PlaceSnap = 0f;
             int wall = -1;

@@ -87,7 +87,6 @@ namespace StarStaker.P0c
             {
                 Notice(said.Contains("claiming") ? T("this zone is already being claimed by another player: please move away soon", "这个产区已经被其他玩家申请占领，请尽快回避")
                     : said.Contains("yours") ? T("this zone is already yours", "这个产区已经是你的了")
-                    : said.Contains("native") ? T("a native fortress stands here: claiming by assault is not built yet", "这里有土著堡垒：进攻着占领的对局还没做")
                     : said.Contains("owned") ? T("this zone already has an owner", "这个产区已经有主人了")
                     : T("the station did not answer: ", "空间站没有回答：") + said, 8f);
                 yield break;
@@ -95,7 +94,8 @@ namespace StarStaker.P0c
             if (landedSlot != slot || phase != Phase.Playing) yield break;   // 等回答的时候人已经走了
             zoneShipOpen = false;
             SaveStats(); NetClose(); phase = Phase.Menu; status = "";
-            BeginTravel(T("registered with the station: the fight for this zone begins (kill the chieftain to take it)", "登记通过：占领对局开始（打死首领，这个产区就归你）"));
+            BeginTravel(ColonyWorld.IsNative(slot) ? T("registered with the station: the fight for this zone begins (destroy or infiltrate every native building to take it)", "登记通过：占领对局开始（土著的建筑全部打掉或渗透，这个产区就归你）")
+                : T("registered with the station: the fight for this zone begins (kill the chieftain to take it)", "登记通过：占领对局开始（打死首领，这个产区就归你）"));
             mode = System.Array.IndexOf(ModeKeys, "pve"); pveZone = false; pveFort = null; playingLevel = null; joinMsg = "";
             claimSlot = slot; Connect(); claimSlot = ZoneId.None;
         }

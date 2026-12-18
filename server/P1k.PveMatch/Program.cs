@@ -10,6 +10,8 @@
 // --targets：目标文件（每行“指标名 下限..上限”）；有指标落在范围外时退出码为 2。指标名见 Metrics()。
 // --jobs：同时跑几局（默认 1）。大于 1 时跑得快，对局结果不变（每局是确定的），但每 tick 毫秒数会互相干扰，不能当性能数据用。
 // --label：这一批的名字，写进结果文件名与每一行，方便把调参前后的两批放在一起比。
+// --native：跑有土著堡垒的占领局（每个这样的产区 × --seeds，Native.cs），查卡没卡住；--native-minutes：不限时的对局最多跑几分钟（默认 30）。
+// --weapons：武器强度（Weapons.cs）：一个人拿每种主武器、每个肉鸽等级，在几个简单场景里各打一局（--civ 定文明等级，默认 5）。
 // 一键脚本：tools/pve-autotest.cmd（Windows）、tools/pve-autotest.sh。
 using System;
 using System.Collections.Generic;
@@ -103,6 +105,7 @@ static partial class Program
         public double EliteTtk, BossTtk; // 精英平均、首领的击杀用时（秒，从第一次被打中算起）；没有打死过为 -1
         public double BossFightSec, BossDamage; // 首领从第一次掉血到对局结束过了多久、一共掉了多少护盾
         public double BurstMax01; public int FastDeaths; public string FastBy = "";
+        public int NativeLeft;   // 有土著堡垒的占领局：打完时还没拿下的土著建筑几栋（别的对局是 0）
         public PvePhase Outcome; public double Seconds; public int Kills, Elites, ElitesKilled, FortBuildingsLost, Broken, Severed, PlayerDeaths, PlayerKills, RobotsLost, Captured, Displaced, Eaten, PeakUnits;
         public float FortLeft01, Boss01;
         public int Elements; public double LevelsPerPlayer; // 这一局掉了多少个肉鸽元素；局末每名玩家主武器三个维度的等级之和（平均）
@@ -176,6 +179,15 @@ static partial class Program
     static Row Play(Landform lf, int civ, int seed, int terrainSeed, int players, bool trace, string[] tuning, string bots)
     {
         var rules = MatchRuleSet.Create("pve-zone", new MatchParams { Seed = seed, Landform = lf, TerrainSeed = terrainSeed, CivLevel = civ, Party = players, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = tuning });
+        return Play(rules, lf.ToString().ToLowerInvariant(), seed, players, trace, bots);
+    }
+
+    /// <summary>不限时的对局（有土著堡垒的占领局，TPL-R55）最多跑这么久（秒）就停下记一行：代打打不下来也不会一直跑下去。--native-minutes 改。</summary>
+    static int UntimedCapSec = 30 * 60;
+
+    /// <summary>用这一套规则跑一整局，代打按 bots 的打法。label：结果里的“地貌”那一栏写什么。wears：每名玩家身上的那一身，不给用 --wear 的。</summary>
+    static Row Play(MatchRuleSet rules, string label, int seed, int players, bool trace, string bots, string[] wears = null)
+    {
         var host = new ArenaHost(rules, 0);
         // 测试机器人的测试素材（TPL-R35“可以”、TPL-R40：只是测试手段，不是游戏规矩）：每个代打带一份固定的仓库进对局——普通素材、高级素材各 BotStock 份，不然车间一台机器人都不出、也修不了堡垒
         host.WarehouseSource = who => { var have = new int[rules.Materials.Length]; have[MatchRuleSet.MatHide] = BotStock; have[MatchRuleSet.MatCore] = BotStock; return have; };
@@ -189,7 +201,8 @@ static partial class Program
             int id = host.Connect(sink);
             host.SetSessionKey(id, "guest:autotest-bot-" + k);   // 有身份才有仓库（TPL-R28）
             // 每名玩家进场时身上的那一身：给了 --wear 就是它（必须写主武器），没给就只有一把按种子轮换的主武器。和真人一样走“存着的那一身”（EQP-69）
-            host.SetSavedLoadout(id, Wears.Length > 0 ? Wears[k % Wears.Length] : rules.Equip.WeaponItem(MatchRuleSet.PlayerUnits[(seed + k) % MatchRuleSet.PlayerUnits.Length]));
+            var wear = wears ?? Wears;
+            host.SetSavedLoadout(id, wear.Length > 0 ? wear[k % wear.Length] : rules.Equip.WeaponItem(MatchRuleSet.PlayerUnits[(seed + k) % MatchRuleSet.PlayerUnits.Length]));
             host.Receive(id, buf, hello.WriteHello(buf, rules.Pve.Defenders, Proto.TierNone, "bot" + k), 0);
             var s = host.GetSession(id);
             if (s.Entity < 0) throw new InvalidOperationException("player " + k + " could not join");
@@ -201,10 +214,10 @@ static partial class Program
         double toMs = 1000.0 / Stopwatch.Frequency, dt = 1000.0 / rules.TickHz;
         var ms = new List<double>(30000);
         int peak = 0, window = rules.TickHz * 10; long windowStart = 0; double kbpsPeak = 0;
-        int limit = (int)(rules.Pve.MatchSec * rules.TickHz) + rules.TickHz * 5, bossFirstHit = -1;
+        int limit = rules.Pve.Timed ? (int)(rules.Pve.MatchSec * rules.TickHz) + rules.TickHz * 5 : UntimedCapSec * rules.TickHz, bossFirstHit = -1;
         for (int t = 1; t <= limit && !sim.Ended; t++)
         {
-            limit = Math.Max(limit, sim.MatchTotalTicks + rules.TickHz * 5);   // 首领巨大化时对局补了时间（ARC-R472）：跟着打完
+            if (rules.Pve.Timed) limit = Math.Max(limit, sim.MatchTotalTicks + rules.TickHz * 5);   // 首领巨大化时对局补了时间（ARC-R472）：跟着打完
             if (ProbeEverySec > 0 && t % (ProbeEverySec * rules.TickHz) == 0) Probe(sim, rules, t / rules.TickHz);
             long a = Stopwatch.GetTimestamp();
             host.Tick(t * dt);
@@ -223,16 +236,14 @@ static partial class Program
         ms.Sort();
         double sum = 0; foreach (double m in ms) sum += m;
         long total = 0; foreach (var s in sessions) total += s.BytesDown;
-        float fort = 0f, fortFull = 0f;   // 守方的堡垒：只算守方玩家的建筑（土著的另算，TPL-R58）
-        for (int k = 0; k < sim.Terrain.FortBuildings; k++) { if (sim.Terrain.FortBuildingIsNative(k)) continue; fort += sim.E[sim.FortBuildingEntity(k)].Shield; fortFull += sim.FortBuildingFull(k); }
         double levels = 0;
         if (sim.GrowthOn) for (int q = 0; q < players; q++) for (int d = 0; d < Rog.Dims; d++) levels += sim.RogMain[q][d];
         return new Row
         {
-            Landform = lf.ToString().ToLowerInvariant(), Civ = civ, Seed = seed, Outcome = sim.Phase, Seconds = sim.MatchTick / (double)rules.TickHz,
+            Landform = label, Civ = rules.Pve.CivLevel, Seed = seed, Outcome = sim.Phase, Seconds = sim.MatchTick / (double)rules.TickHz, NativeLeft = sim.NativeBuildingsLeft(),
             Kills = sim.NativeKills, Elites = sim.ElitesSpawned, ElitesKilled = log.ElitesKilled, FortBuildingsLost = sim.FortBuildingsLost, Broken = sim.PartsBroken, Severed = sim.PartsSevered,
             PlayerDeaths = log.PlayerDeaths, PlayerKills = log.PlayerKills, RobotsLost = log.RobotsLost, Captured = log.Captured, Displaced = log.Displaced, Eaten = log.Eaten, PeakUnits = peak,
-            FortLeft01 = fort / fortFull,
+            FortLeft01 = sim.DefenderFortLeft01(),   // 守方一栋都没有（有土著堡垒的占领局里代打不建造）：记 0
             Elements = sim.GrowthOn ? sim.ElementsDropped : 0, LevelsPerPlayer = levels / players,
             Boss01 = sim.Phase == PvePhase.Won ? 0f : sim.BossLeft01,
             EliteTtk = log.EliteTtkN > 0 ? log.EliteTtkSum / log.EliteTtkN : -1, BossTtk = sim.Phase == PvePhase.Won && bossFirstHit >= 0 ? (sim.Tick - bossFirstHit) / (double)rules.TickHz : -1,
@@ -342,7 +353,7 @@ static partial class Program
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
-        string landform = "all", civ = "all", outDir = "results", label = "", targetsFile = null; int seeds = 3, players = 4, terrainSeed = 1, firstSeed = 1, jobs = 1; bool trace = false, compare = false, skillGap = false; string bots = "skilled", tuneFile = null, tuneOut = null;
+        string landform = "all", civ = "all", outDir = "results", label = "", targetsFile = null; int seeds = 3, players = 4, terrainSeed = 1, firstSeed = 1, jobs = 1; bool trace = false, compare = false, skillGap = false, native = false, weapons = false; string bots = "skilled", tuneFile = null, tuneOut = null;
         var sets = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
@@ -372,8 +383,13 @@ static partial class Program
             else if (a == "--tune") { tuneFile = v; i++; }
             else if (a == "--tune-out") { tuneOut = v; i++; }
             else if (a == "--targets") { targetsFile = v; i++; }
+            else if (a == "--native") native = true;
+            else if (a == "--weapons") weapons = true;
+            else if (a == "--native-minutes") { UntimedCapSec = int.Parse(v) * 60; i++; }
             else throw new ArgumentException("unknown argument " + a);
         }
+        if (weapons) return RunWeapons(civ == "all" ? 5 : int.Parse(civ), seeds, firstSeed, sets.ToArray(), jobs, bots, outDir, label);
+        if (native) return RunNative(seeds, firstSeed, players, sets.ToArray(), jobs, bots, outDir, label);
         var lands = new List<Landform>();
         if (landform == "all") lands.AddRange(new[] { Landform.Plain, Landform.Desert, Landform.Canyon, Landform.Archipelago, Landform.Ruins });
         else lands.Add((Landform)Enum.Parse(typeof(Landform), landform, true));

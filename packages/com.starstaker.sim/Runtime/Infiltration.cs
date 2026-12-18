@@ -28,6 +28,11 @@ namespace StarStaker.Sim
         public float EntranceRadius = 2.5f;
         /// <summary>入口离建筑的外包范围这么远（米），在建筑朝外的那一面外面。占位：建筑编辑器做好以后由建造者摆。</summary>
         public float EntranceGap = 1f;
+        /// <summary>
+        /// 测试开关“直接渗透成功”（用户 2026-12-17 23:31“做一个直接渗透建筑成功的开关用于测试”）：入口不要求挂了内部关卡，
+        /// 站满 EnterSec 秒那一栋直接算被渗透（PvE 剧情模式），不进内部世界。正式对局不开。
+        /// </summary>
+        public bool InstantForTest;
     }
 
     public sealed partial class Simulation
@@ -71,14 +76,18 @@ namespace StarStaker.Sim
         public bool EntranceOpen(int b)
         {
             if ((uint)b >= (uint)FortEntrance.Length) return false;
-            return Terrain.FortEntranceReachable(b) && EntranceOpenFor(Rules.Infiltration.Mode, Terrain.Fort.Units[b], Terrain.FortBuildingAlive(b), FortDown[b]);
+            return Terrain.FortEntranceReachable(b) && EntranceOpenFor(Rules, Terrain, b, Terrain.FortBuildingAlive(b), FortDown[b]);
         }
 
         /// <summary>同上，给只有快照里的建筑状态的客户端用（画不画入口）：服务器与客户端是同一条规则。</summary>
-        public static bool EntranceOpenFor(InfiltrationMode mode, BuildingUnit u, bool alive, BuildingDown down)
+        public static bool EntranceOpenFor(MatchRuleSet rules, Terrain t, int b, bool alive, BuildingDown down)
         {
-            if (mode == InfiltrationMode.None || u.InnerLevel == null || !alive || (down & BuildingDown.Destroyed) != 0) return false;
+            var mode = rules.Infiltration.Mode; var u = t.Fort.Units[b];
+            if (mode == InfiltrationMode.None || !alive || (down & BuildingDown.Destroyed) != 0) return false;
+            if (u.InnerLevel == null && !rules.Infiltration.InstantForTest) return false;   // 没挂内部关卡进不去；测试开关“直接渗透成功”不用关卡
             if (mode == InfiltrationMode.Infiltrate && (down & BuildingDown.Infiltrated) != 0) return false;
+            if (rules.Pve.HasNativeFort && !t.FortBuildingIsNative(b)) return false;   // 有土著堡垒的占领局：只有土著的建筑能渗透（第六十五节第四步）
+            if (mode == InfiltrationMode.Infiltrate && u.IsCommand) return false;   // 指挥室不能渗透，只能打毁（ARC-R354）
             return true;
         }
 
@@ -121,6 +130,15 @@ namespace StarStaker.Sim
                 if (at != InfiltrateAt[q]) { InfiltrateAt[q] = at; InfiltrateTicks[q] = 0; }
                 if (++InfiltrateTicks[q] < need) continue;
                 InfiltrateAt[q] = -1; InfiltrateTicks[q] = 0;
+                if (Rules.Infiltration.InstantForTest)
+                {
+                    // 测试开关：不进内部世界，当他进去按了停止按钮马上出来（同 ReturnFromInner 的结果）
+                    bool done = Rules.Infiltration.Mode == InfiltrationMode.Infiltrate;
+                    if (done) InfiltrateFortBuilding(at);
+                    InnerLeftAt[q] = at;
+                    Emit(MatchEventType.InnerReturn, i, at, FortEntrance[at], done ? 1 : 0);
+                    continue;
+                }
                 InnerAway[q] = at;
                 if (q < columnChoice.Length) { columnChoice[q] = 0; columnAsk[q] = false; }
                 E[i].M.Vel = new Vec2(0f, 0f);

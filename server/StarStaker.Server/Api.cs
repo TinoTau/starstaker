@@ -119,8 +119,7 @@ static partial class Program
             if (c == null) throw new ArgumentException("zone " + slot + " has no owner: there is nothing stored for it");
             if (c.Owner != who)
             {
-                var own = estates.Get(who);
-                var seen = EstateStore.State(new EstateStore.Estate { Player = who, Slot = slot, Landform = c.Landform, Seed = c.Seed, Layout = c.Layout, Health = c.Health, Materials = own.Materials, RepairOwed = own.RepairOwed, Coins = own.Coins });
+                var seen = EstateStore.State(estates.Seen(who, slot));
                 seen.Mine = false;
                 return seen;
             }
@@ -145,6 +144,7 @@ static partial class Program
             if (path == "/zone/autorepair" && on != "1" && on != "0") throw new ArgumentException("autorepair takes on=1 or on=0");
             var after = estates.Change(who, z =>
             {
+                if (path == "/zone/repair" || on == "1") WarehouseLocks.CheckFree(who);   // 局外维修从仓库扣：仓库押在对局里时不行（TPL-R59）；在结算的那把锁里问
                 if (path == "/zone/test-materials") for (int m = 0; m < z.Materials.Length; m++) z.Materials[m] += TestMaterialGrant;
                 if (path == "/zone/autorepair") z.AutoRepair = on == "1";
                 if (path == "/zone/repair" || z.AutoRepair) estates.Repair(z);   // 素材不够的先去交易所买（ARC-R339）
@@ -232,7 +232,7 @@ static partial class Program
             var bad = VehicleEditor.CatalogueProblems(bp, fortress);
             if (bad.Count > 0) throw new ArgumentException("not accepted: " + string.Join("; ", bad));
             var problems = VehicleEditor.UploadProblems(bp, fortress, MatchRuleSet.Create(fortress ? "pve-zone" : "vehicle-yard"), FindLevel);
-            string id = bp.ContentId();
+            string id = store.NewId();   // 每存一次一份，不按内容去重（TPL-R60）
             bool added;
             string full = store.Add(id, bp.Name, who, bp.ToText(), DateTime.UtcNow, out added, problems.Count == 0);
             if (full != null) throw new InvalidOperationException("not accepted: " + full);

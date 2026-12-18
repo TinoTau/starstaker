@@ -256,7 +256,7 @@ namespace StarStaker.Sim
                     int best = -1; float bestD = float.MaxValue;
                     for (int c = 0; c < Count; c++)
                     {
-                        if (!E[c].IsCar || !E[c].Alive || E[c].M.Room != E[i].M.Room || Tick < E[c].ReadyTick) continue;   // 还在组装的坐不进去（ARC-R258）
+                        if (!E[c].IsCar || !E[c].Alive || E[c].M.Room != E[i].M.Room || Tick < E[c].ReadyTick || Rules.IsHostile(E[i].Faction, E[c].Faction)) continue;   // 还在组装的坐不进去（ARC-R258）；对方的车也坐不进去（产区 PvP：守方能开产区里留着的车，进攻方不带载具，TPL-R78）
                         float reach = Rules.Units[E[c].Unit].Radius + inner.CarBesideReach, d = Toward(i, E[c].M.Pos).LenSq;
                         if (d <= reach * reach && Math.Abs(E[i].M.Y - E[c].M.Y) <= Rules.BodyHeight && d < bestD) { bestD = d; best = c; }
                     }
@@ -267,7 +267,7 @@ namespace StarStaker.Sim
                 // 从上面落到车顶上：坐进去
                 for (int c = 0; c < Count; c++)
                 {
-                    if (!E[c].IsCar || !E[c].Alive || E[c].M.Room != E[i].M.Room || Tick < E[c].ReadyTick) continue;
+                    if (!E[c].IsCar || !E[c].Alive || E[c].M.Room != E[i].M.Room || Tick < E[c].ReadyTick || Rules.IsHostile(E[i].Faction, E[c].Faction)) continue;
                     float top = E[c].M.Y + inner.CarTopHeight, r = Rules.Units[E[c].Unit].Radius;
                     if (Toward(i, E[c].M.Pos).LenSq > r * r || E[i].M.Y > top + 0.05f || E[i].M.Y < top - inner.CarEnterBand) continue;
                     if (E[i].M.VelY >= 0f && E[i].M.PeakY < top) continue;   // 没有从车顶以上落下来过：是从旁边走进来的

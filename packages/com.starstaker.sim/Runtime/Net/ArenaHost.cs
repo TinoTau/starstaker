@@ -32,6 +32,8 @@ namespace StarStaker.Sim.Net
         public string Key;
         /// <summary>坐船来时自己挑的落点（产区里的坐标，服务器按连接地址里的 land= 给的，SetArrival）；Arrives 为 false 是没挑。</summary>
         public Vec2 Arrive; public bool Arrives;
+        /// <summary>上一次当场建造的请求是什么时候（毫秒；限频用，BuildRules.RequestGapSec）。</summary>
+        public double LastBuildMs = double.NegativeInfinity;
         public readonly LinkEmulator Up, Down; // 可靠通道的上行（客户端到服务器）、下行
         public readonly LinkEmulator UpD, DownD; // 不可靠通道的上行、下行
         public uint LastInSeq;       // 已收下的最新输入序号（不可靠通道上每个包带多条输入，靠它去重）
@@ -123,6 +125,7 @@ namespace StarStaker.Sim.Net
                     int side = f;
                     AddController(new BotCommander(-1, new Vec2(Rules.ArenaSize * 0.5f, Rules.ArenaSize * 0.5f)) { Enabled = () => !HumanOn(side) }, f);
                 }
+            AddPvpCommanders();
         }
 
         /// <summary>这一方此刻有没有真人玩家在场。</summary>
@@ -142,6 +145,8 @@ namespace StarStaker.Sim.Net
         /// </summary>
         public void Rematch(double nowMs)
         {
+            ReleaseWarehouses();   // 上一局押着的仓库先放开（出错重开时上一局没结算）；还在的人进新的一局时再押上（TPL-R59）
+            leftEarly.Clear();
             var p = Rules.Params;
             p.Seed++;
             Rules = MatchRuleSet.Create(Rules.Name, p);
@@ -216,6 +221,7 @@ namespace StarStaker.Sim.Net
                     Kept = new ZoneKeeps { Robots = UnitNames(Sim.KeptRobotUnits()), Vehicles = VehicleTexts(Sim.KeptVehicleUnits(out kept)), Shown = kept, ShownByLandlord = Sim.ShownByLandlord,
                         RobotShown = Sim.ShowcaseUnit >= 0 ? Rules.Units[Sim.ShowcaseUnit].Name : null },
                     LandlordRefund = (int[])Sim.LandlordRefund.Clone() });
+                ReleaseWarehouses();   // 结算完了：押着的仓库都放开（TPL-R59）
             }
         }
 
@@ -231,14 +237,18 @@ namespace StarStaker.Sim.Net
         PveCarry CarriedBy(string key, int entity, bool settle = false)
         {
             int q = Sim.SlotOf[entity];
-            return new PveCarry { Player = key, Materials = Sim.TakeHomeMaterials(q), Coins = Sim.CoinsOf[q], Spent = settle && Rules.Pve.Active ? (int[])Sim.BuildSpentOf[q].Clone() : null, Repair = settle && Rules.Pve.Active ? (float[])Sim.RepairSpentOf[q].Clone() : null };
+            return new PveCarry { Player = key, Materials = Sim.TakeHomeMaterials(q), Coins = Sim.CoinsOf[q], Spent = settle && Rules.Pve.Warehouse ? (int[])Sim.BuildSpentOf[q].Clone() : null, Repair = settle && Rules.Pve.Warehouse ? (float[])Sim.RepairSpentOf[q].Clone() : null };
         }
 
         /// <summary>一名玩家离开这一局（断开、或停放着等不到）：PvE 没打完的先让他把背包带走（ARC-R364），再从对局里拿掉。key 为 null 的人没有仓库。</summary>
         void LeaveMatch(string key, int entity)
         {
-            if (key != null && Rules.Pve.Active && !Sim.Ended && PveLeft != null && Sim.E[entity].Deployed) PveLeft(CarriedBy(key, entity));
-            RememberSpent(key, entity);
+            // 仓库押到打完的只有地主（TPL-R75 第 4 条“只有地主的仓库需要在对战中冻结，其他人就是进进出出而已”，选“乙”）：
+            // 别人离开时这一局建造、维修花的和背包一起当场结清（CarriedBy 的 settle），仓库随后放开；地主花的照旧记着，打完一起结、都走了没打完就不结（ARC-R332）
+            bool now = key != null && Rules.Pve.Active && !Sim.Ended && PveLeft != null && Sim.E[entity].Deployed, landlord = HeldToTheEnd(key);
+            if (now) { PveLeft(CarriedBy(key, entity, !landlord)); Sim.EmptyPockets(entity); }   // 带走了的从席位上清掉：再进同一个席位不会再带一次（审查 S3）
+            if (landlord || !now) RememberSpent(key, entity);
+            ReleaseIfSettled(key);
             Sim.LeavePlayer(entity);
         }
 

@@ -1,6 +1,6 @@
 // 八角笼服务器（P0c）。一个进程一个八角笼实例：
 //   /ws           对局的 WebSocket。带 --rooms 启动时可以加查询串选一个房间，不必重启服务器换玩法：
-//                 /ws?mode=station|shell|planet|vehicleyard|pve[&landform=plain..][&civ=1..5][&bots=N][&party=N][&set=路径=数值][&fort=编号]...
+//                 /ws?mode=station|shell|planet|vehicleyard|pve[&landform=plain..][&civ=1..5][&bots=N][&party=N][mode=pvp: &zone=星球:编号&side=att|def&foe=档案&ally=档案][&set=路径=数值][&fort=编号]...
 //                 同样的查询串进同一个房间；房间在第一个人连上时创建，空了 RoomIdleSec 秒后关掉。不带查询串进命令行指定的那一个
 //   /status       运行状态（JSON）
 //   /p0c-result   客户端上传测量结果（POST），存到 results/
@@ -90,8 +90,9 @@ static partial class Program
         if (terrainSeed >= 0) p.TerrainSeed = terrainSeed;
         if (monsters >= 0) p.Monsters = monsters;
         // 有 PvE 对局的规则集默认开一局 1 级文明的；civ 0 明确不开。没有 PvE 对局的规则集给了文明等级由 MatchRuleSet.Create 报错
-        if (civ >= 0) p.CivLevel = civ; else if (MatchRuleSet.Create(ruleSet).Pve.Enabled) p.CivLevel = 1;
-        if (p.CivLevel > 0) p.Party = party;
+        var zoneMatch = MatchRuleSet.Create(ruleSet).Pve;
+        if (civ >= 0) p.CivLevel = civ; else if (zoneMatch.Enabled && !zoneMatch.Pvp) p.CivLevel = 1;   // 产区 PvP 没有土著：不带文明等级
+        if (p.CivLevel > 0 || zoneMatch.Pvp) p.Party = party;   // 产区 PvP：party 是每一方几个人（TPL-R80）
         p.Tuning = tuning;
         var rules = MatchRuleSet.Create(ruleSet, p);
         if (!rules.LandformTerrain && (landform != null || terrainSeed >= 0)) throw new ArgumentException("landform and terrain seed apply to rule sets with generated terrain (pve-zone); '" + ruleSet + "' has fixed terrain");
@@ -102,7 +103,9 @@ static partial class Program
         host.VehicleSource = id => vehicles != null ? vehicles.Blueprint(id) : null;   // 对局里造载具（ARC-R250）：玩家存过的载具从这里取
         // 对局里当场建造（TPL-R15、R21、R24）：只能用自己存的堡垒；进场时把自己的仓库带进对局
         host.FortSource = (who, id) => forts != null ? forts.BlueprintOf(id, who) : null;
-        host.WarehouseSource = who => estates != null ? (int[])estates.Get(who).Materials.Clone() : null;
+        // 进局时冻结仓库（TPL-R59）：押在别的对局里的带不进来（这一局能花的只有投进船里的）
+        host.WarehouseSource = who => estates == null ? null : estates.HoldWarehouse(who, host) ?? new int[rules.Materials.Length];
+        host.WarehouseRelease = who => WarehouseLocks.Release(who, host);
         return host;
     }
 

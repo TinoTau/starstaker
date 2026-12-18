@@ -54,6 +54,10 @@ namespace StarStaker.Sim
         }
         /// <summary>所有星球的所有产区，按星球、编号排。</summary>
         public static IEnumerable<ZoneId> All() { for (int p = 0; p < Planets.Length; p++) for (int n = 1; n <= Zones; n++) yield return new ZoneId(p, n); }
+        /// <summary>立着土著堡垒的那些产区（按星球、编号）。</summary>
+        public static IEnumerable<ZoneId> NativeZones() { foreach (var z in All()) if (IsNative(z)) yield return z; }
+        /// <summary>第一个立着土著堡垒的产区（自动对局、测试用）。</summary>
+        public static ZoneId FirstNative() { foreach (var z in NativeZones()) return z; throw new InvalidOperationException("no zone has a native fortress"); }
 
         /// <summary>这个无主产区上有没有土著堡垒（TPL-R04：只在 4 至 5 级文明的星球上，随机，不是每个都有）。占位的比例：一成五。</summary>
         public static bool IsNative(ZoneId z) { return CivLevelOf(z) >= 4 && !IsPlaceholder(z) && Hash(Mix(z) + 5000) % 100u < 15u; }
@@ -83,7 +87,17 @@ namespace StarStaker.Sim
         static uint Hash(int v) { uint x = (uint)v * 2654435761u + 0x9e3779b9u; x ^= x >> 15; x *= 2246822519u; x ^= x >> 13; x *= 3266489917u; x ^= x >> 16; return x; }
 
         static readonly Dictionary<ZoneId, Blueprint> forts = new Dictionary<ZoneId, Blueprint>();
-        const string Base = "blueprint colony-base 1\npart energy -1 -8 2 0 3 2 3 0 0 0\npart energy -1 0 2 0 3 2 3 0 0 0\npart command -1 8 2 0 3 2 3 0 0 0\n";
+        /// <summary>
+        /// 两座能源设施和指挥室排一排（每座 6 米见方），中心隔 spacing 米。占位堡垒隔 8 米（缝 2 米）；
+        /// 土著堡垒的设施有入口（渗透），入口前要留够空地（TPL-R71 第 1 条“甲”）：缝至少两格寻路格宽，缝里总有一整格走得通（NativeSpacing）。
+        /// </summary>
+        static string Base(float spacing)
+        {
+            var c = System.Globalization.CultureInfo.InvariantCulture;
+            return "blueprint colony-base 1\npart energy -1 " + (-spacing).ToString("R", c) + " 2 0 3 2 3 0 0 0\npart energy -1 0 2 0 3 2 3 0 0 0\npart command -1 " + spacing.ToString("R", c) + " 2 0 3 2 3 0 0 0\n";
+        }
+        const float FacilityWidth = 6f;
+        static float NativeSpacing(MatchRuleSet rules) { return FacilityWidth + 2f * rules.NavCellSize; }
         const string Row = "blueprint colony-row 1\npart wall -1 -8 3 0 4 3 1 0 0 0\npart wall -1 0 3 0 4 3 1 0 0 0\npart wall -1 8 3 0 4 3 1 0 0 0\n";
         const string Hall = "blueprint colony-hall 1\npart bar -1 0 2 0 3 2 3 0 0 0\n";
         static string PortPiece { get { var h = ZoneFort.PortHalf; var c = System.Globalization.CultureInfo.InvariantCulture; return "blueprint colony-port 1\npart port -1 0 " + h.Y.ToString("R", c) + " 0 " + h.X.ToString("R", c) + " " + h.Y.ToString("R", c) + " " + h.Z.ToString("R", c) + " 0 0 0\n"; } }
@@ -101,7 +115,7 @@ namespace StarStaker.Sim
                 if (forts.TryGetValue(z, out bp)) return bp;
                 var rules = ZoneState.Rules(LandformOf(z), SeedOf(z)); var ground = ZoneFort.Ground(rules);
                 Vec2 at = Terrain.LandformSpawn(rules.Landform, rules.ArenaSize, rules.TerrainSeed, rules.Land);
-                bp = Put(null, Base, at.X, at.Z, rules, ground);
+                bp = Put(null, Base(native ? NativeSpacing(rules) : 8f), at.X, at.Z, rules, ground);
                 if (native)
                 {
                     // 土著堡垒（占位的样子）：前后都有墙排，有的多一排，有的带一间屋
@@ -109,7 +123,8 @@ namespace StarStaker.Sim
                     // 墙顶上有武器（TPL-R58：“被占领之前，土著堡垒外墙上也应该有武器，会攻击玩家和玩家的载具和机器人”）
                     string armed = ArmedRow().ToText();
                     for (int w = 0; w <= (int)(h % 2u); w++) { bp = Put(bp, armed, at.X, at.Z + 14f + 6f * w, rules, ground); bp = Put(bp, armed, at.X, at.Z - 14f - 6f * w, rules, ground); }
-                    if ((h >> 4) % 2u == 0u) bp = Put(bp, Hall, at.X + 20f, at.Z, rules, ground);
+                    if ((h >> 4) % 2u == 0u) bp = Put(bp, Hall, at.X + NativeSpacing(rules) + FacilityWidth + 2f * rules.NavCellSize, at.Z, rules, ground);   // 酒吧和指挥室之间也留同样宽的缝
+                    bp = WithTestLevels(bp);
                 }
                 else
                 {
@@ -121,6 +136,31 @@ namespace StarStaker.Sim
                 forts[z] = bp;
                 return bp;
             }
+        }
+
+        /// <summary>
+        /// 土著堡垒的每一栋挂内置测试关（V0.27.6 第六十五节第四步；ARC-R197、TPL-R55“先用内置测试关占位”）。按文明等级（IW-024）：四、五级外墙横版（side-test）、
+        /// 设施箱庭（box-test）——有土著堡垒的都是四、五级。闯入方式占位：外墙裂缝、设施暗门。指挥室不挂（只能打毁，ARC-R354）。
+        /// </summary>
+        static Blueprint WithTestLevels(Blueprint bp)
+        {
+            var baked = Bake.Run(bp, new Vec3(0f, 0f, 0f));
+            var first = new int[baked.Units.Length];
+            for (int u = 0; u < first.Length; u++) first[u] = -1;
+            for (int i = 0; i < baked.UnitOfSolid.Length && i < bp.Parts.Length; i++)
+            {
+                int u = baked.UnitOfSolid[i]; var c = bp.Parts[i].Class;
+                if (u >= 0 && first[u] < 0 && (c == PartClass.Wall || c == PartClass.Facility)) first[u] = i;   // 挂在这一栋的墙体或设施那块上（不挂在武器上）
+            }
+            var inner = new List<BuildingLevel>(bp.Inner);
+            for (int u = 0; u < first.Length; u++)
+            {
+                var unit = baked.Units[u];
+                if (first[u] < 0 || unit.IsCommand) continue;
+                bool wall = unit.Class == PartClass.Wall;
+                inner.Add(new BuildingLevel { Part = first[u], Entry = wall ? InnerEntry.WallPanel : InnerEntry.HiddenDoor, Level = wall ? "side-test" : "box-test" });
+            }
+            return new Blueprint { Name = bp.Name, Version = bp.Version, Parts = bp.Parts, Inner = inner.ToArray(), Furniture = bp.Furniture };
         }
 
         /// <summary>土著的一排墙：三段墙，墙顶上一门火炮、两门激光炮（占位的样子和数量）。</summary>

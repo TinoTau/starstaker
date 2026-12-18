@@ -56,16 +56,22 @@ namespace StarStaker.Sim
         /// <summary>收在停车场里的车（单位，按先后）：菜单里列的就是这些（停在车位上的那台另算，它在场上）。</summary>
         public int[] GarageUnits() { var u = new int[garage.Count]; for (int k = 0; k < u.Length; k++) u[k] = garage[k].Unit; return u; }
 
-        /// <summary>开局时把上一局留下来的车收进停车场（按先后；shown：该停在车位上的是第几台，-1 没有）。车位上的那一台随后由 StepGarage 停上去。</summary>
-        public void ParkKept(int[] units, int shown, bool shownByLandlord)
+        /// <summary>
+        /// 开局时把上一局留下来的车收进停车场（按先后；shown：该停在车位上的是第几台，-1 没有）。车位上的那一台随后由 StepGarage 停上去。
+        /// 返回每一台收进来后是第几台（ShownSeq 用的那个数；收不进来的是 0）：宿主拿它把“地主开了哪一台”换回存着的那一台（ArenaHost.LandlordDroveKept）。
+        /// </summary>
+        public int[] ParkKept(int[] units, int shown, bool shownByLandlord)
         {
+            var seqs = new int[units.Length];
             for (int k = 0; k < units.Length && garage.Count < Rules.Vehicles.BuildSlots; k++)
             {
                 if ((uint)units[k] >= (uint)Rules.Units.Length || Rules.Units[units[k]].Vehicle == null) continue;
                 garage.Add(new ZoneCar { Unit = units[k], Seq = ++carSerial, Payer = 0 });
+                seqs[k] = carSerial;
                 if (k == shown) { ShownSeq = carSerial; ShownByLandlord = shownByLandlord; }
             }
             StepGarage();
+            return seqs;
         }
 
         /// <summary>

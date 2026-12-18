@@ -67,7 +67,7 @@ namespace StarStaker.P0c
             foreach (var f in vehList.ToArray())
             {
                 string id = f[0];
-                if (!vehBp.ContainsKey(id)) yield return Http("GET", "/vehicles/" + id, text => vehBp[id] = Blueprint.Parse(text), why => { });   // 取不到的这一行就没有价钱，下次打开再取
+                if (!vehBp.ContainsKey(id)) yield return Http("GET", "/vehicles/" + id + "?" + IdentityQuery(), text => vehBp[id] = Blueprint.Parse(text), why => { });   // 取不到的这一行就没有价钱，下次打开再取
             }
         }
 

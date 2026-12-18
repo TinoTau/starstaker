@@ -47,9 +47,7 @@ namespace StarStaker.Sim
         public static bool Find(Terrain t, FacilityKind kind, FortRules f, out Spot spot)
         {
             spot = default(Spot);
-            if (!t.HasFort) return false;
-            int shop = -1;
-            for (int b = 0; b < t.Fort.Units.Length && shop < 0; b++) if (t.Fort.Units[b].Kind == kind && t.FortBuildingAlive(b)) shop = b;
+            int shop = t.StandingFacility(kind);   // 土著车间门口的不是玩家的车位（TPL-R58）
             if (shop < 0) return false;
             foreach (var s in Of(t.Fort, kind, SizeOf(kind, f))) if (t.Fort.UnitOfSolid[s.Solid] == shop) { spot = s; return true; }
             return false;

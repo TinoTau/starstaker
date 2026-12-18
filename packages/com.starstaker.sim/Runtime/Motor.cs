@@ -44,12 +44,10 @@ namespace StarStaker.Sim
         public static bool InsideOwnSafeZone(int room, Vec2 p, List<ZoneVolume> zones, int faction, Terrain t) { return InsideOwnSafeZone(room, p, t.FieldHeight(p.X, p.Z), zones, faction, t); }
         public static bool InsideOwnSafeZone(int room, Vec2 p, float y, List<ZoneVolume> zones, int faction, Terrain t)
         {
-            // 守方运输船周围的那一圈（占领无主产区，TPL-R23）
-            if (t.ShipSafeRadius > 0f && faction == t.ShipSafeFaction && room == Terrain.MainRoom)
-            {
-                float sx = p.X - t.ShipLanding.X, sz = p.Z - t.ShipLanding.Z;
-                if (sx * sx + sz * sz <= t.ShipSafeRadius * t.ShipSafeRadius) return true;
-            }
+            // 场地自己带的那几圈：运输船周围（TPL-R23）、产区 PvP 守方的固定复活点（TPL-R80）
+            if (room == Terrain.MainRoom)
+                for (int k = 0; k < t.SafeRings.Length; k++)
+                    if (t.SafeRings[k].Faction == faction && t.SafeRingOn(k) && t.SafeRings[k].Contains(p)) return true;
             for (int i = 0; i < zones.Count; i++)
                 if ((zones[i].Flags & ZoneFlags.SafeZone) != 0 && zones[i].Owner == faction && zones[i].Contains(room, p, t)) return true;
             return t.NearCommandRoom(room, p, y);   // 指挥室里和它的门口附近：从里面出来得到的无敌离开这里就没了（ARC-R356）
@@ -66,6 +64,14 @@ namespace StarStaker.Sim
                 if ((zv.Flags & ZoneFlags.SafeZone) == 0 || zv.Owner == faction) continue;
                 if (zv.Overlaps(room, x, z, r, t)) return true;
             }
+            // 场地自己带的安全区（Terrain.SafeRings）同一条规矩：对方玩家走不进来。它出现时已经站在里面的（刚打毁指挥室的进攻方）只能往外走
+            if (room == Terrain.MainRoom)
+                for (int k = 0; k < t.SafeRings.Length; k++)
+                {
+                    var ring = t.SafeRings[k];
+                    if (ring.Faction == faction || !t.SafeRingOn(k) || !ring.Overlaps(x, z, r)) continue;
+                    if (!ring.Overlaps(from.X, from.Z, r) || Vec2.DistSq(new Vec2(x, z), ring.At) <= Vec2.DistSq(from, ring.At)) return true;
+                }
             return false;
         }
 
@@ -118,6 +124,8 @@ namespace StarStaker.Sim
             if (s.DodgeCd > 0) s.DodgeCd--;
             if (s.InvulnLeft > 0) s.InvulnLeft--;
             if (s.DashLeft > 0) s.DashLeft--;
+            // 安全区里的无敌：按攻击（轻击、重击、副武器）就解除，这一下照常出手，不必先走出圈（TPL-R83）。所有用到安全区的地方（八角笼等、船边、指挥室门口、产区 PvP 的复活区）都是这一句
+            if (s.SafeLeft > 0 && (c.Buttons & (InputCmd.Light | InputCmd.Heavy | InputCmd.Secondary)) != 0) s.SafeLeft = 0;
             // 卡肉（ARC-R458、R489）：打中首领以后的这几个 tick，攻击动作停在半路——出手间隔、出手后的停顿、连段与大风车的计时都不走；别的照常
             bool stop = s.StopLeft > 0; if (stop) s.StopLeft--;
             if (s.AttackCd > 0 && !stop) s.AttackCd--;

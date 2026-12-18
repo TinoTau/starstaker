@@ -6,6 +6,20 @@ namespace StarStaker.Sim
 {
     public sealed partial class Simulation
     {
+        /// <summary>
+        /// 沿一段（子弹走的这一步、近战够得着的那一段、激光照出去的那一条线）碰到堡垒的第一块：浮空组件扣它自己的耐久（ARC-R405、R409），
+        /// 别的记到那一栋上（同一条伤害管线；自己人过不了阵营那一关）。武器都能拆建筑（TPL-R71“都能打”），子弹、近战、激光只走这一条。碰到了返回 true。
+        /// </summary>
+        bool HitFortAlong(int owner, int faction, int band, WeaponDef w, float amount, uint seq, int id, Vec2 a, float ay, Vec2 b, float by)
+        {
+            if (!Terrain.HasFort) return false;
+            int solid = Terrain.FortSolidHit(a, ay, b, by);
+            if (solid < 0) return false;
+            if (Bake.IsFloat(Terrain.Fort.Parts[solid])) DamageFloat(Array.IndexOf(Terrain.FortFloatPart, solid), faction, amount);
+            else if (Terrain.Fort.UnitOfSolid[solid] >= 0) Damage(owner, faction, band, octFirst + Terrain.Fort.UnitOfSolid[solid], w, amount, seq, id, -1);
+            return true;
+        }
+
         /// <summary>激光：出手即到。对同一目标持续命中则伤害逐渐升高，失焦或换目标即重置（GDD-02-R006.1）。</summary>
         void FireBeam(int i, Vec2 dir, WeaponDef w, float amount, uint seq, float rewind, InputCmd c, float rmul, float tolMul)
         {
@@ -38,13 +52,10 @@ namespace StarStaker.Sim
             E[i].BeamTarget = t; E[i].BeamUntilTick = Tick + pulse + Ticks(w.BeamShowGraceSec);
             if (t < 0)
             {
-                // 没有照到身体：这一束沿着枪口的方向（含俯仰）照出去，路上有打得中的实体（真眼、能量站）就照在它上面
-                if (AnyStoppers)
-                {
-                    float cp = (float)Math.Cos(pitch), range = w.Range * rmul;
-                    float y0 = E[i].M.Y + Rules.SightHeight;
-                    ObjectStops(E[i].M.Room, E[i].Faction, i, E[i].M.Pos, y0, E[i].M.Pos + dir * (range * cp), y0 + (float)Math.Sin(pitch) * range, amount);
-                }
+                // 没有照到身体：这一束沿着枪口的方向（含俯仰）照出去，路上先碰到打得中的实体（真眼、能量站）就照在它上面，否则照在堡垒上（和子弹同一个先后）
+                float cp = (float)Math.Cos(pitch), range = w.Range * rmul, y0 = E[i].M.Y + Rules.SightHeight;
+                Vec2 end = E[i].M.Pos + dir * (range * cp); float endY = y0 + (float)Math.Sin(pitch) * range;
+                if (!(AnyStoppers && ObjectStops(E[i].M.Room, E[i].Faction, i, E[i].M.Pos, y0, end, endY, amount))) HitFortAlong(i, E[i].Faction, BandOf(i), w, amount, seq, 0, E[i].M.Pos, y0, end, endY);
                 return;
             }
             // 聚焦的倍率只给聚焦目标；宽限以内照到的别人（准星扫过去、或原目标被挡住）按基础伤害算，也不抢走聚焦
@@ -136,12 +147,7 @@ namespace StarStaker.Sim
         /// </summary>
         uint ActionSeq(int e) { int q = SlotOf[e]; return q >= 0 ? LastSeq[q] : (uint)Tick; }
 
-        void EmitStagger(int source, int target, float sec)
-        {
-            if (Events == null) return;
-            var e = new MatchEvent { Tick = Tick, Type = MatchEventType.Stagger, A = source, B = target, X = E[target].M.Pos.X, Z = E[target].M.Pos.Z, V = sec };
-            Events.OnEvent(in e);
-        }
+        void EmitStagger(int source, int target, float sec) { Emit(MatchEventType.Stagger, source, target, E[target].M.Pos, 0, sec); }
 
         /// <summary>榴弹：抛射。俯仰由客户端给；没有给（触屏、机器人）时朝瞄中的目标取低弹道，没瞄中就按武器的默认仰角抛出。</summary>
         void FireArc(int i, Vec2 dir, WeaponDef w, int weaponId, float amount, uint seq, float rewind, InputCmd c, float rmul, float tolMul)

@@ -87,6 +87,79 @@ namespace StarStaker.Telemetry
             Atomic(() => { InsertZone(slot, owner, ColonyWorld.LandformOf(slot).ToString().ToLowerInvariant(), ColonyWorld.SeedOf(slot), layout ?? EmptyLayout, health, false); WriteKept(slot, kept ?? new ZoneKeeps()); return 0; });
         }
 
+        /// <summary>
+        /// 产区 PvP 打完的结算（对局模版 TPL-R12 确认第 3 条“先只记输赢和产权归谁”；V0.27.6 第一百零九节）：
+        /// 实际损伤存回这一号（开局时立着的那一座没被换过才存；D-G10“战后保留实际损伤”）；newOwner 不是 null 就把这一号的产权交给他
+        /// （进攻方赢了、队长接管：核心设施移交新主人、保留实际破坏）。换主人时留在产区上的机器人和载具**拆掉**，素材（dismantled，按素材的序号）
+        /// 还进原主人的仓库（TPL-R96“机器人和载具直接拆了素材还给原主人”）；没换主人时不动它们。
+        /// 返回原来的主人；这一号没有主人返回 null（什么都不做）。整个是一笔事务。
+        /// </summary>
+        public string SettlePvp(ZoneId slot, string layoutAtStart, float[] buildingHealth, string newOwner, int[] dismantled = null)
+        {
+            if (newOwner != null) CheckKey(newOwner);
+            return Atomic(() =>
+            {
+                var rows = ReadZones("planet = $v AND number = " + slot.Number.ToString(CultureInfo.InvariantCulture), slot.PlanetName);
+                if (rows.Count == 0) return null;
+                var z = rows[0];
+                string health = z.Health;
+                if (layoutAtStart != null && z.Layout == layoutAtStart && buildingHealth != null && buildingHealth.Length > 0)
+                    health = HealthText(ZoneRepair.PerPart(Blueprint.Parse(z.Layout), buildingHealth));
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "UPDATE colony_zones SET health = $h, owner = $o, since = $t WHERE planet = $p AND number = $n";
+                    c.Parameters.AddWithValue("$h", health ?? ""); c.Parameters.AddWithValue("$o", newOwner ?? z.Owner);
+                    // 换了主人：得到的时刻是现在（一个人的产区按得到的先后排，TPL-R37）；没换的照旧
+                    c.Parameters.AddWithValue("$t", newOwner != null && newOwner != z.Owner ? DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) : SinceOf(slot));
+                    c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number);
+                    c.ExecuteNonQuery();
+                }
+                if (newOwner != null && newOwner != z.Owner)
+                {
+                    WriteKept(slot, new ZoneKeeps());
+                    if (dismantled != null)
+                    {
+                        if (dismantled.Length != materialCount) throw new ArgumentException("materials come as " + materialCount + " counts, got " + dismantled.Length);
+                        var old = Read(z.Owner, ZoneId.None);
+                        for (int k = 0; k < dismantled.Length; k++) { if (dismantled[k] < 0) throw new ArgumentException("cannot refund a negative amount"); old.Materials[k] += dismantled[k]; }
+                        Write(old);
+                    }
+                }
+                return z.Owner;
+            });
+        }
+
+        string SinceOf(ZoneId slot)
+        {
+            using (var c = db.CreateCommand())
+            {
+                c.CommandText = "SELECT since FROM colony_zones WHERE planet = $p AND number = $s";
+                c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$s", slot.Number);
+                return (string)c.ExecuteScalar();
+            }
+        }
+
+        /// <summary>
+        /// 放弃这一号产区（进攻方打赢以后放弃接管，旧档 D-W10：产区变成无主产区）：只有它现在的主人能放弃。立着的那一座、留在上面的机器人和载具都没有了，
+        /// 这一号回到星球上本来的样子（ColonyWorld）。仓库和钱包跟人走，不动。返回放弃了没有。
+        /// </summary>
+        public bool Abandon(ZoneId slot, string owner)
+        {
+            CheckKey(owner);
+            return Atomic(() =>
+            {
+                if (OwnerOf(slot) != owner) return false;
+                foreach (string table in new[] { "colony_zones", "zone_keeps" })
+                    using (var c = db.CreateCommand())
+                    {
+                        c.CommandText = "DELETE FROM " + table + " WHERE planet = $p AND number = $n";
+                        c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number);
+                        c.ExecuteNonQuery();
+                    }
+                return true;
+            });
+        }
+
         /// <summary>这一号产区上留着的（机器人、载具按留下的先后，车位上该停的、展示位上的模特）。没有主人、什么都没留：都是空的。</summary>
         public ZoneKeeps Kept(ZoneId slot)
         {

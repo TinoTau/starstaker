@@ -1,7 +1,7 @@
 // 星系场景：低空飞行（STN-R40“低空是飞跃荒野的模式，也就是在星球表面探索游历，可以直接飞跃荒野进入邻近的产区”；
 // STN-R49“低空飞行也需要玩家自己开船飞，找空地或者港口着陆”）。
 // 贴着木卫三的表面飞：W 前进、S 减速后退、A D 或鼠标转向、Shift 加速；产区之间是荒野（只是景，WLD-06）。
-// 飞到一个产区上空，船底下的标记说这里能不能落——空地（绿）、港口的台面（青）、落不了（红）；回车降落，落在哪由服务器按同一个函数再定一遍。
+// 飞到一个产区上空，船底下的标记说这里能不能落——空地（绿）、港口的台面（青）、落不了（红）；点“降落”（或回车），落在哪由服务器按同一个函数再定一遍。
 // 产区里的东西照真实比例画（零件一块一个方块、港口的台面、水、天然障碍）；船和高度也照这个比例。数值都是占位。
 using System;
 using System.Collections.Generic;
@@ -43,7 +43,7 @@ namespace StarStaker.P0c
             lowFwd = Vector3.ProjectOnPlane(PatchRot(zn) * Vector3.right, lowDir).normalized;
             orbitBody = body; mode = Mode.Low; selZone = -1;
             if (wildBody != body) { wildDir.Clear(); wildSize.Clear(); wildBody = body; MakeWilds(b); }
-            Say(L("low altitude: fly over the wilds to another zone; find open ground or a port, Enter to land", "低空：飞越荒野去别的产区；找空地或者港口，回车降落"));
+            Say(L("low altitude: drag to fly over the wilds to another zone; find open ground or a port and press Land", "低空：按住拖动飞越荒野去别的产区；找空地或者港口，点“降落”"));
         }
 
         /// <summary>荒野里的景（WLD-06 只是景，进不去）：散在产区之间的石头、冰丘，占位。</summary>
@@ -82,8 +82,15 @@ namespace StarStaker.P0c
         {
             var b = bodies[orbitBody];
             float turn = (kb.dKey.isPressed ? 1f : 0f) - (kb.aKey.isPressed ? 1f : 0f);
-            lowFwd = Quaternion.AngleAxis(turn * LowTurn * dt * Mathf.Rad2Deg + md.x * 0.15f, lowDir) * lowFwd;   // 键盘按速度转，鼠标按移动的量转
             float thr = (kb.wKey.isPressed ? 1f : 0f) - (kb.sKey.isPressed ? 0.5f : 0f);
+            // 按住拖（手机上是手指）：像摇杆一样，离按下那一点往上拖是往前飞、往下是后退，左右是转弯；拖得越远越快（TPL-R60）
+            if (dragging && Mouse.current != null)
+            {
+                Vector2 off = (Mouse.current.position.ReadValue() - dragFrom) / Mathf.Max(1f, Screen.height * 0.15f);
+                off = Vector2.ClampMagnitude(off, 1f);
+                if (off.magnitude > 0.1f) { thr = Mathf.Clamp(thr + off.y, -0.5f, 1f); turn = Mathf.Clamp(turn + off.x, -1f, 1f); }
+            }
+            lowFwd = Quaternion.AngleAxis(turn * LowTurn * dt * Mathf.Rad2Deg + md.x * 0.15f, lowDir) * lowFwd;   // 键盘和拖动按速度转
             float ang = thr * LowSpeed * (kb.leftShiftKey.isPressed ? LowBoost : 1f) * dt / b.R * Mathf.Rad2Deg;
             var move = Quaternion.AngleAxis(ang, Vector3.Cross(lowDir, lowFwd));
             lowDir = (move * lowDir).normalized; lowFwd = Vector3.ProjectOnPlane(move * lowFwd, lowDir).normalized;
@@ -101,13 +108,14 @@ namespace StarStaker.P0c
                 if (ground != null) lowKind = ground.LandingAt(lowAt);
                 break;
             }
-            if ((kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame) && lowZone >= 0)
+            bool land = askLowLand, up = askLowUp; askLowLand = askLowUp = false;   // 底下的按钮（LowButtons）
+            if ((kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || land) && lowZone >= 0)
             {
                 if (lowKind == ShipLandingKind.None) Say(L("cannot land here: find open ground or a port", "这里落不了：找空地或者港口"));
                 else if (Hosted && OnLandAt != null) { OnLandAt(bodies[orbitBody].IdOf(lowZone), lowAt.X, lowAt.Z); return; }
                 else Say("landing is played in the game (open this scene from the game)");
             }
-            if (kb.oKey.wasPressedThisFrame || kb.backspaceKey.wasPressedThisFrame)
+            if (kb.oKey.wasPressedThisFrame || kb.backspaceKey.wasPressedThisFrame || up)
             {
                 // 升到轨道上：镜头对着船底下这一带
                 Vector3 zd = Spin(b) * lowDir;
@@ -226,15 +234,28 @@ namespace StarStaker.P0c
         }
 
         /// <summary>低空时界面上的那几行。</summary>
+        Vector2 dragFrom;              // 低空按住拖动时按下的那一点（屏幕像素）
+        bool askLowLand, askLowUp;     // 低空底下的按钮按了（下一帧 LowStep 里做，和按键同一段）
+
+        /// <summary>低空底下两个按钮：降落、回轨道（TPL-R60）。界面坐标（OnGUI 已经按缩放换算过）。</summary>
+        void LowButtons(float w, float h)
+        {
+            float bw = 180f, by = h - 74f, bx = w * 0.5f - bw - 5f;
+            GUI.enabled = lowZone >= 0 && lowKind != ShipLandingKind.None;
+            if (GUI.Button(new Rect(bx, by, bw, 40f), L("land here", "降落"))) askLowLand = true;
+            GUI.enabled = true;
+            if (GUI.Button(new Rect(bx + bw + 10f, by, bw, 40f), L("up to orbit", "回轨道"))) askLowUp = true;
+        }
+
         void LowGui(ref float y)
         {
-            Line(ref y, L("W forward, S back, A D or mouse to turn, Shift faster   <b>Enter: land</b>   O: up to orbit", "W 前进，S 后退，A D 或鼠标转向，Shift 加速   <b>回车：降落</b>   O：升到轨道"));
+            Line(ref y, L("drag to fly that way (or W A S D), Shift faster   <b>buttons below: land, up to orbit</b> (Enter, O)", "按住拖动往那边飞（或 W A S D），Shift 加速   <b>底下的按钮：降落、回轨道</b>（回车、O）"));
             if (lowZone < 0) { Line(ref y, L("over the wilds (scenery only): fly on to a zone", "荒野上空（只是景，进不去）：往前飞到一个产区")); return; }
             string who = WhoText(bodies[orbitBody].IdOf(lowZone));
             var zn = bodies[orbitBody].Zones[lowZone];
             Line(ref y, L("zone ", "产区 ") + (lowZone + 1) + L(": <b>", "：<b>") + (TextFont != null ? LandNamesZh[zn.Landform] : LandNames[zn.Landform]) + "</b>   <b>" + who + "</b>");
-            Line(ref y, lowKind == ShipLandingKind.OpenGround ? L("<b>open ground here: Enter to land</b>", "<b>这里是空地：回车降落</b>")
-                : lowKind == ShipLandingKind.Port ? L("<b>over the port: Enter to land on its deck</b>", "<b>港口上空：回车降落在港口的高台上</b>")
+            Line(ref y, lowKind == ShipLandingKind.OpenGround ? L("<b>open ground here: you can land</b>", "<b>这里是空地：可以降落</b>")
+                : lowKind == ShipLandingKind.Port ? L("<b>over the port: you can land on its deck</b>", "<b>港口上空：可以降落在港口的高台上</b>")
                 : L("cannot land here (water, buildings, rocks or the edge): find open ground or a port", "这里落不了（水、建筑、石头或者太靠边）：找空地或者港口"));
         }
     }

@@ -48,6 +48,11 @@ namespace StarStaker.Sim
         public byte Room;        // 在哪个房间（掉它、扔它的那个实体的房间）
         public Vec2 Pos; public byte Dim; public int DieTick;
         public byte HolderPlus1; // 玩家扔下的：扔它的那个席位（编号加 1）在走开之前不会把它又捡回去；0 为怪物掉的
+        /// <summary>
+        /// 只归一方捡的元素（产区 PvP 里对方的机器人被打掉时掉的，TPL-R85“只能己方捡，己方每个人都能捡一次，这是鼓励玩家抱团的软机制”）：
+        /// SidePlus1 是那一方的阵营编号加 1（0 是谁都能捡、捡了就没了）；Taken 是已经捡过它的席位（按位）。那一方在场的人都捡过了，或者到时间了，才消失。
+        /// </summary>
+        public byte SidePlus1; public uint Taken;
         public byte Count;       // 同一种素材掉在近处叠成一堆：这一堆有几份（其余种类恒为 1）
         public ushort Item;      // 装备：装备清单里的序号；一堆钱：有多少
         public bool IsMaterial { get { return IsMaterialDim(Dim); } }

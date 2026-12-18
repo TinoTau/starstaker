@@ -131,7 +131,7 @@ namespace StarStaker.P0c
         {
             pveFortMsg = "fetching the fortress...";
             bool ready = false;
-            yield return Http("GET", "/forts/" + id,
+            yield return Http("GET", "/forts/" + id + "?" + IdentityQuery(),
                 text =>
                 {
                     try { Forts.Register(Blueprint.Parse(text), MatchRuleSet.Create("pve-zone")); ready = true; }
@@ -206,6 +206,6 @@ namespace StarStaker.P0c
             return Http("POST", "/levels?" + IdentityQuery(), said => done("uploaded: anyone can now pick it under 'player level (co-op)' (" + said + ")"), why => done("not uploaded: " + why), body);
         }
 
-        void OnDestroy() { TraceClose(); NetClose(); }
+        void OnDestroy() { TraceClose(); NetClose(); ParkingReset(); }
     }
 }

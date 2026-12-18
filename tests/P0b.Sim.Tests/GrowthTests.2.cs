@@ -386,7 +386,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void RobotsRegenerateTwoPercentASecondAndAPodsEnhancementRaisesSpeedShieldAndRegen()
         {
-            // GDD-06-R005.1：机器人基础护盾恢复每秒 2%，可以靠恢复属性强化。GDD-06-R003、R004：强化是六项属性合计最多 20 点、单项上限 10。
+            // GDD-06-R005.1：机器人基础护盾恢复每秒 2%，可以靠恢复属性强化。GDD-06-R003、R004：强化是四项属性（移速、滞空、护盾上限、护盾恢复）合计最多 15 点、单项上限 10（TPL-R91、R92；原来是六项 20 点）。
             // 运兵舱按投放次序循环取强化：三舱一轮，第一舱 移速 4、护盾上限 6、护盾恢复 10，后两舱没有强化（兵种是两舱一轮，这样两种配置里都有同一种机器人）
             Func<string, MatchRuleSet> rules = enhance =>
             {
@@ -396,13 +396,13 @@ namespace StarStaker.Sim.Tests
                 r.Pve.SpawnBasePerSec = 0f; r.Pve.SpawnRampPerMin = 0f; r.Pve.Animals.FirstSec = 1e6f; r.Pve.HurricaneEverySec = 1e6f; r.Pve.MatchSec = 1e5f; r.Pve.EliteEverySec = 5e4f;
                 return r;
             };
-            var rs = rules("speed4+shield6+regen10;;");
+            var rs = rules("speed4+shield6+regen5;;");   // 合计 15 点（TPL-R92；原来 regen10、合计 20）
             var s = new Simulation(rs);
             int p = s.JoinPlayer(0, Rifle);
             for (int k = 0; k < 20 * rs.TickHz; k++) { s.E[p].Shield = 300f; s.Step(); }
             var strong = new List<int>(); var plain = new List<int>();
             for (int i = 0; i < s.Count; i++)
-                if (s.E[i].Kind == EntityKind.Robot && s.E[i].Alive && s.E[i].Deployed) (s.AttrOf(i, Attr.Regen) == 10 ? strong : plain).Add(i);
+                if (s.E[i].Kind == EntityKind.Robot && s.E[i].Alive && s.E[i].Deployed) (s.AttrOf(i, Attr.Regen) == 5 ? strong : plain).Add(i);
             Assert.True(strong.Count >= rs.Pods.PodSize, "the enhanced pod never landed"); Assert.True(plain.Count > rs.Pods.PodSize, "the third pod never landed: strong " + strong.Count + ", plain " + plain.Count + ", cap " + rs.Pods.TotalUnits);
             int a = strong[0], b = -1;
             foreach (int i in plain) if (s.E[i].Unit == s.E[a].Unit) b = i;
@@ -410,12 +410,12 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(4, s.AttrOf(a, Attr.Speed)); Assert.Equal(6, s.AttrOf(a, Attr.Shield)); Assert.Equal(0, s.AttrOf(b, Attr.Shield));
             // 护盾上限每级 +10%（与装备同一条换算）
             Assert.Equal(s.MaxShieldOf(b) * 1.6f, s.MaxShieldOf(a), 2);
-            // 恢复：没强化的每秒 2% 最大护盾；恢复 10 级每秒 12%
+            // 恢复：没强化的每秒 2% 最大护盾；恢复 5 级每秒 7%
             float maxA = s.MaxShieldOf(a), maxB = s.MaxShieldOf(b);
             s.E[a].Shield = maxA * 0.2f; s.E[b].Shield = maxB * 0.2f;
             for (int k = 0; k < rs.TickHz; k++) s.Step();
             Assert.Equal(maxB * 0.22f, s.E[b].Shield, 1);
-            Assert.Equal(maxA * 0.32f, s.E[a].Shield, 1);
+            Assert.Equal(maxA * 0.27f, s.E[a].Shield, 1);
             // 移速每级 +5%：同样的移动指令，强化过的那台走得快两成（比的是走起来之后的速度；路上绕不绕别的机器人不算在内）
             Vec2 a0 = s.E[a].M.Pos, b0 = s.E[b].M.Pos;
             s.SubmitRobotOrder(0, a, RobotOrderKind.Move, new Vec2(a0.X, a0.Z - 60f), new Vec2(0, 0), -1);
@@ -424,16 +424,20 @@ namespace StarStaker.Sim.Tests
             for (int k = 0; k < rs.TickHz; k++) { s.Step(); va = Math.Max(va, s.E[a].M.Vel.Len); vb = Math.Max(vb, s.E[b].M.Vel.Len); }
             Assert.Equal(rs.Units[s.E[b].Unit].Speed, vb, 2);
             Assert.Equal(rs.Units[s.E[a].Unit].Speed * 1.2f, va, 2);
-            // 每台机器人随机一个肉鸽维度 3 级（GDD-06-R002.3；用户 2026-12-11：“是随机一个维度3级”）：三个维度都有机器人抽到
+            // 带强化的机器人随机一个肉鸽维度 3 级（用户 2026-12-11：“是随机一个维度3级”），那一舱里三个维度都有机器人抽到；
+            // 没有强化的机器人没有肉鸽维度（TPL-R93、R98“pve和双船的机器人都去掉3级肉鸽”；原来每台都有，GDD-06-R002.3）
             var dims = new int[Rog.Dims];
             foreach (int i in strong) dims[s.RobotRogDim(i)]++;
-            foreach (int i in plain) dims[s.RobotRogDim(i)]++;
+            foreach (int i in plain) Assert.Equal(-1, s.RobotRogDim(i));
             Assert.Equal(3, rs.RobotRogLevel);
-            for (int d = 0; d < Rog.Dims; d++) Assert.True(dims[d] > 0, "no robot got level 3 in " + Rog.Names[d]);
-            // 充能速度、充能次数是副武器的属性：可以写进强化，对机器人不起作用
-            new Simulation(rules("chargespeed5+chargecount5+speed10"));
+            for (int d = 0; d < Rog.Dims; d++) Assert.True(dims[d] > 0, "no enhanced robot got level 3 in " + Rog.Names[d]);
+
+            // 充能速度、充能次数是副武器的属性，机器人用不了副武器：不是强化的词条，写了报错（TPL-R91）
+            Assert.Throws<ArgumentException>(() => new Simulation(rules("chargespeed5+speed10")));
+            Assert.Throws<ArgumentException>(() => new Simulation(rules("chargecount5")));
+            new Simulation(rules("speed5+shield10"));   // 正好 15 点：可以
             // 不合规的强化：报错，不悄悄截断
-            foreach (string bad in new[] { "speed10+shield10+regen1", "shield11", "speed2+speed3" })
+            foreach (string bad in new[] { "speed10+shield5+regen1", "shield11", "speed2+speed3" })   // 16 点（超过 15）、单项超过 10、同一项写两遍
                 Assert.Throws<ArgumentException>(() => new Simulation(rules(bad)));
         }
     }

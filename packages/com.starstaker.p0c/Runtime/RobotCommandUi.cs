@@ -40,6 +40,9 @@ namespace StarStaker.P0c
         Rect CmdToggleRect { get { float s = Screen.height * 0.10f; return new Rect(Screen.width - s * 1.3f, Screen.height - s * 4.4f, s, s); } }
         // 放在底部那一排槽位和护盾条的上方（试玩时发现原来压在槽位上）
         Rect PatrolRect { get { float s = Screen.height * 0.11f; return new Rect(Screen.width * 0.5f - s * 1.1f, Screen.height * 0.24f, s, s); } }
+        /// <summary>产区 PvP：选中己方机器人以后的第三个图标“运兵舱”——点了它再点地面，把下一个运兵舱投在那里（要在己方的人或机器人旁，TPL-R86）。</summary>
+        Rect PodRect { get { float s = Screen.height * 0.11f; return new Rect(Screen.width * 0.5f + s * 1.3f, Screen.height * 0.24f, s, s); } }
+        const int PodAim = 100;   // cmdAim 的一个值：正等着点运兵舱的落点（别的值是 RobotOrderKind）
         Rect RepairRect { get { float s = Screen.height * 0.11f; return new Rect(Screen.width * 0.5f + s * 0.1f, Screen.height * 0.24f, s, s); } }
 
         void CmdSay(string en, string zh) { cmdNote = T(en, zh); cmdNoteUntil = Time.unscaledTime + 2.5f; }
@@ -112,10 +115,16 @@ namespace StarStaker.P0c
             // 没有拖动：一次点击
             if (picked.Count > 0 && cmdAim < 0 && PatrolRect.Contains(p)) { cmdAim = (int)RobotOrderKind.Patrol; CmdSay("patrol: pick the other end (drag to move the map)", "巡逻：点另一端的位置（可以拖动地图）"); return; }
             if (picked.Count > 0 && cmdAim < 0 && RepairRect.Contains(p)) { cmdAim = (int)RobotOrderKind.Repair; CmdSay("repair: pick where (drag to move the map)", "维修：点维修的位置（可以拖动地图）"); return; }
+            if (picked.Count > 0 && cmdAim < 0 && ZonePvpMatch && PodRect.Contains(p)) { cmdAim = PodAim; CmdSay("pod: pick where it lands, next to your own robots or players (drag to move the map)", "运兵舱：点落点，要在己方的人或机器人旁（可以拖动地图）"); return; }
             if (cmdAim >= 0)
             {
                 Vec2 at;
-                if (GroundPoint(p, out at)) { Order((RobotOrderKind)cmdAim, at, -1); cmdAim = -1; camPan = Vector3.zero; }
+                if (GroundPoint(p, out at))
+                {
+                    if (cmdAim == PodAim) { int n = core.WriteBeacon(sendBuf, at); NetSend(sendBuf, n); }   // 合不合规由服务器判，不行会回一句（PodRefused）
+                    else Order((RobotOrderKind)cmdAim, at, -1);
+                    cmdAim = -1; camPan = Vector3.zero;
+                }
                 return;
             }
             bool twice = Time.unscaledTime - lastTapTime <= DoubleTapSec && (p - lastTapPos).magnitude <= Screen.height * 0.05f;
@@ -294,6 +303,7 @@ namespace StarStaker.P0c
             {
                 GuiBox(PatrolRect, T("PATROL", "巡逻"), scale);
                 GuiBox(RepairRect, T("REPAIR", "维修"), scale);
+                if (ZonePvpMatch) GuiBox(PodRect, T("POD", "运兵舱"), scale);
             }
             DragBox(scale);
             if (Time.unscaledTime < cmdNoteUntil) GUI.Label(new Rect(w * 0.5f - 220f, 108f, 440f, 22f), cmdNote, inkBold);

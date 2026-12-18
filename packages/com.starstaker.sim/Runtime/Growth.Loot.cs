@@ -136,7 +136,7 @@ namespace StarStaker.Sim
                 Pickups[k] = Pickups[--PickupCount];
             }
             if (!toLandlord) LootVanished += materials + gear;
-            if (Events != null) { var e = new MatchEvent { Tick = Tick, Type = MatchEventType.LootSettled, A = toLandlord ? 1 : 0, B = gear, C = materials }; Events.OnEvent(in e); }
+            Emit(MatchEventType.LootSettled, toLandlord ? 1 : 0, gear, new Vec2(0f, 0f), materials);
         }
 
         /// <summary>地上掉一个血瓶的充能（小怪有概率掉，EQP-33）。不占肉鸽元素的掉落上限。</summary>
@@ -158,7 +158,14 @@ namespace StarStaker.Sim
             if (q >= 0) { FlaskUses[q]++; FlaskHealed[q] += E[player].Shield - before; }
         }
 
-        void DropElement(int room, Vec2 at, bool paced)
+        /// <summary>地上的第 k 样东西，席位 q 的人此刻捡不捡得了（不看距离、背包）：只归一方的元素（Pickup.SidePlus1）别的一方捡不了、捡过的人不能再捡。客户端画哪些、代打去不去捡也问它。</summary>
+        public bool PickupOpenTo(int k, int q)
+        {
+            int side = Pickups[k].SidePlus1 - 1;
+            return side < 0 || (q >= 0 && E[SlotEntity[q]].Faction == side && (Pickups[k].Taken & (1u << q)) == 0);
+        }
+
+        void DropElement(int room, Vec2 at, bool paced, int side = -1)
         {
             var g = Rules.Growth;
             int cap = g.MaxElements(Rules.Pve.Party);
@@ -173,7 +180,7 @@ namespace StarStaker.Sim
             if (PickupCount == Pickups.Length) return;
             ElementsDropped++;
             byte dim = (byte)growthRng.Range(0, Rog.Dims);
-            Pickups[PickupCount++] = new Pickup { Room = (byte)room, Pos = at, Dim = dim, Count = 1, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec) };
+            Pickups[PickupCount++] = new Pickup { Room = (byte)room, Pos = at, Dim = dim, Count = 1, DieTick = Tick + Ticks(Rules.Growth.ElementLifeSec), SidePlus1 = (byte)(side + 1) };
             Emit(MatchEventType.ElementDropped, dim, 0, at);
         }
 
@@ -225,6 +232,14 @@ namespace StarStaker.Sim
                 return;
             }
             if (E[target].Kind == EntityKind.Structure) return;   // 土著的建筑（TPL-R58）不是怪物：打毁了不掉怪物的东西
+            if (Rules.Pve.Pvp)
+            {
+                // 产区 PvP：肉鸽是机器人掉的（TPL-R78、R79“对方的机器人被打掉时把肉鸽元素掉在地上、走过去捡，和 PvE 小怪掉元素同一套”）；掉得多快靠测试调（RobotElementChance）。
+                // 只有打掉它的那一方能捡，那一方每个人各捡一次（TPL-R85）
+                if (E[target].Kind == EntityKind.Robot && sourceFaction >= 0 && sourceFaction < Rules.Factions.Length && Rules.IsHostile(sourceFaction, E[target].Faction) && growthRng.Next01() < Rules.Growth.RobotElementChance)
+                    DropElement(E[target].M.Room, E[target].M.Pos, false, sourceFaction);
+                return;
+            }
             if (E[target].Faction != Rules.WildFaction || sourceFaction < 0 || Rules.IsHostile(sourceFaction, Rules.Pve.Defenders)) return;
             var g = Rules.Growth;
             Vec2 at = E[target].M.Pos; int room = E[target].M.Room;

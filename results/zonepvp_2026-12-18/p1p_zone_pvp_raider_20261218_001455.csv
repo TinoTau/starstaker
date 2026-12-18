@@ -1,0 +1,4 @@
+label,tuning,attack,defend,players,landform,seed,winner,how,seconds,walls_left,fort_pct,ship_pct,robots_lost_att,robots_lost_def,players_down_att,players_down_def,pods,elements,showdown
+raider,,raider,skilled,2,Plain,1,def,wipe,1259.5,4,100.0,11.2,30,100,15,4,13,9,1
+raider,,raider,skilled,2,Plain,7920,def,ship,1167.0,4,100.0,0.0,30,75,12,15,13,10,0
+raider,,raider,skilled,2,Plain,15839,def,wipe,1257.7,4,100.0,15.4,30,97,15,7,13,10,1

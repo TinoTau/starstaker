@@ -1,16 +1,20 @@
 // 殖民星球上的产区归属与占领登记（STN-R51）：
 //   无主产区不能直接占领——在运输船旁边向空间站登记（POST /colony/claim?planet=&number=），通过了才开占领的那一局 PvE（mode=claim&planet=&number=）；
-//   打死首领算占领成功（ARC-R322 的那种没有堡垒的 PvE），这一号产区归登记的人，当场建的那一座留在上面（TPL-R04、R37）；
+//   空地：打死首领或守到时间到算占领成功（ARC-R322 的那种没有堡垒的 PvE），这一号产区归登记的人，当场建的那一座留在上面（TPL-R04、R37）；
+//   立着土著堡垒的：拿下土著堡垒算占领成功（TPL-R04、R55），土著的建筑（打毁的是废墟、渗透的照原样）和当场建的合成一座留在上面，都归他；
+
 //   别人正在占领时再来登记的人收到“已经被其他玩家申请占领”；正在那里游历的人由客户端按 GET /colony 的回答通知并送回星球上空（WLD-68）。
 // GET /colony/outlines?planet=：这颗星球的堡垒轮廓记录（Outlines.cs）。
 // GET /colony：这颗星球的文明等级、哪几号有主人（mine 或 other；按得到的先后排，自己的第一个就是默认的那一个）、哪几号正在被占领（mine 或 other）。
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using StarStaker.Sim;
+using StarStaker.Sim.Net;
 
 static partial class Program
 {
@@ -61,8 +65,8 @@ static partial class Program
         if (path == "/colony/claim" && method == "POST")
         {
             var slot = ColonyZoneOf(ctx.Request.Query);
-            // 回的是一个词，客户端按它说话：ok 登记通过；yours 已经是你的；owned 有主人；claiming 别人正在占领；native 上面有土著堡垒（进攻着占领的那种对局还没做，TPL-R03、R04）
-            if (ColonyWorld.IsNative(slot)) { await Say(ctx, 409, "native"); return; }
+            // 回的是一个词，客户端按它说话：ok 登记通过；yours 已经是你的；owned 有主人；claiming 别人正在占领。
+            // 立着土著堡垒的也能登记：那一局玩家是进攻方（TPL-R03、R04、R55；V0.27.6 第六十五节第五步放开）
             if (ColonyWorld.IsPlaceholder(slot)) { await Say(ctx, 409, "owned"); return; }
             string owner = estates.ColonyOwner(slot);
             if (owner != null) { await Say(ctx, 409, owner == who ? "yours" : "owned"); return; }
@@ -77,7 +81,95 @@ static partial class Program
             await ctx.Response.WriteAsync("ok");
             return;
         }
-        await Say(ctx, 405, "GET /colony, GET /colony/outlines?planet=, or POST /colony/claim?planet=&number=");
+        if (path == "/colony/pvp-abandon" && method == "POST")
+        {
+            // 打赢产区 PvP、接管以后放弃（旧档 D-W10）：只有刚接管的队长、在 PvpAbandonSec 秒以内。回的是一个词：abandoned 放弃了；late 过了时限或者不是你刚接管的
+            var slot = ColonyZoneOf(ctx.Request.Query);
+            PvpTake t;
+            if (!pvpTaken.TryGetValue(slot, out t) || t.Who != who || Environment.TickCount64 - t.AtMs > PvpAbandonSec * 1000L) { await Say(ctx, 409, "late"); return; }
+            pvpTaken.TryRemove(slot, out t);
+            if (!estates.Abandon(slot, who)) { await Say(ctx, 409, "late"); return; }
+            Console.WriteLine("pvp: " + who + " gave up zone " + slot + ": it has no owner now");
+            await ctx.Response.WriteAsync("abandoned");
+            return;
+        }
+        if (path == "/colony/test-rival" && method == "POST")
+        {
+            // 测试用（--test-data；TPL-R87“生成一个其他玩家的产区就行了”）：给一个假想的别的玩家一块产区、立上内置的那一座堡垒，产区 PvP 拿它当进攻的对象。
+            // 已经有了就不再生成；回的是“星球:编号”
+            NeedTestData();
+            await ctx.Response.WriteAsync(TestRivalZone().ToString());
+            return;
+        }
+        await Say(ctx, 405, "GET /colony, GET /colony/outlines?planet=, POST /colony/claim?planet=&number=, or POST /colony/pvp-abandon?planet=&number=");
+    }
+
+    // ---- 产区 PvP 的结算（V0.27.6 第一百零九节；TPL-R12 确认第 3 条“先只记输赢和产权归谁”）----
+    sealed class PvpTake { public string Who; public long AtMs; }
+    /// <summary>刚打赢、接管了产区的队长：这一段时间里可以放弃接管（产区变成无主，旧档 D-W10）。</summary>
+    static readonly ConcurrentDictionary<ZoneId, PvpTake> pvpTaken = new ConcurrentDictionary<ZoneId, PvpTake>();
+    const int PvpAbandonSec = 300;   // 占位：打赢以后多久以内可以放弃接管
+
+    /// <summary>
+    /// 产区 PvP 的房间打完时：实际损伤存回这一号产区（不论输赢，D-G10）；进攻方赢了并且队长是真人（captain 不是 null）——产权当场交给队长，
+    /// 之后 PvpAbandonSec 秒里他可以放弃接管。captain 是 null：进攻的是代打（测试期“让代打来打我的产区”），打赢了也不接管，只存损伤。
+    /// 内置的那一座（slot 不是哪一号产区）：什么都不存。
+    /// </summary>
+    static void HookPvpSettle(ArenaHost h, ZoneId slot, string layoutAtStart, string captain)
+    {
+        h.PveSettled = settled =>
+        {
+            if (!slot.Valid) { Console.WriteLine("pvp: built-in fortress: " + (settled.DefendersWon ? "the defenders held" : "the attackers won") + " (nothing to save)"); return; }
+            bool take = !settled.DefendersWon && captain != null;
+            string old = estates.SettlePvp(slot, layoutAtStart, settled.BuildingHealth, take ? captain : null, take ? DismantleValue(estates.Kept(slot)) : null);
+            if (take && old != null) pvpTaken[slot] = new PvpTake { Who = captain, AtMs = Environment.TickCount64 };
+            Console.WriteLine("pvp: zone " + slot + ": " + (settled.DefendersWon ? "the defenders held; " + old + " keeps it" : take ? "the attackers won; " + captain + " takes it from " + old : "the attackers (bots) won; " + old + " keeps it") + "; damage saved");
+        };
+    }
+
+    /// <summary>
+    /// 留在产区上的机器人和载具拆掉值多少素材（按素材的序号；TPL-R96：产区换主人时拆掉、素材还给原主人）：和造它们时收的是同一张价目
+    /// （Simulation.RobotCost、MatchRuleSet.VehicleCost，主动 PvE 的规则）。读不了的蓝图不算。
+    /// </summary>
+    static int[] DismantleValue(ZoneKeeps kept)
+    {
+        var rules = MatchRuleSet.Create("pve-zone");
+        var sum = new int[rules.Materials.Length];
+        int[] robot = Simulation.RobotCost(rules);
+        for (int m = 0; m < sum.Length; m++) sum[m] = robot[m] * kept.Robots.Length;
+        foreach (string text in kept.Vehicles)
+        {
+            int[] cost;
+            try { cost = rules.VehicleCost(Blueprint.Parse(text)); } catch (Exception) { continue; }
+            for (int m = 0; m < sum.Length; m++) sum[m] += cost[m];
+        }
+        return sum;
+    }
+
+    /// <summary>测试用的“别的玩家”（TPL-R87）：他名下的产区是产区 PvP 测试期进攻的对象。不是真人，登录不了。</summary>
+    const string TestRival = "test:rival";
+
+    /// <summary>
+    /// 测试用的别人的产区：TestRival 名下已经有就用它；没有就挑木卫三上第一块无主、不是占位、没有土著堡垒、没人正在占领的，
+    /// 把内置的那一座堡垒（Blueprints.Fort：主动 PvE 默认的那一座）用玩家落地的同一段代码（ZoneFort.Place）落在出生点，记到他名下。
+    /// </summary>
+    static ZoneId TestRivalZone()
+    {
+        var have = estates.ZonesOf(TestRival);
+        if (have.Count > 0) return have[0].Slot;
+        foreach (var slot in ColonyWorld.All())
+        {
+            if (ColonyWorld.IsPlaceholder(slot) || ColonyWorld.IsNative(slot) || estates.ColonyOwner(slot) != null) continue;
+            lock (gate) if (ClaimerOf(slot) != null) continue;
+            var rules = ZoneState.Rules(ColonyWorld.LandformOf(slot), ColonyWorld.SeedOf(slot));
+            Vec2 at = Terrain.LandformSpawn(rules.Landform, rules.ArenaSize, rules.TerrainSeed, rules.Land);
+            var p = ZoneFort.Place(null, Blueprints.Fort(MatchRuleSet.Create("pve-zone").Pve.Fort), at.X, at.Z, 0, true, rules, ZoneFort.Ground(rules));
+            if (!p.Valid) continue;   // 这块地放不下（水、崖）：换下一块
+            estates.Claim(slot, TestRival, p.Result.ToText());
+            Console.WriteLine("colony: test rival zone " + slot + " made (" + p.Result.Parts.Length + " parts)");
+            return slot;
+        }
+        throw new InvalidOperationException("no free zone could take the test rival's fortress");
     }
 
     /// <summary>mode=claim 的房间：只有登记通过的那个人开得起来。调用的人拿着 gate。</summary>
@@ -88,25 +180,10 @@ static partial class Program
         if (by != who) throw new ArgumentException(by == null ? "register with the station first (POST /colony/claim): zone " + slot + " is not registered to you" : "zone " + slot + " is being claimed by another player");
     }
 
-    /// <summary>占领的那一局开起来了：登记换成房间；打赢了这一号归他。</summary>
+    /// <summary>占领的那一局开起来了：登记换成房间；打赢了这一号归他（结算时，AddRoom 里的 PveSettled → EstateStore.Settle 的 claimBy）。</summary>
     static void HookClaim(Room room, ZoneId slot, string who)
     {
-        room.ClaimSlot = slot; room.ClaimBy = who;
+        room.ClaimSlot = slot; room.ClaimBy = who; room.Host.ClaimerKey = who;   // 这一局里登记占领的人按地主算：仓库押到打完（TPL-R75）
         pendingClaims.Remove(slot);
-        var settle = room.Host.PveSettled;
-        room.Host.PveSettled = settled =>
-        {
-            settle(settled);   // 各人背包里的照常带回仓库
-            if (!settled.DefendersWon) { Console.WriteLine("colony: " + who + " did not take zone " + slot); return; }
-            // 当场建的那一座留在产区上，带着打完时的损伤（TPL-R04、R37；还在建的按建成算、血量是当时的；废墟留着；TPL-R41 确认）
-            try
-            {
-                // 还活着的机器人、没坏的载具也留在这一号上，下一局开局就在车间旁边（5f-3，TPL-R37、R41）
-                estates.Claim(slot, who, settled.BuiltLayout, settled.BuiltLayout == null ? "" : StarStaker.Telemetry.EstateStore.HealthText(settled.BuiltPartHealth), settled.Kept);
-                Console.WriteLine("colony: zone " + slot + " now belongs to " + who + (settled.BuiltLayout == null ? " (nothing built on it)" : " with " + settled.BuiltPartHealth.Length + " parts built on it")
-                    + ", " + settled.Kept.Robots.Length + " robots and " + settled.Kept.Vehicles.Length + " vehicles kept");
-            }
-            catch (InvalidOperationException e) { Console.WriteLine("colony: zone " + slot + " was not given to " + who + ": " + e.Message); }
-        };
     }
 }

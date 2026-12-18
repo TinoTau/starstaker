@@ -42,7 +42,7 @@ static partial class Program
                         {
                             Console.WriteLine("room " + (room.Key.Length > 0 ? room.Key : "(default)") + " failed and " + (k == 0 ? "was restarted" : "was closed") + ": " + e);
                             try { File.AppendAllText(roomFailuresLog, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " " + room.Key + " : " + e + "\n"); } catch (IOException) { }
-                            if (k == 0) room.Host.Rematch(now); else rooms.RemoveAt(k);
+                            if (k == 0) room.Host.Rematch(now); else { rooms.RemoveAt(k); room.Host.ReleaseWarehouses(); }   // 房间关了：押着的仓库放开（TPL-R59）
                             // 房间里的人断开连接（ARC-R349，用户 2026-12-14：“房间出错需要自动退回大厅”）：客户端连接一断就回大厅；原来画面停在那里不动
                             var broken = room.Broken; room.Broken = new CancellationTokenSource(); broken.Cancel();
                             continue;
@@ -54,8 +54,7 @@ static partial class Program
                         else if (now - room.EmptySinceMs > RoomIdleSec * 1000)
                         {
                             rooms.RemoveAt(k); Console.WriteLine("room closed: " + room.Key);
-                            try { if (room.Closed != null) room.Closed(); }
-                            catch (Exception e) when (e is InvalidOperationException || e is ArgumentException) { Console.WriteLine("room " + room.Key + ": closing it failed: " + e.Message); }
+                            room.Host.ReleaseWarehouses();   // 押着的仓库放开（TPL-R59）
                         }
                     }
                     if (telemetry.Failed != telemetryFailedSeen) { telemetryFailedSeen = telemetry.Failed; Console.WriteLine("telemetry: " + telemetryFailedSeen + " records could not be stored: " + telemetry.LastError); }

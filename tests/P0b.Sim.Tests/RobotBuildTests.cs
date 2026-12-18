@@ -110,5 +110,46 @@ namespace P0b.Sim.Tests
             for (int t = 0; t < s.Rules.TickHz * 120; t++) s.Step();
             Assert.Equal(4, Robots(s)); Assert.Equal(18, s.BuildFundsOf(q)[heart]);
         }
+
+        // 审查第三节“席位换人后，被挤掉的机器人的退款记到新来的人账上”：付钱的人走了、席位换了人，他那台被挤掉时不退给新来的人
+        // （付钱的人已经不在这一局的账上：和上一局留下来的机器人被挤掉一样不退，TPL-R42）
+        [Fact]
+        public void AfterTheSeatChangesHandsASqueezedOutRobotIsNotRefundedToTheNewcomer()
+        {
+            var s = Claim(out int a, 1); int hide = MatchRuleSet.MatHide;
+            Stock(s, a, 10, 3);
+            var at = Near(s, a, 6f, 0f);
+            Assert.Null(s.PlaceRobot(a, MatchRuleSet.UnitRobotMelee, at.X, at.Z));
+            for (int t = 0; t < s.Rules.TickHz * 6; t++) s.Step();
+            Assert.Equal(1, Robots(s));
+            int seat = s.SlotOf[a];
+            s.LeavePlayer(a); s.Step();
+            int b = s.JoinPlayer(-1, MatchRuleSet.UnitRifle); s.Step();
+            Assert.Equal(seat, s.SlotOf[b]);   // 新来的人坐进了同一个席位
+            Stock(s, b, 10, 3);
+            var at2 = Near(s, b, 6f, 0f);
+            Assert.Null(s.PlaceRobot(b, MatchRuleSet.UnitRobotRanged, at2.X, at2.Z));   // 名额 1：挤掉走了的人那台
+            var cost = Simulation.RobotCost(s.Rules);
+            Assert.Equal(cost[hide], s.BuildSpentOf[seat][hide]);   // 新来的人花的就是他这一台的钱，没有白拿走了的人那台的退款
+        }
+
+        // 审查第三节“先摆机器人，5 秒内在落点上放建筑，机器人落进墙里”：落地时那一点被挡住了，就落在最近的空地上
+        [Fact]
+        public void APlacedRobotWhoseSpotGetsBuiltOnLandsBesideIt()
+        {
+            var s = Claim(out int a); Stock(s, a, 100, 3);
+            var have = new int[s.Rules.Materials.Length]; for (int m = 0; m < have.Length; m++) have[m] = 100; s.SetWarehouse(a, have);
+            var at = Near(s, a, 0f, 10f);
+            Assert.Null(s.PlaceRobot(a, MatchRuleSet.UnitRobotMelee, at.X, at.Z));
+            var wall = FortBuildTests.Piece(s, true);
+            Assert.Null(s.PlaceBuilding(a, wall, at.X - wall.Parts[0].Pos.X, at.Z - wall.Parts[0].Pos.Z, 0, out int[] pay));   // 墙正压在落点上
+            Assert.True(s.Terrain.CircleBlocked(Terrain.MainRoom, at.X, at.Z, s.Rules.SpawnClearRadius));
+            for (int t = 0; t < s.Rules.TickHz * 6; t++) s.Step();
+            int robot = -1; for (int i = 0; i < s.Count; i++) if (s.E[i].Kind == EntityKind.Robot && s.E[i].Alive) robot = i;
+            Assert.True(robot >= 0);
+            var p = s.E[robot].M.Pos;
+            Assert.False(s.Terrain.CircleBlocked(Terrain.MainRoom, p.X, p.Z, s.Rules.SpawnClearRadius), "the robot landed inside the wall at " + p.X + ", " + p.Z);
+            Assert.True((p - at).Len < 10f);   // 就在旁边
+        }
     }
 }

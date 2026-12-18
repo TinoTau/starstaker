@@ -17,6 +17,7 @@ namespace StarStaker.Sim.Net
 
         void Join(Session s, int faction)
         {
+            if (Rules.Pve.Pvp && PvpHumanSide >= 0) faction = PvpHumanSide;   // 产区 PvP 的测试期入口：真人坐在开房间时选好的一方（ArenaHost.Pvp.cs）
             int e = JoinSeat(s, faction);
             if (e < 0)
             {
@@ -92,7 +93,7 @@ namespace StarStaker.Sim.Net
             SendTo(s, w.N, nowMs);
             SendTerrain(s, nowMs);
             for (int u = baseUnits; u < Rules.Units.Length; u++) if (Rules.Units[u].Form == 0) SendVehicleDef(s, u, nowMs);   // 全开那一种形态由客户端跟着加   // 这一局里已经造过的载具单位（中途进来的人也要有，ARC-R250）
-            if (Sim.FortLayout != null) SendFortLayout(s, nowMs);   // 这一局里已经当场建了东西（中途进来的人也要有，TPL-R15）
+            if (Sim.FortLayout != null) SendFortLayout(s, nowMs, FortLayoutBytes());   // 这一局里已经当场建了东西（中途进来的人也要有，TPL-R15）
             SendGear(s, WearResult.Ok, "", true, nowMs); // 入场的玩家：仓库清单与此刻穿着的装备
         }
 
@@ -176,6 +177,7 @@ namespace StarStaker.Sim.Net
             long t2 = Stopwatch.GetTimestamp();
             tickEvents.Clear();
             Sim.Step();
+            CheckLandlordDrove();
             long t3 = Stopwatch.GetTimestamp();
 
             // 被移出的玩家（ARE-21）：通知并转为场边观战；可以立刻再进（ARE-32）
@@ -231,6 +233,7 @@ namespace StarStaker.Sim.Net
             int humans = 0, sparring = 0;
             for (int i = 0; i < sessionList.Count; i++) if (sessionList[i].Entity >= 0) humans++;
             for (int i = 0; i < controllers.Count; i++) if (controllers[i].Seat >= 0) sparring++;
+            if (Rules.Pve.Pvp) { MaintainPvpBots(); return; }   // 产区 PvP：双方按对手档案补齐，人数一样（ArenaHost.Pvp.cs）
             // 主动 PvE：陪练机器人是补位的，不算小队成员（PVE-63）。小队到齐、开战之后才补进来，否则它们先占了席位，对局在真人进场前就开战、真人反被拒之门外
             if (Rules.Pve.Active && Sim.Phase == PvePhase.None && humans < Rules.Pve.Party) return;
             // 空间站：陪练在公共大厅的八角笼里打（红蓝轮着进）；走出了笼子、被移出了，就回自己那一方再进（ARE-32）

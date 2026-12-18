@@ -52,9 +52,11 @@ namespace StarStaker.P0c
         /// <summary>去一个有主人的产区。slot：哪一号（在轨道上挑的，可能是别人的——只能游历）；None 是自己选中的那一个（homeSlot，没选过就是最早得到的）。</summary>
         void FlyToZone(ZoneId slot, string modeKey)
         {
-            zoneWant = slot;
+            zoneWant = slot; pvpAbandoned = false; pvpAfterMsg = ""; pvpShowdownAt = -1f;
             LeaveStationQuietly();
-            BeginTravel(modeKey == "pve"
+            BeginTravel(modeKey == "pvp" ? (pvpSide == "def" ? T("transport ship: back to your zone... into the command room: attackers are coming", "运输船：赶回产区……传送进指挥室：进攻方要来了")
+                    : T("transport ship: through subspace... landing on the attackers' ground outside the fortress", "运输船：穿过亚空间……降落在堡垒外的进攻方落点"))
+                : modeKey == "pve"
                 ? T("transport ship: through subspace to the sky above your zone... teleporting into the command room", "运输船：穿过亚空间，抵达产区上空……传送进指挥室")
                 : T("transport ship: leaving the hangar... through subspace... landing in your zone", "运输船：离开机库……穿过亚空间……降落在产区"));
             mode = System.Array.IndexOf(ModeKeys, modeKey); pveZone = true; playingLevel = null; joinMsg = "";
@@ -67,7 +69,7 @@ namespace StarStaker.P0c
 
         /// <summary>这一局是坐运输船来的（游历产区）：船停在 Terrain.ShipLanding，走回船边或港口才能走（STN-R35）。</summary>
         /// <summary>占领无主产区时站在运输船旁（船边按 G 把背包里的素材都投进去，TPL-R20）。</summary>
-        bool AtClaimShip { get { return core.Rules != null && core.Rules.Pve.Ship && core.Terrain != null && core.Entity >= 0 && core.Alive && core.Terrain.AtShip(core.Predicted.Pos); } }
+        bool AtClaimShip { get { return core.Rules != null && core.Rules.Pve.Ship && core.Rules.Pve.Warehouse /* 产区 PvP 的船不收素材 */ && core.Terrain != null && core.Entity >= 0 && core.Alive && core.Terrain.AtShip(core.Predicted.Pos); } }
         // 占领无主产区的那一局（Pve.Ship）：船是场上一个打得着的单位，照单位画（有血条），不画停着的那艘、也没有上船的菜单
         bool CameByShip { get { return core.Rules != null && core.Rules.ArriveByShip && !core.Rules.Pve.Ship && core.Terrain != null && core.Terrain.ShipLandingKind != ShipLandingKind.None; } }
         /// <summary>自己的那艘船停在哪（STN-R51：各有各的船，只看得到自己的）：低空飞行时自己挑了落点就按挑的，否则是产区自动定的那一处。和服务器用的是同一个函数。</summary>

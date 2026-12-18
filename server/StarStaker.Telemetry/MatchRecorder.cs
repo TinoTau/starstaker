@@ -297,11 +297,9 @@ namespace StarStaker.Telemetry
         void EndPve(int tick, PvePhase outcome)
         {
             var sim = host.Sim; var rules = host.Rules;
-            float fort = 0f, full = 0f;   // 守方的堡垒还剩几成：只算守方玩家的建筑（土著的另算，TPL-R58）
-            for (int k = 0; k < sim.Terrain.FortBuildings; k++) { if (sim.Terrain.FortBuildingIsNative(k)) continue; full += sim.FortBuildingFull(k); var o = sim.E[sim.FortBuildingEntity(k)]; if (o.Alive) fort += o.Shield; }
             var r = new Record("pve.match");
             r.Set("landform", rules.Landform.ToString()).Set("civ", rules.Pve.CivLevel).Set("party", rules.Pve.Party).Set("outcome", outcome.ToString()).Set("seconds", Sec(tick))
-             .Set("octants_lost", sim.FortBuildingsLost).Set("fort_left_01", full > 0f ? fort / full : 0f /* 没有堡垒的对局（占领无主产区）：0 除以 0 不是数，记录时报错把房间关了（r391 在 Unity 里船被打掉时看到） */).Set("monsters_killed", sim.NativeKills).Set("elites_spawned", sim.ElitesSpawned).Set("elites_killed", elitesKilled)
+             .Set("octants_lost", sim.FortBuildingsLost).Set("fort_left_01", sim.DefenderFortLeft01() /* 守方的堡垒还剩几成；没有堡垒的对局是 0（r391：原来 0 除以 0 不是数，记录时报错把房间关了） */).Set("monsters_killed", sim.NativeKills).Set("elites_spawned", sim.ElitesSpawned).Set("elites_killed", elitesKilled)
              .Set("boss_spawn_s", bossSpawn).Set("boss_first_hit_s", bossFirstHit).Set("boss_dead_s", bossDead)
              .Set("boss_left_01", bossSpawn < 0f ? 1f : bossDead >= 0f ? 0f : sim.BossLeft01).Set("bosses", sim.BossCount)
              .Set("parts_broken", sim.PartsBroken).Set("parts_severed", sim.PartsSevered).Set("pods_landed", pods).Set("robots_lost", robotsLost).Set("beacons", beacons)

@@ -120,6 +120,7 @@ namespace StarStaker.Telemetry
             CheckKey(player);
             return Atomic(() =>
             {
+                WarehouseLocks.CheckFree(player);   // 仓库押在对局里时不能卖（TPL-R59）；和进局押仓库在同一把锁里（HoldWarehouse）
                 var z = Read(player, ZoneId.None);
                 if (Orders("seller = $v", player).Count >= MaxOrdersEach) throw new InvalidOperationException("you already have " + MaxOrdersEach + " orders up; cancel one first");
                 long id = InsertOrder(player, material, count, price);   // 先查数对不对

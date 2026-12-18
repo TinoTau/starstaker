@@ -142,10 +142,15 @@ namespace StarStaker.Sim
             if ((uint)f >= (uint)Rules.Factions.Length || !Rules.Factions[f].HasPods) return;
             if (Rules.Pods.ProduceEverySec > 0f) { PlaceBeacon(f, pos, rally); return; } // PvE：运兵舱由车间自动发，这条指令是放信标（GDD-06-R037）
             const int room = Terrain.MainRoom; // 运兵舱落在主房间（指令里还不带房间）
+            // 产区 PvP 的守方没放光标：机器人从车间走出来——不用等运兵舱飞过来（TPL-R85）
+            bool walkOut = Rules.Pve.Pvp && f == Rules.Pve.Defenders && pos.X == FromWorkshop.X && pos.Z == FromWorkshop.Z;
+            if (walkOut) { pos = WorkshopExit(); if (rally.X == FromWorkshop.X && rally.Z == FromWorkshop.Z) rally = pos; }
             int refuse = 0;
             if (Pods[f].Charges <= 0) refuse = RefusedNoCharge;
             else if (Pods[f].Remaining <= 0) refuse = RefusedNoUnits;
+            else if (walkOut) refuse = 0;
             else if (Terrain.CircleBlocked(room, pos.X, pos.Z, Rules.SpawnClearRadius)) refuse = RefusedBlocked;
+            else if (Rules.Pve.Pvp) refuse = PvpPodRefuse(f, pos);   // 产区 PvP：进攻方第一批落在进攻方落点、之后只能在己方机器人旁；守方从堡垒发射（Pve.Pvp.cs）
             else
             {
                 for (int z = 0; z < Rules.Zones.Count; z++)
@@ -167,7 +172,7 @@ namespace StarStaker.Sim
             short unit = (short)defs[Pods[f].PodsUsed % defs.Length];
             podSerial++;
             for (int k = 0; k < n; k++) { E[Pods[f].NextIndex + k].Unit = unit; podOf[Pods[f].NextIndex + k] = podSerial; EnhanceRobot(Pods[f].NextIndex + k, Pods[f].PodsUsed); }
-            drops.Add(new PendingDrop { Faction = f, LandTick = Tick + Ticks(Rules.Pods.DropDelaySec), Serial = podSerial, N = n, Pos = pos });
+            drops.Add(new PendingDrop { Faction = f, LandTick = walkOut ? Tick : Tick + Ticks(Rules.Pods.DropDelaySec), Serial = podSerial, N = n, Pos = pos });
             Pods[f].Charges--; Pods[f].Remaining -= n; Pods[f].NextIndex += n; Pods[f].PodsUsed++;
             Rally[f] = rally; Pods[f].RallySet = true;
             Emit(MatchEventType.PodCalled, f, n, pos);
@@ -230,7 +235,7 @@ namespace StarStaker.Sim
                 {
                     if (podOf[i] != dr.Serial) continue;
                     podOf[i] = 0;
-                    Vec2 at = dr.Exact ? dr.Pos : FindFree(Terrain.MainRoom, dr.Pos, Rules.Pods.LandingSpread);
+                    Vec2 at = dr.Exact ? NearestFree(dr.Pos, Rules.SpawnClearRadius) : FindFree(Terrain.MainRoom, dr.Pos, Rules.Pods.LandingSpread);   // 玩家摆的：落点在这 5 秒里被建筑压住了，落在最近的空地（审查第三节）
                     Spawn(i, EntityKind.Robot, dr.Faction, E[i].Unit, Terrain.MainRoom, at, true); // 整个实体重新开始：被打掉的机器人让出的编号上不留旧状态
                     if (Terrain.FortLift.Length > 0) { E[i].M.Y = Terrain.FieldHeight(at.X, at.Z); E[i].M.PeakY = E[i].M.Y; }   // 空中堡垒底下：机器人落在地面上，不落进头顶浮着的屋子里（它们进不了屋、也用不了光柱，ARC-R410；r320）
                     E[i].OrderPos = Pods[dr.Faction].RallySet ? Rally[dr.Faction] : at; // 没下过集合点就在落点待命（GDD-06-R053）

@@ -122,7 +122,7 @@ namespace StarStaker.P0c
             core = new ClientCore();
             terrainSeen = -1;
             feed.Clear();
-            ResetVehicleViews();
+            ResetVehicleViews(); BuildReset(); ParkingReset(); pressFrame = -1; pressOnGui = pressLanded = false; guiPressAt = float.NegativeInfinity;   // 换一局：上一局留下的画面、建造、停车场、按键状态都作废
             lastQuery = query;
             string target = url + query + (query.Length > 0 ? "&" : "?") + IdentityQuery();
             innerJoinPending = innerPending; CineStop();

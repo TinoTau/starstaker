@@ -8,11 +8,11 @@ namespace StarStaker.Sim
     public enum PvePhase : byte
     {
         None = 0,      // 没有开 PvE 对局
-        Swarm = 1,     // 刷小怪与精英
+        Swarm = 1,     // 刷小怪与精英（产区 PvP：对局进行中）
         Boss = 2,      // 最后一段：首领在场
-        Won = 3,       // 首领被击杀，对局立即结束（PVE-01）
+        Won = 3,       // 守方胜：首领被击杀，对局立即结束（PVE-01）；产区 PvP 是打掉对方的船、决战里全灭对方
         TimeUp = 4,    // 时间到：首领撤退，堡垒外墙随机损伤（PVE-01）。算防守方胜利（PVE-58）
-        Lost = 5,      // 堡垒的八个象限全部被毁
+        Lost = 5,      // 进攻的一方胜：堡垒的八个象限全部被毁（PvE）；产区 PvP 是外墙全毁、决战里守方被全灭
     }
 
     /// <summary>地貌的招牌事件（WLD-114 至 117、PVE-13）。哪种地貌用哪一个，是 PveRules.Lands 里的数据。</summary>
@@ -110,6 +110,8 @@ namespace StarStaker.Sim
         public float PlaceSnap = 1f;        // 落地的位置吸附到这么大的格子（米，占位）
         // ---- 损伤与维修（ARC-R323 至 R331，用户 2026-12-14 09:28、09:41） ----
         public float RepairNearPerSec = 0.04f;   // R328：局内只有己方玩家在建筑附近才修，每秒恢复 4%（不会自动修）
+        /// <summary>产区 PvP 的局内维修（D-G09“固定时间、不耗材”，TPL-R79 确认）：守方玩家站在旁边，一栋从零修到满用这么多秒，不花素材。25 秒是占位（和 PvE 的每秒 4% 一样快）。</summary>
+        public float PvpRepairSec = 25f;
         public float RepairReach = 3f;           // “附近”：离这栋建筑的外包范围（水平）这么近（米，占位）
         public float RepairPriceScale = 1f;      // R325 按零件价钱的比例修：修回 x 成花价钱的 x 成 × 这个倍数（占位 1）
         /// <summary>开局时每栋的耐久（R324 打坏多少留多少）：逗号分隔，按建筑编号，0 到 1；空的是全满。服务器按产区存着的填（ZoneRepair.PerBuilding）。</summary>
@@ -151,7 +153,21 @@ namespace StarStaker.Sim
         public float NativeFortHealth = 64000f;   // 土著堡垒的总耐久（TPL-R58：土著自己的一份，按土著的栋数平摊）；占位，和玩家的一样
         /// <summary>这一局的文明等级（MatchParams.CivLevel）。0：没有土著，不开对局。</summary>
         public int CivLevel;
-        public bool Active { get { return Enabled && CivLevel > 0; } }
+        public bool Active { get { return Enabled && (CivLevel > 0 || Pvp); } }
+        /// <summary>
+        /// 产区 PvP（TPL-R10 至 R12、R78；V0.27.6 第九十一节）：进攻的是这个玩家阵营，不是土著；-1 是 PvE（进攻的是土著）。
+        /// 产区 PvP 和 PvE 是同一套产区对局（同一座按归属分的堡垒、同一艘船、同一个结束出口）：不同的只有“进攻的是谁”和由它带出来的几条规矩（Pve.Pvp.cs）。
+        /// </summary>
+        public int Attackers = -1;
+        public bool Pvp { get { return Attackers >= 0; } }
+        // 产区 PvP 进攻方船边的固定复活点（TPL-R80、R81；个数和位置都是占位）：几个；离船心这么远；每个点带这么大一圈安全区（守方没有指挥室的堡垒，中心那一圈也是这么大）；
+        // 复活时去附近（这么多米内）对方玩家最少的那一个
+        public int PvpSpawnPoints = 3;
+        public float PvpShipSpawnRing = 10f, PvpSpawnSafeRadius = 4f, PvpSpawnQuietRadius = 15f;
+        /// <summary>产区 PvP 的决战最多打多久（秒）：到点还没有一方被全灭，算守方赢（TPL-R99；5 分钟是用户举的数）。</summary>
+        public float PvpShowdownSec = 300f;
+        /// <summary>这一局把仓库带进来、能当场花素材（建、摆、造、修）：所有 PvE 对局（TPL-R34“所有pve对局都需要把仓库带进对局，PvP 是禁用仓库的”）。</summary>
+        public bool Warehouse { get { return Active && !Pvp; } }
         /// <summary>
         /// 这个产区有没有主人（ARC-R319，用户 2026-12-14：“没捡的归产区地主，产区不属于任何玩家的话没捡的就消失”）：守方胜时地上没捡的素材与装备送进地主的仓库（EQP-65.6）；
         /// 没有主人时消失。服务器给不是谁的产区的房间（内置堡垒、fort= 选的那一座）设成 false；默认 true（自己的产区、离线的自动对局）。
@@ -162,6 +178,8 @@ namespace StarStaker.Sim
         /// 一队共用一艘，人在船边出生、复活；它有血量、没有自卫能力，土著会打它，被打掉这一局就输了。
         /// </summary>
         public bool Ship;
+        /// <summary>那艘船归哪个玩家阵营（第九十一节第 3 条）：占领局里归玩家（守方），产区 PvP 里归进攻方。船被打掉，输的是它的主人。</summary>
+        public int ShipFaction;
         /// <summary>运输船周围这么多米算守方的安全区（TPL-R23“还是给30秒无敌吧，和安全区逻辑一样”）：在船边入场、复活后这一圈里无敌，时限是 SafeInvulnSec；走出去、时间到就没有了；无敌时不能出手。</summary>
         public float ShipSafeRadius = 12f;
         /// <summary>地主小队的人数（MatchParams.Party，PVE-63）：全员入场时开战，开战后不再接受加入（PVE-51）。</summary>
@@ -170,6 +188,7 @@ namespace StarStaker.Sim
 
         // ---- 节奏（PVE-01；原型 P1k 的占位）----
         public float MatchSec = 900f;          // 一局 15 分钟
+        public bool Timed = true;              // false：不限时，MatchSec 到了也不 TimeUp（有土著堡垒的占领局，TPL-R55“不限时，只有船被打掉才算输”）
         public float EliteEverySec = 180f;     // 精英每 3 分钟一只
         public float BossLastSec = 180f;       // 最后 3 分钟出首领
         public float AloftRangeMargin = 0.9f;  // 远程土著打空中的建筑：走到“直线距离不超过射程的这么多”才开火（留一点余量，子弹到头之前打得到）。占位
@@ -186,6 +205,10 @@ namespace StarStaker.Sim
         /// </summary>
         public int MonsterCap { get { return Math.Max(1, (int)Math.Round(MaxMonsters * SpawnMul(Party))); } }
         public float SlotReuseSec = 2f;        // 被打掉的怪物，过这么久它的实体编号才给新刷的用（还锁着它的弹道先飞完）
+        // 有土著堡垒的占领局的驻军（TPL-R57 第 4 条“先用建议的数字占位”；NativeGarrison.cs）：按文明等级（下标是等级），4 人份，含守指挥室的那一只首领；
+        // 人少照 SpawnMul 打折（TPL-R68）；首领以外精英占几成，其余按 ShooterShare 分小怪、射手
+        public int[] GarrisonByCiv = { 0, 0, 0, 0, 12, 20 };
+        public float GarrisonEliteShare = 0.2f;
         public float ShooterShare = 0.25f;     // 2 级文明起：地面小怪里投射角色的比例
         public float SpawnEdgeInset = 2f;      // 怪物出现在离产区边界这么远的地方（WLD-46）
         public int SpawnTries = 10;            // 地面怪物的出生点要走得到堡垒：最多试这么多个位置
@@ -269,6 +292,8 @@ namespace StarStaker.Sim
         };
 
         public FortRules Fort = new FortRules();
+        /// <summary>有土著堡垒的占领局（TPL-R03、R55）：开局就立着土著的堡垒（Fort 的前 NativeParts 块零件归土著）。各处问“是不是这种局”都用它。</summary>
+        public bool HasNativeFort { get { return Fort.NativeParts > 0; } }
         /// <summary>对局里当场建造（TPL-R15，FortBuild.cs）。</summary>
         public BuildRules Build = new BuildRules();
         public AnimalRules Animals = new AnimalRules();
@@ -277,7 +302,6 @@ namespace StarStaker.Sim
         /// <summary>被这种事件卷走要多久到落点（期间不能行动）：飓风是先转再抛，水是 DisplaceSec。</summary>
         public float CarrySec(ZoneEvent cause) { return cause == ZoneEvent.Hurricane ? HurricaneSpinSec + HurricaneThrowSec : DisplaceSec; }
         public float DisplaceSec = 2f;            // 被飓风卷走、被水冲走要这么久到目的地；期间不能行动，不掉护盾、不计死亡（PVE-55、61）
-        public float ShoreStep = 4f; public int ShoreRings = 64, ShoreDirections = 16; // 被水漫过时找最近干地：一圈一圈往外找的步长（米）、圈数、每圈的方向数
         public float WaterStep = 0.25f;           // 水位按这么大的台阶变化（米）：每变一次寻路格要重算一遍，不能每个 tick 都变
         // 飓风（平原，WLD-114）：每 3 分钟一次，路线随机；没躲好的被吹到产区边缘，没有伤害；经过堡垒时拆墙
         public float HurricaneEverySec = 180f, HurricaneRadius = 18f, HurricaneSpeed = 20f;

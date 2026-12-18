@@ -188,7 +188,7 @@ namespace P0b.Sim.Tests
             Assert.Equal("someone or something is in the way", s.PlaceBuilding(a, wall, ship.X - wall.Parts[0].Pos.X, ship.Z - wall.Parts[0].Pos.Z, 0, out pay));   // 压着运输船
             var at = Spot(s, a, wall);
             Assert.Null(s.PlaceBuilding(a, wall, at.X, at.Z, 0, out pay));
-            Assert.NotNull(s.PlaceBuilding(a, wall, at.X, at.Z, 0, out pay));       // 压着刚放的那一栋
+            Assert.Contains("it overlaps a building that is already there", s.PlaceBuilding(a, wall, at.X, at.Z, 0, out pay));       // 压着刚放的那一栋（审查第四节：原来只断言 NotNull，不看原因）
             Assert.Equal(1, s.Terrain.FortBuildings);
             Assert.Contains("no such building", s.RemoveBuilding(a, 5, out pay));
             // 拆的距离是 20 米（TPL-R31，和放的一样）：离这一栋的边超过 20 米拆不了，20 米以内能拆
@@ -229,13 +229,15 @@ namespace P0b.Sim.Tests
             var energy = Piece(s, false); var at2 = Spot(s, a, energy);
             Assert.Null(s.PlaceBuilding(a, energy, at2.X, at2.Z, 0, out pay));
             float least = float.MaxValue;
+            s.E[s.PveShipEntity].Shield = 1e9f;   // 这五分钟只看土著拆建筑，船不能先被打掉
             for (int t = 0; t < s.Rules.TickHz * 300 && !s.Ended; t++)
             {
                 s.Step();
                 if (t > s.Rules.TickHz * 25) for (int i = 0; i < s.Count; i++) if (s.E[i].Kind == EntityKind.Structure && s.E[i].Alive) least = Math.Min(least, s.E[i].Shield / Full(s));
             }
             Assert.True(least < 1f, "no native hurt a building in five minutes");
-            if (s.Ended) return;   // 船在这五分钟里被打掉了：这一局已经按规矩输了
+            Assert.False(s.Ended);   // 船顶得住（上面给了很厚的血）：后半段每次都跑到（审查第四节：原来船先被打掉时静默跳过）
+            s.E[s.PveShipEntity].Shield = s.Rules.Units[s.E[s.PveShipEntity].Unit].MaxShield;
             var env = s.Rules.Weapons[MatchRuleSet.WeaponEnvironment];
             for (int i = 0; i < s.Count; i++) if (s.E[i].Kind == EntityKind.Structure && s.E[i].Alive) s.Damage(-1, -1, 0, i, env, 10000000f, 0, 0, -1);
             s.Step();
@@ -356,6 +358,47 @@ namespace P0b.Sim.Tests
             for (int k = 0; k < n; k++) { var one = BuildPiece.Of(bp, k); Assert.Equal(1, BuildPiece.Count(one)); parts += one.Parts.Length; }
             Assert.Equal(bp.Parts.Length, parts);
             Assert.Throws<ArgumentException>(() => BuildPiece.Of(bp, n));
+        }
+
+        // 审查 S5：浮空组件最多 32 件（“被打掉的”是 32 位的位掩码）。多了要当成蓝图的问题拦下来，不能放下去再让模拟抛异常
+        [Fact]
+        public void MoreThanThirtyTwoFloatComponentsIsAProblemNotACrash()
+        {
+            var rules = MatchRuleSet.Create("pve-zone");
+            var parts = new System.Collections.Generic.List<BlueprintPart> { new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = new Vec3(0f, 3f, 0f), Half = new Vec3(40f, 3f, 1f) } };
+            for (int k = 0; k < 33; k++) parts.Add(new BlueprintPart { Class = PartClass.Vehicle, Vehicle = VehicleKind.Hover, Group = -1, Pos = new Vec3(-38.5f + 2.4f * k, 6.25f, 0f), Half = new Vec3(0.5f, 0.25f, 0.5f) });
+            var problems = FortSpec.Of(new Blueprint { Name = "floats", Parts = parts.ToArray() }, rules).Problems;
+            Assert.Contains("33 float components; a fortress holds at most 32", problems);
+            parts.RemoveAt(parts.Count - 1);
+            Assert.DoesNotContain(FortSpec.Of(new Blueprint { Name = "floats", Parts = parts.ToArray() }, rules).Problems, x => x.Contains("float components; a fortress holds"));
+        }
+
+        // 审查 S6：占领空地时建过的东西都成了废墟，土著回头去打船，不在废墟那里干站着（第二十七节第 8 条；TPL-R57 第 5 条最后打船）
+        [Fact]
+        public void WhenEverythingBuiltIsInRuinsTheNativesGoBackToTheShip()
+        {
+            var s = Claim(out int a);
+            var piece = Piece(s, true);
+            // 离船远一点放一段墙：人先走到离船 45 米处，在脚边放
+            var ship0 = s.E[s.PveShipEntity].M.Pos; s.E[a].M.Pos = new Vec2(ship0.X + 45f, ship0.Z); s.Step();
+            var at = Spot(s, a, piece, 3f);
+            Assert.Null(s.PlaceBuilding(a, piece, at.X, at.Z, 0, out int[] pay));
+            for (int k = 0; k < s.Rules.TickHz; k++) s.Step();
+            int w = First(s); Assert.True(w >= 0);
+            s.Damage(-1, -1, 0, w, s.Rules.Weapons[MatchRuleSet.WeaponEnvironment], 1e9f, 0, 0, -1);
+            s.Step();
+            Assert.True(s.Terrain.HasFort); Assert.True(s.Terrain.FortSiegeMask.IsEmpty);   // 只剩废墟
+            s.E[a].M.Pos = new Vec2(5f, 5f);   // 人挪到角上，土著没有人可打
+            var ship = s.E[s.PveShipEntity].M.Pos; var ruin = s.Terrain.FortCentre;
+            for (int k = 0; k < 120 * s.Rules.TickHz; k++) { s.Step(); s.E[a].M.Pos = new Vec2(5f, 5f); if (s.Ended) break; }
+            int nearShip = 0, nearRuin = 0;
+            for (int e = 0; e < s.Count; e++)
+            {
+                if (!s.E[e].Alive || !s.E[e].Deployed || s.E[e].Faction != s.Rules.WildFaction || s.E[e].Kind != EntityKind.Monster) continue;
+                if (Vec2.DistSq(s.E[e].M.Pos, ship) < 20f * 20f) nearShip++;
+                if (Vec2.DistSq(s.E[e].M.Pos, ruin) < 15f * 15f) nearRuin++;   // 废墟离船 45 米：围在废墟这里的就是“干站着”的
+            }
+            Assert.True(nearShip > 10 * Math.Max(1, nearRuin), nearShip + " natives within 20 m of the ship, " + nearRuin + " within 15 m of the ruins");
         }
     }
 }

@@ -212,8 +212,8 @@ namespace StarStaker.Sim.Tests
             var u = s.Terrain.Fort.Units;
             Assert.Equal("side-test", u[0].InnerLevel); Assert.Null(u[1].InnerLevel);
             s.Step();
-            Assert.True(Simulation.EntranceOpenFor(r.Infiltration.Mode, u[0], s.Terrain.FortBuildingAlive(0), s.FortDown[0]));
-            Assert.False(Simulation.EntranceOpenFor(r.Infiltration.Mode, u[1], s.Terrain.FortBuildingAlive(1), s.FortDown[1]));   // 没挂关卡：没有入口
+            Assert.True(Simulation.EntranceOpenFor(r, s.Terrain, 0, s.Terrain.FortBuildingAlive(0), s.FortDown[0]));
+            Assert.False(Simulation.EntranceOpenFor(r, s.Terrain, 1, s.Terrain.FortBuildingAlive(1), s.FortDown[1]));   // 没挂关卡：没有入口
         }
     }
 }

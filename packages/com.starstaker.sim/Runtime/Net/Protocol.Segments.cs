@@ -70,7 +70,7 @@ namespace StarStaker.Sim.Net
             t.ZonesOn = zones;
         }
 
-        static void WritePve(ref W w, Simulation sim, bool full)
+        static void WritePve(ref W w, Simulation sim, bool full, int viewerFaction)
         {
             // 每一只在场的首领此刻的姿势与各部位的阶段（v101，ARC-R452）：每张快照都带——画面按它摆方块体、掉护甲，预测按它算命中体积
             int bossAt = w.N, bosses = 0; w.U8(0);
@@ -98,10 +98,10 @@ namespace StarStaker.Sim.Net
             w.U8(full ? 1 : 0);
             if (!full) return;
             var rules = sim.Rules;
-            int f = rules.Pve.Defenders, robots = 0;
-            for (int i = sim.Pods[f].First; i < sim.Pods[f].First + rules.Pods.TotalUnits; i++) if (sim.E[i].Alive) robots++;
+            int f = rules.Pve.Pvp && viewerFaction == rules.Pve.Attackers ? viewerFaction : rules.Pve.Defenders, robots = 0;   // 产区 PvP 的进攻方看自己这一方的机器人和运兵舱（r447 写死成守方的：进攻方看到的是对面的数）
+            if (rules.Factions[f].HasPods) for (int i = sim.Pods[f].First; i < sim.Pods[f].First + rules.Pods.TotalUnits; i++) if (sim.E[i].Alive) robots++;   // 没有机器人的一方（产区 PvP 现在还没有）是 0
             w.U8((int)sim.Phase); w.U16(sim.MatchTicksLeft); w.U16(sim.MonstersAlive); w.U16(Math.Min(65535, sim.NativeKills));
-            w.U8(sim.ElitesSpawned); w.U8(Math.Min(255, sim.AnimalsCaptured)); w.U8(robots); w.U8(sim.Pods[f].Waiting);
+            w.U8(Math.Min(255, sim.ElitesSpawned)); w.U8(Math.Min(255, sim.AnimalsCaptured)); w.U8(robots); w.U8(sim.Rules.Pve.Pvp ? Math.Min(sim.Pods[f].Charges, (sim.Pods[f].Remaining + rules.Pods.PodSize - 1) / rules.Pods.PodSize) : sim.Pods[f].Waiting);   // 产区 PvP 没有车间持续生产：这一格是还能投几次运兵舱——充能次数和没投的舱数里小的那个（100 台投完了，充能还在攒，但投不出去；r456 在 Unity 里看到“可投 5”却一直被拒）
             w.U8(sim.Terrain.FortBuildings);   // 外墙有几栋由围墙的蓝图决定，不是固定的八个
             for (int k = 0; k < sim.Terrain.FortBuildings; k++) { w.U8(Math.Min(255, (int)Math.Ceiling(255f * sim.E[sim.FortBuildingEntity(k)].Shield / sim.FortBuildingFull(k))));   // 封顶 255：满耐久时浮点误差会算出 255.00002，向上取整成 256、写成一个字节就成了 0（七栋时出过）
                 w.U8((int)sim.FortDown[k]); w.U8((int)Math.Round(255f * sim.FortArmDeploy01(k))); }
@@ -178,9 +178,13 @@ namespace StarStaker.Sim.Net
                 w.U16(Math.Min(65535, Math.Max(0, sim.SwitchReadyTick[q] - sim.Tick)));
                 for (int k = 0; k < (int)StatusKind.Count; k++) w.U16(Math.Min(65535, Math.Max(0, sim.Status[k][viewer].UntilTick - sim.Tick)));
             }
-            w.U8(sim.PickupCount);
+            // 地上的东西：只归一方的元素（Pickup.SidePlus1，TPL-R85）只发给还捡得了它的人；旁观的都看得到
+            int vslot = viewer >= 0 ? sim.SlotOf[viewer] : -1, open = 0;
+            for (int k = 0; k < sim.PickupCount; k++) if (vslot < 0 || sim.PickupOpenTo(k, vslot)) open++;
+            w.U8(open);
             for (int k = 0; k < sim.PickupCount; k++)
             {
+                if (vslot >= 0 && !sim.PickupOpenTo(k, vslot)) continue;
                 w.U8(sim.Pickups[k].Room); w.U16(QPos(sim.Pickups[k].Pos.X, rules.ArenaSize)); w.U16(QPos(sim.Pickups[k].Pos.Z, rules.ArenaSize)); w.U8(sim.Pickups[k].Dim);
                 // v39：素材带这一堆的份数，装备带清单里的序号；v85：一堆钱带数额。带几个字节问 Pickup.ExtraBytes
                 int extra = Pickup.ExtraBytes(sim.Pickups[k].Dim);
@@ -220,7 +224,15 @@ namespace StarStaker.Sim.Net
             // v43：自己还剩几个肉鸽升级道具；战术小队的目标（每方的船、占旗的累计、离决战还有多久）
             w.U8(vq >= 0 && sim.UpgradeItems != null ? Math.Min(255, sim.UpgradeItems[vq]) : 0);
             bool squad = rules.Squad.Active;
-            w.U8(squad ? 1 : 0);
+            // 这一格：0 没有，1 战术小队那一段，2 产区 PvP 的复活点（v127：己方几个固定复活点在哪、自己选的是第几个，255 是自动；TPL-R80）
+            bool zonePvp = rules.Pve.Pvp;
+            w.U8(squad ? 1 : zonePvp ? 2 : 0);
+            if (zonePvp)
+            {
+                var own = vf >= 0 && vf < sim.SquadSpawns.Length ? sim.SquadSpawns[vf] : null;
+                w.U8(own != null ? own.Length : 0);
+                if (own != null) { for (int k = 0; k < own.Length; k++) { w.U16(QPos(own[k].X, rules.ArenaSize)); w.U16(QPos(own[k].Z, rules.ArenaSize)); } int mine = sim.SpawnChoiceOf(vq); w.U8(mine >= 0 ? mine : Simulation.AutoSpawn); }
+            }
             if (squad)
             {
                 int hz = rules.TickHz;
@@ -296,7 +308,15 @@ namespace StarStaker.Sim.Net
             if (v.Stored == null || v.Stored.Length != mats) v.Stored = new int[mats];
             for (int k = 0; k < mats; k++) v.Stored[k] = r.U16();
             v.UpgradeItems = r.U8();
-            v.Squad = r.U8() != 0;
+            int tail = r.U8();
+            v.Squad = tail == 1;
+            if (tail == 2)
+            {
+                int pn = r.U8();
+                if (v.SpawnPoints == null || v.SpawnPoints.Length != pn) v.SpawnPoints = new Vec2[pn];
+                for (int k = 0; k < pn; k++) v.SpawnPoints[k] = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
+                int pc = pn > 0 ? r.U8() : Simulation.AutoSpawn; v.SpawnChoice = pc == Simulation.AutoSpawn ? -1 : pc;
+            }
             if (v.Squad)
             {
                 int factions = r.U8();

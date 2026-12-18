@@ -373,8 +373,9 @@ namespace StarStaker.P0c
                     case MatchEventType.FortBuildingDestroyed: Feed(core.Terrain.FortBuildingIsWall(e.B) ? T("a fortress wall has been reduced to ruins", "堡垒的一栋外墙被打成了废墟") : T("a fortress facility has been reduced to ruins", "堡垒的一座功能设施被打成了废墟")); break;
                     case MatchEventType.AnimalAppeared: Feed(T("an energy animal appeared: stay close to it to capture it", "出现了能源动物：靠近它就能捕获")); break;
                     case MatchEventType.AnimalCaptured: Feed(Name(e.A) + " captured an energy animal" + (e.C == 1 ? " (HIGH grade)" : "")); break;
-                    case MatchEventType.BeaconPlaced: Feed(T("beacon placed: the next pod lands there", "信标已放下：下一个空投舱落在那里")); break;
-                    case MatchEventType.PodRefused: Feed(T("beacons must be next to the fortress or to your own robots", "信标只能放在堡垒或己方机器人旁边")); break;
+                    case MatchEventType.BeaconPlaced: if (ZonePvpMatch) break; Feed(T("beacon placed: the next pod lands there", "信标已放下：下一个空投舱落在那里")); break;
+                    case MatchEventType.PodRefused: if (ZonePvpMatch && e.A != core.Faction) break;   // 对面被拒的不关我的事
+                        Feed(ZonePvpMatch ? T("pods drop only next to your own players or robots (attackers: not inside the walls); or no charge is left", "运兵舱要投在己方的人或机器人旁（围墙里不行），或次数用完了") : T("beacons must be next to the fortress or to your own robots", "信标只能放在堡垒或己方机器人旁边")); break;
                     case MatchEventType.Displaced:
                     {
                         if (e.A == core.Entity) Feed(e.B == (int)ZoneEvent.Hurricane ? "swept away by the hurricane (no damage)" : "swept away by the water (no damage)");

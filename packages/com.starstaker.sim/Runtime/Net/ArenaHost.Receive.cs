@@ -115,7 +115,7 @@ namespace StarStaker.Sim.Net
                 }
                 case Proto.CLeave:
                     r.Done();
-                    if (s.Entity >= 0) { Sim.LeavePlayer(s.Entity); s.Entity = -1; s.Faction = -1; }
+                    if (s.Entity >= 0) { LeaveMatch(s.Key, s.Entity); s.Entity = -1; s.Faction = -1; }   // 和断开同一条离开的路：带走背包、记下这一局花的（审查 S1）
                     break;
                 case Proto.CJoin:
                 {

@@ -42,19 +42,16 @@ namespace StarStaker.Sim
             }
         }
 
-        void Emit(MatchEventType t, int a, int b, Vec2 p, int c)
+        /// <summary>发一条对局事件（没有人听就不发）。字段的意思看 MatchEventType 的说明；用不到的留 0。</summary>
+        void Emit(MatchEventType t, int a, int b, Vec2 p, int c = 0, float v = 0f)
         {
             if (Events == null) return;
-            var e = new MatchEvent { Tick = Tick, Type = t, A = a, B = b, C = c, X = p.X, Z = p.Z };
+            var e = new MatchEvent { Tick = Tick, Type = t, A = a, B = b, C = c, X = p.X, Z = p.Z, V = v };
             Events.OnEvent(in e);
         }
 
-        void Emit(MatchEventType t, int a, int b, Vec2 p)
-        {
-            if (Events == null) return;
-            var e = new MatchEvent { Tick = Tick, Type = t, A = a, B = b, X = p.X, Z = p.Z };
-            Events.OnEvent(in e);
-        }
+        /// <summary>环境造成的伤害（没有来源、没有阵营，不分敌我；飓风、沙虫、时间到的撤退损伤、决战报废机器人……）：走同一条伤害管线。</summary>
+        void EnvDamage(int target, float amount) { Damage(-1, -1, 0, target, Rules.Weapons[MatchRuleSet.WeaponEnvironment], amount, 0, 0, -1); }
 
         void UpdateRespawns()
         {
@@ -67,8 +64,8 @@ namespace StarStaker.Sim
                 if (E[i].Kind == EntityKind.Player)
                 {
                     if (!Rules.PlayersRespawn) continue;
-                    if (Showdown) continue; // 决战：玩家不能复活（SQD-05）
                     int q = SlotOf[i];
+                    if (Showdown && !(displaced != null && displaced[q])) continue; // 决战：玩家不能复活（SQD-05；产区 PvP，TPL-R11）。被飓风卷走、洪水冲走的不是倒下，照样出现在目的地
                     if (displaced != null && displaced[q])
                     {
                         // 被飓风卷走、被洪水冲走的玩家出现在目的地：不是死亡，护盾原样；运动状态同样整个换新（只留朝向与飞行等级）
@@ -80,7 +77,7 @@ namespace StarStaker.Sim
                     }
                     else
                     {
-                    if (UsesCommandRoom(i) && !Terrain.CommandRoomOpen) continue;   // 指挥室被毁：不能复活（ARC-R352），对局照常进行（ARC-R362）
+                    if (UsesCommandRoom(i) && !Terrain.CommandRoomOpen && !Rules.Pve.Pvp) continue;   // 指挥室被毁：不能复活（ARC-R352；产区 PvP 里能，在指挥室的废墟上，TPL-R82），对局照常进行（ARC-R362）
                     at = SpawnPoint(i, out room);
                     // 重生是个人状态重置（PVE-33）：玩家操作造成的状态一律不带过死亡，全部交给唯一的复位函数。
                     // 以后有“存酒”这类明确带到下一次复活的增益时，在增益自己的状态里保留，不在这里抄回运动状态。
@@ -175,6 +172,12 @@ namespace StarStaker.Sim
         /// <summary>room 号房间里离 p 最近的敌对实体。visFaction >= 0 时只考虑该阵营看得见的。</summary>
         public int NearestHostile(int room, Vec2 p, float range, int faction, int visFaction) { return NearestHostile(room, p, range, faction, visFaction, false); }
 
+        /// <summary>
+        /// PvE 里土著不把此刻无敌的人当目标（安全区里入场、复活后的那几十秒；用户 2026-12-17“可以”：土著不再死盯着无敌的人）：打不动，盯着他就去不了别处。
+        /// 只管土著找目标；别的阵营、PvP 照旧。
+        /// </summary>
+        bool NativesIgnore(int faction, int j) { return faction == Rules.WildFaction && Rules.Pve.Active && E[j].M.SafeLeft > 0; }
+
         /// <summary>faction 一方看得见、离 p 不超过 range 的敌对玩家里最近的一个；没有返回 -1。烟同样挡得住（GDD-03-R009.1）。</summary>
         public int NearestHostilePlayer(int room, Vec2 p, float range, int faction)
         {
@@ -182,7 +185,7 @@ namespace StarStaker.Sim
             for (int q = 0; q < SlotEntity.Length; q++)
             {
                 int j = SlotEntity[q];
-                if (E[j].M.Room != room || !E[j].Alive || !E[j].Deployed || !Vis[faction][j] || !Rules.IsHostile(faction, E[j].Faction)) continue;
+                if (E[j].M.Room != room || !E[j].Alive || !E[j].Deployed || !Vis[faction][j] || !Rules.IsHostile(faction, E[j].Faction) || NativesIgnore(faction, j)) continue;
                 float d = Vec2.DistSq(p, E[j].M.Pos);
                 if (d >= bestD || (smokeCount > 0 && SmokeHides(faction, room, p, E[j].M.Pos))) continue;
                 bestD = d; best = j;
@@ -216,7 +219,7 @@ namespace StarStaker.Sim
                 bool[] visS = visFaction >= 0 ? Vis[visFaction] : null;
                 for (int j = 0; j < Count; j++)
                 {
-                    if (E[j].M.Room != room || !E[j].Alive || !E[j].Deployed || !Rules.IsHostile(faction, E[j].Faction)) continue;
+                    if (E[j].M.Room != room || !E[j].Alive || !E[j].Deployed || !Rules.IsHostile(faction, E[j].Faction) || NativesIgnore(faction, j)) continue;
                     if (visS != null && !visS[j]) continue;
                     if (skipFlyers && Rules.Units[E[j].Unit].FlyHeight > 0f) continue;
                     Vec2 rel; float relY;
@@ -239,7 +242,7 @@ namespace StarStaker.Sim
                 for (int k = cellStart[c]; k < cellStart[c + 1]; k++)
                 {
                     int j = cellItems[k];
-                    if (E[j].M.Room != room || !E[j].Alive || !Rules.IsHostile(faction, E[j].Faction)) continue;
+                    if (E[j].M.Room != room || !E[j].Alive || !Rules.IsHostile(faction, E[j].Faction) || NativesIgnore(faction, j)) continue;
                     if (vis != null && !vis[j]) continue;
                     if (skipFlyers && Rules.Units[E[j].Unit].FlyHeight > 0f) continue;
                     if (leashRSq > 0f && Vec2.DistSq(leashC, E[j].M.Pos) > leashRSq) continue;   // 没有指令的 PvE 机器人不找追踪范围以外的（ARC-R469）

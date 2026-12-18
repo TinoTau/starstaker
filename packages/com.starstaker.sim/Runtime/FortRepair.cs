@@ -40,6 +40,19 @@ namespace StarStaker.Sim
             StepFortPower();   // 废墟不工作、不用电
         }
 
+        /// <summary>守方的堡垒还剩几成（0 到 1）：只算守方玩家的建筑（土著的另算，TPL-R58），废墟算 0；守方一栋都没有是 0。自动对局和对局记录用的是这同一段。</summary>
+        public float DefenderFortLeft01()
+        {
+            float left = 0f, full = 0f;
+            for (int k = 0; k < Terrain.FortBuildings; k++)
+            {
+                if (Terrain.FortBuildingIsNative(k)) continue;
+                full += FortBuildingFull(k);
+                if (E[octFirst + k].Alive) left += E[octFirst + k].Shield;
+            }
+            return full > 0f ? left / full : 0f;
+        }
+
         /// <summary>规则集里的一串数（调参写错了是 ArgumentException，与别的调参错误一样）。</summary>
         internal static float[] ParseFloats(string text, string what)
         {
@@ -62,7 +75,7 @@ namespace StarStaker.Sim
         {
             FortRepairMask = BuildingSet.None;
             var f = Rules.Pve.Fort; int n = Terrain.FortBuildings;
-            if (n == 0 || f.RepairNearPerSec <= 0f) return;
+            if (n == 0 || (Rules.Pve.Warehouse ? f.RepairNearPerSec : f.PvpRepairSec) <= 0f) return;
             float full = Rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield, dt = 1f / Rules.TickHz, reach = f.RepairReach;
             for (int k = 0; k < n; k++)
             {
@@ -71,7 +84,8 @@ namespace StarStaker.Sim
                 if (Terrain.FortBuildingIsNative(k)) continue;   // 土著的建筑玩家不修（TPL-R55）
                 if ((FortDown[k] & BuildingDown.Constructing) != 0) continue;   // 还在建的不修：它的血跟着建造进度涨，挨打直接扣（TPL-R15）
                 var u = Terrain.Fort.Units[k];
-                float want = Math.Min(f.RepairNearPerSec * dt, 1f - E[e].Shield / full), frac = 0f;
+                bool free = !Rules.Pve.Warehouse;   // 产区 PvP：不花素材、按固定时间（D-G09，TPL-R79）；修多快是 PvpRepairSec
+                float want = Math.Min((free ? 1f / f.PvpRepairSec : f.RepairNearPerSec) * dt, 1f - E[e].Shield / full), frac = 0f;
                 var price = buildingPrice[k];
                 int payer = -1;
                 for (int q = 0; q < SlotEntity.Length && payer < 0; q++)
@@ -80,12 +94,12 @@ namespace StarStaker.Sim
                     if (p < 0 || !E[p].Alive || !E[p].Deployed || E[p].Kind != EntityKind.Player || E[p].Faction != Rules.Pve.Defenders || Sheltered(p)) continue;   // 躲在指挥室里的人不算在建筑旁边
                     if (FootprintDistSq(u.Min, u.Max, E[p].M.Pos) > reach * reach) continue;
                     float can = want;
-                    for (int m = 0; m < price.Length; m++)
+                    for (int m = 0; m < price.Length && !free; m++)
                         if (price[m] > 0f) can = Math.Min(can, Math.Max(0f, RepairFundsOf(q, m)) / price[m]);
                     if (can > 0f) { payer = q; frac = can; }
                 }
                 if (payer < 0) continue;   // 旁边没人，或者旁边的人带进来的素材都用完了：不修，也不亮标志
-                for (int m = 0; m < price.Length; m++) RepairSpentOf[payer][m] += price[m] * frac;
+                for (int m = 0; m < price.Length && !free; m++) RepairSpentOf[payer][m] += price[m] * frac;
                 E[e].Shield = Math.Min(full, E[e].Shield + frac * full);
                 FortRepairMask = FortRepairMask.With(k);
             }

@@ -156,7 +156,7 @@ namespace StarStaker.P0c
 
         System.Collections.IEnumerator PickZoneFort(string id)
         {
-            yield return Http("GET", "/forts/" + id, text => { zonePick = id; zonePickBp = Blueprint.Parse(text); }, why => zoneMsg = "could not get the fortress: " + why);
+            yield return Http("GET", "/forts/" + id + "?" + IdentityQuery(), text => { zonePick = id; zonePickBp = Blueprint.Parse(text); }, why => zoneMsg = "could not get the fortress: " + why);
             RefreshZonePreview();
         }
 
@@ -229,8 +229,9 @@ namespace StarStaker.P0c
             yield return LoadZone();
             if (zone == null) { joinMsg = zoneMsg; yield break; }
             if (!zone.Slot.Valid) { joinMsg = T("you have no zone yet: fly to a planet, land on an unowned zone and claim it", "你还没有产区：飞到星球上，落在一个无主产区，登记占领"); yield break; }
-            if (!zone.Mine && ModeKeys[mode] != "visit") { joinMsg = T("that zone is not yours: you can only visit it", "这不是你的产区：只能游历"); yield break; }
+            if (!zone.Mine && ModeKeys[mode] != "visit" && !(ModeKeys[mode] == "pvp" && pvpSide == "att")) { joinMsg = T("that zone is not yours: you can only visit it", "这不是你的产区：只能游历"); yield break; }
             landedSlot = zone.Slot;
+            if (zone.Slot.Valid && !colonyMine.Contains(zone.Slot)) colonyMine.Add(zone.Slot);   // 从空间站直接飞来时没取过这颗星球的归属名单：落的就是自己的这一号，船边不该有“占领这个无主产区”（CanClaimHere）
             try { if (zone.Layout.Parts.Length > 0) Forts.RegisterZone(zone.Layout, zoneRules, ModeKeys[mode] == "visit"); }   // 游历：还缺能源、指挥室的也看得到（服务器同样，ZonePick）   // 还没建堡垒：服务器用 Pve.Fort.Layout=none，不用登记
             catch (Exception e) { joinMsg = "your zone's fortress could not be used: " + e.Message; yield break; }
             Connect();

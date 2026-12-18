@@ -14,6 +14,15 @@ namespace StarStaker.Sim
     /// <summary>机器人玩家的打法参数。全部是占位数据；逻辑里不写数字。</summary>
     public sealed class BotDifficulty
     {
+        public object Clone() { return MemberwiseClone(); }
+        // ---- 产区 PvP（第九十五节；数值都是占位）：进攻方有人拆外墙、有人护船；守方守墙，看准了出去打船 ----
+        public int ZoneShipGuardEvery = 2;        // 进攻方：每这么多名代打里有一名守在船边（按本方第几个席位分；只有一个人时不守）。0：没有人守船
+        public float ZoneGuardLeash = 30f;        // 守船的不追离船这么远以外的目标
+        public int ZoneRaidEvery = 2;             // 守方：每这么多名代打里有一名“看准了”就出去打船。0：没有人出去
+        public float ZoneRaidQuietSec = 20f;      // “看准了”：外墙这么久没挨打
+        public float ZoneWallAlarmSec = 10f;      // 外墙这么久以内挨过打：守方没有目标时往挨打的地方去
+        public bool ZoneObjectiveOnly;            // 专打目标（外墙、船）：对方的玩家离到 ZoneSelfDefence 以内才还手（对手档案“偷家”）
+        public float ZoneSelfDefence = 10f;
         public float ReactionSec = 0.2f;      // 反应时间：每隔这么久重新找一次目标
         public float DodgeBelowShield = 0.4f; // 护盾低于这个比例且闪避转好就闪避
         public float AimErrorRad = 0.05f;     // 瞄准的随机偏差
@@ -112,7 +121,10 @@ namespace StarStaker.Sim
                 if (diff.FocusEliteRange > 0f && v.Rules.Pve.Active) { int elite = v.WeakestVisibleOfUnit(room, me.M.Pos, diff.FocusEliteRange, v.Rules.Pve.NativeElite); if (elite >= 0) target = elite; }
             }
             Entity leashed;
-            if (diff.LeashRange > 0f && target >= 0 && v.TryGet(target, out leashed) && (leashed.M.Pos - v.Roam).LenSq > diff.LeashRange * diff.LeashRange) target = -1; // 太远的不追：回去守着
+            float leash = v.LeashFor(entity, diff);
+            if (leash > 0f && target >= 0 && v.TryGet(target, out leashed) && (leashed.M.Pos - v.RoamFor(entity, diff)).LenSq > leash * leash) target = -1; // 太远的不追：回去守着
+            // 专打目标的（偷家）：对方的玩家离得远就不理，接着去打外墙、打船
+            if (diff.ZoneObjectiveOnly && target >= 0 && v.TryGet(target, out leashed) && leashed.Kind == EntityKind.Player && (leashed.M.Pos - me.M.Pos).LenSq > diff.ZoneSelfDefence * diff.ZoneSelfDefence) target = -1;
 
             Vec2 move = new Vec2(0, 0);
             float aim = me.M.Facing;
@@ -172,6 +184,7 @@ namespace StarStaker.Sim
                 }
                 if (me.Shield < def.MaxShield * diff.DodgeBelowShield && me.M.DodgeCd == 0) buttons |= InputCmd.Dodge;
             }
+            else if (!v.GuardsShip(entity, diff) && FortAssault(v, me, room, shape, w, ref move, ref aim, ref buttons, ref pitch, ref ownPitch)) target = -1;
             else
             {
                 target = -1;
@@ -307,6 +320,35 @@ namespace StarStaker.Sim
             if (ownPitch) cmd = cmd.WithVertical(0f, pitch, false);
             else if (vert != 0f) cmd = cmd.WithVertical(vert, 0f, true);
             sink.SubmitInput(entity, cmd, seq++, 0, -1f);
+        }
+
+        /// <summary>
+        /// 没有敌人可打时去拿下对方的堡垒（WorldView.NativeObjective）：有土著堡垒的占领局里是土著的建筑，产区 PvP 的进攻方是守方的外墙（守船的那一名不去）。有入口的走到入口上站着（站满就渗透）；
+        /// 没有入口的（指挥室只能打毁）走到够得着、中间没有别的建筑挡着的地方朝它出手——什么武器都拆得了建筑（TPL-R71；子弹、近战、激光同一条 Simulation.HitFortAlong）。
+        /// 做了返回 true。
+        /// </summary>
+        bool FortAssault(WorldView v, Entity me, int room, ArenaShape shape, WeaponDef w, ref Vec2 move, ref float aim, ref byte buttons, ref float pitch, ref bool ownPitch)
+        {
+            bool entrance; Vec2 stand; int b;
+            if (!v.NativeObjective(me.M.Pos, out entrance, out stand, out b)) return false;
+            Vec2 to = shape.Delta(me.M.Pos, stand);
+            if (entrance) { move = to.LenSq > 0.25f ? Toward(v, room, me.M.Pos, stand, to) : new Vec2(0f, 0f); return true; }
+            Vec3 min, max;
+            if (v.ObjectiveBox(b, stand, out min, out max))
+            {
+                // 朝一块墙体出手：瞄它离自己最近的那一处（一长条墙的中心可能在射程之外），不是中心
+                stand = new Vec2(Math.Max(min.X + 0.3f, Math.Min(max.X - 0.3f, me.M.Pos.X)), Math.Max(min.Z + 0.3f, Math.Min(max.Z - 0.3f, me.M.Pos.Z)));
+                to = shape.Delta(me.M.Pos, stand);
+            }
+            float eye = me.M.Y + v.Rules.SightHeight, mid = (min.Y + max.Y) * 0.5f;
+            float ex = Math.Max(0f, Math.Max(min.X - me.M.Pos.X, me.M.Pos.X - max.X)), ez = Math.Max(0f, Math.Max(min.Z - me.M.Pos.Z, me.M.Pos.Z - max.Z));
+            float edge = (float)Math.Sqrt(ex * ex + ez * ez);
+            bool blocked = v.Terrain.FortBuildingHit(me.M.Pos, eye, stand, mid) != b;   // 先碰到的是别的建筑：打出去落在那一栋上，再走近
+            if (edge > w.Range * diff.ApproachRangeFraction || blocked) { move = Toward(v, room, me.M.Pos, stand, to); return true; }
+            aim = (float)Math.Atan2(to.Z, to.X);
+            pitch = (float)Math.Atan2(mid - eye, Math.Max(0.5f, to.Len)); ownPitch = true;
+            buttons |= InputCmd.Light;
+            return true;
         }
 
         /// <summary>

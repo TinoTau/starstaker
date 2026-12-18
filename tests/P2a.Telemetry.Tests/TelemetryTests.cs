@@ -284,9 +284,11 @@ namespace StarStaker.Telemetry.Tests
                 zones.Settle(landlord, layout.ToText(), settled);
                 Assert.Equal("", zones.Get(landlord).Health);
                 // 不是谁的产区：只有背包入库
-                settled.Carried.Add(new PveCarry { Player = "guest:visitor-0001", Materials = new int[mats] });
+                var visitorBag = new int[mats]; visitorBag[0] = 3;
+                settled.Carried.Add(new PveCarry { Player = "guest:visitor-0001", Materials = visitorBag });
                 zones.Settle(null, null, settled);
-                Assert.NotNull(zones.Get("guest:visitor-0001"));
+                Assert.Equal(3, zones.Get("guest:visitor-0001").Materials[0]);   // 审查第四节：原来是 NotNull，Get 总是返回一份，测不到东西
+                visitorBag[0] = 0;
                 // 捡到的钱进各自的钱包；地上没捡、按规矩送给地主的进地主的钱包（ARC-R345）
                 settled.Carried[1].Coins = 30; settled.LandlordCoins = 200;   // [0] 是上面加的地主那一条（修堡垒的账），[1] 是访客
                 zones.Settle(landlord, layout.ToText(), settled);
