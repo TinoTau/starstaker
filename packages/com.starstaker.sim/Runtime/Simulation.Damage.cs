@@ -109,6 +109,7 @@ namespace StarStaker.Sim
         {
             lastDamageHit = false;
             if (!E[target].Alive) return;
+            if (Covering(target)) return;      // 正在原地修理、决战里当掩体的自有机器人：不受伤害（Pve.Roster.cs）
             if (Untouchable(target)) return;   // 人在内部世界里（外面的身体，ARC-R214）、躲在指挥室里（ARC-R372）：什么伤害都不算
             if (MatchOver) return;   // 分出胜负之后不再有伤害（SQD-12）：结算画面出来以后场上不再死人
             if (Rules.PlayersUnhurtForTest && E[target].Kind == EntityKind.Player) { EmitHit(source, target, shotSeq, projId, HitVerdict.SafeZone, 0f); return; }   // 测试开关：玩家不受伤害、照样能出手
@@ -170,6 +171,7 @@ namespace StarStaker.Sim
         {
             // 开着车的人护盾归零：坏的是车，人被弹出来、不算被打倒（ARC-R95“有血量……最后被破坏”）
             if (Driving != null && SlotOf[target] >= 0 && Driving[SlotOf[target]] >= 0) { LeaveCar(target, true); return; }
+            if (KitRevive(target)) return;   // 带着修理包的自有机器人：原地修起来，不算被打掉（TPL-R88）
             // 护盾归零即死亡（GDD-01-R003.2）
             E[target].Shield = 0f; E[target].Alive = false; E[target].M.Vel = new Vec2(0, 0);
             E[target].M.Y = Terrain.Ground(E[target].M.Room, E[target].M.Pos.X, E[target].M.Pos.Z, 0.1f); E[target].M.VelY = 0f; E[target].M.HangLeft = 0; E[target].M.Hover = false; E[target].M.DashVelY = 0f;

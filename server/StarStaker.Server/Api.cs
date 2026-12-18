@@ -18,6 +18,7 @@ static partial class Program
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/exchange", ExchangeApi),
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/zone", ZoneApi),
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/colony", ColonyApi),
+        new KeyValuePair<string, Func<HttpContext, string, Task>>("/robots", RobotsApi),
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/vehicles", BlueprintApi),
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/forts", BlueprintApi),
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/levels", LevelApi),

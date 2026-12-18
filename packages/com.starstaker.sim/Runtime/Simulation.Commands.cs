@@ -141,6 +141,9 @@ namespace StarStaker.Sim
         {
             if ((uint)f >= (uint)Rules.Factions.Length || !Rules.Factions[f].HasPods) return;
             if (Rules.Pods.ProduceEverySec > 0f) { PlaceBeacon(f, pos, rally); return; } // PvE：运兵舱由车间自动发，这条指令是放信标（GDD-06-R037）
+            // 产区 PvP 没开战（双方还没到齐）时不能投（2026-12-19 在 Unity 里看到：守方真人还没连上的那一瞬间，替“没有真人的一方”投舱的代打指挥
+            // 先把第 1 舱从车间放了出来——放的正是玩家编好的那一舱）。归档也是“开战后”才有运兵舱（GDD-06-R027）
+            if (Rules.Pve.Pvp && !MatchRunning) return;
             const int room = Terrain.MainRoom; // 运兵舱落在主房间（指令里还不带房间）
             // 产区 PvP 的守方没放光标：机器人从车间走出来——不用等运兵舱飞过来（TPL-R85）
             bool walkOut = Rules.Pve.Pvp && f == Rules.Pve.Defenders && pos.X == FromWorkshop.X && pos.Z == FromWorkshop.Z;
@@ -171,7 +174,7 @@ namespace StarStaker.Sim
             var defs = Rules.Pods.PodUnitDefs;
             short unit = (short)defs[Pods[f].PodsUsed % defs.Length];
             podSerial++;
-            for (int k = 0; k < n; k++) { E[Pods[f].NextIndex + k].Unit = unit; podOf[Pods[f].NextIndex + k] = podSerial; EnhanceRobot(Pods[f].NextIndex + k, Pods[f].PodsUsed); }
+            for (int k = 0; k < n; k++) { E[Pods[f].NextIndex + k].Unit = unit; podOf[Pods[f].NextIndex + k] = podSerial; EnhanceRobot(Pods[f].NextIndex + k, Pods[f].PodsUsed); EquipRoster(Pods[f].NextIndex + k); }
             drops.Add(new PendingDrop { Faction = f, LandTick = walkOut ? Tick : Tick + Ticks(Rules.Pods.DropDelaySec), Serial = podSerial, N = n, Pos = pos });
             Pods[f].Charges--; Pods[f].Remaining -= n; Pods[f].NextIndex += n; Pods[f].PodsUsed++;
             Rally[f] = rally; Pods[f].RallySet = true;

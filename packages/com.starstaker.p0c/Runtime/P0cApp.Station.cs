@@ -32,10 +32,12 @@ namespace StarStaker.P0c
         /// </summary>
         void StationKeys(UnityEngine.InputSystem.Keyboard kb)
         {
-            if (stationLeaveOpen && kb.escapeKey.wasPressedThisFrame) { stationLeaveOpen = false; return; }
+            if (podsOpen && kb.escapeKey.wasPressedThisFrame) { podsOpen = false; return; }   // 编组的面板：Esc 回到运输船的面板
+            if ((stationLeaveOpen || worksOpen) && kb.escapeKey.wasPressedThisFrame) { stationLeaveOpen = false; worksOpen = false; return; }
             if (!kb.gKey.wasPressedThisFrame) return;
             int near = StationNear;
             if (near >= 0 && StationProps.All[near].Use == StationUse.Ship) stationLeaveOpen = !stationLeaveOpen;
+            else if (near >= 0 && StationProps.All[near].Use == StationUse.RobotWorks) ToggleRobotWorks();   // 机器人制造中心（P0cApp.RobotWorks.cs）
             else if (near >= 0 && StationProps.All[near].Use == StationUse.Storage && !InStationCage) gearOpen = !gearOpen;   // 储物箱：G 打开换装备的界面（交互键和对局里一样是 G，STN-R26）
         }
 
@@ -45,6 +47,7 @@ namespace StarStaker.P0c
             get
             {
                 if (!stationLeaveOpen) return false;
+                if (podsOpen) return false;   // 编组运兵舱的面板盖在上面（P0cApp.RobotPods.cs）：这时不画去向的面板
                 int near = phase == Phase.Playing && InStation ? StationNear : -1;
                 if (near < 0 || StationProps.All[near].Use != StationUse.Ship) { stationLeaveOpen = false; return false; }
                 return true;
@@ -76,6 +79,10 @@ namespace StarStaker.P0c
             ClayStyles();
             int near = StationNear;
             if (near < 0) stationLeaveOpen = false;   // 走开了，面板就关
+            if (!stationLeaveOpen) podsOpen = false;
+            if (podsOpen) { PodsPanel(w, h); return false; }
+            if (near < 0 || StationProps.All[near].Use != StationUse.RobotWorks) worksOpen = false;
+            if (worksOpen) { RobotWorksPanel(w, h); return false; }
             if (near >= 0 && !stationLeaveOpen)
             {
                 string tip;
@@ -87,7 +94,7 @@ namespace StarStaker.P0c
                     case StationUse.Auction: tip = T("auction house: not open yet", "拍卖行：还没开张"); break;
                     case StationUse.StarMap: tip = T("star map: not ready yet", "星图：还没接上"); break;
                     case StationUse.Forge: tip = T("gear forge: not open yet", "装备制造中心：还没开张"); break;
-                    default: tip = T("robot works: not open yet", "机器人制造中心：还没开张"); break;
+                    default: tip = T("G: robot works", "G：机器人制造中心"); break;
                 }
                 var r = new Rect(w * 0.5f - 220f, h - 190f, 440f, 30f);
                 if (tip.Length > 0) { Panel(r); GUI.Label(r, tip, inkCentre); }

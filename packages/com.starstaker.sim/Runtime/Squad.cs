@@ -163,7 +163,8 @@ namespace StarStaker.Sim
         }
 
         /// <summary>按目标分胜负的玩法（战术小队、双船）已经分出胜负：玩家不能再操作人物，也不再有伤害（SQD-12，用户 2026-12-11 17:56：“对局结束以后跳出结算画面，玩家无法操作人物”）。</summary>
-        public bool MatchOver { get { return Ended && Rules.Squad.Active; } }
+        /// 产区 PvP 也是（2026-12-19 在 Unity 里看到：结算画面出来以后双方还在打，堡垒接着被拆、守方代打追着人打）。
+        public bool MatchOver { get { return Ended && (Rules.Squad.Active || Rules.Pve.Pvp); } }
 
         /// <summary>每方的出生点（[阵营][第几个]）；每个座位选的是第几个。</summary>
         public Vec2[][] SquadSpawns = new Vec2[0][];

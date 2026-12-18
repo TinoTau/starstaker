@@ -7,6 +7,12 @@ namespace StarStaker.Sim
     public sealed partial class MatchRuleSet
     {
         // ---------- 占位数值表 ----------
+        /// <summary>这个规则集里叫这个名字的单位的编号；没有返回 -1。</summary>
+        public int UnitNamed(string name) { for (int k = 0; k < Units.Length; k++) if (Units[k] != null && Units[k].Name == name) return k; return -1; }
+
+        /// <summary>叫这个名字的武器是不是近战的（没有这个名字算不是）。</summary>
+        public static bool WeaponIsMelee(string name) { int k = WeaponNamed(name); return k >= 0 && DefaultWeapons()[k].Class == DamageClass.Melee; }
+
         /// <summary>武器的名字对应的编号（关卡蓝图里写名字）；没有这个名字返回 -1。</summary>
         public static int WeaponNamed(string name)
         {

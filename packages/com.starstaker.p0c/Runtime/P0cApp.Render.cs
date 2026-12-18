@@ -215,6 +215,7 @@ namespace StarStaker.P0c
                         continue;
                     }
                     if (!DrawBossBody(id, in e, unitPos)) view.DrawUnit(unitPos, e.Facing, e.Kind, e.Faction, e.Unit, e.Shield01, radius);   // 首领是方块体（ARC-R452）：按姿势一块一块画，护甲、断尾都在里面
+                    if (e.Kind == EntityKind.Robot) { DrawRobotWeapon(e.Unit, e.Facing, unitPos); DrawRobotCover(id, unitPos); }   // 手里的主武器；原地修理中、决战里当掩体的标记（P0cApp.RobotWorks.cs）
                     if (e.Staggered) view.DrawStun(unitPos, (float)clockMs);
                     DrawGrowBar(id, in e, unitPos);
                     continue;
@@ -352,6 +353,7 @@ namespace StarStaker.P0c
                                       : (e.A == core.Entity ? T("you reached the goal too", "你也到达了终点") : T(Name(e.A) + " reached the goal too", Name(e.A) + " 也到达了终点")));
                         break;
                     // 机关的变化不给文字提示（ARC-R67，用户 2026-12-12 08:20）：靠画面自己说明——连线亮起来、板开过来、门打开
+                    case MatchEventType.RobotRepair: { RemoteEntity fixing; RobotRepairSeen(e.A, core.GetRemote(e.A, clockMs, out fixing) && fixing.Faction == core.Faction); break; }
                     case MatchEventType.Showdown: Feed(T("SHOWDOWN: nobody respawns now. Wipe them out.", "决战开始：不再复活，先全灭对方的一方获胜")); break;
                     case MatchEventType.MatchEnd:
                         if (!core.Rules.Squad.Active) break;

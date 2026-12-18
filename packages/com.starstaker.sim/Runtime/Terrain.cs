@@ -193,6 +193,7 @@ namespace StarStaker.Sim
         readonly int[] queue;
         Terrain terrain;
         const ushort Unreached = ushort.MaxValue;
+        const int NearGoalCells = 6;   // 终点在墙里时往外找几圈能走的格子
 
         public DistanceField(int n) { N = n; Dist = new ushort[n * n]; queue = new int[n * n]; }
 
@@ -203,10 +204,23 @@ namespace StarStaker.Sim
             terrain = t;
             TargetCell = cz * N + cx;
             TerrainVersion = t.Version;
-            if (!t.NavOpen(cx, cz)) return;
             int head = 0, tail = 0;
-            Dist[TargetCell] = 0;
-            queue[tail++] = TargetCell;
+            if (t.NavOpen(cx, cz)) { Dist[TargetCell] = 0; queue[tail++] = TargetCell; }
+            else if (t.NavWalled(cx, cz))
+            {
+                // 终点那一格里是墙（指挥机器人去的点落在墙里、贴着堡垒外墙——2026-12-19 查出：遗迹上进攻方的机器人朝外墙去，终点在墙里，
+                // 这张场整张都是“到不了”，它们就直着走、顶在残墙上不动）：从它周围最近的一圈能走的格子起算，走到墙跟前为止。
+                // 终点在深水里、陡坡上的照旧算到不了（单位直着走过去，归档里的“跌下悬崖”“走到深水边停住”靠的是这个）
+                for (int r = 1; r <= NearGoalCells && tail == 0; r++)
+                    for (int dz = -r; dz <= r; dz++)
+                        for (int dx = -r; dx <= r; dx++)
+                        {
+                            if (Math.Max(Math.Abs(dx), Math.Abs(dz)) != r) continue;
+                            int x = cx + dx, z = cz + dz;
+                            if ((uint)x >= (uint)N || (uint)z >= (uint)N || !t.NavOpen(x, z)) continue;
+                            Dist[z * N + x] = 0; queue[tail++] = z * N + x;
+                        }
+            }
             while (head < tail)
             {
                 int c = queue[head++];

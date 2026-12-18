@@ -84,6 +84,9 @@ static class Program
     {
         var rules = MatchRuleSet.Create("pvp-zone", new MatchParams { Seed = seed, Landform = landform, TerrainSeed = 1 + seed % 7, Party = players, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = sets.ToArray() });
         var sim = new Simulation(rules); var p = rules.Pve;
+        // 老手、满配带强化机器人（OpponentProfiles.Roster；和服务器上代打带的是同一份办法）
+        if (pa.EnhancedRobots > 0) sim.SetRoster(p.Attackers, OpponentProfiles.Roster(pa, seed));
+        if (pd.EnhancedRobots > 0) sim.SetRoster(p.Defenders, OpponentProfiles.Roster(pd, seed + 1));
         var tally = new Tally { Sim = sim, RobotsLost = new int[rules.Factions.Length], PlayersDown = new int[rules.Factions.Length] };
         sim.Events = tally;
         var from = new BotDifficulty { UseGrowth = true, Pathfind = true };   // 和服务器上产区里的代打同一份底子；档案只改反应、瞄准、闪避、专打目标

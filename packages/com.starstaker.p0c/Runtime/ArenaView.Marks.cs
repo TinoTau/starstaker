@@ -325,5 +325,14 @@ namespace StarStaker.P0c
             Draw(box, unlit, Matrix4x4.TRS(p, rot, new Vector3(1.6f, 0.45f, 0.2f)), c);
             Draw(box, unlit, Matrix4x4.TRS(p, rot, new Vector3(0.45f, 1.6f, 0.2f)), c);
         }
+
+        /// <summary>
+        /// 单位身上的一件占位道具（一个方块）：offset、size 按单位自己的朝向算（x 朝前、y 朝上、z 朝身侧）。
+        /// 现在用来画机器人手里的主武器，让不同武器的机器人一眼分得出（TPL-R105；占位画法，等美术定稿）。
+        /// </summary>
+        public void DrawProp(Vector3 p, float facing, Vector3 offset, Vector3 size, Color c)
+        {
+            Draw(box, lit, Trs(p, -facing * Mathf.Rad2Deg, Vector3.one) * Matrix4x4.TRS(offset, Quaternion.identity, size), c);
+        }
     }
 }

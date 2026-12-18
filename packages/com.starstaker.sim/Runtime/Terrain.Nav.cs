@@ -9,7 +9,7 @@ namespace StarStaker.Sim
         // 边长 NavCell 的格子：格子里有墙、或格子的中心与四角里有一处在深水里、有一处的坡度超过上限（按 NavSlopeMargin 留余量），就不能走。
         // 陡坡上下都不走，所以寻路不会把单位带下悬崖。地形变化（Version）后在下一次查询时重算。平地上 NavCell 是 1 米，这张表就是占用网格本身。
         int navVersion = -1, navN;
-        bool[] navBlocked;
+        bool[] navBlocked, navWalled;   // navWalled：这一格走不了是因为里面有墙（掩体格、方块体），不是因为深水、陡坡
         public int NavN { get { return (int)Math.Ceiling(Size / NavCell); } }
 
         void EnsureNav()
@@ -17,7 +17,7 @@ namespace StarStaker.Sim
             if (navVersion == Version) return;
             navVersion = Version;
             navN = NavN;
-            if (navBlocked == null || navBlocked.Length != navN * navN) navBlocked = new bool[navN * navN];
+            if (navBlocked == null || navBlocked.Length != navN * navN) { navBlocked = new bool[navN * navN]; navWalled = new bool[navN * navN]; }
             float steep = MaxWalkSlope * NavSlopeMargin;
             for (int cz = 0; cz < navN; cz++)
                 for (int cx = 0; cx < navN; cx++)
@@ -27,6 +27,7 @@ namespace StarStaker.Sim
                     for (int z = (int)(cz * NavCell); z <= z1 && !blocked; z++)
                         for (int x = (int)(cx * NavCell); x <= x1; x++)
                             if (Solid(x, z)) { blocked = true; break; }
+                    bool walled = blocked;
                     // 取中心与四角五处：寻路比实际的通行规则（MoveBlocked，逐点判断）保守，单位不会被带到差一点过不去的地方
                     for (int k = 0; H != null && !blocked && k < 5; k++)
                     {
@@ -42,10 +43,14 @@ namespace StarStaker.Sim
                         float mx = k == 0 ? (cx + 0.5f) * NavCell : (cx + (k < 3 ? 0f : 1f)) * NavCell + (k < 3 ? inset : -inset);
                         float mz = k == 0 ? (cz + 0.5f) * NavCell : (cz + ((k & 1) == 0 ? 1f : 0f)) * NavCell + ((k & 1) == 0 ? -inset : inset);
                         blocked = NavSolidsContain(new Vec3(mx, FieldHeight(mx, mz) + BodyHeight * 0.5f, mz));   // 寻路不算堡垒的门（NavSolids，ARC-R305）
+                        walled |= blocked;
                     }
-                    navBlocked[cz * navN + cx] = blocked;
+                    navBlocked[cz * navN + cx] = blocked; navWalled[cz * navN + cx] = walled;
                 }
         }
+
+        /// <summary>寻路格 (cx,cz) 走不了是不是因为里面有墙（掩体格、方块体）。深水、陡坡、范围之外不算。</summary>
+        public bool NavWalled(int cx, int cz) { EnsureNav(); return (uint)cx < (uint)navN && (uint)cz < (uint)navN && navWalled[cz * navN + cx]; }
 
         /// <summary>寻路格 (cx,cz) 能不能走。范围之外不能走。</summary>
         public bool NavOpen(int cx, int cz)

@@ -1,5 +1,6 @@
 // 对局里的机器人（对局模版 5e，TPL-R32、R33）：玩家用虚影摆放、车间自动出，都从仓库扣；名额满了挤掉最早的一台、素材全退；被打掉的不退。
 using System;
+using System.Linq;
 using StarStaker.Sim;
 using StarStaker.Sim.Net;
 using StarStaker.Sim.Tests;
@@ -9,11 +10,12 @@ namespace P0b.Sim.Tests
 {
     public class RobotBuildTests
     {
-        static Simulation Claim(out int player, int cap = -1)
+        static Simulation Claim(out int player, int cap = -1, params string[] tuning)
         {
             var slot = new ZoneId(0, 4);
             string name = ColonyWorld.ClaimName(slot);
             var p = MatchRuleSet.Create(name).Params; p.Seed = 3; p.DynamicJoin = true; p.CivLevel = ColonyWorld.CivLevelOf(slot); p.Party = 1;
+            if (tuning.Length > 0) p.Tuning = (p.Tuning ?? new string[0]).Concat(tuning).ToArray();
             var rules = MatchRuleSet.Create(name, p);
             Assert.Equal(50, rules.Pods.TotalUnits);   // TPL-R33：PvE 对局里玩家方的机器人上限是 50
             if (cap > 0) rules.Pods.TotalUnits = cap;
@@ -89,7 +91,8 @@ namespace P0b.Sim.Tests
         [Fact]
         public void TheWorkshopChargesForEveryRobotAndStopsWhenNobodyCanPay()
         {
-            var s = Claim(out int a, 4); int q = s.SlotOf[a]; int hide = MatchRuleSet.MatHide, heart = MatchRuleSet.MatCore;
+            // 这一条量的是车间收钱，不是打仗：不来土著（2026-12-19 修了“终点在墙里就不绕路”以后，土著走得到建筑跟前、会把机器人打掉，车间就接着造、接着收）
+            var s = Claim(out int a, 4, "Pve.SpawnBasePerSec=0", "Pve.SpawnRampPerMin=0", "Pve.EliteEverySec=100000"); int q = s.SlotOf[a]; int hide = MatchRuleSet.MatHide, heart = MatchRuleSet.MatCore;
             Stock(s, a, 100, 4);   // 高级素材正好够建能源设施和机器人车间（各 2 份），建完一份不剩
             var bp = FortBuildTests.Source(s); var baked = Bake.Run(bp, new Vec3(0f, 0f, 0f));
             foreach (var kind in new[] { FacilityKind.Energy, FacilityKind.Workshop })

@@ -154,22 +154,25 @@ namespace StarStaker.Sim.Tests
             Assert.Empty(Robots(s, Att));
         }
 
-        // 临时机器人不必威胁单个玩家（TPL-R89）：产区 PvP 里机器人的血、爪和弹的伤害按占位的倍数打折；别的规则集（主动 PvE）的数不跟着变
+        // 产区 PvP 里机器人的血量比基础数值厚（TPL-R106“血量应该都增加，让机器人死的慢一点”，占位 1.5 倍）；五种主武器的机器人身板也是这个数；
+        // 机器人拿的是玩家的主武器（TPL-R105），伤害和玩家那一把一样、不打折；别的规则集（主动 PvE）的数不跟着变
         [Fact]
-        public void TemporaryRobotsAreWeakerInZonePvpAndOtherRuleSetsKeepTheirNumbers()
+        public void RobotsAreSturdierInZonePvpAndOtherRuleSetsKeepTheirNumbers()
         {
             var pve = MatchRuleSet.Create("pve-zone"); var pvp = MatchRuleSet.Create("pvp-zone"); var again = MatchRuleSet.Create("pve-zone");
             foreach (int u in new[] { MatchRuleSet.UnitRobotMelee, MatchRuleSet.UnitRobotRanged })
             {
-                Assert.Equal(pve.Units[u].MaxShield * MatchRuleSet.TempRobotShield, pvp.Units[u].MaxShield, 3);
+                Assert.Equal(pve.Units[u].MaxShield * MatchRuleSet.PvpRobotShield, pvp.Units[u].MaxShield, 3);
                 Assert.Equal(pve.Units[u].MaxShield, again.Units[u].MaxShield);
             }
-            foreach (int w in new[] { MatchRuleSet.WeaponClaw, MatchRuleSet.WeaponBolter })
+            foreach (string w in RobotForge.Weapons)
             {
-                Assert.Equal(pve.Weapons[w].Damage * MatchRuleSet.TempRobotDamage, pvp.Weapons[w].Damage, 3);
-                Assert.Equal(pve.Weapons[w].Damage, again.Weapons[w].Damage);
+                var unit = pvp.Units[pvp.UnitNamed(RobotForge.UnitFor(w))];
+                Assert.Equal(pve.Units[pve.UnitNamed(RobotForge.KindFor(w))].MaxShield * MatchRuleSet.PvpRobotShield, unit.MaxShield, 3);
+                Assert.Equal(pve.Weapons[MatchRuleSet.WeaponNamed(w)].Damage, pvp.Weapons[unit.Weapon].Damage);
             }
-            Assert.True(MatchRuleSet.TempRobotShield < 1f && MatchRuleSet.TempRobotDamage < 1f);
+            foreach (int w in new[] { MatchRuleSet.WeaponClaw, MatchRuleSet.WeaponBolter }) Assert.Equal(pve.Weapons[w].Damage, pvp.Weapons[w].Damage);
+            Assert.True(MatchRuleSet.PvpRobotShield > 1f);
         }
 
         // 决战：在场的机器人报废，没投的运兵舱和充能作废，之后投不了（GDD-06-R011）

@@ -173,7 +173,7 @@ static partial class Program
             pvpHumans = q.ContainsKey("humans") ? int.Parse(q["humans"].ToString(), CultureInfo.InvariantCulture) : 1;
             if (pvpHumans < 1 || pvpHumans > party) throw new ArgumentException("humans= is how many real players the match waits for on your side: 1 to party (" + party + "), got " + pvpHumans);
         }
-        else if (q.ContainsKey("side") || q.ContainsKey("foe") || q.ContainsKey("ally") || q.ContainsKey("humans")) throw new ArgumentException("side=, foe=, ally= and humans= go with mode=pvp");
+        else if (q.ContainsKey("side") || q.ContainsKey("foe") || q.ContainsKey("ally") || q.ContainsKey("humans") || q.ContainsKey("robots") || q.ContainsKey("kits")) throw new ArgumentException("side=, foe=, ally=, humans=, robots= and kits= go with mode=pvp");
         var sets = new List<string>();
         // 调参候选文件（--tuning-file）对每个 PvE 房间生效，并且在开房间时重新读：改了文件，退出再进就是新数值，不用重启服务器
         if (entry.ZonePve && tuningFile != null) sets.AddRange(MatchRuleSet.ParseTuning(File.ReadAllText(tuningFile)));
@@ -182,7 +182,7 @@ static partial class Program
         if (entry.ZonePve && landlord == null) sets.Add("Pve.HasLandlord=false");
         sets.AddRange(zoneSets);
         if (fortSet != null) sets.Add(fortSet);   // 放在最后：调参文件、set= 里的 Layout 都让给房间选的这一座
-        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set" && k != "player" && k != "token" && k != "level" && k != "vehicle" && k != "fort" && k != "zone" && k != "planet" && k != "number" && k != "land" && k != "side" && k != "foe" && k != "ally" && k != "humans") throw new ArgumentException("unknown room option '" + k + "'");
+        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set" && k != "player" && k != "token" && k != "level" && k != "vehicle" && k != "fort" && k != "zone" && k != "planet" && k != "number" && k != "land" && k != "side" && k != "foe" && k != "ally" && k != "humans" && k != "robots" && k != "kits") throw new ArgumentException("unknown room option '" + k + "'");
         string key = mode + "|" + (levelRules != null ? MatchRuleSet.InnerLevelPrefix + levelRules : yardVehicle != null ? MatchRuleSet.VehicleYardPrefix + yardVehicle : (mode == "colony" || mode == "claim" ? mode + ColonyZoneOf(q) : zp.Slot.Valid ? zp.Slot.ToString() : "")) + "|" + landform + "|" + zoneSeed + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets) + (mode == "pvp" ? "|" + pvpSide + "|" + pvpFoe.Name + "|" + pvpAlly.Name + "|" + pvpHumans : "");
         // 正在打 PvE、PvP 的产区不能游历（WLD-68；TPL-R43 第 4 条“正在对局的产区是无法游历的”；审查 D3）
         if (mode == "visit" && zp.Slot.Valid)
@@ -201,7 +201,8 @@ static partial class Program
         if (mode == "pvp")
         {
             h.PvpHumanSide = pvpSide == "def" ? h.Rules.Pve.Defenders : h.Rules.Pve.Attackers; h.PvpFoe = pvpFoe; h.PvpAlly = pvpAlly; h.PvpHumans = pvpHumans;
-            HookPvpSettle(h, zp.Slot, zoneLayout, pvpSide == "att" ? IdentityOf(q) : null);
+            string rosterOwner = PvpRosters(h, q, pvpFoe, zoneSeed);   // 双方带进来的机器人（RobotsApi.cs）
+            HookPvpSettle(h, zp.Slot, zoneLayout, pvpSide == "att" ? IdentityOf(q) : null, rosterOwner);
         }
         h.LandlordKey = landlord;   // 停车场记“地主最后开过的那一台”（TPL-R44）
         room.Landlord = landlord; room.ZoneLayout = mode == "pve" ? zoneLayout : null; room.ZoneSlot = zp.Slot;

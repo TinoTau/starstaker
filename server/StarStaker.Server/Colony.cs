@@ -115,10 +115,11 @@ static partial class Program
     /// 之后 PvpAbandonSec 秒里他可以放弃接管。captain 是 null：进攻的是代打（测试期“让代打来打我的产区”），打赢了也不接管，只存损伤。
     /// 内置的那一座（slot 不是哪一号产区）：什么都不存。
     /// </summary>
-    static void HookPvpSettle(ArenaHost h, ZoneId slot, string layoutAtStart, string captain)
+    static void HookPvpSettle(ArenaHost h, ZoneId slot, string layoutAtStart, string captain, string rosterOwner)
     {
         h.PveSettled = settled =>
         {
+            SettlePvpRoster(h, rosterOwner);   // 先结机器人：用掉的修理包、退出本局的（RobotsApi.cs）
             if (!slot.Valid) { Console.WriteLine("pvp: built-in fortress: " + (settled.DefendersWon ? "the defenders held" : "the attackers won") + " (nothing to save)"); return; }
             bool take = !settled.DefendersWon && captain != null;
             string old = estates.SettlePvp(slot, layoutAtStart, settled.BuildingHealth, take ? captain : null, take ? DismantleValue(estates.Kept(slot)) : null);

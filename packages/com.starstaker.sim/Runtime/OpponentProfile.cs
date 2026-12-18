@@ -23,6 +23,8 @@ namespace StarStaker.Sim
         public float ReactionSec = 0.2f, AimErrorRad = 0.05f, DodgeBelowShield = 0.4f;
         /// <summary>专打目标（船、外墙），对方的人离得很近才还手（DSH-08 里“偷家”的打法）。</summary>
         public bool ObjectiveOnly;
+        /// <summary>带几台强化机器人、每台带几个修理包（老手、满配带，量“强化机器人是不是大威胁”用；别的不带）。</summary>
+        public int EnhancedRobots, RobotKits;
 
         /// <summary>这一档的打法：在 from 这份代打设置上改掉反应、瞄准、闪避、专打目标这几项（别的照 from）。</summary>
         public BotDifficulty Style(BotDifficulty from)
@@ -44,13 +46,21 @@ namespace StarStaker.Sim
             new OpponentProfile { Name = "beginner", NameZh = "入门", Main = new[] { 2, 2, 2 }, Sec = 1, Secondary = OpponentProfile.AnySecondary },
             new OpponentProfile { Name = "skilled", NameZh = "熟练", Main = new[] { 4, 4, 4 }, Sec = 3, Secondary = OpponentProfile.AnySecondary, SetPieces = 2 },
             // 老手、满配：反应快、会闪避
-            new OpponentProfile { Name = "veteran", NameZh = "老手", Main = new[] { 4, 4, 4 }, Sec = 5, Secondary = OpponentProfile.AnySecondary, SetPieces = 4, Necklace = true, ReactionSec = 0.1f, AimErrorRad = 0.02f, DodgeBelowShield = 0.6f },
-            new OpponentProfile { Name = "maxed", NameZh = "满配", Main = new[] { 6, 6, 6 }, Sec = 5, Secondary = OpponentProfile.AnySecondary, SetPieces = 4, Necklace = true, ReactionSec = 0.1f, AimErrorRad = 0.02f, DodgeBelowShield = 0.6f },
+            new OpponentProfile { Name = "veteran", NameZh = "老手", EnhancedRobots = 10, RobotKits = 1, Main = new[] { 4, 4, 4 }, Sec = 5, Secondary = OpponentProfile.AnySecondary, SetPieces = 4, Necklace = true, ReactionSec = 0.1f, AimErrorRad = 0.02f, DodgeBelowShield = 0.6f },
+            new OpponentProfile { Name = "maxed", NameZh = "满配", EnhancedRobots = 20, RobotKits = 1, Main = new[] { 6, 6, 6 }, Sec = 5, Secondary = OpponentProfile.AnySecondary, SetPieces = 4, Necklace = true, ReactionSec = 0.1f, AimErrorRad = 0.02f, DodgeBelowShield = 0.6f },
             // 偷家（DSH-08：“烟雾弹套装B四件套+攻速6榴弹炮”）：专打船或外墙
             new OpponentProfile { Name = "raider", NameZh = "偷家", Main = new[] { 0, 6, 0 }, Sec = 5, Weapon = MatchRuleSet.UnitGrenade, Secondary = Smoke, SetPieces = 4, SetSide = 1, ObjectiveOnly = true },
         };
 
         /// <summary>按名字找一档；没有这个名字报错（列出有哪些）。</summary>
+        /// <summary>这一档的代打带进产区 PvP 的机器人名单：EnhancedRobots 台强化机器人，近战远程轮流，强化、肉鸽维度、主武器照 RobotForge 随机（同一个种子同一份）。</summary>
+        public static ForgedRobot[] Roster(OpponentProfile p, int seed)
+        {
+            var rng = new Rng(seed ^ 0x52535452); var list = new ForgedRobot[p.EnhancedRobots];
+            for (int k = 0; k < list.Length; k++) { list[k] = new ForgedRobot { Id = -1 - k, Kind = RobotForge.Kinds[k % RobotForge.Kinds.Length], Kits = p.RobotKits }; RobotForge.RollEnhance(list[k], rng); }
+            return list;
+        }
+
         public static OpponentProfile Find(string name)
         {
             foreach (var p in All) if (p.Name == name) return p;

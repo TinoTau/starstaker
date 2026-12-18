@@ -38,7 +38,7 @@ namespace StarStaker.Sim
                     continue;
                 }
                 var def = Rules.Units[E[i].Unit];
-                if (E[i].GrowTick > 0) { E[i].M.Vel = new Vec2(0, 0); continue; }   // 变身读条：站着不动、不出手（ARC-R475）
+                if (E[i].GrowTick > 0 || Covering(i)) { E[i].M.Vel = new Vec2(0, 0); continue; }   // 变身读条：站着不动、不出手（ARC-R475）
                 if (def.Body != null && BossMoveStep(i, def.Body)) continue;   // 首领正在出招（ARC-R452）：原地把这一招走完
                 if (def.Brain == UnitBrain.Inert) continue; // 运输船：不动、不索敌、不出手
                 if (E[i].Jumping) { E[i].M.Vel = E[i].JumpVel; continue; } // 跳在空中的机器人：按起跳时定好的水平速度飞，落地之前不索敌、不出手、不转向

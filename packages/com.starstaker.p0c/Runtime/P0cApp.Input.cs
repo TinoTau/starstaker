@@ -80,7 +80,7 @@ namespace StarStaker.P0c
             bool commanding = ReadCommandInput(kb, mouse, ts);
             bool close = CloseView && mouse != null && kb != null;
             bool choosing = ColumnAsksMe();   // 站在光柱图案里等着点图示（ARC-R425、R427）：放开鼠标让他点，这时不出手
-            bool wantLock = close && !showScore && !choosing && !stationLeaveOpen && !(InStation && gearOpen) && !zonePveOpen && !zoneShipOpen && !parkingOpen && !buildPanel && !BuildBusy;   // 建造的面板、放置和拆除时也放开鼠标：按钮点得到（审查 S8）   // 空间站里开着去向面板、换装备的界面：放开鼠标
+            bool wantLock = close && !showScore && !choosing && !stationLeaveOpen && !worksOpen && !(InStation && gearOpen) && !zonePveOpen && !zoneShipOpen && !parkingOpen && !buildPanel && !BuildBusy;   // 建造的面板、放置和拆除时也放开鼠标：按钮点得到（审查 S8）   // 空间站里开着去向面板、换装备的界面：放开鼠标
             Cursor.lockState = wantLock ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = !wantLock;
             if (close)

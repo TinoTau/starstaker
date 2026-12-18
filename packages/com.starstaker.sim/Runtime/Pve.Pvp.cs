@@ -74,8 +74,9 @@ namespace StarStaker.Sim
         /// <summary>每一步：到 20 分钟（Pve.MatchSec）进决战——之后玩家不能复活（UpdateRespawns），机器人照归档报废（GDD-06-R011；和双船是同一段）。</summary>
         void StepPvp()
         {
+            StepRoster();
             if (Showdown || MatchTick < MatchTotalTicks) return;
-            Showdown = true; ShowdownRobots();
+            Showdown = true; ShowdownRoster(); ShowdownRobots();
             // 决战开始后安全区失效（TPL-R99）：不然有人站在自己的圈里不出来，这一局永远分不出胜负
             Terrain.EndSafeZones();
             for (int q = 0; q < SlotEntity.Length; q++) E[SlotEntity[q]].M.SafeLeft = 0;

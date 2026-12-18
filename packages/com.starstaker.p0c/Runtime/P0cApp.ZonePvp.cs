@@ -13,6 +13,7 @@ namespace StarStaker.P0c
     {
         string pvpSide = "att";   // 这一局我在哪一方：att 进攻、def 守
         int pvpFoe = 2, pvpParty = 1;   // 对手是哪一档（OpponentProfiles.All 里第几个；默认“熟练”）、每方几个人
+        bool pvpTestNear;            // 测试用：进攻时船落在堡垒外 25 米（房间参数 set=，正式开服前和别的 set= 一起关）
         string pvpMsg = "";          // 生成测试产区没成时服务器回的话
         float pvpListAt = -100f;        // 上一次取产区归属名单的时刻（进攻别人的产区要知道哪几号有主人）
         bool podHereTap, podWorkshopTap;   // 这一帧按了“投运兵舱”“从车间出兵”的按钮（ReadInput 里发出去）
@@ -21,12 +22,12 @@ namespace StarStaker.P0c
         bool PvpDefending { get { return core.Faction == core.Rules.Pve.Defenders; } }
 
         /// <summary>连接地址里产区 PvP 的那一段（RoomQuery）。</summary>
-        string ZonePvpQuery() { return "&zone=" + zone.Slot + "&side=" + pvpSide + "&foe=" + OpponentProfiles.All[pvpFoe].Name + "&party=" + pvpParty; }
+        string ZonePvpQuery() { return "&zone=" + zone.Slot + "&side=" + pvpSide + "&foe=" + OpponentProfiles.All[pvpFoe].Name + "&party=" + pvpParty + PvpRosterQuery() + (pvpTestNear ? "&set=Pve.PvpTestLandingDist=25" : ""); }
 
         /// <summary>运输船去向面板里产区 PvP 的那一块。</summary>
         void ZonePvpMenu()
         {
-            if (Time.realtimeSinceStartup - pvpListAt > 15f) { pvpListAt = Time.realtimeSinceStartup; StartCoroutine(LoadColony()); }
+            if (Time.realtimeSinceStartup - pvpListAt > 15f) { pvpListAt = Time.realtimeSinceStartup; StartCoroutine(LoadColony()); WorksAsk("GET", "/robots", "", null); }
             GUILayout.Space(6);
             GUILayout.Label(T("ZONE PvP (test period: the other side is bots)", "产区 PvP（测试期：对面是代打）"), big);
             GUILayout.Label(T("opponent profile", "对手档案"));
@@ -39,6 +40,8 @@ namespace StarStaker.P0c
             }
             GUILayout.Label(T("players a side (bots fill the empty seats on yours)", "每方几个人（己方缺的由代打补）"));
             pvpParty = Choice(new[] { "1v1", "2v2", "3v3", "4v4" }, new[] { 1, 2, 3, 4 }, pvpParty);
+            pvpTestNear = GUILayout.Toggle(pvpTestNear, (pvpTestNear ? T("[ON] ", "【开】") : T("[off] ", "【关】")) + T("test: when attacking, land 25 m from the fortress", "测试：进攻时落在堡垒外 25 米"), GUI.skin.button, GUILayout.Height(28));   // 画成按钮、前面写【开】【关】：默认的小勾太不显眼
+            PvpRosterMenu();   // 编组：带哪些自己的机器人（P0cApp.RobotWorks.cs）
             if (GUILayout.Button(T("DEFEND MY ZONE vs bots", "我守：代打来打我的产区"), GUILayout.Height(36))) { pvpSide = "def"; FlyToZone(ZoneId.None, "pvp"); }
             // 进攻的是别人的产区（TPL-R87：不打自己的）。测试期没有别人的产区时，让服务器生成一个假想玩家的（/colony/test-rival，带 --test-data 才有）
             var others = new System.Collections.Generic.List<ZoneId>(colonyOther);

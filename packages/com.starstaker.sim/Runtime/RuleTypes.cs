@@ -101,6 +101,7 @@ namespace StarStaker.Sim
 
     public sealed class UnitDef
     {
+        public UnitDef Clone() { return (UnitDef)MemberwiseClone(); }
         public string Name;
         public float MaxShield;    // 占位
         public float RegenPerSec;  // 占位。只对机器人、怪物、建筑有效：玩家的护盾恢复按最大护盾的比例算（EquipRules，GDD-05-R006）

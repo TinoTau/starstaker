@@ -128,6 +128,19 @@ namespace StarStaker.Sim
             if (rules.Pve.Pvp)
             {
                 // 产区 PvP：进攻方的船强行着陆在进攻方落点（WLD-52、57）——那块长方形的正中；正中放不下（水、天然障碍）就在长方形里找离正中最近、放得下的一处
+                if (rules.Pve.PvpTestLandingDist > 0f && HasFort)
+                {
+                    // 测试用的落点（Pve.PvpTestLandingDist）：堡垒西边外墙外那么远，往外一圈圈找放得下的一处
+                    Vec2 want = new Vec2(FortCentre.X - FortHalf - rules.Pve.PvpTestLandingDist, FortCentre.Z);
+                    for (float r = 0f; r <= 40f; r += 4f)
+                        for (float dx = -r; dx <= r; dx += 4f)
+                            for (float dz = -r; dz <= r; dz += 4f)
+                            {
+                                if (Math.Max(Math.Abs(dx), Math.Abs(dz)) != r) continue;
+                                var p = new Vec2(want.X + dx, want.Z + dz);
+                                if (p.X < FortCentre.X - FortHalf - ZoneFort.ShipHalfLong - 8f && ShipFits(p)) { ShipLanding = p; ShipLandingKind = ShipLandingKind.Wild; return; }
+                            }
+                }
                 Vec2 mid = new Vec2((x0 + x1) * 0.5f, (z0 + z1) * 0.5f), best = mid; float bestD = float.MaxValue;
                 for (float x = x0 + ZoneFort.ShipHalfLong; x <= x1 - ZoneFort.ShipHalfLong; x += 4f)
                     for (float z = z0 + ZoneFort.ShipHalfLong; z <= z1 - ZoneFort.ShipHalfLong; z += 4f)

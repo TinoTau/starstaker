@@ -23,8 +23,8 @@ namespace StarStaker.Sim
         /// 产区 PvP（TPL-R10 至 R12、R78；第九十一节）：地主一方守、拥有堡垒（读地主存的那一座和损伤，和守自己的产区一样走调参）；别的玩家一方乘运输船落在进攻方落点（WLD-52、57）。
         /// 没有土著；仓库、当场建造、渗透都关（TPL-R34、R12）；20 分钟进决战（TPL-R11）；双方各 100 台机器人、10 个运兵舱（第九十六节）。
         /// </summary>
-        /// <summary>产区 PvP 的临时机器人相对基础数值的血量、伤害倍数（占位）。</summary>
-        public const float TempRobotShield = 0.5f, TempRobotDamage = 0.4f;
+        /// <summary>产区 PvP 的机器人（临时的、造出来的、强化的同一个身板）血量是基础数值的几倍（占位；TPL-R106“血量应该都增加，让机器人死的慢一点”，原来是 0.5）。</summary>
+        public const float PvpRobotShield = 1.5f;
         static MatchTemplate PvpOnZone(string name)
         {
             var t = OnZone(name, ContestKind.Pvp, SideWho.Players, SideRole.Defend);
@@ -44,8 +44,8 @@ namespace StarStaker.Sim
                 // 运兵舱里投下来的是临时机器人：没有强化，所以也没有随机 3 级的肉鸽维度（TPL-R89、R93；只有带强化的机器人有，Simulation.EnhanceRobot）
                 // 临时机器人不必威胁单个玩家（TPL-R89）：按“精英怪物标准”定的血和伤害在这里打折（占位，第一百零五节；以后回来调平衡）。
                 // 强化机器人做出来以后在这个底子上靠 15 点词条和 3 级肉鸽变强。这一局没有土著，爪和弹只有机器人在用
-                foreach (int robot in new[] { UnitRobotMelee, UnitRobotRanged }) r.Units[robot].MaxShield *= TempRobotShield;
-                r.Weapons[WeaponClaw].Damage *= TempRobotDamage; r.Weapons[WeaponBolter].Damage *= TempRobotDamage;        // 运兵舱里投下来的是临时机器人：没有强化，也没有随机 3 级的肉鸽维度（TPL-R89、R93）
+                foreach (int robot in new[] { UnitRobotMelee, UnitRobotRanged }) r.Units[robot].MaxShield *= PvpRobotShield;   // 机器人都拿玩家的主武器（TPL-R105），伤害跟着武器；血量加厚，死得慢一点（TPL-R106）
+                RobotForge.AddWeaponUnits(r);          // 强化机器人拿玩家的主武器（TPL-R101）：每种主武器一个单位，身板是上面打过折的那个底子；临时的、造出来的、强化的都拿主武器（TPL-R105），上面爪和弹的折扣在这一局里没人用了
                 r.Units[UnitShip].MaxShield = 8000f;   // 船的血量：先用双船的数（占位，第四步按自动对局的数据调）
             };
             return t;

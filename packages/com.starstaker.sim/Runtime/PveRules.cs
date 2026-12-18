@@ -214,6 +214,7 @@ namespace StarStaker.Sim
         public int SpawnTries = 10;            // 地面怪物的出生点要走得到堡垒：最多试这么多个位置
         public float RematchAfterSec = 20f;    // 对局结束后过这么久，服务器自动再开一局（换一个随机种子，在场的人原样入场）。0：不自动再开
         public float HeavyEntryDist = 0f;      // 大于 0：精英与首领不从边界来，直接在离堡垒这么远的地方登场（测试用：不必等它走完半张图）。0：照常
+        public float PvpTestLandingDist = 0f;  // 测试用（大于 0）：产区 PvP 进攻方的船不落在进攻方落点，落在堡垒西边外墙外这么远的地方——一进局投舱就能打起来，不用走半张图。0：照常
         public float LandingDist = 120f;       // 精英与首领：从边界没有陆路可走（群岛涨潮时）就在离堡垒这么远、走得到的地方登场
         public float WallStandOff = 3f;     // 外墙挨打时机器人去守的位置：那一格墙朝外这么远（占位，PVE-124）
         public int SquadSize = 6;              // 3 级文明起：小怪攒够这么多只才一起进场，算一个小队（PVE-111；占位）

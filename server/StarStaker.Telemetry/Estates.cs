@@ -44,6 +44,7 @@ namespace StarStaker.Telemetry
             }
             CreateExchange();
             CreateColony();
+            CreateRobots();
         }
 
         /// <summary>

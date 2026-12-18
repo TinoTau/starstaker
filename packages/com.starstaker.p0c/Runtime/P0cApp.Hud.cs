@@ -251,12 +251,12 @@ namespace StarStaker.P0c
             // ---- 左下：消息 ----
             if (feed.Count > 0)
             {
-                float fh = feed.Count * 18f + 14f;
+                float fh = feed.Count * 22f + 16f;   // 一行 22：中文字 18 一行会被上一行、框边切掉一点（r471 在 Unity 里看到）
                 // 放在底部那排槽位的上方，一行一条不折行（试玩时发现原来压在槽位上，长句折成两行叠在一起）
                 float fy = h - 150f - fh;
                 Panel(new Rect(12f, fy, 470f, fh));
                 var keepWrap = ink.wordWrap; ink.wordWrap = false;
-                for (int i = 0; i < feed.Count; i++) GUI.Label(new Rect(24f, fy + 6f + i * 18f, 450f, 20f), feed[i], ink);
+                for (int i = 0; i < feed.Count; i++) GUI.Label(new Rect(24f, fy + 8f + i * 22f, 450f, 24f), feed[i], ink);
                 ink.wordWrap = keepWrap;
             }
 

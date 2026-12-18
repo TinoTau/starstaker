@@ -367,10 +367,9 @@ namespace StarStaker.Sim
         {
             if (robotRog == null) { robotRog = new byte[E.Length]; robotRogRng = new Rng(Rules.Seed ^ 0x524F424F); }
             // 随机一个肉鸽维度 3 级只属于带强化的机器人（TPL-R93、R98“pve和双船的机器人都去掉3级肉鸽”）：这一舱没有强化的——临时机器人、PvE 的机器人——没有
-            if (robotEnhance == null || IsPlain(podEnhance[pod % podEnhance.Length])) { robotRog[e] = 0; if (robotEnhance != null) robotEnhance[e] = podEnhance[pod % podEnhance.Length]; return; }
-            robotRog[e] = (byte)(1 + robotRogRng.Range(0, Rog.Dims));
-            if (robotEnhance == null) return;
-            robotEnhance[e] = podEnhance[pod % podEnhance.Length];
+            byte[] row = podEnhance.Length > 0 ? podEnhance[pod % podEnhance.Length] : null;   // 没配运兵舱强化的对局（产区 PvP：强化跟着名单里的每一台，Pve.Roster.cs）是 null
+            if (robotEnhance != null) robotEnhance[e] = row;
+            robotRog[e] = (byte)(robotEnhance == null || row == null || IsPlain(row) ? 0 : 1 + robotRogRng.Range(0, Rog.Dims));
         }
 
         /// <summary>实体 e 的最大护盾：单位表里的数；玩家再按装备的“护盾上限”属性放大（GDD-05-R006）。凡是要用“最大护盾”的地方都问它。</summary>
