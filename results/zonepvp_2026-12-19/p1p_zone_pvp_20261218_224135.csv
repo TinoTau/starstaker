@@ -1,0 +1,5 @@
+label,tuning,attack,defend,players,landform,seed,winner,how,seconds,walls_left,fort_pct,ship_pct,robots_lost_att,robots_lost_def,players_down_att,players_down_def,pods,elements,showdown
+,,skilled,skilled,1,Ruins,1,att,wipe,1200.9,3,87.5,100.0,100,100,9,51,20,15,1
+,,skilled,skilled,1,Ruins,7920,att,walls,721.6,0,50.0,100.0,84,100,1,56,20,15,0
+,,skilled,skilled,1,Ruins,15839,att,walls,932.1,0,49.9,100.0,81,100,5,76,20,15,0
+,,skilled,skilled,1,Ruins,23758,att,wipe,1255.9,4,100.0,100.0,100,100,11,25,20,15,1

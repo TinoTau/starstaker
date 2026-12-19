@@ -252,7 +252,7 @@ namespace StarStaker.Sim
             if (rules.HasFortress && Forts.IsNone(rules.Pve.Fort.Layout)) PlaceNoFortress(Spawn);   // 产区里还没有堡垒（ARC-R320）
             else if (rules.HasFortress && Forts.IsZone(rules.Pve.Fort.Layout)) PlaceZoneFortress(Forts.Blueprint(rules.Pve.Fort.Layout), rules.Pve.Fort);   // 产区里立着的那一座（ARC-R316）
             else if (rules.HasFortress) PlaceFortress(Spawn, rules.Pve.Fort);
-            if (rules.Squad.Active) LoadSquadGround(rules);
+            if (rules.MirroredGround) LoadSquadGround(rules);
             PlaceShip(rules);   // 坐运输船来的玩法：船停在哪（Terrain.Landing.cs）
             PlaceSpawnRings(rules);   // 运输船周围是它主人的安全区（TPL-R23）；产区 PvP 双方的固定复活点（TPL-R80）
         }

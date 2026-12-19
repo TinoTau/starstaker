@@ -1,11 +1,11 @@
-// 星系空间站的布局（V0.27.5，STN-R01 至 R05、R18）：两个并排的圆环，每个圆环五等分成五间房。数只有这一处；
+// 星系空间站的布局（V0.27.5，STN-R01 至 R05、R18；房间的排法 STN-R58）：两个并排的圆环，每个圆环五等分成五间房。数只有这一处；
 // 模拟里的墙（Terrain.Station.cs）、规则集（Rules.Sets.cs 的 Station）、客户端画的轮毂与房间名字都查这张表。全部是占位，可调。
 using System;
 
 namespace StarStaker.Sim
 {
-    /// <summary>空间站的一间房是干什么的。Spare 是预留的空房（STN-R18）。</summary>
-    public enum StationRoomKind : byte { Hangar = 0, Hall = 1, Bank = 2, Auction = 3, Bridge = 4, Forge = 5, RobotWorks = 6, Spare = 7 }
+    /// <summary>空间站的一间房是干什么的。Security 是内部世界安保测试房间、Blueprint 是蓝图试验场、Leisure 是休闲街（STN-R58；这三间现在还是空的）。</summary>
+    public enum StationRoomKind : byte { Hangar = 0, Hall = 1, Bank = 2, Auction = 3, Bridge = 4, Forge = 5, RobotWorks = 6, Security = 7, Blueprint = 8, Leisure = 9 }
 
     public static class StationLayout
     {
@@ -27,15 +27,19 @@ namespace StarStaker.Sim
         public const int WallThick = 2;        // 隔墙厚几格
         public const float DoorHalf = 4f;      // 门洞、通道的半宽
 
-        /// <summary>每个圆环上五间房的种类，沿圆环依次（先后是 Claude 先定的）。第一圈是 STN-R05 的五间；第二圈是两个制造中心加三间预留（STN-R18）。</summary>
+        /// <summary>
+        /// 每个圆环上五间房的种类，沿圆环依次；第二圈的第 k 间正对着第一圈的第 k 间（STN-R58，用户 2026-12-19）。
+        /// 第一圈：指挥室隔壁是机库，机库隔壁是公共大厅，再是内部世界安保测试房间、蓝图试验场，蓝图试验场隔壁又是指挥室。
+        /// 第二圈：拍卖行对着指挥室，隔壁是银行（对着机库），再是休闲街、装备制造中心、机器人制造中心，机器人制造中心隔壁又是拍卖行。
+        /// </summary>
         static readonly StationRoomKind[][] kinds =
         {
-            new[] { StationRoomKind.Hangar, StationRoomKind.Hall, StationRoomKind.Bank, StationRoomKind.Auction, StationRoomKind.Bridge },
-            new[] { StationRoomKind.Spare, StationRoomKind.Spare, StationRoomKind.Forge, StationRoomKind.RobotWorks, StationRoomKind.Spare },
+            new[] { StationRoomKind.Hangar, StationRoomKind.Hall, StationRoomKind.Security, StationRoomKind.Blueprint, StationRoomKind.Bridge },
+            new[] { StationRoomKind.Bank, StationRoomKind.Leisure, StationRoomKind.Forge, StationRoomKind.RobotWorks, StationRoomKind.Auction },
         };
 
-        static readonly string[] names = { "hangar", "public hall", "bank", "auction house", "command bridge", "gear forge", "robot works", "empty room" };
-        static readonly string[] namesZh = { "机库", "公共大厅", "银行", "拍卖行", "指挥室", "装备制造中心", "机器人制造中心", "空房间" };
+        static readonly string[] names = { "hangar", "public hall", "bank", "auction house", "command bridge", "gear forge", "robot works", "inner-world security test room", "blueprint proving ground", "leisure street" };
+        static readonly string[] namesZh = { "机库", "公共大厅", "银行", "拍卖行", "指挥室", "装备制造中心", "机器人制造中心", "内部世界安保测试房间", "蓝图试验场", "休闲街" };
         public static string NameOf(StationRoomKind k, bool zh) { return (zh ? namesZh : names)[(int)k]; }
 
         /// <summary>第 ring 圈的第 k 间是什么房。</summary>

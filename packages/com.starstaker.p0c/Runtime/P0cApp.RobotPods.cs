@@ -1,5 +1,6 @@
-// 产区 PvP 开局前编组运兵舱（V0.27.6 第一百一十九节；TPL-R104“从仓库里把堆叠好的机器人拖进运兵舱，一个运兵舱最多容纳10个机器人”）。
-// 上面是仓库里一堆一堆的机器人（只有能用的），下面是 10 个运兵舱。把一堆拖到某个舱上，就从那一堆里拿机器人把这个舱填满（最多 10 台）；
+// 编组运兵舱（V0.27.6 第一百一十九、一百五十八节；TPL-R104“从仓库里把堆叠好的机器人拖进运兵舱，一个运兵舱最多容纳10个机器人”）。
+// 入口是空间站机器人制造中心里那只空的运兵舱（TPL-R136 选乙、TPL-R137）：走到跟前用交互键 G 打开。运输船的面板里只写一行“放了几台”。
+// 上面是制造箱里一堆一堆的机器人（只有能用的），下面是 10 个运兵舱。把一堆拖到某个舱上，就从那一堆里拿机器人把这个舱填满（最多 10 台）；
 // 触屏或不方便拖的：先点一堆，再点一个舱。第 1 舱最先投。没放满的位置对局里由临时机器人补。修理包按舱装：一台一个（TPL-R102），装到仓库里的用完为止。
 using System.Collections.Generic;
 using StarStaker.Sim;
@@ -10,7 +11,7 @@ namespace StarStaker.P0c
     public sealed partial class P0cApp
     {
         const int PodCount = 10, PodSize = 10;
-        bool podsOpen;                                          // 编组的面板开着（从运输船的产区 PvP 那一块打开）
+        bool podsOpen;                                          // 编组的面板开着（在空的运兵舱跟前按了交互键）
         readonly long[] podSlots = new long[PodCount * PodSize];   // 每个位置放的是哪一台（0 是空位：临时机器人）；第 k 舱是第 k×10 到 k×10+9 个
         readonly List<long> pvpKitted = new List<long>();       // 装了修理包的那几台
         string podDrag, podPick; Vector2 podDragFrom;           // 正拖着的那一堆；点中的那一堆（点了再点舱）
@@ -35,11 +36,13 @@ namespace StarStaker.P0c
             if (pvpKitted.Count > worksKits) pvpKitted.RemoveRange(worksKits, pvpKitted.Count - worksKits);
         }
 
-        /// <summary>运输船面板里产区 PvP 那一块的一行：现在放了几台，一个按钮打开编组。</summary>
+        void TogglePods() { podsOpen = !podsOpen; podPick = null; podDrag = null; if (podsOpen) WorksAsk("GET", "/robots", "", null); }
+
+        /// <summary>运输船面板里产区 PvP、双船那两块的一行：现在放了几台。编组不在这里（TPL-R136）。</summary>
         void PvpRosterMenu()
         {
-            GUILayout.Label(T("my robots in the pods: ", "运兵舱里放了自己的机器人：") + PodsLoaded + T("  with a repair kit: ", " 台，装了修理包：") + pvpKitted.Count, small);
-            if (GUILayout.Button(T("LOAD THE PODS (drag robot stacks in)", "编组运兵舱（把一堆堆机器人拖进去）"), GUILayout.Height(34))) { podsOpen = true; podPick = null; podDrag = null; WorksAsk("GET", "/robots", "", null); }
+            GUILayout.Label(T("my robots in the pods: ", "运兵舱里放了自己的机器人：") + PodsLoaded + T("  with a repair kit: ", " 台，装了修理包：") + pvpKitted.Count
+                + T("  (load them at the empty drop pod in the robot works)", "（编组：到机器人制造中心那只空的运兵舱旁）"), small);
         }
 
         /// <summary>从这一堆里拿没放进舱的机器人，把第 pod 舱的空位填上。</summary>
@@ -90,7 +93,7 @@ namespace StarStaker.P0c
             if (GUI.Button(new Rect(box.xMax - 250f, y, 130f, 30f), T("empty all", "全部清空"))) { System.Array.Clear(podSlots, 0, podSlots.Length); pvpKitted.Clear(); }
             if (GUI.Button(new Rect(box.xMax - 110f, y, 96f, 30f), T("done", "好了"))) { podsOpen = false; podDrag = null; return; }
             y += 34f;
-            GUI.Label(new Rect(x0, y, width, 22f), T("drag a stack onto a pod (or tap a stack, then a pod). Pod 1 drops first. Repair kits in the warehouse: ", "把一堆拖到运兵舱上（或者先点一堆、再点舱）。第 1 舱最先投。仓库里的修理包：") + worksKits, ink);
+            GUI.Label(new Rect(x0, y, width, 22f), T("drag a stack onto a pod (or tap a stack, then a pod). Pod 1 drops first. Repair kits you have: ", "把一堆拖到运兵舱上（或者先点一堆、再点舱）。第 1 舱最先投。手里的修理包：") + worksKits, ink);
             y += 26f;
             // 仓库里能用的各堆（数字是还没放进舱的）
             const float tw = 136f, th = 64f; int perRow = Mathf.Max(1, (int)(width / (tw + 6f))), shown = 0; RobotStack over = null;
@@ -101,11 +104,9 @@ namespace StarStaker.P0c
                 var r = new Rect(x0 + (shown % perRow) * (tw + 6f), y + (shown / perRow) * (th + 6f), tw, th); shown++;
                 if (ev.type == EventType.MouseDown && r.Contains(ev.mousePosition) && left > 0) { podDrag = s.Key; podDragFrom = ev.mousePosition; ev.Use(); }
                 if (r.Contains(ev.mousePosition)) over = s;
-                var old = GUI.color; if (podPick == s.Key || podDrag == s.Key) GUI.color = new Color(1f, 0.9f, 0.5f); else if (left == 0) GUI.color = new Color(1f, 1f, 1f, 0.45f);
-                GUI.Box(r, StackText(s.Sample), GUI.skin.button); GUI.color = old;
-                GUI.Label(new Rect(r.xMax - 40f, r.y + 2f, 38f, 20f), "x" + left, inkBold);
+                StackTile(r, s, left, podPick == s.Key || podDrag == s.Key, left == 0, false);
             }
-            if (shown == 0) GUI.Label(new Rect(x0, y, width, 24f), T("no robots yet: make them at the robot works in the station", "还没有机器人：到空间站的机器人制造中心造"), ink);
+            if (shown == 0) GUI.Label(new Rect(x0, y, width, 24f), T("no robots yet: make them at the assembly gantry beside this", "还没有机器人：到旁边的装配架造"), ink);
             y += Mathf.Max(1, (shown + perRow - 1) / perRow) * (th + 6f) + 8f;
             // 10 个运兵舱，两排
             float pw = (width - 4 * 6f) / 5f, ph = 150f; int dropPod = -1;

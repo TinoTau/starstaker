@@ -70,10 +70,9 @@ namespace StarStaker.Sim.Net
         public int Coins;                 // 自己这一局捡到的货币（ARC-R345）
         public int[] Attrs;               // 自己的五种装备属性各几级（按 Attr 的次序）
         public int UpgradeItems;          // 自己还剩几个肉鸽升级道具（战术小队开局发 15 个，SQD-02）
-        // 战术小队的目标（SQD-03 至 05）：每方的船是哪个实体、还剩多少；每方占旗累计了几秒、此刻谁在占；是否已进入决战、还有几秒
-        public bool Squad; public int[] Ship; public float[] Ship01; public int[] FlagHeldSec; public int FlagHolder; public Vec2 FlagPos; public bool Showdown; public int ShowdownInSec;
+        // 小队的旗（Pve.PvpFlag，v129）：每方占旗累计了几秒、此刻谁在占（-1 没人）；没有旗的对局 FlagHeldSec 是 null
+        public int[] FlagHeldSec; public int FlagHolder;
         public Vec2[] SpawnPoints; public int SpawnChoice; // 己方的出生点、自己选的是第几个（SQD-11）
-        public int SquadWinner; public WinReason SquadWonBy; // 战术小队分出胜负之后：哪一方赢、怎么赢的；还没结束时 SquadWinner 为 -1（要在读到 Squad 之后才有意义）
         public bool CanSwitch; public int SwitchTicks; // 站的地方能不能换装；换装冷却还剩多少 tick
         public int[] StatusTicks;         // 自己身上的状态各还剩多少 tick（按 StatusKind 的次序；0 为没有）
     }

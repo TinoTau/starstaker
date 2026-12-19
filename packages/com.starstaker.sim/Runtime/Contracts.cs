@@ -276,30 +276,12 @@ namespace StarStaker.Sim
 
     public static class WinEvaluators
     {
-        /// <summary>战术小队：规则里写的几种胜利方式（SquadRules.WinConditions），按次序合在一起。</summary>
-        public static IWinEvaluator Squad(string conditions)
-        {
-            var names = conditions.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-            if (names.Length == 0) throw new ArgumentException("Squad.WinConditions names no win condition");
-            var parts = new IWinEvaluator[names.Length];
-            for (int k = 0; k < names.Length; k++)
-            {
-                string n = names[k].Trim();
-                if (n != "ship" && n != "flag" && n != "showdown") throw new ArgumentException("Squad.WinConditions: '" + n + "' is not ship, flag or showdown");
-                parts[k] = Create(n);
-            }
-            return new AnyWinner(parts);
-        }
-
         public static IWinEvaluator Create(string name)
         {
             switch (name)
             {
                 case "none": return new NoWinner();
                 case "kills": return new KillTargetWinner();
-                case "ship": return new ShipWinner();
-                case "flag": return new FlagWinner();
-                case "showdown": return new LastStandingWinner();
                 default: throw new ArgumentException("unknown win evaluator: " + name);
             }
         }

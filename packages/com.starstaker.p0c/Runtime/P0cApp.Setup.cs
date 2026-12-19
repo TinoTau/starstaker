@@ -1,4 +1,4 @@
-// 客户端：镜头的搭建、身份、连接与 WebRTC（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：SetupCamera、SquadHud、PlayerKey、IdentityQuery、HttpBase、Connect、ConnectTo、Update、PumpRtc、DrawIdle
+// 客户端：镜头的搭建、身份、连接与 WebRTC（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：SetupCamera、PlayerKey、IdentityQuery、HttpBase、Connect、ConnectTo、Update、PumpRtc、DrawIdle
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -36,62 +36,6 @@ namespace StarStaker.P0c
             }
             RenderSettings.ambientLight = new Color(0.45f, 0.47f, 0.52f);
         }
-
-        /// <summary>战术小队的目标（SQD-03 至 05）：每方运输船的耐久、占旗累计的时间、离决战还有多久；自己还剩几个升级道具。画在屏幕上方正中。</summary>
-        void SquadHud(float w, float h)
-        {
-            var g = core.Growth;
-            if (!g.Seen || !g.Squad || g.Ship == null) return;
-            int need = Mathf.RoundToInt(core.Rules.Squad.FlagHoldSec);
-            float pw = 150f * g.Ship.Length + 190f, x = w * 0.5f - pw * 0.5f;
-            Panel(new Rect(x, 12f, pw, 74f));
-            for (int f = 0; f < g.Ship.Length; f++)
-            {
-                float fx = x + 12f + f * 150f;
-                Color fc = ArenaView.FactionColor(f);
-                GUI.Label(new Rect(fx, 16f, 140f, 18f), (f == core.Faction ? T("our ship", "我方运输船") : T("enemy ship", "敌方运输船")), inkBold);
-                Fill(new Rect(fx, 36f, 130f, 9f), ClayGrey);
-                Fill(new Rect(fx, 36f, 130f * Mathf.Clamp01(g.Ship01[f]), 9f), fc);
-                if (core.Rules.Squad.HasFlag) GUI.Label(new Rect(fx, 48f, 140f, 18f), T("flag ", "占旗 ") + (g.FlagHeldSec[f] / 60) + ":" + (g.FlagHeldSec[f] % 60).ToString("00") + " / " + (need / 60) + ":" + (need % 60).ToString("00") + (g.FlagHolder == f ? "  ●" : ""), ink);
-            }
-            float rx = x + 12f + g.Ship.Length * 150f;
-            GUI.Label(new Rect(rx, 16f, 180f, 18f), g.Showdown ? T("SHOWDOWN: no respawn", "决战：不再复活") : T("showdown in ", "距离决战 ") + (g.ShowdownInSec / 60) + ":" + (g.ShowdownInSec % 60).ToString("00"), inkBold);
-            if (g.Own) GUI.Label(new Rect(rx, 40f, 180f, 36f), T("upgrade items: ", "升级道具：") + g.UpgradeItems + T("\n1-3 main weapon, 4-6 secondary", "\n1-3 升主武器，4-6 升副武器"), ink);            // ---- 出生点（SQD-11）：随时可以选，下一次出生时生效；倒下的时候放大提醒。按从左到右的次序排（占位的版式） ----
-            if (g.Own && g.SpawnPoints != null && g.SpawnPoints.Length > 1 && g.SquadWinner < 0)
-            {
-                bool dead = !core.Alive;
-                float bw = dead ? 110f : 64f, bh = dead ? 34f : 22f, sx = w * 0.5f - bw * g.SpawnPoints.Length * 0.5f, sy = dead ? h * 0.5f + 30f : 92f;
-                if (dead) GUI.Label(new Rect(w * 0.5f - 200f, sy - 24f, 400f, 20f), T("choose where to respawn", "选择出生点（被堵了就换一个）"), inkCentre);
-                for (int k = 0; k < g.SpawnPoints.Length; k++)
-                {
-                    var r = new Rect(sx + k * bw, sy, bw - 4f, bh);
-                    Panel(r, k == g.SpawnChoice ? new Color(0.75f, 0.95f, 0.78f) : Color.white);
-                    GUI.Label(r, T("spawn ", "出生点 ") + (k + 1), inkCentre);
-                    if (Event.current.type == EventType.MouseDown && Event.current.button == 0 && r.Contains(Event.current.mousePosition))
-                    {
-                        int nb = core.WriteSpawnChoice(gearBuf, k); NetSend(gearBuf, nb);
-                        Event.current.Use();
-                    }
-                }
-            }
-            // ---- 结算（占位的版式）：胜负、怎么赢的、双方的船与占旗、下一局 ----
-            if (g.SquadWinner < 0) { squadEndedAt = -1f; return; }
-            if (squadEndedAt < 0f) squadEndedAt = Time.unscaledTime;
-            bool spectator = core.Faction < 0, won = g.SquadWinner == core.Faction;
-            string why = g.SquadWonBy == WinReason.ShipDestroyed ? T("a transport ship was destroyed", "运输船被摧毁") : g.SquadWonBy == WinReason.FlagHeld ? T("the flag was held for 10 minutes", "占旗满 10 分钟") : T("the other side was wiped out in the showdown", "决战中对方全灭");
-            string head = spectator ? T("side ", "第 ") + (g.SquadWinner + 1) + T(" wins: ", " 方获胜：") + why : (won ? T("VICTORY: ", "胜利：") : T("DEFEAT: ", "失败：")) + why;
-            float ph = 70f + 22f * g.Ship.Length;
-            Panel(new Rect(w * 0.5f - 300f, h * 0.3f, 600f, ph));
-            var a0 = inkBig.alignment; inkBig.alignment = TextAnchor.MiddleCenter;
-            GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 10f, 580f, 30f), head, inkBig);
-            inkBig.alignment = a0;
-            for (int f = 0; f < g.Ship.Length; f++)
-                GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 44f + 22f * f, 580f, 20f),
-                    (f == core.Faction ? T("our side", "我方") : spectator ? T("side ", "第 ") + (f + 1) + T("", " 方") : T("enemy", "敌方")) + T("    ship ", "    运输船 ") + Mathf.RoundToInt(g.Ship01[f] * 100f) + "%" + (core.Rules.Squad.HasFlag ? T("    flag ", "    占旗 ") + (g.FlagHeldSec[f] / 60) + ":" + (g.FlagHeldSec[f] % 60).ToString("00") : ""), inkCentre);
-            float after = core.Rules.Squad.RematchAfterSec;
-            if (after > 0f) GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 44f + 22f * g.Ship.Length, 580f, 20f), T("next match in about ", "下一局约 ") + Mathf.Max(0, Mathf.CeilToInt(after - (Time.unscaledTime - squadEndedAt))) + T(" s", " 秒后开始"), inkCentre);
-        }
-        float squadEndedAt = -1f; // 看到这一局分出胜负的时刻（画“下一局还有几秒”用）；-1：还没结束
 
 
         public static string PlayerKey()   // 编辑器菜单“把内置载具存进我的载具”也用它（同一个身份）

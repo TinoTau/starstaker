@@ -17,6 +17,7 @@ namespace StarStaker.P0c
         bool InSpace { get { return space != null; } }
 
         // ---- 产区归属与占领登记（STN-R51；服务器 GET /colony、POST /colony/claim）
+        readonly Dictionary<ZoneId, int> colonyClosed = new Dictionary<ZoneId, int>();   // 在封闭阶段的产区：还有几小时解开
         readonly HashSet<ZoneId> colonyMine = new HashSet<ZoneId>(), colonyOther = new HashSet<ZoneId>(), claimMine = new HashSet<ZoneId>(), claimOther = new HashSet<ZoneId>();
         // 有主人的产区堡垒的轮廓（TPL-R38：轨道上、低空都画；TPL-R42、R43：服务器每颗星球一份记录、五分钟更新）：每颗星球取一次，过了五分钟才再取
         readonly Dictionary<ZoneId, byte[]> colonyOutlines = new Dictionary<ZoneId, byte[]>();
@@ -32,7 +33,7 @@ namespace StarStaker.P0c
         {
             yield return Http("GET", "/colony?" + IdentityQuery(), text =>
             {
-                colonyMine.Clear(); colonyOther.Clear(); claimMine.Clear(); claimOther.Clear(); myZones.Clear();
+                colonyMine.Clear(); colonyOther.Clear(); claimMine.Clear(); claimOther.Clear(); myZones.Clear(); colonyClosed.Clear();
                 foreach (string line in text.Split('\n'))
                 {
                     string[] f = line.Trim().Split(' ');
@@ -42,6 +43,7 @@ namespace StarStaker.P0c
                     if (!slot.Valid) continue;
                     if (f[0] == "zone") { (f[3] == "mine" ? colonyMine : colonyOther).Add(slot); if (f[3] == "mine") myZones.Add(slot); }
                     else if (f[0] == "claiming") (f[3] == "mine" ? claimMine : claimOther).Add(slot);
+                    else if (f[0] == "closed") { int hours; if (int.TryParse(f[3], out hours)) colonyClosed[slot] = hours; }   // closed 星球 编号 还有几小时：封闭阶段（WLD-106）
                 }
             }, why => { });
         }

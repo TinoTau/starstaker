@@ -217,7 +217,8 @@ namespace StarStaker.Sim
             markUntil = new int[Count];
             InitStatus();
             Worn = new Loadout[slots]; SwitchReadyTick = new int[slots];
-            if (Rules.Squad.Active) { UpgradeItems = new int[slots]; for (int q = 0; q < slots; q++) UpgradeItems[q] = Rules.Squad.UpgradeItems; }
+            int startItems = Rules.Pve.PvpUpgradeItems;   // 进场发的升级道具：老的小队那一套，和产区 PvP 那一套上的小队（Pve.PvpUpgradeItems）
+            if (startItems > 0) { UpgradeItems = new int[slots]; for (int q = 0; q < slots; q++) UpgradeItems[q] = startItems; }
             InitPerf(slots);
             growthRng = new Rng(Rules.Seed ^ 0x47524F57);
         }

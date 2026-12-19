@@ -60,9 +60,11 @@ static partial class Program
     static string PvpRosters(StarStaker.Sim.Net.ArenaHost h, IQueryCollection q, OpponentProfile foe, int seed)
     {
         int mine = h.PvpHumanSide, theirs = mine == h.Rules.Pve.Defenders ? h.Rules.Pve.Attackers : h.Rules.Pve.Defenders;
-        if (foe.EnhancedRobots > 0) h.Sim.SetRoster(theirs, OpponentProfiles.Roster(foe, seed));
+        bool pods = h.Rules.Factions[mine].HasPods;   // 小队没有运兵舱：两边都不带机器人
+        if (pods && foe.EnhancedRobots > 0) h.Sim.SetRoster(theirs, OpponentProfiles.Roster(foe, seed));
         string text = q["robots"].ToString();
         if (text.Length == 0) return null;
+        if (!pods) throw new ArgumentException("robots= and kits= go with a match that has drop pods; this one has none");
         string who = IdentityOf(q);
         var own = estates.RobotsOf(who); var picked = new System.Collections.Generic.List<ForgedRobot>();
         foreach (string part in text.Split(','))

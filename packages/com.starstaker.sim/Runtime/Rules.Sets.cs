@@ -69,14 +69,7 @@ namespace StarStaker.Sim
         /// 占位：4 对 4（归档与用户都还没说人数）、80 米的空场地、复活时间 10 秒。
         /// 按“最大护盾比例”算的伤害（三角雷）对运输船只有 3%（SQD-08，WeaponDef.StructureShieldFraction）：原来的 33% 三颗就炸掉一艘船，船有多少耐久都一样（自动对局实测）。
         /// </summary>
-        public static MatchRuleSet Squad4v4() { return Create("squad-4v4"); }
 
-        /// <summary>
-        /// 双船 PvP（DSH-01 至 DSH-06，用户 2026-12-11 17:07）：在小队的框架上加机器人和运兵舱。每方 100 台机器人（GDD-06-R001.3），双方都用轨道信标召唤运兵舱（R042），
-        /// 只有临时机器人；胜负只有摧毁对方运输船和 20 分钟决战全灭，没有占旗；开局没有升级道具，击杀对方的机器人获得。
-        /// 占位：4 对 4、200 米见方的对称随机墙场地（与原来的产区测试场同样大小）、没有野怪、击杀一台机器人得 1 个道具、复活 10 秒。
-        /// </summary>
-        public static MatchRuleSet DualShip4v4() { return Create("dualship-4v4"); }
 
         /// <summary>P0b 用的八角笼开销场景：8 名玩家常驻，随机墙段，不分回合。</summary>
         public static MatchRuleSet Arena() { return Create("arena-4v4"); }

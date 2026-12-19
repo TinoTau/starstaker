@@ -44,7 +44,13 @@ static partial class Program
             var sb = new StringBuilder();
             // 一行一条：planet 星球 level 等级；zone 星球 编号 mine|other；claiming 星球 编号 mine|other
             for (int p = 0; p < ColonyWorld.Planets.Length; p++) sb.Append("planet ").Append(ColonyWorld.Planets[p]).Append(" level ").Append(ColonyWorld.CivLevelOf(p)).Append('\n');
-            foreach (var z in estates.ColonyOwners()) sb.Append("zone ").Append(z.Planet).Append(' ').Append(z.Number).Append(z.Owner == who ? " mine\n" : " other\n");
+            foreach (var z in estates.ColonyOwners())
+            {
+                sb.Append("zone ").Append(z.Planet).Append(' ').Append(z.Number).Append(z.Owner == who ? " mine\n" : " other\n");
+                // 封闭阶段（WLD-106）：多一行 closed 星球 编号 还有几小时（向上取整），客户端在面板上标出来
+                var until = estates.ClosedUntil(ColonyWorld.Of(z.Planet, z.Number));
+                if (until > estates.Clock()) sb.Append("closed ").Append(z.Planet).Append(' ').Append(z.Number).Append(' ').Append((int)Math.Ceiling((until - estates.Clock()).TotalHours)).Append('\n');
+            }
             lock (gate)
                 foreach (var z in ColonyWorld.All())
                 {
@@ -125,6 +131,19 @@ static partial class Program
             string old = estates.SettlePvp(slot, layoutAtStart, settled.BuildingHealth, take ? captain : null, take ? DismantleValue(estates.Kept(slot)) : null);
             if (take && old != null) pvpTaken[slot] = new PvpTake { Who = captain, AtMs = Environment.TickCount64 };
             Console.WriteLine("pvp: zone " + slot + ": " + (settled.DefendersWon ? "the defenders held; " + old + " keeps it" : take ? "the attackers won; " + captain + " takes it from " + old : "the attackers (bots) won; " + old + " keeps it") + "; damage saved");
+        };
+    }
+
+    /// <summary>
+    /// 双船、小队的房间打完时（TPL-R124、R125、R131）：没有产区、没有产权变化、没有封闭阶段——只照产区 PvP 结队长带进去的机器人（用掉的修理包扣掉、被打掉的要维修）。
+    /// 输赢和每个玩家的数据在客户端的结算面板上（快照里本来就有），服务器这里不存。
+    /// </summary>
+    static void HookDualShipSettle(ArenaHost h, string rosterOwner)
+    {
+        h.PveSettled = settled =>
+        {
+            SettlePvpRoster(h, rosterOwner);
+            Console.WriteLine(h.Rules.Name + ": " + (h.Sim.Winner < 0 ? "a draw" : "side " + h.Sim.Winner + " won") + " (no zone, nothing else to save)");
         };
     }
 

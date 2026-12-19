@@ -53,8 +53,13 @@ namespace StarStaker.Sim
         public bool Flooded, RoofBroken, LandBridges;
 
         int monFirst, monCount, eliteFirst, eliteCount, animalFirst, animalCount, octFirst;
-        /// <summary>守方那艘运输船是哪个实体（Pve.Ship）；没有是 -1。</summary>
+        /// <summary>运输船是哪个实体（Pve.Ship）；没有是 -1。每方一艘的对局（双船，Pve.ShipEachSide）里是 0 方的那一艘，后面挨着 1 方的。</summary>
         public int PveShipEntity = -1;
+        /// <summary>f 方的运输船是哪个实体；这一方没有船是 -1。</summary>
+        public int PveShipOf(int f) { return PveShipEntity < 0 || f < 0 || f >= Rules.Factions.Length || !Rules.Pve.HasShip(f) ? -1 : Rules.Pve.ShipEachSide ? PveShipEntity + f : PveShipEntity; }
+        /// <summary>实体 e 是不是场上的一艘运输船。</summary>
+        public bool IsPveShip(int e) { return PveShipEntity >= 0 && e >= PveShipEntity && e < PveShipEntity + ShipCount(Rules); }
+        static int ShipCount(MatchRuleSet rules) { return !rules.Pve.Ship ? 0 : rules.Pve.ShipEachSide ? rules.Factions.Length : 1; }
         int monScan, nextEliteTick, nextAnimalTick, nextHurricaneTick, squadSide, wormCycle = -1;
         float spawnAcc, squadAt, baseWater;
         Vec2 hurricaneEnd;
@@ -100,7 +105,7 @@ namespace StarStaker.Sim
         static int PveEntityCount(MatchRuleSet rules)
         {
             var p = rules.Pve;
-            return p.MaxMonsters + EliteWaves(p) * MaxEliteGroup(p) + p.BossSquadMax + p.Animals.MaxAlive + (p.Build.Enabled ? Terrain.MaxFortBuildings : FortBuildingCount(rules)) + (p.Ship ? 1 : 0) + GarrisonSlots(rules);
+            return p.MaxMonsters + EliteWaves(p) * MaxEliteGroup(p) + p.BossSquadMax + p.Animals.MaxAlive + (p.Build.Enabled ? Terrain.MaxFortBuildings : FortBuildingCount(rules)) + ShipCount(rules) + GarrisonSlots(rules);
         }
 
         /// <summary>这套规则的堡垒有几栋外墙：围墙的蓝图定型出来的建筑单位数（与 Terrain.PlaceFortress 用的是同一份蓝图、同一段定型）。</summary>
@@ -133,12 +138,17 @@ namespace StarStaker.Sim
             if (Terrain.FortBuildings > BuildingHitTick.Length) throw new InvalidOperationException("the fortress has " + Terrain.FortBuildings + " wall buildings; the wall-under-attack record holds " + BuildingHitTick.Length);
             for (int k = 0; k < Terrain.FortBuildings; k++) SpawnFortBuilding(k);
             idx = octFirst + (p.Build.Enabled ? Terrain.MaxFortBuildings : Terrain.FortBuildings);   // 当场建造：建筑的位置按上限留好（FortBuild.cs）
-            // 运输船（Pve.Ship）：停在船的落点上，是个打得着的东西，归带它来的那一方（占领局是守方玩家，产区 PvP 是进攻方）；被打掉，它的主人就输了（见 PveDeath）
-            if (p.Ship) { PveShipEntity = idx; Spawn(idx++, EntityKind.Monster, p.ShipFaction, MatchRuleSet.UnitShip, Terrain.MainRoom, Terrain.ShipLanding, true); }
+            // 运输船（Pve.Ship）：停在船的落点上，是个打得着的东西，归带它来的那一方（占领局是守方玩家，产区 PvP 是进攻方，双船每方一艘）；被打掉，它的主人就输了（见 PveDeath）
+            if (p.Ship)
+            {
+                PveShipEntity = idx;
+                for (int f = 0; f < Rules.Factions.Length; f++) if (p.HasShip(f)) Spawn(idx++, EntityKind.Monster, f, MatchRuleSet.UnitShip, Terrain.MainRoom, Terrain.ShipSpotOf(f), true);
+            }
             InitGarrison(ref idx);   // 有土著堡垒的占领局：驻军的位置（别的对局是 0 个，NativeGarrison.cs）
             InitFortPower();
             InitFortArms();   // 堡垒上的攻击组件（ARC-R298）
             InitFortRepair(); // 上一局留下的损伤、带进来的维修素材（ARC-R324、R329）
+            if (p.PvpFlag) { FlagPos = Terrain.FlagSpot; FlagHeldTicks = new int[Rules.Factions.Length]; }   // 小队：中场的旗（位置是场地定的）
             if (p.Pvp) SquadSpawns = Terrain.SquadSpawns;   // 产区 PvP 双方的固定复活点（场地定的，Terrain.PlaceSpawnRings）
             if (p.Warehouse) InitBuildFunds();   // 仓库带进对局（所有 PvE；PvP 禁用仓库，TPL-R34）
             if (p.Build.Enabled) InitFortBuild();
@@ -342,7 +352,7 @@ namespace StarStaker.Sim
         {
             Phase = outcome;
             Ended = true;
-            Winner = outcome == PvePhase.Lost ? (Rules.Pve.Pvp ? Rules.Pve.Attackers : Rules.WildFaction) : Rules.Pve.Defenders;
+            Winner = outcome == PvePhase.Draw ? -1 : outcome == PvePhase.Lost ? (Rules.Pve.Pvp ? Rules.Pve.Attackers : Rules.WildFaction) : Rules.Pve.Defenders;
             for (int i = monFirst; i < octFirst; i++) E[i].Alive = false;
             for (int k = 0; k < garCount; k++) E[garFirst + k].Alive = false;   // 驻军排在建筑和船后面，不在上面那一段里
             MonstersAlive = 0;
@@ -382,7 +392,7 @@ namespace StarStaker.Sim
         /// <summary>有实体被摧毁时（Die 调它）：象限被毁改地形，八个都没了即失败；首领被击杀即胜利（PVE-01）。</summary>
         void PveDeath(int source, int target)
         {
-            if (target == PveShipEntity) { if (MatchRunning) EndMatch(E[target].Faction == Rules.Pve.Defenders ? PvePhase.Lost : PvePhase.Won); return; }   // 运输船被打掉，它的主人输：占领失败（TPL-R16）；产区 PvP 是守方赢（TPL-R12）
+            if (IsPveShip(target)) { if (MatchRunning) { if (Rules.Pve.Pvp) WonBy = WinReason.ShipDestroyed; EndMatch(E[target].Faction == Rules.Pve.Defenders ? PvePhase.Lost : PvePhase.Won); } return; }   // 运输船被打掉，它的主人输：占领失败（TPL-R16）；产区 PvP 是守方赢（TPL-R12）；双船是对方赢
             if (E[target].Kind == EntityKind.Structure)
             {
                 int octant = target - octFirst;

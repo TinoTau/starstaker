@@ -251,8 +251,6 @@ namespace StarStaker.Sim
         Spawn,
         /// <summary>己方安全区里随机一处（ARE-04）：八角笼的红门蓝门、壳中斗和迷你星球的各队。（安全区里找不到空位：出生点）</summary>
         SafeZone,
-        /// <summary>自己选的那个小队出生点（SQD-11）。（场地没有给：出生点）</summary>
-        SquadSpawn,
         /// <summary>堡垒的指挥室里（ARC-R350、R351）：守方。（堡垒没有指挥室、指挥室不能用：出生点，也就是堡垒中心）</summary>
         CommandRoom,
         /// <summary>自己那艘运输船旁边（STN-R51 各有各的船）：访客；船停在港口高台上就在台面上。</summary>

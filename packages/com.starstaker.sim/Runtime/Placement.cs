@@ -8,7 +8,6 @@
 //   产区 PvP 的进攻方                 一队共用的那艘船旁边；船落在进攻方落点（WLD-52、57）       SidePlace.OwnShip（落点：Terrain.PlaceShip）
 //   对等的两方、多方                 各自的出生点                                             SidePlace.Spawn
 //   八角笼、壳中斗、迷你星球、圆筒   己方安全区（笼子是红门、蓝门）                           SidePlace.SafeZone
-//   战术小队、双船                   自己选的小队出生点（船边）                               SidePlace.SquadSpawn
 //   关卡                             起点、检查点、能量站                                     SidePlace.LevelMark
 //   进攻的土著                       从荒野的边上涌进来（WLD-46）；群岛从别的岛上来            下面的 EdgePoint、GroundEntry、BigEntry
 //
@@ -57,10 +56,6 @@ namespace StarStaker.Sim
                             if (!Terrain.CircleBlocked(zv.Room, p.X, p.Z, Rules.SafeSpawnClearRadius)) { room = zv.Room; return p; }
                         }
                     }
-                    break;
-                case SidePlace.SquadSpawn:
-                    if (SquadSpawns.Length > f && SquadSpawns[f] != null && SlotOf[i] >= 0)
-                        return FindFree(room, SquadSpawns[f][SpawnChoice[SlotOf[i]]], Math.Min(Rules.SpawnSpread, Rules.Squad.SpawnClear - 1f)); // 自己选的那个出生点（SQD-11）
                     break;
             }
             return FindFree(room, Rules.Factions[f].Spawn, Rules.SpawnSpread);   // 这一方的出生点附近

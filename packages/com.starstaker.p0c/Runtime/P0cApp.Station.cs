@@ -27,19 +27,50 @@ namespace StarStaker.P0c
         int StationNear { get { return core.Entity < 0 ? -1 : StationProps.UsableNear(core.Predicted.Pos, StationProps.Reach); } }
 
         /// <summary>
-        /// 空间站里的按键：交互键 G——站在运输船跟前打开或关上去向的面板（STN-R06、R30：没有挂到别的房间的玩法都在机库的运输船这里选）；
-        /// 站在储物箱跟前打开换装备的界面（STN-R26）。别的功能物件到后面几步接。
+        /// 空间站里的按键：交互键 G（TPL-R136“G统一为交互键”）——走到功能物件跟前按一下，打开或关上它的界面（StationInteract）。Esc 关掉开着的界面。
         /// </summary>
         void StationKeys(UnityEngine.InputSystem.Keyboard kb)
         {
-            if (podsOpen && kb.escapeKey.wasPressedThisFrame) { podsOpen = false; return; }   // 编组的面板：Esc 回到运输船的面板
-            if ((stationLeaveOpen || worksOpen) && kb.escapeKey.wasPressedThisFrame) { stationLeaveOpen = false; worksOpen = false; return; }
-            if (!kb.gKey.wasPressedThisFrame) return;
-            int near = StationNear;
-            if (near >= 0 && StationProps.All[near].Use == StationUse.Ship) stationLeaveOpen = !stationLeaveOpen;
-            else if (near >= 0 && StationProps.All[near].Use == StationUse.RobotWorks) ToggleRobotWorks();   // 机器人制造中心（P0cApp.RobotWorks.cs）
-            else if (near >= 0 && StationProps.All[near].Use == StationUse.Storage && !InStationCage) gearOpen = !gearOpen;   // 储物箱：G 打开换装备的界面（交互键和对局里一样是 G，STN-R26）
+            if ((stationLeaveOpen || worksOpen || boxOpen || podsOpen) && kb.escapeKey.wasPressedThisFrame) { stationLeaveOpen = false; worksOpen = false; boxOpen = false; podsOpen = false; podDrag = null; return; }
+            if (kb.gKey.wasPressedThisFrame) StationInteract();
         }
+
+        /// <summary>
+        /// 用一下跟前的那件功能物件（键盘的 G、触屏的功能键、点提示条都走这里）：运输船——去向的面板（STN-R06、R30）；储物箱——换装备（STN-R26，只管换装备）；
+        /// 机器人制造中心的装配架——造机器人、买修理包；制造箱——造好的机器人；空的运兵舱——编组（TPL-R136、R137）。别的功能物件还没开张。
+        /// </summary>
+        void StationInteract()
+        {
+            int near = StationNear; if (near < 0) return;
+            switch (StationProps.All[near].Use)
+            {
+                case StationUse.Ship: stationLeaveOpen = !stationLeaveOpen; break;
+                case StationUse.RobotWorks: ToggleRobotWorks(); break;   // P0cApp.RobotWorks.cs
+                case StationUse.RobotBox: ToggleRobotBox(); break;       // P0cApp.RobotBox.cs
+                case StationUse.PodBay: TogglePods(); break;             // P0cApp.RobotPods.cs
+                case StationUse.Storage: if (!InStationCage) gearOpen = !gearOpen; break;
+            }
+        }
+
+        /// <summary>触屏上的功能键写什么（TPL-R136：图案按实际功能来，先用简单的，以后统一美术风格再换）；跟前没有能用的东西是空的，不画。</summary>
+        string StationIcon
+        {
+            get
+            {
+                int near = phase == Phase.Playing && InStation ? StationNear : -1; if (near < 0) return "";
+                switch (StationProps.All[near].Use)
+                {
+                    case StationUse.Ship: return "SHIP";
+                    case StationUse.Storage: return InStationCage ? "" : "GEAR";
+                    case StationUse.RobotWorks: return "MAKE";
+                    case StationUse.RobotBox: return "BOX";
+                    case StationUse.PodBay: return "PODS";
+                    default: return "";
+                }
+            }
+        }
+        /// <summary>触屏功能键的位置（屏幕坐标，原点左下）：闪避键的正上方。</summary>
+        Rect InteractRect { get { float s = Screen.height * 0.14f; return new Rect(Screen.width - s * 1.3f, s * 1.9f, s, s); } }
 
         /// <summary>去向的面板开着：自己在空间站里、站在运输船跟前、按过 G。走开了就关。面板本身就是原来大厅的那张玩法表（Menu）。</summary>
         bool ShipBoardOpen
@@ -47,7 +78,6 @@ namespace StarStaker.P0c
             get
             {
                 if (!stationLeaveOpen) return false;
-                if (podsOpen) return false;   // 编组运兵舱的面板盖在上面（P0cApp.RobotPods.cs）：这时不画去向的面板
                 int near = phase == Phase.Playing && InStation ? StationNear : -1;
                 if (near < 0 || StationProps.All[near].Use != StationUse.Ship) { stationLeaveOpen = false; return false; }
                 return true;
@@ -77,27 +107,32 @@ namespace StarStaker.P0c
         bool StationPanels(float w, float h)
         {
             ClayStyles();
-            int near = StationNear;
+            int near = StationNear; var use = near < 0 ? StationUse.None : StationProps.All[near].Use;
             if (near < 0) stationLeaveOpen = false;   // 走开了，面板就关
-            if (!stationLeaveOpen) podsOpen = false;
+            if (use != StationUse.PodBay) { podsOpen = false; podDrag = null; }
             if (podsOpen) { PodsPanel(w, h); return false; }
-            if (near < 0 || StationProps.All[near].Use != StationUse.RobotWorks) worksOpen = false;
+            if (use != StationUse.RobotWorks) worksOpen = false;
             if (worksOpen) { RobotWorksPanel(w, h); return false; }
+            if (use != StationUse.RobotBox) boxOpen = false;
+            if (boxOpen) { RobotBoxPanel(w, h); return false; }
             if (near >= 0 && !stationLeaveOpen)
             {
                 string tip;
                 switch (StationProps.All[near].Use)
                 {
                     case StationUse.Ship: tip = T("G: transport ship (choose where to play)", "G：运输船（选去哪里玩）"); break;
-                    case StationUse.Storage: tip = InStationCage ? "" : T("storage box: G changes your gear", "储物箱：按 G 换装备"); break;
+                    case StationUse.Storage: tip = InStationCage ? "" : T("G: storage box (change your gear)", "G：储物箱（换装备）"); break;
                     case StationUse.Bank: tip = T("bank counter: not open yet", "银行柜台：还没开张"); break;
                     case StationUse.Auction: tip = T("auction house: not open yet", "拍卖行：还没开张"); break;
                     case StationUse.StarMap: tip = T("star map: not ready yet", "星图：还没接上"); break;
                     case StationUse.Forge: tip = T("gear forge: not open yet", "装备制造中心：还没开张"); break;
-                    default: tip = T("G: robot works", "G：机器人制造中心"); break;
+                    case StationUse.RobotWorks: tip = T("G: assembly gantry (make robots, buy repair kits)", "G：装配架（造机器人、买修理包）"); break;
+                    case StationUse.RobotBox: tip = T("G: robot box (your finished robots)", "G：制造箱（造好的机器人）"); break;
+                    case StationUse.PodBay: tip = T("G: empty drop pod (load your pods)", "G：空的运兵舱（编组运兵舱）"); break;
+                    default: tip = ""; break;
                 }
                 var r = new Rect(w * 0.5f - 220f, h - 190f, 440f, 30f);
-                if (tip.Length > 0) { Panel(r); GUI.Label(r, tip, inkCentre); }
+                if (tip.Length > 0) { Panel(r); GUI.Label(r, tip, inkCentre); if (GUI.Button(r, GUIContent.none, GUIStyle.none)) StationInteract(); }   // 提示条点一下等于按 G
             }
             return false;
         }

@@ -26,6 +26,9 @@ namespace StarStaker.Sim
 
     public static class ColonyWorld
     {
+        /// <summary>产区在 PvP 里换了主人以后封闭多久（小时）：一个生态狂潮周期（WLD-106、WLD-108：现行周期 30 现实小时）。封闭的时候不能再被打。</summary>
+        public const float PvpClosedHours = 30f;
+
         /// <summary>每颗星球的产区数（WLD-07、41）。</summary>
         public const int Zones = 60;
         /// <summary>

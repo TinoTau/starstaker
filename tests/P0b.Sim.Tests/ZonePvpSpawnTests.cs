@@ -59,6 +59,22 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(-1, s.SpawnChoiceOf(s.SlotOf[d]));
         }
 
+        // 决战的时限到了没有一方被全灭：产区 PvP 是守方赢（见下一条）；规则集写了 PvpTimeoutDraw 的（双船，TPL-R124、R125）是平局——没有赢家
+        [Fact]
+        public void WhenTheShowdownRunsOutARuleSetCanCallItADraw()
+        {
+            var r = MatchRuleSet.Create("pvp-zone", new MatchParams { Seed = 3, Landform = Landform.Plain, TerrainSeed = 1, Party = 1, DynamicJoin = true, LagCompMaxMs = 350f,
+                Tuning = new[] { "Pve.Fort.WeaponsFire=false", "Pve.HurricaneEverySec=100000", "Pve.MatchSec=5", "Pve.PvpShowdownSec=10", "Pve.PvpTimeoutDraw=true" } });
+            Assert.False(MatchRuleSet.Create("pvp-zone").Pve.PvpTimeoutDraw);
+            var s = new Simulation(r);
+            s.JoinPlayer(r.Pve.Defenders, MatchRuleSet.UnitRifle); s.JoinPlayer(r.Pve.Attackers, MatchRuleSet.UnitRifle);
+            for (int k = 0; k < 14 * r.TickHz; k++) s.Step();
+            Assert.True(s.Showdown); Assert.False(s.Ended);
+            for (int k = 0; k < 2 * r.TickHz; k++) s.Step();
+            Assert.True(s.Ended); Assert.Equal(PvePhase.Draw, s.Phase); Assert.Equal(-1, s.Winner);
+            Assert.True(s.MatchOver);
+        }
+
         // 决战（TPL-R99）：开始以后安全区失效——场地带的那几圈撤掉、身上的无敌清零，站在船边的人打得死；决战最多打 PvpShowdownSec，到点没有一方被全灭算守方赢
         [Fact]
         public void InTheShowdownSafeZonesEndAndWhenItsTimeRunsOutTheDefendersWin()

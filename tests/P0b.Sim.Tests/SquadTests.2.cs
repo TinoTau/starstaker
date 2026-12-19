@@ -1,4 +1,4 @@
-// SquadTests 的第 2 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：DualShipIsTheSquadFrameWithRobotsAndPodsNoFlagAndItemsEarnedByKillingEnemyRobots、EachShipHasSeveralSpawnPointsWalledOffFromEachOtherAndAPlayerRespawnsAtTheOneTheyChose、OnceTheMatchIsDecidedPlayersCannotMoveOrAttackAndNobodyTakesDamage、AStraightWalkThatClipsAWallCornerIsNotCalledClearForABody
+// SquadTests 的第 2 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：EachShipHasSeveralSpawnPointsWalledOffFromEachOtherAndAPlayerRespawnsAtTheOneTheyChose、OnceTheMatchIsDecidedPlayersCannotMoveOrAttackAndNobodyTakesDamage、AStraightWalkThatClipsAWallCornerIsNotCalledClearForABody
 using System;
 using System.Collections.Generic;
 using Xunit;
@@ -7,74 +7,21 @@ namespace StarStaker.Sim.Tests
 {
     public partial class SquadTests
     {
-        // 双船（DSH-01 至 06，用户 2026-12-11 17:07）：“就是在小队模式的框架上加机器人（暂时只有临时机器人，不做永久机器人）和运兵舱，胜负只有摧毁和20分钟决战，
-        // 没有占旗。决战玩家没有复活没有平局。双船是击杀对方的机器人获得升级道具”
-        [Fact]
-        public void DualShipIsTheSquadFrameWithRobotsAndPodsNoFlagAndItemsEarnedByKillingEnemyRobots()
-        {
-            var r = MatchRuleSet.Create("dualship-4v4", new MatchParams { Seed = 2, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Squad.ShowdownAtSec=30" } });
-            Assert.True(r.Squad.Active && !r.Squad.HasFlag && r.LandformTerrain && r.Params.DynamicJoin);
-            Assert.Equal("ship,showdown", r.Squad.WinConditions);
-            Assert.True(r.Factions[0].HasPods && r.Factions[1].HasPods);
-            Assert.Equal(100, r.Pods.TotalUnits);                       // 每方 100 台（GDD-06-R001.3）
-            Assert.Equal(0, r.Squad.UpgradeItems); Assert.Equal(1, r.Squad.ItemsPerRobotKill);
-            Assert.True(MatchRuleSet.Create("squad-4v4").Squad.HasFlag);
-            Assert.Equal(8000f, r.Units[MatchRuleSet.UnitShip].MaxShield); Assert.Equal(30000f, MatchRuleSet.Create("squad-4v4").Units[MatchRuleSet.UnitShip].MaxShield);   // 双船的船更脆（DSH-08），不影响小队
-            var s = new Simulation(r); var log = new Log(); s.Events = log;
-            int a = s.JoinPlayer(0, Rifle), b = s.JoinPlayer(1, Rifle);
-            s.Step();
-            Assert.True(s.ShipEntity[0] >= 0 && s.ShipEntity[1] >= 0);
-            Assert.Equal(0, s.UpgradeItems[s.SlotOf[a]]);
-            // 双方各投一舱
-            s.SubmitDeployPod(0, s.E[a].M.Pos, s.E[a].M.Pos); s.SubmitDeployPod(1, s.E[b].M.Pos, s.E[b].M.Pos);
-            Run(s, r.Pods.DropDelaySec + 1.0);
-            Func<int, int> robotOf = f => { for (int i = 0; i < s.Count; i++) if (s.E[i].Kind == EntityKind.Robot && s.E[i].Alive && s.E[i].Deployed && s.E[i].Faction == f) return i; return -1; };
-            int mine = robotOf(0), theirs = robotOf(1);
-            Assert.True(mine >= 0 && theirs >= 0, "the pods did not land");
-            // 击杀对方的机器人：击杀它的玩家得一个道具；机器人打死的、自己人的机器人不给
-            s.Damage(a, 0, 0, theirs, r.Weapons[MatchRuleSet.WeaponEnvironment], 1e9f, 0, 0, -1);
-            Assert.False(s.E[theirs].Alive);
-            Assert.Equal(1, s.UpgradeItems[s.SlotOf[a]]); Assert.Equal(0, s.UpgradeItems[s.SlotOf[b]]);
-            int theirs2 = robotOf(1);
-            s.Damage(mine, 0, 0, theirs2, r.Weapons[MatchRuleSet.WeaponEnvironment], 1e9f, 0, 0, -1);
-            Assert.Equal(1, s.UpgradeItems[s.SlotOf[a]]);
-            // 站在场地正中不算占旗（没有旗）
-            s.E[a].M.Pos = s.FlagPos; s.E[a].M.SafeLeft = 0;
-            Run(s, 3);
-            Assert.Equal(0, s.FlagHeldTicks[0]); Assert.Equal(-1, s.FlagHolder);
-            // 进入决战：在场的机器人全部报废，没投放的运兵舱与充能作废，之后投不出来
-            Assert.True(robotOf(0) >= 0);
-            Run(s, 30);
-            Assert.True(s.Showdown);
-            Assert.Equal(-1, robotOf(0)); Assert.Equal(-1, robotOf(1));
-            int refusedBefore = log.Count(MatchEventType.PodRefused);
-            s.SubmitDeployPod(0, s.E[a].M.Pos, s.E[a].M.Pos);
-            Run(s, r.Pods.DropDelaySec + 1.0);
-            Assert.Equal(-1, robotOf(0));
-            Assert.True(log.Count(MatchEventType.PodRefused) > refusedBefore);
-            Run(s, r.Pods.ChargeIntervalSec + 2.0);
-            s.SubmitDeployPod(0, s.E[a].M.Pos, s.E[a].M.Pos);
-            Run(s, r.Pods.DropDelaySec + 1.0);
-            Assert.Equal(-1, robotOf(0));
-            // 决战里先全灭对方的一方获胜
-            Assert.False(s.Ended);
-            Kill(s, b);
-            s.Step();
-            Assert.True(s.Ended); Assert.Equal(0, s.Winner); Assert.Equal(WinReason.LastStanding, s.WonBy);
-        }
+        // 双船原来在这里有一条（DualShipIsTheSquadFrameWithRobotsAndPodsNoFlagAndItemsEarnedByKillingEnemyRobots：小队的框架加机器人、亲手击杀得道具，DSH-01 至 06）。
+        // 老写法 r498 删了：双船现在是产区 PvP 那一套上的 pvp-dualship，它的测试在 DualShipPvpTests、DualShipEntryTests。
 
         // SQD-11（用户 2026-12-11 17:56）：“给运输船设置多个出生点，相互用掩体隔离，玩家可以选择出生位置，避免被对方包围堵截”
         [Fact]
         public void EachShipHasSeveralSpawnPointsWalledOffFromEachOtherAndAPlayerRespawnsAtTheOneTheyChose()
         {
-            foreach (string name in new[] { "squad-4v4", "dualship-4v4" })
+            foreach (string name in new[] { "pvp-squad", "pvp-dualship" })   // 两种对局用的是同一块对称场地（SquadGround.cs）
                 for (int seed = 1; seed <= 4; seed++)
                 {
                     var r = MatchRuleSet.Create(name, new MatchParams { Seed = seed, DynamicJoin = true, LagCompMaxMs = 350f });
                     var s = new Simulation(r); var t = s.Terrain;
                     Vec2 c = new Vec2(r.ArenaSize * 0.5f, r.ArenaSize * 0.5f);
                     var toFlag = new DistanceField(t.NavN);
-                    toFlag.Build(t, (int)Math.Floor(s.FlagPos.X / t.NavCell), (int)Math.Floor(s.FlagPos.Z / t.NavCell));
+                    toFlag.Build(t, (int)Math.Floor(t.FlagSpot.X / t.NavCell), (int)Math.Floor(t.FlagSpot.Z / t.NavCell));   // 中场（旗的位置是场地定的；双船没有旗，也有这一点）
                     for (int f = 0; f < 2; f++)
                     {
                         var pts = s.SquadSpawns[f];
@@ -92,11 +39,12 @@ namespace StarStaker.Sim.Tests
                         }
                     }
                 }
-            // 选了哪个就在哪个出生；没选过在中间那个；不是己方有的序号不理
+            // 选了哪个就在哪个出生；不是己方有的序号不理。没选过的人去对方玩家最少的那个（第一百五十四节先定的第 6 条；老的小队是中间那个，那一句断言删了）
             Log log; int a, b;
             var sim = Start(out log, out a, out b);
             var mine = sim.SquadSpawns[0];
-            Assert.True((sim.E[a].M.Pos - mine[1]).Len < 2f, "a new player did not start at the middle spawn point");
+            Assert.Equal(-1, sim.SpawnChoiceOf(sim.SlotOf[a]));
+            Assert.Contains(mine, p => (sim.E[a].M.Pos - p).Len < 2f);
             sim.SubmitSpawnChoice(a, 2);
             sim.SubmitSpawnChoice(a, 7);
             Kill(sim, a);
@@ -115,7 +63,7 @@ namespace StarStaker.Sim.Tests
             Log log; int a, b;
             var s = Start(out log, out a, out b);
             s.E[b].M.Pos = s.E[a].M.Pos + new Vec2(3f, 0f); s.E[b].M.SafeLeft = 0; s.E[b].M.InvulnLeft = 0;
-            Kill(s, s.ShipEntity[1]);
+            Kill(s, s.PveShipOf(1));
             s.Step();
             Assert.True(s.Ended && s.MatchOver);
             Vec2 was = s.E[a].M.Pos; float shield = s.E[b].Shield; uint n = 1;

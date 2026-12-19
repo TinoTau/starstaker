@@ -59,5 +59,32 @@ namespace StarStaker.Telemetry.Tests
                 Assert.Equal("guest:a", zones.ColonyOwner(g5));
             }
         }
+
+        // 封闭阶段（WLD-105、106、108）：PvP 里换了主人的产区封闭一个狂潮周期（30 小时），这段时间不能再被打；守住了的不封闭、立即可以再打；
+        // 放弃接管（变回无主）就不封闭了；过了 30 小时自己解开
+        [Fact]
+        public void AZoneThatChangedHandsIsClosedForOneSwarmCycleAndADefendedOneIsNot()
+        {
+            using (var zones = new EstateStore(TempFile("zones-pvp-closed.db"), new[] { "m0", "m1", "m2" }))
+            {
+                var now = new DateTime(2026, 12, 19, 8, 0, 0, DateTimeKind.Utc); zones.Clock = () => now;
+                ZoneId g5 = ColonyWorld.Of("Ganymede", 5), g6 = ColonyWorld.Of("Ganymede", 6);
+                string fort = Blueprints.Fort(MatchRuleSet.Create("pve-zone").Pve.Fort).ToText();
+                zones.Claim(g5, "guest:a", fort, "", new ZoneKeeps { Robots = new string[0], Vehicles = new string[0], Shown = -1 });
+                zones.Claim(g6, "guest:a", fort, "", new ZoneKeeps { Robots = new string[0], Vehicles = new string[0], Shown = -1 });
+                Assert.False(zones.PvpClosed(g5));
+                zones.SettlePvp(g5, fort, null, null);                       // 守住了：不封闭
+                Assert.False(zones.PvpClosed(g5)); Assert.Equal(DateTime.MinValue, zones.ClosedUntil(g5));
+                zones.SettlePvp(g5, fort, null, "guest:b", new[] { 0, 0, 0 });   // 换了主人：封闭 30 小时
+                Assert.Equal(30f, ColonyWorld.PvpClosedHours);
+                Assert.True(zones.PvpClosed(g5)); Assert.Equal(now.AddHours(30), zones.ClosedUntil(g5));
+                Assert.False(zones.PvpClosed(g6));                           // 别的产区不受影响
+                now = now.AddHours(29.9); Assert.True(zones.PvpClosed(g5));
+                now = now.AddHours(0.2); Assert.False(zones.PvpClosed(g5));  // 过了一个周期：解开
+                // 再换一次主人又封闭；新主人放弃接管（变回无主）：不封闭了
+                zones.SettlePvp(g5, fort, null, "guest:a", new[] { 0, 0, 0 }); Assert.True(zones.PvpClosed(g5));
+                Assert.True(zones.Abandon(g5, "guest:a")); Assert.False(zones.PvpClosed(g5));
+            }
+        }
     }
 }

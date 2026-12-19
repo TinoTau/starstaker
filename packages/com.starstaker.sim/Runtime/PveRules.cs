@@ -13,6 +13,7 @@ namespace StarStaker.Sim
         Won = 3,       // 守方胜：首领被击杀，对局立即结束（PVE-01）；产区 PvP 是打掉对方的船、决战里全灭对方
         TimeUp = 4,    // 时间到：首领撤退，堡垒外墙随机损伤（PVE-01）。算防守方胜利（PVE-58）
         Lost = 5,      // 进攻的一方胜：堡垒的八个象限全部被毁（PvE）；产区 PvP 是外墙全毁、决战里守方被全灭
+        Draw = 6,      // 平局：没有哪一方赢（双船：决战的时限到了还没有一方被全灭，TPL-R124、R125）。Winner 是 -1
     }
 
     /// <summary>地貌的招牌事件（WLD-114 至 117、PVE-13）。哪种地貌用哪一个，是 PveRules.Lands 里的数据。</summary>
@@ -166,6 +167,9 @@ namespace StarStaker.Sim
         public float PvpShipSpawnRing = 10f, PvpSpawnSafeRadius = 4f, PvpSpawnQuietRadius = 15f;
         /// <summary>产区 PvP 的决战最多打多久（秒）：到点还没有一方被全灭，算守方赢（TPL-R99；5 分钟是用户举的数）。</summary>
         public float PvpShowdownSec = 300f;
+        // 决战的时限到了、没有一方被全灭：false 是守方赢（产区 PvP，TPL-R99：进攻方没拿下）；true 是平局（双船：没有守方，TPL-R125）。
+        // 决战里同一步双方都被全灭也照这一条（产区 PvP 守方赢，TPL-R11 第 4 条；双船平局）
+        public bool PvpTimeoutDraw;
         /// <summary>这一局把仓库带进来、能当场花素材（建、摆、造、修）：所有 PvE 对局（TPL-R34“所有pve对局都需要把仓库带进对局，PvP 是禁用仓库的”）。</summary>
         public bool Warehouse { get { return Active && !Pvp; } }
         /// <summary>
@@ -180,6 +184,19 @@ namespace StarStaker.Sim
         public bool Ship;
         /// <summary>那艘船归哪个玩家阵营（第九十一节第 3 条）：占领局里归玩家（守方），产区 PvP 里归进攻方。船被打掉，输的是它的主人。</summary>
         public int ShipFaction;
+        /// <summary>
+        /// 对等的坐船 PvP（双船；TPL-R124“双船按产区来，只是排除堡垒建筑的条件”，V0.27.6 第一百四十四、一百四十七节）：两边各一艘船、各记归属，谁都没有堡垒。
+        /// 这一套里的“守方”“进攻方”在这种对局里只是 0 方、1 方的叫法（没有攻守）。
+        /// </summary>
+        public bool ShipEachSide;
+        /// <summary>
+        /// 战术小队（产区 PvP 那一套上的第三张表，TPL-R131；V0.27.6 第一百五十四节）：中场有一面旗，累计占满 Squad.FlagHoldSec 的一方直接赢（SQD-04；圈的大小是 Squad.FlagRadius）。
+        /// </summary>
+        public bool PvpFlag;
+        /// <summary>进场时每人发这么多个肉鸽升级道具，升哪一项自己选（SQD-02；TPL-R78“没有机器人的 PvP 模式是进场就给固定数量的肉鸽元素让玩家自己选择升级”）。0：不发（肉鸽靠机器人掉）。</summary>
+        public int PvpUpgradeItems;
+        /// <summary>f 方有没有自己的运输船：占领局的玩家、产区 PvP 的进攻方、双船的两边。坐船来的一方在自己船边出生、复活，运兵舱只能投在己方单位附近（没有车间可走出来）。</summary>
+        public bool HasShip(int f) { return Ship && (ShipEachSide || f == ShipFaction); }
         /// <summary>运输船周围这么多米算守方的安全区（TPL-R23“还是给30秒无敌吧，和安全区逻辑一样”）：在船边入场、复活后这一圈里无敌，时限是 SafeInvulnSec；走出去、时间到就没有了；无敌时不能出手。</summary>
         public float ShipSafeRadius = 12f;
         /// <summary>地主小队的人数（MatchParams.Party，PVE-63）：全员入场时开战，开战后不再接受加入（PVE-51）。</summary>
@@ -214,6 +231,10 @@ namespace StarStaker.Sim
         public int SpawnTries = 10;            // 地面怪物的出生点要走得到堡垒：最多试这么多个位置
         public float RematchAfterSec = 20f;    // 对局结束后过这么久，服务器自动再开一局（换一个随机种子，在场的人原样入场）。0：不自动再开
         public float HeavyEntryDist = 0f;      // 大于 0：精英与首领不从边界来，直接在离堡垒这么远的地方登场（测试用：不必等它走完半张图）。0：照常
+        // 机器人出手的伤害倍率，按打的是什么分两个数（调平衡的旋钮，V0.27.6 第一百三十六节）：打人和别的单位、打建筑。默认 1，只有产区 PvP 的模版改它
+        public float RobotVsUnitMul = 1f, RobotVsBuildingMul = 1f;
+        // 名单里的机器人（玩家造出来带进对局的，强化没强化都算）护盾上限的底子是临时机器人的这么多倍；强化的再照护盾词条往上加（TPL-R118、R119）。只有产区 PvP 的模版改它
+        public float ForgedRobotShield = 1f;
         public float PvpTestLandingDist = 0f;  // 测试用（大于 0）：产区 PvP 进攻方的船不落在进攻方落点，落在堡垒西边外墙外这么远的地方——一进局投舱就能打起来，不用走半张图。0：照常
         public float LandingDist = 120f;       // 精英与首领：从边界没有陆路可走（群岛涨潮时）就在离堡垒这么远、走得到的地方登场
         public float WallStandOff = 3f;     // 外墙挨打时机器人去守的位置：那一格墙朝外这么远（占位，PVE-124）

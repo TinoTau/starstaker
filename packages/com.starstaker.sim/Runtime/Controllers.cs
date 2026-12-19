@@ -103,7 +103,6 @@ namespace StarStaker.Sim
             if (!me.Alive)
             {
                 // 倒下的时候选下一次的出生点（SQD-11）：挑敌方玩家最少的那个，不往被堵的地方出生
-                if (v.Rules.Squad.Active && me.Deployed && (v.Tick + entity) % v.TickHz == 0) sink.SubmitSpawnChoice(entity, v.QuietestSpawn(diff.SpawnAvoidRadius));
                 return;
             }
             var def = v.Rules.Units[me.Unit];

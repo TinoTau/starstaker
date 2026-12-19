@@ -45,59 +45,59 @@ namespace StarStaker.Telemetry.Tests
             }
         }
 
+        // 战术小队（r503：老写法删了，现在是产区对局那一套上的 pvp-squad）：和双船一样走那一套的结束出口——一条 pve.match、规则集是 pvp-squad；
+        // 每个玩家一条记录，标 squad。老的 squad.match、squad.ship_health 两种记录不再写
         [Fact]
-        public void ASquadMatchLeavesItsOutcomeTheShipCurvesAndARecordPerPlayerAndTheNextMatchIsRecordedSeparately()
+        public void ASquadMatchIsRecordedThroughTheZoneMatchExitWithItsPlayersMarkedSquad()
         {
-            // 船很脆、结束后 3 秒再来一局：几十秒里打完不止一局
-            var rules = MatchRuleSet.Create("squad-4v4", new MatchParams { Seed = 3, DynamicJoin = true, LagCompMaxMs = 350f,
-                Tuning = new[] { "Units.transport-ship.MaxShield=1500", "Squad.RematchAfterSec=3" } });
+            var rules = MatchRuleSet.Create("pvp-squad", new MatchParams { Seed = 5, Party = 2, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Squad.Landforms=flat" } });
             using (var store = new SqliteRecordStore(TempFile("t.db")))
             using (var rec = new Recorder(store))
             {
-                var host = new ArenaHost(rules, 8);
-                var mr = new MatchRecorder(host, rec, "test-build", "default", entity => 0) { ShipSampleSec = 5f };
+                var host = new ArenaHost(rules, 0);
+                var mr = new MatchRecorder(host, rec, "test-build", "default", entity => 0);
                 host.Tap = mr;
+                for (int k = 0; k < 2; k++) for (int f = 0; f < 2; f++) Assert.True(host.Sim.JoinPlayer(f, MatchRuleSet.UnitRifle) >= 0);
                 double now = 0;
-                for (int k = 0; k < 600 * rules.TickHz && host.Rematches < 2; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
-                Assert.True(host.Rematches >= 2, "two squad matches did not finish in ten minutes");
+                for (int k = 0; k < 5 * rules.TickHz; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
+                Assert.True(host.Sim.MatchRunning);
+                host.Sim.Damage(-1, -1, 0, host.Sim.PveShipOf(0), rules.Weapons[MatchRuleSet.WeaponEnvironment], 1e9f, 0, 0, -1);   // 0 方的船被打掉：1 方赢
+                for (int k = 0; k < rules.TickHz; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
+                Assert.True(host.Sim.Ended); Assert.Equal(1, host.Sim.Winner);
                 rec.Flush();
                 Assert.Equal(0, rec.Failed);
-                Assert.Equal(2L, Count(store, "kind='squad.match'"));
-                Assert.Equal(2L, Count(store, "kind='squad.match' AND json_extract(data,'$.reason')='ShipDestroyed' AND json_extract(data,'$.seconds')>0 AND json_extract(data,'$.winner') IN (0,1)"));
-                // 输的一方的船是 0，赢的一方的船还在
-                Assert.Equal(2L, Count(store, "kind='squad.match' AND ((json_extract(data,'$.winner')=0 AND json_extract(data,'$.ship_left_01_1')=0 AND json_extract(data,'$.ship_left_01_0')>0) OR (json_extract(data,'$.winner')=1 AND json_extract(data,'$.ship_left_01_0')=0 AND json_extract(data,'$.ship_left_01_1')>0))"));
-                Assert.True(Count(store, "kind='squad.ship_health' AND json_extract(data,'$.side')=0") >= 2);
-                Assert.Equal(Count(store, "kind='squad.ship_health' AND json_extract(data,'$.side')=0"), Count(store, "kind='squad.ship_health' AND json_extract(data,'$.side')=1"));
-                // 每局 8 名玩家各一条，赢的 4 条
-                Assert.Equal(16L, Count(store, "kind='match.player' AND json_extract(data,'$.mode')='squad'"));
-                Assert.Equal(8L, Count(store, "kind='match.player' AND json_extract(data,'$.mode')='squad' AND json_extract(data,'$.won')=1"));
-                // 两局是两个对局编号
-                Assert.Equal(2L, (long)store.Scalar("SELECT COUNT(DISTINCT match_id) FROM records WHERE kind='squad.match'"));
+                Assert.Equal(0L, Count(store, "kind='squad.match'")); Assert.Equal(0L, Count(store, "kind='squad.ship_health'"));
+                Assert.Equal(1L, (long)store.Scalar("SELECT COUNT(*) FROM records WHERE kind='pve.match' AND rule_set='pvp-squad'"));
+                Assert.Equal(4L, Count(store, "kind='match.player' AND json_extract(data,'$.mode')='squad'"));
+                Assert.Equal(0L, Count(store, "kind='match.player' AND json_extract(data,'$.mode')='dualship'"));
+                Assert.Equal(2L, Count(store, "kind='match.player' AND json_extract(data,'$.mode')='squad' AND json_extract(data,'$.won')=1"));
             }
         }
 
+        // 双船（r498：老写法删了，现在是产区对局那一套上的 pvp-dualship）：打完走的是那一套的结束出口——一条 pve.match、规则集是 pvp-dualship；
+        // 每个玩家一条记录，照旧标 dualship，赢的是哪一方写在里面
         [Fact]
-        public void ADualShipMatchRecordsRobotLossesAndTheItemsEarnedFromThem()
+        public void ADualShipMatchIsRecordedThroughTheZoneMatchExitWithItsPlayersMarkedDualship()
         {
-            // 4 分钟就进决战：机器人全部报废，然后全灭一方
-            var rules = MatchRuleSet.Create("dualship-4v4", new MatchParams { Seed = 5, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Squad.ShowdownAtSec=240", "Squad.RematchAfterSec=0" } });
+            var rules = MatchRuleSet.Create("pvp-dualship", new MatchParams { Seed = 5, Party = 2, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = new[] { "Squad.Landforms=flat" } });
             using (var store = new SqliteRecordStore(TempFile("t.db")))
             using (var rec = new Recorder(store))
             {
-                var host = new ArenaHost(rules, 8);
+                var host = new ArenaHost(rules, 0);
                 var mr = new MatchRecorder(host, rec, "test-build", "default", entity => 0);
                 host.Tap = mr;
+                for (int k = 0; k < 2; k++) for (int f = 0; f < 2; f++) Assert.True(host.Sim.JoinPlayer(f, MatchRuleSet.UnitRifle) >= 0);
                 double now = 0;
-                for (int k = 0; k < 1500 * rules.TickHz && !host.Sim.Ended; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
-                Assert.True(host.Sim.Ended, "the dual-ship match did not finish in 25 minutes");
+                for (int k = 0; k < 5 * rules.TickHz; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
+                Assert.True(host.Sim.MatchRunning);
+                host.Sim.Damage(-1, -1, 0, host.Sim.PveShipOf(1), rules.Weapons[MatchRuleSet.WeaponEnvironment], 1e9f, 0, 0, -1);   // 1 方的船被打掉：0 方赢
+                for (int k = 0; k < rules.TickHz; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
+                Assert.True(host.Sim.Ended); Assert.Equal(0, host.Sim.Winner);
                 rec.Flush();
                 Assert.Equal(0, rec.Failed);
-                Assert.Equal(1L, Count(store, "kind='squad.match'"));
-                // 双方都投过运兵舱、都损失过机器人（进决战时在场的全部报废也算损失）
-                Assert.Equal(1L, Count(store, "kind='squad.match' AND json_extract(data,'$.robots_lost_0')>0 AND json_extract(data,'$.robots_lost_1')>0"));
-                Assert.Equal(1L, Count(store, "kind='squad.match' AND json_extract(data,'$.items_earned_0')<=json_extract(data,'$.robots_lost_1') AND json_extract(data,'$.items_earned_1')<=json_extract(data,'$.robots_lost_0')"));
-                Assert.Equal(8L, Count(store, "kind='match.player' AND json_extract(data,'$.mode')='dualship'"));
-                Assert.Equal(1L, (long)store.Scalar("SELECT COUNT(*) FROM records WHERE kind='squad.match' AND rule_set='dualship-4v4'"));
+                Assert.Equal(0L, Count(store, "kind='squad.match'"));
+                Assert.Equal(1L, (long)store.Scalar("SELECT COUNT(*) FROM records WHERE kind='pve.match' AND rule_set='pvp-dualship'"));
+                Assert.Equal(4L, Count(store, "kind='match.player' AND json_extract(data,'$.mode')='dualship'"));
             }
         }
 

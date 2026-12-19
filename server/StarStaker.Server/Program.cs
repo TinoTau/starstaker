@@ -77,7 +77,7 @@ static partial class Program
     /// 按场地与选项开一个对局宿主（命令行的那一个、--rooms 的每个房间共用）。arena：shell、planet、cylinder，或规则集的名字（station 是空间站）。
     /// 负数、null 表示“没给”：用规则集的默认。选项不合规则集时抛 ArgumentException 并说明原因。
     /// </summary>
-    static ArenaHost MakeHost(string arena, string landform, int terrainSeed, int monsters, int civ, int party, int bots, string[] tuning, float lagComp, float roundSec, int roundsPerTerrain)
+    static ArenaHost MakeHost(string arena, string landform, int terrainSeed, int monsters, int civ, int party, int bots, string[] tuning, float lagComp, float roundSec, int roundsPerTerrain, int seed = -1)
     {
         // 入口的词各对应一个规则集；别的取值就是规则集的名字，不认识的名字由 MatchRuleSet.Create 报错并列出认识的
         var word = MatchEntries.Find(arena);   // 入口的词（shell、planet、cylinder、station……）各对应一个规则集，见 MatchEntries
@@ -88,6 +88,7 @@ static partial class Program
         if (roundsPerTerrain > 0) p.RoundsPerTerrain = roundsPerTerrain;
         if (landform != null) p.Landform = (Landform)Enum.Parse(typeof(Landform), landform, true);
         if (terrainSeed >= 0) p.TerrainSeed = terrainSeed;
+        if (seed >= 0) p.Seed = seed;   // 对局种子（双船：对称地貌按它挑；-1 用规则集默认的）
         if (monsters >= 0) p.Monsters = monsters;
         // 有 PvE 对局的规则集默认开一局 1 级文明的；civ 0 明确不开。没有 PvE 对局的规则集给了文明等级由 MatchRuleSet.Create 报错
         var zoneMatch = MatchRuleSet.Create(ruleSet).Pve;

@@ -2,8 +2,8 @@
 // 名单（SetRoster）在开战前交进来，一方 Pods.TotalUnits 个位置：第 k 个运兵舱投的是第 k×PodSize 到 (k+1)×PodSize-1 个位置，位置空着（null）的是临时机器人。
 // 玩家开局前把仓库里一堆一堆的机器人拖进 10 个运兵舱（TPL-R104），就是在填这张表。
 //   强化   每台各自一份：四项属性、一个 3 级肉鸽维度、一种玩家的主武器（单位是 RobotForge.UnitName 那一个）。没强化的永久机器人和临时的一样。
-//   修理包 被打掉时身上还有修理包：用掉一个，原地修 RobotForge.ReviveSec 秒——这段时间不动、不出手、不受伤害、照样挡路挡子弹（掩体），修完满血（TPL-R88“原地满血复活”）。
-//          没有修理包：退出本局（RosterOut），局外维修以后才能再用。
+//   修理包 被打掉时身上还有修理包：用掉它，原地修 RobotForge.ReviveSec 秒——这段时间不动、不出手、不受伤害、照样挡路挡子弹（掩体），修完满血
+//          （TPL-R88“原地满血复活”；TPL-R108：这是用修理包复活，和玩家下的“维修”指令是两回事）。
 //   决战   临时机器人报废；在场的自有机器人变成打不坏的掩体，到打完为止（GDD-06-R011）。
 // 打完以后服务器按 RosterKitsUsed、RosterOut 扣修理包、收回使用资格（EstateStore.SettleRobots）。
 using System;
@@ -20,7 +20,7 @@ namespace StarStaker.Sim
         public ForgedRobot[] RosterOf(int faction) { return roster != null && roster[faction] != null ? roster[faction] : new ForgedRobot[0]; }
         public int RosterKitsUsed(int faction, int index) { return rosterKitsUsed[faction][index]; }
         public bool RosterOut(int faction, int index) { return rosterOut[faction][index]; }
-        /// <summary>实体 e 正在当掩体（修理中，或者决战里的自有机器人）：不动、不出手、不受伤害。</summary>
+        /// <summary>实体 e 正在当掩体（用了修理包、修理中，或者决战里的自有机器人）：不动、不出手、不受伤害。</summary>
         public bool Covering(int e) { return coverUntil != null && coverUntil[e] > Tick; }
         /// <summary>实体 e 身上还有几个修理包（不是名单里的机器人是 0）。</summary>
         public int KitsLeft(int e) { return kitsLeft != null ? kitsLeft[e] : 0; }
@@ -92,7 +92,7 @@ namespace StarStaker.Sim
             return true;
         }
 
-        /// <summary>每一步：当掩体的钉在原地；修好了的满血、不再是掩体。</summary>
+        /// <summary>每一步：当掩体的钉在原地；用修理包修好了的满血、不再是掩体。</summary>
         void StepRoster()
         {
             if (roster == null) return;

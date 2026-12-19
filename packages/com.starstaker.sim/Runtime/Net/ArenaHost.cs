@@ -98,7 +98,7 @@ namespace StarStaker.Sim.Net
                 throw new InvalidOperationException("rule set '" + rules.Name + "' has more units, weapons, factions or terrain templates than one byte on the wire can name");
             WantedBots = bots;
             // 产区（生成出来的地形）里的陪练机器人绕开墙、深水与崖壁走；守堡垒的对局里它们绕着堡垒巡逻
-            botDiff.Pathfind = rules.LandformTerrain || rules.Squad.Active; // 战术小队：目标（旗、对方的船）在随机墙的另一头，直走会顶在墙上
+            botDiff.Pathfind = rules.LandformTerrain;   // 对称地貌（小队、双船）也是生成出来的地形：目标（旗、对方的船）在随机墙的另一头，直走会顶在墙上
             if (rules.Pve.Active) { botDiff.RoamSpread = rules.Pve.Fort.HalfSize + SparringPatrolOutside; botDiff.EvadeWindupRange = SparringEvadeRange; botDiff.LeashRange = PveBotLeash(rules); botDiff.UseGrowth = true; }   // 代打队友与机器人同一个追踪范围（ARC-R469）
             StartSimulation();
         }
@@ -117,14 +117,6 @@ namespace StarStaker.Sim.Net
             // 每一个会有机器人的一方都有一个自动指挥（PVE-122）：PvE 守堡垒的一方，以及有运兵舱的各方。不管有没有机器人玩家都有
             for (int f = 0; f < Rules.Factions.Length; f++)
                 if (Rules.Factions[f].HasPods || (Rules.Pve.Active && f == Rules.Pve.Defenders)) AddController(new RobotCommander(), f);
-            // 双船：一方全是代打时由一个指挥替他们投运兵舱；这一方有真人就留给真人投（占位：真人与代打怎么分工没有定）
-            if (Rules.Squad.Active)
-                for (int f = 0; f < Rules.Factions.Length; f++)
-                {
-                    if (!Rules.Factions[f].HasPods) continue;
-                    int side = f;
-                    AddController(new BotCommander(-1, new Vec2(Rules.ArenaSize * 0.5f, Rules.ArenaSize * 0.5f)) { Enabled = () => !HumanOn(side) }, f);
-                }
             AddPvpCommanders();
         }
 

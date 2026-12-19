@@ -1,7 +1,9 @@
 // PvP 机器人在客户端的界面（V0.27.6 第一百一十九节；TPL-R98、R101、R102、R104）。规矩和价目在模拟包的 RobotForge，存档和扣素材在服务器（/robots），这里只是界面。
-//   制造中心（空间站里走到机器跟前按 G）：两个大按钮——造一台（主武器随机，TPL-R105）、买修理包。造好的进仓库，这里不列清单。
-//   机器人仓库：一堆一堆的格子（没强化的按主武器一堆，强化的按主武器加词条一堆，要修的另一堆，一堆最多 100 台）；点一堆可以强化一台、拆一台、修一台。
-//   编组运兵舱（P0cApp.RobotPods.cs）：把一堆一堆拖进 10 个运兵舱。
+//   三件能互动的东西都在空间站的机器人制造中心里（TPL-R136、R137），走到跟前用交互键 G 打开各自的界面：
+//   装配架（这个文件）：两个大按钮——造一台（主武器随机，TPL-R105）、买修理包。造好的进制造箱，这里不列清单（TPL-R104）。
+//   制造箱（P0cApp.RobotBox.cs）：一堆一堆的格子（没强化的按主武器一堆，强化的按主武器加词条一堆，要修的另一堆，一堆最多 100 台）；点一堆可以强化一台、拆一台、修一台。
+//   空的运兵舱（P0cApp.RobotPods.cs）：把一堆一堆拖进 10 个运兵舱。
+//   读表、分堆、一堆的格子（ReadWorks、RobotStack、StackText、StackTile）只有这里一份，三个界面都用。
 using System.Collections.Generic;
 using StarStaker.Sim;
 using UnityEngine;
@@ -13,16 +15,16 @@ namespace StarStaker.P0c
         /// <summary>仓库里的一堆（RobotForge.StackKey 相同的机器人，最多 RobotForge.StackMax 台）。</summary>
         sealed class RobotStack { public string Key; public ForgedRobot Sample; public readonly List<long> Ids = new List<long>(); }
 
-        bool worksOpen; int worksView;                    // 面板开着；0 制造、1 机器人仓库
+        bool worksOpen;                                   // 装配架的面板开着
         string worksMsg = "";                             // 上一次的结果：服务器说的话，或者“造出了一台……”
         int[] worksStock = new int[0]; int worksKits;     // 仓库里的素材数、修理包数
         readonly List<ForgedRobot> worksRobots = new List<ForgedRobot>();
         readonly List<RobotStack> worksStacks = new List<RobotStack>();
         int worksPart = MatchRuleSet.MatTail;             // 强化用哪种部位材料
-        string worksPick;                                 // 仓库里点中的那一堆
+        string worksPick;                                 // 制造箱里点中的那一堆
         long worksNewest = -1;                            // 上一次看到的最大编号（认出刚造出来的那台）
 
-        void ToggleRobotWorks() { worksOpen = !worksOpen; worksView = 0; worksMsg = ""; worksPick = null; if (worksOpen) WorksAsk("GET", "/robots", "", null); }
+        void ToggleRobotWorks() { worksOpen = !worksOpen; worksMsg = ""; if (worksOpen) WorksAsk("GET", "/robots", "", null); }
 
         /// <summary>向服务器要一次：成功就照它回的整张表更新（said 不是 null 时交给它写一句结果），不成就把它说的话写在面板上。</summary>
         void WorksAsk(string method, string path, string query, System.Func<string> said)
@@ -71,20 +73,20 @@ namespace StarStaker.P0c
             ForgedRobot last = null; foreach (var r in worksRobots) if (last == null || r.Id > last.Id) last = r;
             if (last == null || last.Id <= worksNewest) return "";
             worksNewest = last.Id;
-            return T("made a ", "造出了一台 ") + KindZh(last) + T(" robot: it is in the robot warehouse", " 机器人，放进机器人仓库了");
+            return T("made a ", "造出了一台 ") + KindZh(last) + T(" robot: it is in the robot box", " 机器人，放进制造箱了");
         }
 
         void RobotWorksPanel(float w, float h)
         {
-            var box = new Rect(w * 0.5f - 300f, 70f, 600f, Mathf.Min(h - 120f, 520f));
+            var box = new Rect(w * 0.5f - 300f, 70f, 600f, Mathf.Min(h - 120f, 300f));
             Panel(box);
             GUILayout.BeginArea(new Rect(box.x + 16f, box.y + 12f, box.width - 32f, box.height - 24f));
             GUILayout.BeginHorizontal();
-            GUILayout.Label(worksView == 0 ? T("ROBOT WORKS", "机器人制造中心") : T("ROBOT WAREHOUSE", "机器人仓库"), inkBig);
-            if (GUILayout.Button(worksView == 0 ? T("robot warehouse (", "机器人仓库（") + worksRobots.Count + T(")", " 台）") : T("back to making", "回制造"), GUILayout.Width(190f), GUILayout.Height(32))) { worksView = 1 - worksView; worksPick = null; worksMsg = ""; }
+            GUILayout.Label(T("ROBOT WORKS", "机器人制造中心"), inkBig);
             if (GUILayout.Button(T("close", "关上"), GUILayout.Width(80f), GUILayout.Height(32))) worksOpen = false;
             GUILayout.EndHorizontal();
-            if (worksView == 0) WorksMakeView(); else WorksStoreView(box.width - 32f);
+            WorksMakeView();
+            GUILayout.Label(T("finished robots are in the robot box beside this: ", "造好的在旁边的制造箱里：") + worksRobots.Count + T("", " 台"), ink);
             if (worksMsg.Length > 0) GUILayout.Label(worksMsg, inkBold);
             GUILayout.EndArea();
         }
@@ -100,49 +102,21 @@ namespace StarStaker.P0c
                 WorksAsk("POST", "/robots/make", "", WorksMade);
             }
             GUILayout.Space(6);
-            if (GUILayout.Button(T("BUY A REPAIR KIT (core x", "买一个修理包（高级素材 x") + RobotForge.KitCore + T(")", "）"), GUILayout.Height(48))) WorksAsk("POST", "/robots/kit", "", () => T("bought: put kits on robots when you load the pods before a PvP match", "买好了：PvP 开局前编组运兵舱时装到机器人身上"));
+            if (GUILayout.Button(T("BUY A REPAIR KIT (core x", "买一个修理包（高级素材 x") + RobotForge.KitCore + T(")", "）"), GUILayout.Height(48))) WorksAsk("POST", "/robots/kit", "", () => T("bought: put kits on robots at the empty drop pod beside this", "买好了：到旁边的运兵舱编组时装到机器人身上"));
         }
 
-        /// <summary>画一堆的格子（按钮）；返回这一下是不是点了它。</summary>
-        bool StackTile(Rect r, RobotStack s, int count, bool picked)
+        /// <summary>
+        /// 画一堆的格子：两行字，数量写在右上角（右下角会压住第二行词条）。picked 涂黄，faded 变淡（拿空了）。
+        /// clickable：当按钮画，返回这一下是不是点了它；不是的话只画（编组面板里要自己接按下和松手，才拖得动）。
+        /// </summary>
+        bool StackTile(Rect r, RobotStack s, int count, bool picked, bool faded, bool clickable)
         {
-            var old = GUI.color; if (picked) GUI.color = new Color(1f, 0.9f, 0.5f);
-            bool hit = GUI.Button(r, StackText(s.Sample));
+            var old = GUI.color; if (picked) GUI.color = new Color(1f, 0.9f, 0.5f); else if (faded) GUI.color = new Color(1f, 1f, 1f, 0.45f);
+            bool hit = false;
+            if (clickable) hit = GUI.Button(r, StackText(s.Sample)); else GUI.Box(r, StackText(s.Sample), GUI.skin.button);
             GUI.color = old;
-            GUI.Label(new Rect(r.xMax - 40f, r.y + 2f, 38f, 20f), "x" + count, inkBold);   // 数量写在右上角：右下角会压住第二行词条
+            GUI.Label(new Rect(r.xMax - 40f, r.y + 2f, 38f, 20f), "x" + count, inkBold);
             return hit;
-        }
-
-        /// <summary>机器人仓库：一堆一格。点一堆，下面出“拆一台”“修一台”。</summary>
-        void WorksStoreView(float width)
-        {
-            if (worksStacks.Count == 0) { GUILayout.Label(T("empty: make robots at the works", "空的：到制造那一页造"), ink); return; }
-            const float tw = 136f, th = 64f; int perRow = Mathf.Max(1, (int)(width / (tw + 6f)));
-            var area = GUILayoutUtility.GetRect(width, ((worksStacks.Count + perRow - 1) / perRow) * (th + 6f));
-            for (int i = 0; i < worksStacks.Count; i++)
-            {
-                var s = worksStacks[i];
-                if (StackTile(new Rect(area.x + (i % perRow) * (tw + 6f), area.y + (i / perRow) * (th + 6f), tw, th), s, s.Ids.Count, worksPick == s.Key)) worksPick = worksPick == s.Key ? null : s.Key;
-            }
-            var pick = worksStacks.Find(x => x.Key == worksPick);
-            // 强化用哪种首领部位材料（TPL-R91）：点一堆没强化的，再点“强化一台”——主武器不变，词条和肉鸽维度随机，不能重来
-            GUILayout.Label(T("enhance with (chief part, 1 each):", "强化用的首领部位材料（一次 1 份）："), ink);
-            GUILayout.BeginHorizontal();
-            for (int m = MatchRuleSet.MatCrest; m <= MatchRuleSet.MatTail; m++)
-                if (GUILayout.Toggle(worksPart == m, ShortMaterial(m) + " " + WorksHave(m), GUI.skin.button, GUILayout.Height(28))) worksPart = m;
-            GUILayout.EndHorizontal();
-            if (pick == null) { GUILayout.Label(T("tap a stack: enhance, dismantle or repair one of it", "点一堆：强化一台、拆一台、修一台"), ink); return; }
-            var one = pick.Sample; long last = pick.Ids[pick.Ids.Count - 1];
-            bool back = one.Enhanced && RobotForge.IsPartMaterial(one.Part);
-            GUILayout.BeginHorizontal();
-            if (!one.Enhanced && one.Usable && GUILayout.Button(T("ENHANCE ONE (random, cannot be redone)", "强化一台（随机，不能重来）"), GUILayout.Height(40)))
-                WorksAsk("POST", "/robots/enhance", "&id=" + last + "&material=" + MaterialNames[worksPart], () => { var r = worksRobots.Find(x => x.Id == last); return r == null ? "" : T("enhanced: ", "强化出了：") + StackText(r).Replace("\n", "  "); });
-            // 拆解只退强化用的那份部位材料（TPL-R102）；同一堆里各台用的材料可能不同，退的是拆掉那台用的
-            if (GUILayout.Button(T("DISMANTLE ONE", "拆一台") + (back ? T(" (back: 1 part material)", "（退 1 份部位材料）") : T(" (nothing back)", "（什么都不退）")), GUILayout.Height(40)))
-                WorksAsk("POST", "/robots/dismantle", "&id=" + last, () => T("dismantled one", "拆掉了一台"));
-            if (!one.Usable && GUILayout.Button(T("REPAIR ONE (hide x", "修一台（普通素材 x") + RobotForge.RepairCommon + T(")", "）"), GUILayout.Height(40)))
-                WorksAsk("POST", "/robots/repair", "&id=" + last, () => T("repaired one", "修好了一台"));
-            GUILayout.EndHorizontal();
         }
 
         // ---- 对局里：原地修理中、决战里当掩体的机器人（Pve.Roster.cs）。服务器只发一条 RobotRepair 事件，这里记下它修到什么时候 ----
@@ -161,8 +135,8 @@ namespace StarStaker.P0c
         {
             { "rifle",   new WeaponProp { Offset = new Vector3(0.65f, 0.95f, 0f),    Size = new Vector3(0.9f, 0.12f, 0.12f),  Color = new Color(0.16f, 0.17f, 0.2f) } },    // 步枪：朝前一根深色细管
             { "laser",   new WeaponProp { Offset = new Vector3(0.8f, 0.95f, 0f),     Size = new Vector3(1.3f, 0.1f, 0.1f),    Color = new Color(0.25f, 0.9f, 1f) } },       // 激光：更长的青色细管
-            { "grenade", new WeaponProp { Offset = new Vector3(0.45f, 1.1f, 0f),     Size = new Vector3(0.55f, 0.3f, 0.3f),   Color = new Color(0.45f, 0.55f, 0.2f) } },    // 榴弹：又短又粗的橄榄色炮筒
-            { "sword",   new WeaponProp { Offset = new Vector3(0.55f, 0.9f, 0.5f),   Size = new Vector3(1.2f, 0.08f, 0.22f),  Color = new Color(0.88f, 0.9f, 0.95f) } },    // 剑：身侧朝前的一片银色
+            { "grenade", new WeaponProp { Offset = new Vector3(0.45f, 1.1f, 0f),     Size = new Vector3(0.75f, 0.42f, 0.42f), Color = new Color(0.5f, 0.62f, 0.15f) } },    // 榴弹：又短又粗的橄榄色炮筒
+            { "sword",   new WeaponProp { Offset = new Vector3(0.55f, 0.9f, 0.5f),   Size = new Vector3(1.5f, 0.1f, 0.36f),   Color = new Color(0.95f, 0.97f, 1f) } },    // 剑：身侧朝前的一片银色
             { "hammer",  new WeaponProp { Offset = new Vector3(0.4f, 1.55f, 0.45f),  Size = new Vector3(0.5f, 0.42f, 0.65f),  Color = new Color(0.85f, 0.5f, 0.2f) } },     // 锤：举在肩上的一块橙色锤头
         };
 

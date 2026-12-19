@@ -36,9 +36,8 @@ namespace StarStaker.Sim
         {
             if (t.Ground == GroundKind.Level) return SidePlace.LevelMark;      // 关卡：起点、检查点、能量站
             var side = f < t.Sides.Length ? t.Sides[f] : null;
-            if (side != null && (side.Role == SideRole.Visit || (side.Ship && t.Ground == GroundKind.Zone))) return SidePlace.OwnShip;   // 访客、带着运输船到产区上的：船旁边
+            if (side != null && (side.Role == SideRole.Visit || side.Ship)) return SidePlace.OwnShip;   // 访客、带着运输船来的（到产区上的、双船的两边）：船旁边。老的小队那一套自己选出生点，在下面
             if (side != null && side.Role == SideRole.Defend) return SidePlace.CommandRoom; // 守方：指挥室（没有就是堡垒中心、产区的出生点）
-            if (t.Win == WinKind.Squad) return SidePlace.SquadSpawn;           // 小队、双船：自己选的出生点
             for (int z = 0; z < r.Zones.Count; z++) if ((r.Zones[z].Flags & ZoneFlags.SafeZone) != 0 && r.Zones[z].Owner == f) return SidePlace.SafeZone;   // 有己方安全区的：安全区（笼子的红门蓝门）
             return SidePlace.Spawn;                                            // 对等的各方、访客到站：出生点
         }
@@ -89,7 +88,7 @@ namespace StarStaker.Sim
                 case GroundKind.Mirrored:
                     // 平地上的地貌，生成半张、另一半对称（SQD-09、SQD-13）：旗、船、出生点都由场地定（Terrain.LoadZone）
                     r = Base(t.Name, t.Size);
-                    r.LandformTerrain = true;
+                    r.LandformTerrain = true; r.MirroredGround = true;
                     break;
                 case GroundKind.Walls:
                     // 平地，随机墙段
@@ -190,17 +189,25 @@ namespace StarStaker.Sim
         static void ContestStep(MatchRuleSet r, MatchTemplate t)
         {
             if (t.OpenJoin) r.DynamicJoin = true;   // 联网的玩法：座位开局是空的，玩家握手后入场
-            // 产区对局：主动 PvE（PVE-01 起，文明等级 MatchParams.CivLevel 大于 0 时开），和产区 PvP（地主守、别的玩家乘船攻；第九十一节）——同一套
-            bool zonePvp = t.Ground == GroundKind.Zone && t.Contest == ContestKind.Pvp;
-            if (t.Contest == ContestKind.Pve || zonePvp)
+            // 产区对局这一套：主动 PvE（PVE-01 起，文明等级 MatchParams.CivLevel 大于 0 时开），和坐船来打的 PvP——
+            // 产区 PvP（地主守、别的玩家乘船攻；第九十一节）、双船（对称地貌上两边都乘船、都没有堡垒；TPL-R124，第一百四十四、一百四十七节）
+            bool shipPvp = ShipPvp(t), even = shipPvp && t.Ground != GroundKind.Zone;
+            if (even)
+            {
+                if (t.Sides.Length != 2 || !t.Sides[0].Ship || !t.Sides[1].Ship) throw new ArgumentException("template '" + t.Name + "': PvP by ship away from a zone is two equal sides, each with its own transport ship");
+                r.Pve.Enabled = true; r.Pve.Ship = true; r.Pve.ShipEachSide = true;
+                r.Pve.Defenders = 0; r.Pve.Attackers = 1;                        // 没有攻守：只是 0 方、1 方在这一套里的叫法
+                r.Pve.Fort.Layout = Forts.None; r.Pve.HasLandlord = false;       // 没有堡垒、不是谁的产区（打完没有产权变化，TPL-R125）
+            }
+            else if (t.Contest == ContestKind.Pve || shipPvp)
             {
                 r.Pve.Enabled = true;
                 for (int f = 0; f < t.Sides.Length; f++)
                 {
                     var side = t.Sides[f];
-                    if (side.Ship && side.Role == (zonePvp ? SideRole.Attack : SideRole.Defend)) { r.Pve.Ship = true; r.Pve.ShipFaction = f; }   // 船归带它来的那一方
-                    if (zonePvp && side.Role == SideRole.Defend) r.Pve.Defenders = f;
-                    if (zonePvp && side.Role == SideRole.Attack) r.Pve.Attackers = f;
+                    if (side.Ship && side.Role == (shipPvp ? SideRole.Attack : SideRole.Defend)) { r.Pve.Ship = true; r.Pve.ShipFaction = f; }   // 船归带它来的那一方
+                    if (shipPvp && side.Role == SideRole.Defend) r.Pve.Defenders = f;
+                    if (shipPvp && side.Role == SideRole.Attack) r.Pve.Attackers = f;
                 }
             }
             switch (t.Win)
@@ -214,18 +221,19 @@ namespace StarStaker.Sim
                     r.RoundsPerTerrain = 10;     // MAP-04
                     r.RemoveOnConsecutiveGolden = true; // ARE-21
                     break;
-                case WinKind.Squad:
-                    // 战术小队那一套：一局定胜负；怎么算赢由 t.WinConditions 给（不给是小队默认的）
-                    r.PlayersRespawn = true; r.RespawnSec = 10f;
-                    r.Squad.Active = true;
-                    if (t.WinConditions != null) r.Squad.WinConditions = t.WinConditions;
-                    r.WinEvaluator = "squad";
-                    break;
                 case WinKind.None:
                     r.WinEvaluator = "none";   // 到终点不结束对局：后面的人还能接着到（ARC-R188）；离开靠玩家自己点按钮
                     r.PlayersRespawn = true; r.RespawnSec = r.Inner.RetrySec;
                     break;
             }
+        }
+
+        /// <summary>坐船来打的 PvP（接在产区对局那一套上）：有一方带着运输船、胜负不是八角笼回合也不是老的小队那一套。产区上是“地主守、别人乘船攻”，别处是双船。</summary>
+        public static bool ShipPvp(MatchTemplate t)
+        {
+            if (t.Contest != ContestKind.Pvp || t.Win != WinKind.Default) return false;
+            foreach (var side in t.Sides) if (side.Ship) return true;
+            return false;
         }
 
         // ---------------- 三 双方 ----------------

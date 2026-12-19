@@ -183,7 +183,6 @@ namespace StarStaker.Sim.Net
                 }
             }
             var cmd = InputCmd.From(move, aimRad, buttons, lunge).WithVertical(moveY, pitchRad, autoPitch).WithLungePitch(lungePitch);
-            if (Growth.Squad && Growth.SquadWinner >= 0) cmd = cmd.Idle();   // 分出胜负之后不能再操作人物（SQD-12）：与服务器执行的同一条
             if (Alive) cmd = PlayerMotor.GateFlask(cmd, Shield, OwnMaxShield);   // 满护盾不喝血瓶（EQP-51）：与服务器同一个函数
             uint seq = nextSeq++;
             if (Alive)

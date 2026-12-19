@@ -51,8 +51,9 @@ namespace StarStaker.Sim.Tests
             foreach (string name in MatchRuleSet.Names)
             {
                 var t = MatchRuleSet.TemplateOf(name); var r = MatchRuleSet.Create(name);
-                Assert.Equal(t.Contest == ContestKind.Pve || (t.Ground == GroundKind.Zone && t.Contest == ContestKind.Pvp), r.Pve.Enabled);   // 产区对局：主动 PvE，和产区 PvP（r442，同一套）
-                Assert.Equal(t.Win == WinKind.Squad, r.Squad.Active);
+                bool shipPvp = t.Contest == ContestKind.Pvp && t.Win == WinKind.Default && Array.Exists(t.Sides, side => side.Ship);   // 坐船来打的 PvP：产区 PvP（r442），双船的新写法 pvp-dualship（r494）
+                Assert.Equal(shipPvp, name == "pvp-zone" || name == "pvp-dualship" || name == "pvp-squad");   // 小队的新写法（r499）
+                Assert.Equal(t.Contest == ContestKind.Pve || shipPvp, r.Pve.Enabled);   // 产区对局：主动 PvE，和坐船来打的 PvP（同一套）
                 if (t.Win == WinKind.None) Assert.Equal("none", r.WinEvaluator);
                 if (t.Win == WinKind.CageRounds) { Assert.Equal(180f, r.RoundSec); Assert.Equal(10, r.RoundsPerTerrain); }
                 Assert.Equal(t.OpenJoin, r.DynamicJoin);

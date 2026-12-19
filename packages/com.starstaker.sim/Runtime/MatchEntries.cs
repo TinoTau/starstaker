@@ -47,6 +47,8 @@ namespace StarStaker.Sim
         public MatchTemplate Template { get { return Name == EntryName.Fixed || Name == EntryName.VehicleYard ? MatchRuleSet.TemplateOf(RuleSet) : null; } }
         /// <summary>产区数据能不能换（模版的产区数据是“内置的那一座”）：换成自己的产区（zone=mine）、自己存的一座堡垒（fort=）。</summary>
         public bool ZoneSwappable { get { var t = Template; return t != null && t.Ground == GroundKind.Zone && t.Zone == ZoneSource.BuiltIn; } }
+        /// <summary>坐船来打的 PvP（产区 PvP、双船）：房间按对手档案补代打（foe=、ally=、party=、humans=），可以带自己造的机器人（robots=、kits=）。</summary>
+        public bool ShipPvp { get { var t = Template; return t != null && MatchRuleSet.ShipPvp(t); } }
         /// <summary>是不是可以换产区数据的主动 PvE（调参文件对它生效；不是谁的产区时没有地主）。</summary>
         public bool ZonePve { get { return ZoneSwappable && Template.Contest == ContestKind.Pve; } }
     }
@@ -67,8 +69,8 @@ namespace StarStaker.Sim
             Fixed("airfort", AirFortScene.RuleSet),               // 空中堡垒的演示场景（ARC-R434）
             Fixed("landruin", LandingScene.RuinRules),            // 运输船落点的两个测试场景（STN-R44）
             Fixed("landfull", LandingScene.FullRules),
-            Fixed("squad", "squad-4v4"),                          // 战术小队
-            Fixed("dualship", "dualship-4v4"),                    // 双船
+            Fixed("squad", "pvp-squad"),                          // 战术小队：产区 PvP 那一套上的第三张表（第一百五十四、一百五十五节）
+            Fixed("dualship", "pvp-dualship"),                    // 双船：产区 PvP 那一套上的第二张表（第一百四十七、一百四十八节）
             Fixed("solidyard", "solid-yard"),
             new MatchEntry { Key = "vehicleyard", Name = EntryName.VehicleYard, RuleSet = "vehicle-yard" },   // 载具试验场；vehicle= 多停一辆
             Fixed("innerside", "inner-side-test"), Fixed("innerpuzzle", "inner-puzzle-test"), Fixed("innerbox", "inner-box-test"),

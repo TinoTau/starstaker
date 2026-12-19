@@ -158,7 +158,7 @@ namespace StarStaker.P0c
             var rules = core.Rules;
             var g = core.Growth;
             int hz = rules.TickHz, left = pv.TicksLeft / hz;
-            bool over = pv.Phase == PvePhase.Won || pv.Phase == PvePhase.Lost || pv.Phase == PvePhase.TimeUp;
+            bool over = pv.Phase == PvePhase.Won || pv.Phase == PvePhase.Lost || pv.Phase == PvePhase.TimeUp || pv.Phase == PvePhase.Draw;
             if (Event.current.type == EventType.Repaint) ChiefNames(w, h);   // 先画：首领走到面板后面时，头顶的名字被面板盖住，不压在面板的字上（r345）
 
             // ---- 左上：对局状态 ----
@@ -175,12 +175,12 @@ namespace StarStaker.P0c
                     : pv.Phase == PvePhase.Swarm ? "in " + Clock(Mathf.Max(0, left - (int)rules.Pve.BossLastSec)) : pv.Phase == PvePhase.Boss ? "ON THE FIELD" : pv.Phase == PvePhase.None ? "waiting" : "-");
                 Row(24f, ref y, 220f, T("monsters", "怪物"), pv.Monsters.ToString());
             }
-            Row(24f, ref y, 220f, T("robots", "机器人"), pv.Robots + " / " + rules.Pods.TotalUnits + (rules.Pve.Pvp ? T("   pods ", "   可投 ") : "   pod ") + pv.PodWaiting);
+            if (!SquadMatch) Row(24f, ref y, 220f, T("robots", "机器人"), pv.Robots + " / " + rules.Pods.TotalUnits + (rules.Pve.Pvp ? T("   pods ", "   可投 ") : "   pod ") + pv.PodWaiting);   // 小队没有机器人：这一行是旗（ZonePvpRows）
 
             // ---- 顶部居中：堡垒的八个象限；首领在场时每只一条血条 ----
             const float BossBarStep = 40f;   // 每条首领血条（名字一行、条一行）占多高
             float cx = w * 0.5f - 260f;
-            if (!(rules.Pve.Pvp && !PvpDefending))   // 产区 PvP 的进攻方不看这一条（TPL-R89“3不留”）：左上角的“外墙 N / M”够了
+            if (!(rules.Pve.Pvp && !PvpHoldsFort))   // 产区 PvP 的进攻方不看这一条（TPL-R89“3不留”）：左上角的“外墙 N / M”够了；双船两边都没有堡垒，也不看
             {
             Panel(new Rect(cx, 12f, 520f, 54f + bars * BossBarStep));
             // 每栋数一遍：自己这边立着几栋、共几栋（土著的不算）；土著的外墙、设施各还有几栋没拿下（Simulation.NativeBuildingTaken，和胜负同一条）
@@ -263,7 +263,7 @@ namespace StarStaker.P0c
             // ---- 右下：按键提示与小地图 ----
             Panel(new Rect(w - 196f, h - 300f, 184f, 92f));
             GUI.Label(new Rect(w - 184f, h - 294f, 170f, 20f), T("Tab  hold: free mouse, stats", "Tab  按住：松开鼠标、计分"), ink);
-            GUI.Label(new Rect(w - 184f, h - 276f, 170f, 20f), rules.Pve.Pvp ? T("B  drop a pod here", "B  运兵舱投到脚下") : T("B  beacon here", "B  在此放信标"), ink);
+            if (!SquadMatch) GUI.Label(new Rect(w - 184f, h - 276f, 170f, 20f), rules.Pve.Pvp ? T("B  drop a pod here", "B  运兵舱投到脚下") : T("B  beacon here", "B  在此放信标"), ink);
             ZonePvpButtons(w, h);
             GUI.Label(new Rect(w - 184f, h - 258f, 170f, 20f), T("4 5 6  level secondary", "4 5 6  升级副武器"), ink);
             GUI.Label(new Rect(w - 184f, h - 240f, 170f, 20f), T("7 8 9  drop element   V view", "7 8 9  丢下元素   V 视角"), ink);
@@ -288,13 +288,13 @@ namespace StarStaker.P0c
                 if (g.Seen && g.Materials != null)
                     for (int k = 0; k < g.Materials.Length && k < rules.Materials.Length; k++) if (g.Materials[k] > 0) list += (list.Length > 0 ? "    " : "") + rules.Materials[k] + " x" + g.Materials[k];
                 if (g.Seen && g.Coins > 0) list += (list.Length > 0 ? "    " : "") + T("coins x", "货币 x") + g.Coins;
-                Panel(new Rect(w * 0.5f - 300f, h * 0.3f, 600f, 124f));
+                Panel(new Rect(w * 0.5f - 300f, h * ResultTop, 600f, 124f));
                 var a0 = inkBig.alignment; inkBig.alignment = TextAnchor.MiddleCenter;
-                GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 10f, 580f, 30f), text, inkBig);
+                GUI.Label(new Rect(w * 0.5f - 290f, h * ResultTop + 10f, 580f, 30f), text, inkBig);
                 inkBig.alignment = a0;
-                GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 42f, 580f, 20f), T("kills ", "击杀 ") + pv.Kills + T("    energy animals ", "    能源动物 ") + pv.Captured + (rules.Pve.RematchAfterSec > 0f ? T("    next match in about ", "    下一局约 ") + rules.Pve.RematchAfterSec + " s" : ""), inkCentre);
+                GUI.Label(new Rect(w * 0.5f - 290f, h * ResultTop + 42f, 580f, 20f), T("kills ", "击杀 ") + pv.Kills + T("    energy animals ", "    能源动物 ") + pv.Captured + (rules.Pve.RematchAfterSec > 0f ? T("    next match in about ", "    下一局约 ") + rules.Pve.RematchAfterSec + " s" : ""), inkCentre);
                 if (rules.Pve.Pvp) ZonePvpAfter(w, h);
-                else GUI.Label(new Rect(w * 0.5f - 290f, h * 0.3f + 66f, 580f, 50f), T("materials in your pack (they go to your warehouse when the match ends): ", "背包里的素材（结算时带回你的仓库）：") + (list.Length > 0 ? list : T("none", "无")), ink);
+                else GUI.Label(new Rect(w * 0.5f - 290f, h * ResultTop + 66f, 580f, 50f), T("materials in your pack (they go to your warehouse when the match ends): ", "背包里的素材（结算时带回你的仓库）：") + (list.Length > 0 ? list : T("none", "无")), ink);
             }
         }
 
@@ -349,6 +349,8 @@ namespace StarStaker.P0c
         }
 
         /// <summary>小地图：以堡垒为中心、上北（Z 正向）。堡垒四角按那一角上下两层里较差的一层上色；点是自己（蓝）、队友（浅蓝）、怪（红）、精英与首领（大红）、能源动物（黄）、信标（白）。</summary>
+        const float ResultTop = 0.2f;   // 结算框的上沿在屏幕高度的几成处（原来 0.3，盖住屏幕中间的人和机器人）
+
         void MiniMap(Rect r)
         {
             var t = core.Terrain;
@@ -381,7 +383,7 @@ namespace StarStaker.P0c
                 if (id == core.Entity || !core.GetRemote(id, clockMs, out e) || !e.Alive || e.Hidden) continue;
                 bool chief = rules.Pve.IsBoss(e.Unit), elite = e.Unit == rules.Pve.NativeElite, animal = e.Unit == MatchRuleSet.UnitAnimalLow || e.Unit == MatchRuleSet.UnitAnimalHigh;
                 if (animal) Dot(r, mid, px, t.FortCentre, e.Pos, 6f, new Color(1f, 0.81f, 0.29f));
-                else if (e.Faction == core.Faction) { if (e.Kind == EntityKind.Player) Dot(r, mid, px, t.FortCentre, e.Pos, 6f, new Color(0.6f, 0.8f, 1f)); }
+                else if (e.Faction == core.Faction) { if (e.Kind == EntityKind.Player || e.Kind == EntityKind.Robot) Dot(r, mid, px, t.FortCentre, e.Pos, e.Kind == EntityKind.Player ? 6f : 3f, new Color(0.6f, 0.8f, 1f)); }   // 己方的人大点、己方的机器人小点（2026-12-19：小地图上找不到自己的机器人）
                 else Dot(r, mid, px, t.FortCentre, e.Pos, chief ? 10f : elite ? 7f : 3f, new Color(1f, 0.42f, 0.36f));
             }
             if (core.Entity >= 0) Dot(r, mid, px, t.FortCentre, core.Predicted.Pos, 8f, ClayBlue);

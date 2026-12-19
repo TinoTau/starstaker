@@ -80,7 +80,7 @@ namespace StarStaker.P0c
             bool commanding = ReadCommandInput(kb, mouse, ts);
             bool close = CloseView && mouse != null && kb != null;
             bool choosing = ColumnAsksMe();   // 站在光柱图案里等着点图示（ARC-R425、R427）：放开鼠标让他点，这时不出手
-            bool wantLock = close && !showScore && !choosing && !stationLeaveOpen && !worksOpen && !(InStation && gearOpen) && !zonePveOpen && !zoneShipOpen && !parkingOpen && !buildPanel && !BuildBusy;   // 建造的面板、放置和拆除时也放开鼠标：按钮点得到（审查 S8）   // 空间站里开着去向面板、换装备的界面：放开鼠标
+            bool wantLock = close && !showScore && !choosing && !ZonePvpOver && !stationLeaveOpen && !worksOpen && !boxOpen && !podsOpen && !(InStation && gearOpen) && !zonePveOpen && !zoneShipOpen && !parkingOpen && !buildPanel && !BuildBusy;   // 建造的面板、放置和拆除时也放开鼠标：按钮点得到（审查 S8）   // 空间站里开着去向面板、换装备的界面：放开鼠标
             Cursor.lockState = wantLock ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = !wantLock;
             if (close)
@@ -236,6 +236,7 @@ namespace StarStaker.P0c
                 if (began)
                 {
                     if (OnBuildBar(p)) { uiTouch = id; continue; }   // 按在上方那排建造按钮上：这一下是点按钮，不当作摇杆
+                    if (StationIcon.Length > 0 && InteractRect.Contains(p)) { StationInteract(); continue; }   // 空间站：功能键等于 G（TPL-R136）
                     if (DodgeRect.Contains(p)) { dodgeLatch = true; continue; }
                     if (GearRect.Contains(p)) { gearOpen = !gearOpen; continue; }
                     if (SecondaryRect.Contains(p)) { secondaryTouch = id; continue; }

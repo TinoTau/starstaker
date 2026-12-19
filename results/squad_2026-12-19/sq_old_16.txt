@@ -1,0 +1,22 @@
+squad-4v4 | 16 matches | default rules
+seed   winner reason          time   ship0% ship1%  flag0  flag1  kills0 kills1
+1      1      LastStanding     1201      48     22    151    216     156    149
+7920   1      ShipDestroyed     838       0     39    111     97     107    126
+15839  0      LastStanding     1205      21     22    195    174     193    183
+23758  1      ShipDestroyed     719       0     18    118    128      88    109
+31677  1      ShipDestroyed     430       0     71     28     74      45     64
+39596  0      LastStanding     1206       1      7    175    144     179    184
+47515  1      ShipDestroyed    1170       0      4     99    140     166    175
+55434  0      LastStanding     1203      28     11    222    145     192    190
+63353  1      ShipDestroyed     943       0      3    139     76     118    114
+71272  1      ShipDestroyed     925       0     12     94    125     130    107
+79191  1      ShipDestroyed     381       0     57     51     86      57     55
+87110  0      ShipDestroyed     469     100      0     36     24      89     45
+95029  1      LastStanding     1207      39     18    144    179     163    188
+102948 0      ShipDestroyed     770       4      0    137     94     114    107
+110867 1      ShipDestroyed    1115       0     19    113     99     147    160
+118786 0      ShipDestroyed     918      43      0    102     84     135    117
+
+  LastStanding      5 / 16
+  ShipDestroyed    11 / 16
+  side 0 won 6, side 1 won 10; average length of a decided match 919 s

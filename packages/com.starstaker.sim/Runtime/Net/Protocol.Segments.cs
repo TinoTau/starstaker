@@ -223,37 +223,19 @@ namespace StarStaker.Sim.Net
             for (int k = 0; k < sim.Rules.Materials.Length; k++) w.U16(vq >= 0 && sim.StoredOf != null ? Math.Min(65535, sim.StoredOf[vq][k]) : 0);   // v89：自己存进储物箱的素材（ARC-R363）
             // v43：自己还剩几个肉鸽升级道具；战术小队的目标（每方的船、占旗的累计、离决战还有多久）
             w.U8(vq >= 0 && sim.UpgradeItems != null ? Math.Min(255, sim.UpgradeItems[vq]) : 0);
-            bool squad = rules.Squad.Active;
-            // 这一格：0 没有，1 战术小队那一段，2 产区 PvP 的复活点（v127：己方几个固定复活点在哪、自己选的是第几个，255 是自动；TPL-R80）
+            // 这一格：0 没有，2 产区 PvP 的复活点（1 原来是老的战术小队那一段，r503 删了）（v127：己方几个固定复活点在哪、自己选的是第几个，255 是自动；TPL-R80）
             bool zonePvp = rules.Pve.Pvp;
-            w.U8(squad ? 1 : zonePvp ? 2 : 0);
+            w.U8(zonePvp ? 2 : 0);
             if (zonePvp)
             {
                 var own = vf >= 0 && vf < sim.SquadSpawns.Length ? sim.SquadSpawns[vf] : null;
                 w.U8(own != null ? own.Length : 0);
                 if (own != null) { for (int k = 0; k < own.Length; k++) { w.U16(QPos(own[k].X, rules.ArenaSize)); w.U16(QPos(own[k].Z, rules.ArenaSize)); } int mine = sim.SpawnChoiceOf(vq); w.U8(mine >= 0 ? mine : Simulation.AutoSpawn); }
-            }
-            if (squad)
-            {
-                int hz = rules.TickHz;
-                w.U8(sim.ShipEntity.Length);
-                for (int f = 0; f < sim.ShipEntity.Length; f++)
-                {
-                    int ship = sim.ShipEntity[f];
-                    w.U16(ship >= 0 ? ship : NoEntity);
-                    w.U8(ship >= 0 && sim.E[ship].Alive ? (int)Math.Ceiling(255f * sim.E[ship].Shield / sim.MaxShieldOf(ship)) : 0);
-                    w.U16(Math.Min(65535, sim.FlagHeldTicks[f] / hz));
-                }
-                w.U8(sim.FlagHolder >= 0 ? sim.FlagHolder : 255);
-                w.U16(QPos(sim.FlagPos.X, rules.ArenaSize)); w.U16(QPos(sim.FlagPos.Z, rules.ArenaSize));
-                w.U8(sim.Showdown ? 1 : 0);
-                w.U16(Math.Min(65535, (sim.TicksToShowdown + hz - 1) / hz));
-                // v45：分出胜负了没有、谁赢、怎么赢的（结算画面用；中途进来的人也看得到）
-                w.U8(sim.Ended && sim.Winner >= 0 ? sim.Winner : 255); w.U8((int)sim.WonBy);
-                // v46：看的人那一方的出生点在哪、他自己选的是第几个（SQD-11）；观战的没有
-                var pts = vf >= 0 && vf < sim.SquadSpawns.Length ? sim.SquadSpawns[vf] : null;
-                w.U8(pts != null ? pts.Length : 0);
-                if (pts != null) { for (int k = 0; k < pts.Length; k++) { w.U16(QPos(pts[k].X, rules.ArenaSize)); w.U16(QPos(pts[k].Z, rules.ArenaSize)); } w.U8(vq >= 0 ? sim.SpawnChoice[vq] : 0); }
+                // v129 小队的旗（Pve.PvpFlag）：几方（没有旗是 0）、每方累计占了几秒、此刻谁在占（255 没人）。旗在哪是场地定的（Terrain.FlagSpot），不用发
+                int flagSides = rules.Pve.PvpFlag ? sim.FlagHeldTicks.Length : 0;
+                w.U8(flagSides);
+                for (int f = 0; f < flagSides; f++) w.U16(Math.Min(65535, sim.FlagHeldTicks[f] / rules.TickHz));
+                if (flagSides > 0) w.U8(sim.FlagHolder >= 0 ? sim.FlagHolder : 255);
             }
         }
 
@@ -309,27 +291,18 @@ namespace StarStaker.Sim.Net
             for (int k = 0; k < mats; k++) v.Stored[k] = r.U16();
             v.UpgradeItems = r.U8();
             int tail = r.U8();
-            v.Squad = tail == 1;
+            if (tail != 0 && tail != 2) throw new FormatException("growth segment tail " + tail);
             if (tail == 2)
             {
                 int pn = r.U8();
                 if (v.SpawnPoints == null || v.SpawnPoints.Length != pn) v.SpawnPoints = new Vec2[pn];
                 for (int k = 0; k < pn; k++) v.SpawnPoints[k] = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
                 int pc = pn > 0 ? r.U8() : Simulation.AutoSpawn; v.SpawnChoice = pc == Simulation.AutoSpawn ? -1 : pc;
-            }
-            if (v.Squad)
-            {
-                int factions = r.U8();
-                if (v.Ship == null || v.Ship.Length != factions) { v.Ship = new int[factions]; v.Ship01 = new float[factions]; v.FlagHeldSec = new int[factions]; }
-                for (int f = 0; f < factions; f++) { int ship = r.U16(); v.Ship[f] = ship == NoEntity ? -1 : ship; v.Ship01[f] = r.U8() / 255f; v.FlagHeldSec[f] = r.U16(); }
-                int holder = r.U8(); v.FlagHolder = holder == 255 ? -1 : holder;
-                v.FlagPos = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
-                v.Showdown = r.U8() != 0; v.ShowdownInSec = r.U16();
-                int winner = r.U8(); v.SquadWinner = winner == 255 ? -1 : winner; v.SquadWonBy = (WinReason)r.U8();
-                int spawns = r.U8();
-                if (v.SpawnPoints == null || v.SpawnPoints.Length != spawns) v.SpawnPoints = new Vec2[spawns];
-                for (int k = 0; k < spawns; k++) v.SpawnPoints[k] = new Vec2(DPos(r.U16(), arenaSize), DPos(r.U16(), arenaSize));
-                v.SpawnChoice = spawns > 0 ? r.U8() : 0;
+                int flagSides = r.U8();
+                if (flagSides > 0 && (v.FlagHeldSec == null || v.FlagHeldSec.Length != flagSides)) v.FlagHeldSec = new int[flagSides];
+                for (int f = 0; f < flagSides; f++) v.FlagHeldSec[f] = r.U16();
+                v.FlagHolder = -1;
+                if (flagSides > 0) { int holder = r.U8(); v.FlagHolder = holder == 255 ? -1 : holder; }
             }
             v.Seen = true;
         }

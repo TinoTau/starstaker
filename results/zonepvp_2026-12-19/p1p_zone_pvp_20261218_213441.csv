@@ -1,0 +1,5 @@
+label,tuning,attack,defend,players,landform,seed,winner,how,seconds,walls_left,fort_pct,ship_pct,robots_lost_att,robots_lost_def,players_down_att,players_down_def,pods,elements,showdown
+,Pve.RobotVsUnitMul=0.5 Pve.RobotVsBuildingMul=0.1,skilled,skilled,2,Plain,1,def,wipe,1277.2,4,100.0,100.0,100,67,19,26,20,14,1
+,Pve.RobotVsUnitMul=0.5 Pve.RobotVsBuildingMul=0.1,skilled,skilled,2,Plain,7920,def,wipe,1264.0,4,100.0,100.0,100,56,18,20,20,16,1
+,Pve.RobotVsUnitMul=0.5 Pve.RobotVsBuildingMul=0.1,skilled,skilled,2,Plain,15839,att,wipe,1255.3,4,99.7,83.1,100,80,18,32,20,16,1
+,Pve.RobotVsUnitMul=0.5 Pve.RobotVsBuildingMul=0.1,skilled,skilled,2,Plain,23758,att,wipe,1272.2,4,98.9,99.4,100,71,13,39,20,20,1

@@ -57,7 +57,7 @@ namespace StarStaker.Sim.Tests
             foreach (int e in defenders) for (int d = 0; d < 3; d++) Assert.Equal(6, s.MainLevel(e, d));
             for (int d = 0; d < 3; d++) Assert.True(s.MainLevel(mate, d) <= 1);   // 新手：只有武器自带的那一级
             // 没有真人的一方（守方）由代打指挥出兵；有真人的一方留给真人：代打指挥不替他投
-            run(20.0);
+            run(r.Pods.ChargeIntervalSec + 5.0);   // 代打指挥攒够三舱一起投（TPL-R116）：开局两舱，等第三舱充好
             Assert.True(Robots(s, def) > 0, "the bots' side did not field any robots");
             Assert.Equal(0, Robots(s, att));
             // 真人自己投（运兵光标放在自己脚下：己方单位旁，TPL-R86）

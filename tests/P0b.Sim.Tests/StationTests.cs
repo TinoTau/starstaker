@@ -22,21 +22,18 @@ namespace StarStaker.Sim.Tests
             for (int k = 0; k < ticks; k++) { s.SubmitInput(e, InputCmd.From(dir, 0f, 0, 0f), seq++, 0, -1f); s.Step(); }
         }
 
-        // STN-R02、R05、R18：两圈各五间；每间放得下八角笼（48 米）；第一圈是机库、公共大厅、银行、拍卖行、指挥室；第二圈有两个制造中心和三间空房
+        // STN-R02、R05、R18、R58：两圈各五间；每间放得下八角笼（48 米）；第一圈是机库、公共大厅、内部世界安保测试房间、蓝图试验场、指挥室；
+        // 第二圈正对着的依次是银行、休闲街、装备制造中心、机器人制造中心、拍卖行（拍卖行对着指挥室）
         [Fact]
         public void TwoRingsOfFiveRoomsEachBigEnoughForTheOctagon()
         {
             float cage = StationLayout.CageSize;
             Assert.True(StationLayout.RoomLen >= cage + 10f && StationLayout.RingWidth >= cage + 10f);
-            var first = new[] { StationRoomKind.Hangar, StationRoomKind.Hall, StationRoomKind.Bank, StationRoomKind.Auction, StationRoomKind.Bridge };
-            for (int k = 0; k < 5; k++) Assert.Equal(first[k], StationLayout.KindOf(0, k));
-            int forge = 0, works = 0, spare = 0;
-            for (int k = 0; k < 5; k++)
-            {
-                var kind = StationLayout.KindOf(1, k);
-                if (kind == StationRoomKind.Forge) forge++; else if (kind == StationRoomKind.RobotWorks) works++; else if (kind == StationRoomKind.Spare) spare++;
-            }
-            Assert.Equal(1, forge); Assert.Equal(1, works); Assert.Equal(3, spare);
+            var first = new[] { StationRoomKind.Hangar, StationRoomKind.Hall, StationRoomKind.Security, StationRoomKind.Blueprint, StationRoomKind.Bridge };
+            var second = new[] { StationRoomKind.Bank, StationRoomKind.Leisure, StationRoomKind.Forge, StationRoomKind.RobotWorks, StationRoomKind.Auction };
+            for (int k = 0; k < 5; k++) { Assert.Equal(first[k], StationLayout.KindOf(0, k)); Assert.Equal(second[k], StationLayout.KindOf(1, k)); }
+            Assert.Equal(StationRoomKind.Hangar, StationLayout.KindOf(0, 5));   // 首尾相接：指挥室的隔壁是机库
+            Assert.Equal(StationRoomKind.Auction, StationLayout.KindOf(1, -1));  // 机器人制造中心隔壁是拍卖行，拍卖行隔壁是银行
             int ring, room;
             Assert.True(StationLayout.RoomAt(StationLayout.Centre(1, 3), out ring, out room)); Assert.Equal(1, ring); Assert.Equal(3, room);
             Assert.False(StationLayout.RoomAt(new Vec2(StationLayout.RoomLen * 0.5f, StationLayout.RingMax(0) + 1f), out ring, out room));   // 两圈之间的通道里
@@ -69,18 +66,18 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(StationRoomKind.Bridge, StationLayout.KindOf(ring, room));
         }
 
-        // STN-R18：两个圆环之间只有通道走得过去——从银行正中往第二圈走，到了装备制造中心；偏开通道的地方被挡住
+        // STN-R18、R58：两个圆环之间只有通道走得过去——从内部世界安保测试房间正中往第二圈走，到了装备制造中心；偏开通道的地方被挡住
         [Fact]
         public void TheSecondRingIsReachedOnlyThroughTheConnectingPassages()
         {
             int a, b; var s = Open(out a, out b);
-            var bank = StationLayout.Centre(0, 2);
-            s.E[a].M.Pos = new Vec2(bank.X, StationLayout.RingMax(0) - 6f);
+            var from = StationLayout.Centre(0, 2);
+            s.E[a].M.Pos = new Vec2(from.X, StationLayout.RingMax(0) - 6f);
             Walk(s, a, new Vec2(0, 1), 150);
             int ring, room;
             Assert.True(StationLayout.RoomAt(s.E[a].M.Pos, out ring, out room));
             Assert.Equal(1, ring); Assert.Equal(StationRoomKind.Forge, StationLayout.KindOf(ring, room));
-            s.E[b].M.Pos = new Vec2(bank.X + 20f, StationLayout.RingMax(0) - 6f);
+            s.E[b].M.Pos = new Vec2(from.X + 20f, StationLayout.RingMax(0) - 6f);
             Walk(s, b, new Vec2(0, 1), 150);
             Assert.True(s.E[b].M.Pos.Z < StationLayout.RingMax(0), "walked through the wall between the rings");
         }
@@ -112,7 +109,7 @@ namespace StarStaker.Sim.Tests
                 if (kind == StationRoomKind.Hangar && p.Solid) hangarSolid += 4f * p.HalfAlong * p.HalfBack;
                 Assert.True(Math.Abs(p.Along) + p.HalfAlong <= StationLayout.RoomLen * 0.5f - 1f, p.Name + " sticks out of its room along the ring");
                 Assert.True(Math.Abs(p.Back) + p.HalfBack <= StationLayout.RingWidth * 0.5f - 0.5f, p.Name + " sticks out of its room across the ring");
-                Assert.NotEqual(StationRoomKind.Spare, kind);   // 预留的空房先空着
+                Assert.True(kind != StationRoomKind.Security && kind != StationRoomKind.Blueprint && kind != StationRoomKind.Leisure, p.Name);   // 新加的三间先空着（STN-R58）
                 if (p.Use != StationUse.None) Assert.True(p.Functional, p.Name);
             }
             foreach (var kind in new[] { StationRoomKind.Hangar, StationRoomKind.Hall, StationRoomKind.Bank, StationRoomKind.Auction, StationRoomKind.Bridge, StationRoomKind.Forge, StationRoomKind.RobotWorks })
@@ -150,6 +147,29 @@ namespace StarStaker.Sim.Tests
             Walk(s, a, new Vec2(0, -1), 90);
             Assert.True(s.E[a].M.Pos.Z >= c.Z + edge - 0.1f, "walked into the transport ship");
             Assert.Equal(ship, StationProps.UsableNear(s.E[a].M.Pos, 3f));
+        }
+
+        // TPL-R136、R137：机器人制造中心里有一只制造箱、一只空的运兵舱（各一件、固定的功能物件）；公共大厅的储物箱还是只有那一只；
+        // 站在装配架、制造箱、运兵舱哪一件跟前，够着的就是哪一件（按交互键不会开错界面）
+        [Fact]
+        public void TheRobotWorksHoldsARobotBoxAndAnEmptyDropPodAndTheHallKeepsItsOneStorageBox()
+        {
+            int box = 0, pod = 0, storage = 0;
+            foreach (var p in StationProps.All)
+            {
+                var kind = StationLayout.KindOf(p.Ring, p.Room);
+                if (p.Use == StationUse.RobotBox) { box++; Assert.Equal(StationRoomKind.RobotWorks, kind); Assert.True(p.Functional && p.Solid); }
+                if (p.Use == StationUse.PodBay) { pod++; Assert.Equal(StationRoomKind.RobotWorks, kind); Assert.True(p.Functional && p.Solid); }
+                if (p.Use == StationUse.Storage) { storage++; Assert.Equal(StationRoomKind.Hall, kind); }
+            }
+            Assert.Equal(1, box); Assert.Equal(1, pod); Assert.Equal(1, storage);
+            foreach (var use in new[] { StationUse.RobotWorks, StationUse.RobotBox, StationUse.PodBay })
+            {
+                int i = Array.FindIndex(StationProps.All, p => p.Use == use);
+                var c = StationProps.All[i].Centre;
+                var at = new Vec2(c.X, c.Z - StationProps.All[i].HalfBack - 1f);   // 朝房间正中那一侧、离它的边 1 米
+                Assert.Equal(i, StationProps.UsableNear(at, StationProps.Reach));
+            }
         }
     }
 }

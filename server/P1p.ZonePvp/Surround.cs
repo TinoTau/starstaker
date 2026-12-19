@@ -1,6 +1,7 @@
 // 量法“单个玩家被一舱机器人围住”（TPL-R88：“PvP 机器人的强度应该是让单个玩家需要避开被围攻的”；V0.27.6 第一百零一、一百零二节）。
 // 一名代打玩家（对手档案 × 五种主武器）站在堡垒外的空地上，对方的 N 台临时机器人围成一圈、奉命打他；量到玩家第一次倒下或机器人全灭为止。
 // --enhanced N：这一圈里头 N 台换成强化机器人（守方名单里的，强化、肉鸽、主武器照 RobotForge 随机）；--kits 1：它们各带一个修理包（TPL-R102）。
+// --forged N：这一圈里头 N 台是造出来、没强化的机器人。
 // 用法：P1p.ZonePvp surround [--profile all|名字] [--robots 10] [--enhanced 0] [--kits 0] [--matches 5] [--seed 1] [--max-seconds 90] [--set 路径=数值]... [--out 目录]
 // 代打不等于真人（它不会边打边退、不会绕掩体）；这张表量的是“站着硬打打不打得过”。
 using System;
@@ -24,6 +25,8 @@ static class Surround
             if (args[i] == "--profile") profile = v;
             else if (args[i] == "--robots") robots = int.Parse(v);
             else if (args[i] == "--enhanced") enhanced = int.Parse(v);
+            else if (args[i] == "--forged") forged = int.Parse(v);
+            else if (args[i] == "--approach") approach = float.Parse(v, CultureInfo.InvariantCulture);
             else if (args[i] == "--kits") kits = int.Parse(v);
             else if (args[i] == "--matches") matches = int.Parse(v);
             else if (args[i] == "--seed") seed = int.Parse(v);
@@ -62,11 +65,15 @@ static class Surround
         return 0;
     }
 
+    static float approach;   // --approach D：不围成一圈，这一舱落在离人 D 米的一处（一小团），追过来打——量“人看见一舱过来、边打边退”的情况
+    static int forged;   // --forged N：圈里头 N 台是造出来没强化的机器人（名单里的）
+
     static string One(OpponentProfile profile, int unit, int robots, int enhanced, int kits, int seed, double maxSeconds, List<string> sets, out bool playerWon, out float seconds, out float shieldPct, out int killed)
     {
         var rules = MatchRuleSet.Create("pvp-zone", new MatchParams { Seed = seed, Landform = Landform.Plain, TerrainSeed = 1 + seed % 7, Party = 1, DynamicJoin = true, LagCompMaxMs = 350f, Tuning = sets.ToArray() });
         var sim = new Simulation(rules); var p = rules.Pve; var t = sim.Terrain;
-        if (enhanced > 0) sim.SetRoster(p.Defenders, OpponentProfiles.Roster(new OpponentProfile { EnhancedRobots = Math.Min(enhanced, robots), RobotKits = kits }, seed));   // 名单里的先出来，所以圈里头几台就是它们
+        if (forged > 0) { var plain = new ForgedRobot[Math.Min(forged, robots)]; for (int k = 0; k < plain.Length; k++) plain[k] = new ForgedRobot { Id = -1 - k, Kind = RobotForge.Kinds[k % 2], Weapon = RobotForge.Weapons[k % RobotForge.Weapons.Length], Kits = kits }; sim.SetRoster(p.Defenders, plain); }
+        else if (enhanced > 0) sim.SetRoster(p.Defenders, OpponentProfiles.Roster(new OpponentProfile { EnhancedRobots = Math.Min(enhanced, robots), RobotKits = kits }, seed));   // 名单里的先出来，所以圈里头几台就是它们
         int me = sim.JoinPlayer(p.Attackers, unit), idle = sim.JoinPlayer(p.Defenders, MatchRuleSet.UnitRifle);
         if (me < 0 || idle < 0) throw new InvalidOperationException("the two seats could not join");
         OpponentProfiles.Dress(sim, me, profile, unit, new Rng(seed * 31 + 5));
@@ -82,6 +89,8 @@ static class Surround
         }
         if (ring.Count < robots) throw new InvalidOperationException("only " + ring.Count + " robots came out of the workshop");
         ring.RemoveRange(robots, ring.Count - robots);
+        // 圈里的武器固定成五种轮着来（每种一样多）：临时的和强化的拿同一批武器才能比（原来各自随机，一边三把锤一边三把激光，比出来的是武器不是强化）
+        for (int k = 0; k < ring.Count; k++) { sim.E[ring[k]].Unit = (short)rules.UnitNamed(RobotForge.UnitFor(RobotForge.Weapons[k % RobotForge.Weapons.Length])); sim.E[ring[k]].Shield = sim.MaxShieldOf(ring[k]); }
         // 玩家：离开船边的安全圈，站到朝堡垒方向 45 米处；去掉入场的无敌
         Vec2 from = sim.E[me].M.Pos, dir = t.FortCentre - from; float len = dir.Len; dir = new Vec2(dir.X / len, dir.Z / len);
         Vec2 at = from + new Vec2(dir.X * AwayFromShip, dir.Z * AwayFromShip);
@@ -89,9 +98,11 @@ static class Surround
         for (int k = 0; k < ring.Count; k++)
         {
             double a = 2 * Math.PI * k / ring.Count;
-            Put(sim, ring[k], at + new Vec2(RingRadius * (float)Math.Cos(a), RingRadius * (float)Math.Sin(a)));
+            if (approach > 0f) Put(sim, ring[k], at + new Vec2(dir.X * approach + (k % 4 - 1.5f) * 2f, dir.Z * approach + (k / 4 - 1f) * 2f));   // 朝堡垒那一侧 D 米处的一小团
+            else Put(sim, ring[k], at + new Vec2(RingRadius * (float)Math.Cos(a), RingRadius * (float)Math.Sin(a)));
             sim.SubmitRobotOrder(p.Defenders, ring[k], RobotOrderKind.Attack, at, at, me);
         }
+        var why = Environment.GetEnvironmentVariable("SURROUND_WHY") != null ? new Why { Sim = sim, Me = me } : null; if (why != null) sim.Events = why;
         var brain = new BotIndividual(me, profile.Style(new BotDifficulty { UseGrowth = true, Pathfind = true }), 7919 * (me + 1) + seed); var view = new WorldView(sim, p.Attackers);
         int ticks = (int)(maxSeconds * rules.TickHz), n = 0; bool down = false; killed = 0;
         for (; n < ticks; n++)
@@ -102,10 +113,24 @@ static class Surround
             if (killed == ring.Count) break;
         }
         killed = 0; foreach (int e in ring) if (!sim.E[e].Alive) killed++;
+        if (why != null) { var names = new List<string>(); foreach (int e in ring) names.Add(rules.Units[sim.E[e].Unit].Name.Replace("robot-", "") + ":" + sim.MaxShieldOf(e).ToString("F0")); Console.WriteLine("    ring: " + string.Join(" ", names)); }
+        if (why != null) Console.WriteLine(string.Format("    {0} seed {1}: max shield {2:F0}; taken from robots {3:F0} in {4} hits, from himself {5:F0}, from nobody {6:F0}, other {7:F0}; he dealt {8:F0} in {9} hits over {10:F1} s", rules.Units[unit].Name, seed, sim.MaxShieldOf(me), why.Robot, why.Hits, why.Self, why.None, why.Other, why.Dealt, why.DealtHits, n / (float)rules.TickHz));
         playerWon = !down && killed == ring.Count;
         seconds = n / (float)rules.TickHz;
         shieldPct = down ? 0f : 100f * sim.E[me].Shield / sim.MaxShieldOf(me);
         return rules.Units[unit].Name;
+    }
+
+    // SURROUND_WHY=1：这个人挨的伤害是从哪来的（机器人、自己、没有出手者、别的）
+    sealed class Why : IEventSink
+    {
+        public Simulation Sim; public int Me, Hits, DealtHits; public float Robot, Self, None, Other, Dealt;
+        public void OnEvent(in MatchEvent e)
+        {
+            if (e.Type == MatchEventType.Hit && e.A == Me && e.B != Me) { Dealt += e.V; DealtHits++; if (Environment.GetEnvironmentVariable("SURROUND_HITS") != null && DealtHits <= 40) Console.Write(" t" + e.Tick + ":" + e.V.ToString("F0") + ">" + e.B); }
+            if (e.Type != MatchEventType.Hit || e.B != Me) return;
+            if (e.A < 0) None += e.V; else if (e.A == Me) Self += e.V; else if (Sim.E[e.A].Kind == EntityKind.Robot) { Robot += e.V; Hits++; } else Other += e.V;
+        }
     }
 
     static void Put(Simulation s, int e, Vec2 at)

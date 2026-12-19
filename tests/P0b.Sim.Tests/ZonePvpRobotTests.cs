@@ -156,6 +156,37 @@ namespace StarStaker.Sim.Tests
 
         // 产区 PvP 里机器人的血量比基础数值厚（TPL-R106“血量应该都增加，让机器人死的慢一点”，占位 1.5 倍）；五种主武器的机器人身板也是这个数；
         // 机器人拿的是玩家的主武器（TPL-R105），伤害和玩家那一把一样、不打折；别的规则集（主动 PvE）的数不跟着变
+        // 激光枪的重击（横扫）伤害（TPL-R120，V0.27.6 第一百四十二节）：从 20 提到 60——对一群机器人激光枪是五种主武器里最弱的；所有对局同一个数
+        [Fact]
+        public void TheLaserSweepHitsForSixty()
+        {
+            foreach (string set in new[] { "pvp-zone", "pve-zone", "station" })
+                Assert.Equal(60f, MatchRuleSet.Create(set).Weapons[MatchRuleSet.WeaponLaser].HeavyDamage);
+        }
+
+        // 调平衡（V0.27.6 第一百三十六节）：产区 PvP 里机器人出手，打人减半、打建筑一成；玩家出手不变；别的规则集两个倍率都是 1
+        [Fact]
+        public void RobotHitsAreScaledByWhatTheyHitInZonePvp()
+        {
+            int d, a; Log log; var s = Match(out d, out a, out log);
+            int why; Drop(s, log, Att, OnLanding(s), out why);
+            int robot = Robots(s, Att)[0];
+            var w = s.Rules.Weapons[MatchRuleSet.WeaponEnvironment];
+            Func<int, int, float> hit = (src, target) => { float before = s.E[target].Shield; s.Damage(src, s.E[src].Faction, 0, target, w, 10f, 0, 0, -1); return before - s.E[target].Shield; };
+            int wall = s.FortBuildingEntity(0);
+            float byPlayerOnWall = hit(a, wall), byRobotOnWall = hit(robot, wall);
+            Assert.True(byPlayerOnWall > 0f);
+            Assert.Equal(byPlayerOnWall * MatchRuleSet.PvpRobotVsBuilding, byRobotOnWall, 3);
+            Assert.False(Drop(s, log, Def, Simulation.FromWorkshop, out why));
+            int foe = Robots(s, Def)[0];   // 打对方的一台机器人（守方的人开局在安全区里，打不动）
+            float byPlayerOnUnit = hit(a, foe), byRobotOnUnit = hit(robot, foe);
+            Assert.True(byPlayerOnUnit > 0f);
+            Assert.Equal(byPlayerOnUnit * MatchRuleSet.PvpRobotVsUnit, byRobotOnUnit, 3);
+            Assert.True(MatchRuleSet.PvpRobotVsUnit < 1f && MatchRuleSet.PvpRobotVsBuilding < MatchRuleSet.PvpRobotVsUnit);
+            var pve = MatchRuleSet.Create("pve-zone");
+            Assert.Equal(1f, pve.Pve.RobotVsUnitMul); Assert.Equal(1f, pve.Pve.RobotVsBuildingMul);
+        }
+
         [Fact]
         public void RobotsAreSturdierInZonePvpAndOtherRuleSetsKeepTheirNumbers()
         {

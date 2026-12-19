@@ -355,10 +355,6 @@ namespace StarStaker.P0c
                     // 机关的变化不给文字提示（ARC-R67，用户 2026-12-12 08:20）：靠画面自己说明——连线亮起来、板开过来、门打开
                     case MatchEventType.RobotRepair: { RemoteEntity fixing; RobotRepairSeen(e.A, core.GetRemote(e.A, clockMs, out fixing) && fixing.Faction == core.Faction); break; }
                     case MatchEventType.Showdown: Feed(T("SHOWDOWN: nobody respawns now. Wipe them out.", "决战开始：不再复活，先全灭对方的一方获胜")); break;
-                    case MatchEventType.MatchEnd:
-                        if (!core.Rules.Squad.Active) break;
-                        Feed((e.A == core.Faction ? T("VICTORY: ", "胜利：") : T("DEFEAT: ", "失败：")) + (e.B == (int)WinReason.ShipDestroyed ? T("a transport ship was destroyed", "运输船被摧毁") : e.B == (int)WinReason.FlagHeld ? T("the flag was held for the full time", "占旗时间满了") : T("one side was wiped out", "一方被全灭")));
-                        break;
                     case MatchEventType.LootSettled:
                         if ((int)e.B + (int)e.C == 0) break;
                         Feed((e.A != 0 ? T("left on the ground, sent to the landlord's warehouse: ", "地上没捡的已送进地主的仓库：") : T("left on the ground and lost: ", "没有打下产区，地上没捡的都消失了：")) + T("gear ", "装备 ") + (int)e.B + T(", materials ", "，素材 ") + (int)e.C);
@@ -370,14 +366,14 @@ namespace StarStaker.P0c
                         else Feed(T("picked up ", "捡到 ") + (e.B - Pickup.MaterialBase < core.Rules.Materials.Length ? core.Rules.Materials[e.B - Pickup.MaterialBase] : "?") + " x" + (int)e.C);
                         break;
                     case MatchEventType.ElementTaken: if (e.A == core.Entity && e.B == Pickup.FlaskCharge) Feed(T("picked up a flask charge", "捡到一次血瓶充能")); else if (e.A == core.Entity) Feed("picked up a " + Rog.Names[e.B % Rog.Dims] + " element: " + (e.B % Rog.Dims + 1) + " = main weapon, " + (e.B % Rog.Dims + 4) + " = secondary"); break;
-                    case MatchEventType.RogueLevel: if (e.A == core.Entity) Feed((e.D == 1 ? "secondary " : "main weapon ") + Rog.Names[e.B % Rog.Dims] + " is now level " + e.C); break;
+                    case MatchEventType.RogueLevel: if (e.A == core.Entity) Feed(T((e.D == 1 ? "secondary " : "main weapon ") + Rog.Names[e.B % Rog.Dims] + " is now level " + e.C, (e.D == 1 ? "副武器" : "主武器") + new[] { "范围", "速度", "追踪" }[e.B % Rog.Dims] + "升到 " + e.C + " 级")); break;
                     case MatchEventType.StationBuff: if (e.A == core.Entity) Feed(T("energy station: every roguelike level +1 for a while", "能量站：一段时间内肉鸽等级全部 +1")); break;
                     case MatchEventType.FortBuildingDestroyed: Feed(core.Terrain.FortBuildingIsWall(e.B) ? T("a fortress wall has been reduced to ruins", "堡垒的一栋外墙被打成了废墟") : T("a fortress facility has been reduced to ruins", "堡垒的一座功能设施被打成了废墟")); break;
                     case MatchEventType.AnimalAppeared: Feed(T("an energy animal appeared: stay close to it to capture it", "出现了能源动物：靠近它就能捕获")); break;
                     case MatchEventType.AnimalCaptured: Feed(Name(e.A) + " captured an energy animal" + (e.C == 1 ? " (HIGH grade)" : "")); break;
                     case MatchEventType.BeaconPlaced: if (ZonePvpMatch) break; Feed(T("beacon placed: the next pod lands there", "信标已放下：下一个空投舱落在那里")); break;
                     case MatchEventType.PodRefused: if (ZonePvpMatch && e.A != core.Faction) break;   // 对面被拒的不关我的事
-                        Feed(ZonePvpMatch ? T("pods drop only next to your own players or robots (attackers: not inside the walls); or no charge is left", "运兵舱要投在己方的人或机器人旁（围墙里不行），或次数用完了") : T("beacons must be next to the fortress or to your own robots", "信标只能放在堡垒或己方机器人旁边")); break;
+                        Feed(ZonePvpMatch ? PodRefusedWhy(e.B) : T("beacons must be next to the fortress or to your own robots", "信标只能放在堡垒或己方机器人旁边")); break;
                     case MatchEventType.Displaced:
                     {
                         if (e.A == core.Entity) Feed(e.B == (int)ZoneEvent.Hurricane ? "swept away by the hurricane (no damage)" : "swept away by the water (no damage)");

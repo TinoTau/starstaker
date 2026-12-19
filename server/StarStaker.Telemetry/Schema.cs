@@ -81,9 +81,7 @@ namespace StarStaker.Telemetry
             { "loot.settled", Server("result", "gear", "materials", "materials_lost", "second") },
             // ---- PvP ----
             { "pvp.round", Server("round", "seconds", "players", "kills") },
-            // 战术小队（SQD）：一局一条；运输船的耐久曲线每 ShipSampleSec 每方一个点；进入决战的时刻
-            { "squad.match", Server("winner", "reason", "seconds", "showdown", "ship_left_01_0", "ship_left_01_1", "flag_s_0", "flag_s_1", "kills_0", "kills_1", "robots_lost_0", "robots_lost_1", "items_earned_0", "items_earned_1") },
-            { "squad.ship_health", Server("side", "second", "left_01") },
+            // 进入决战的时刻（产区 PvP、双船、小队；这三种对局的结果记在 pve.match 里，老的 squad.match、squad.ship_health r503 删了）
             { "squad.showdown", Server("second") },
             // ---- 对局之外（客户端上报，TEL-10）----
             { "activity.zone", Client("landform", "seconds", "cells_visited", "blocked", "fell_in_water", "falls") },      // 游历产区；cells_visited：32×32 格里到过的格子，文本

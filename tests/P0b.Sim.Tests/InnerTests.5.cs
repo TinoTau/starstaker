@@ -247,7 +247,7 @@ namespace StarStaker.Sim.Tests
         public void BarriersAndCoverHaveTheSameHeightInEveryMode()
         {
             var inner = MatchRuleSet.Create("inner-side-test");
-            foreach (string name in new[] { "pve-zone", "squad-4v4", "dualship-4v4", "inner-side-test" })
+            foreach (string name in new[] { "pve-zone", "pvp-squad", "pvp-dualship", "inner-side-test" })
             {
                 var r = MatchRuleSet.Create(name);
                 Assert.True(r.Growth.SetNumbers.CoverTopHeight > 0f && r.Growth.Barrier.Height > 0f, name);

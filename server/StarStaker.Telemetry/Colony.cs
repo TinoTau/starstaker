@@ -27,7 +27,30 @@ namespace StarStaker.Telemetry
                     + "CREATE TABLE IF NOT EXISTS zone_keeps (planet TEXT NOT NULL, number INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, what TEXT NOT NULL, PRIMARY KEY (planet, number, seq))";
                 c.ExecuteNonQuery();
             }
+            // 封闭阶段（WLD-106、108）：产区在 PvP 里换了主人以后封闭到什么时候（空的是没在封闭）。老库没有这一列：补上
+            var have = new HashSet<string>();
+            using (var c = db.CreateCommand()) { c.CommandText = "PRAGMA table_info(colony_zones)"; using (var r = c.ExecuteReader()) while (r.Read()) have.Add(r.GetString(1)); }
+            if (!have.Contains("closed_until")) using (var c = db.CreateCommand()) { c.CommandText = "ALTER TABLE colony_zones ADD COLUMN closed_until TEXT NOT NULL DEFAULT ''"; c.ExecuteNonQuery(); }
         }
+
+        /// <summary>现在几点（测试里换掉它来量封闭阶段）。</summary>
+        public Func<DateTime> Clock = () => DateTime.UtcNow;
+
+        /// <summary>这一号产区封闭到什么时候（WLD-106：PvP 里换了主人，从匹配池里移除，给新地主经营的时间）；没在封闭是 DateTime.MinValue。</summary>
+        public DateTime ClosedUntil(ZoneId slot)
+        {
+            lock (gate)
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "SELECT closed_until FROM colony_zones WHERE planet = $p AND number = $n";
+                    c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number);
+                    string v = c.ExecuteScalar() as string;
+                    return string.IsNullOrEmpty(v) ? DateTime.MinValue : DateTime.Parse(v, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+                }
+        }
+
+        /// <summary>这一号产区此刻是不是在封闭阶段：不能被打、也不能拿来应战。</summary>
+        public bool PvpClosed(ZoneId slot) { return ClosedUntil(slot) > Clock(); }
 
         void InsertZone(ZoneId slot, string owner, string landform, int seed, string layout, string health, bool autoRepair)
         {
@@ -116,6 +139,14 @@ namespace StarStaker.Telemetry
                 }
                 if (newOwner != null && newOwner != z.Owner)
                 {
+                    // 换了主人：封闭一个狂潮周期（WLD-106、108）
+                    using (var c = db.CreateCommand())
+                    {
+                        c.CommandText = "UPDATE colony_zones SET closed_until = $u WHERE planet = $p AND number = $n";
+                        c.Parameters.AddWithValue("$u", Clock().AddHours(ColonyWorld.PvpClosedHours).ToString("o", CultureInfo.InvariantCulture));
+                        c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number);
+                        c.ExecuteNonQuery();
+                    }
                     WriteKept(slot, new ZoneKeeps());
                     if (dismantled != null)
                     {

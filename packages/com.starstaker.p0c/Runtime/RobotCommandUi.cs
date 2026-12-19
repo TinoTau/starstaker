@@ -10,8 +10,10 @@ namespace StarStaker.P0c
     /// <summary>
     /// 指挥机器人（GDD-06-R012、R013；PVE-113：用户 2026-12-10 的操作方式，参考《魔兽争霸3》）。
     /// 只在俯视（MOBA）视角里能指挥，第一、第三人称不行。
-    ///   鼠标：左键拖出方框选中框里的己方机器人，左键单击选一台，双击选画面里同一种的全部；右键下指令——点敌人是集火，点空地是移动，点自己（或队友）是跟随。
-    ///   触屏：双击选中那一点附近的己方机器人；单击敌人是集火，单击空地是集合（移动），单击自己是跟随。
+    ///   键鼠（TPL-R112“键鼠的左键才是选取当前目标，不要搞得反直觉”）：左键拖出方框选中框里的己方机器人，双击一台选中画面里（四边各多两成）
+    ///   同一种主武器的全部；选中以后左键单击（点到自己的单位、点空地）是取消选中（TPL-R114）；右键下指令——点空地是移动（路上照打），点敌人是集火，点己方单位（自己、队友、己方机器人）是跟随；Esc 取消。
+    ///   触屏（TPL-R110、R113）：双击一台己方机器人选中屏幕范围里同一种主武器的；选中以后单击敌人是集火，单击空地是移动，单击己方单位（包括自己这个人）是跟随；
+    ///   “取消”按钮取消选中。没有双击选中时，点己方单位不产生指令（那只是在走动）。选中以后可以拖动屏幕（移动地图），点远处的空地、目标下指令（TPL-R114）。
     ///   选中的机器人脚下有光圈；选中之后屏幕上出现“巡逻”“维修”两个图标：点了图标再点地面，巡逻是在机器人当前位置与那一点之间来回，维修是走到那一点维修。
     ///   点了图标之后可以拖动地图，把机器人派到视野以外。
     /// 有没有在指挥，看玩家有没有选中己方机器人（PVE-115：用户 2026-12-10“选了己方机器人就进行指挥，没选机器人就是攻击动作”）：
@@ -37,7 +39,7 @@ namespace StarStaker.P0c
         float DragPx { get { return Screen.height * 0.015f; } }
 
         // 屏幕坐标（原点左下）
-        Rect CmdToggleRect { get { float s = Screen.height * 0.10f; return new Rect(Screen.width - s * 1.3f, Screen.height - s * 4.4f, s, s); } }
+        Rect CmdToggleRect { get { float s = Screen.height * 0.10f; return new Rect(Screen.width - s * 1.3f, Screen.height - s * 3.3f, s, s); } }   // 往上挪了一格：原来的位置下半截压在产区 PvP 的投舱按钮上
         // 放在底部那一排槽位和护盾条的上方（试玩时发现原来压在槽位上）
         Rect PatrolRect { get { float s = Screen.height * 0.11f; return new Rect(Screen.width * 0.5f - s * 1.1f, Screen.height * 0.24f, s, s); } }
         /// <summary>产区 PvP：选中己方机器人以后的第三个图标“运兵舱”——点了它再点地面，把下一个运兵舱投在那里（要在己方的人或机器人旁，TPL-R86）。</summary>
@@ -83,7 +85,7 @@ namespace StarStaker.P0c
             if (cmdMode && mouse.rightButton.wasPressedThisFrame)
             {
                 if (cmdAim >= 0) { cmdAim = -1; camPan = Vector3.zero; }   // 右键：取消正在指定的巡逻、维修
-                else Context(mp);
+                else Context(mp);   // 右键下指令（TPL-R112：键鼠恢复右键和 Esc 的功能）
             }
             // 没选中：左键照旧出手，直到拖出了方框（那就是在框选）
             return cmdMode || (ptrDown && ptrDragged);
@@ -113,6 +115,8 @@ namespace StarStaker.P0c
                 return;
             }
             // 没有拖动：一次点击
+            if (GUIUtility.hotControl != 0) return;   // 这一下按在界面的按钮上（投运兵舱之类）：不当成点地面，免得把选中的机器人派到按钮底下那块地上去
+            if (cmdMode && cmdAim < 0 && CmdToggleRect.Contains(p)) { LeaveCommandMode(); return; }   // “取消”按钮：鼠标也能点
             if (picked.Count > 0 && cmdAim < 0 && PatrolRect.Contains(p)) { cmdAim = (int)RobotOrderKind.Patrol; CmdSay("patrol: pick the other end (drag to move the map)", "巡逻：点另一端的位置（可以拖动地图）"); return; }
             if (picked.Count > 0 && cmdAim < 0 && RepairRect.Contains(p)) { cmdAim = (int)RobotOrderKind.Repair; CmdSay("repair: pick where (drag to move the map)", "维修：点维修的位置（可以拖动地图）"); return; }
             if (picked.Count > 0 && cmdAim < 0 && ZonePvpMatch && PodRect.Contains(p)) { cmdAim = PodAim; CmdSay("pod: pick where it lands, next to your own robots or players (drag to move the map)", "运兵舱：点落点，要在己方的人或机器人旁（可以拖动地图）"); return; }
@@ -132,23 +136,30 @@ namespace StarStaker.P0c
             if (touch)
             {
                 // 触屏：双击选中附近的己方机器人；选中之后单击是指令（等一下，确认不是双击的第一下）
-                if (twice) { tapPending = false; Vec2 at; if (GroundPoint(p, out at)) SelectNear(at, TapSelectRadius); }
+                // 双击一台己方机器人：选中屏幕范围里同一种主武器的（TPL-R110、R111“以触屏操作来决定指挥方式”）；手指没点准就按落点附近最近的那台算
+                if (twice) { tapPending = false; int rb = EntityAt(p, true); Vec2 at; if (rb < 0 && GroundPoint(p, out at)) { SelectNear(at, TapSelectRadius); rb = picked.Count > 0 ? picked[0] : -1; } if (rb >= 0) SelectSameKind(rb); }
                 else if (cmdMode) { tapPending = true; tapPendingAt = Time.unscaledTime; tapPendingPos = p; }
                 return;
             }
             int robot = EntityAt(p, true);
             if (twice && robot >= 0) SelectSameKind(robot);
-            else if (cmdMode) { picked.Clear(); if (robot >= 0) picked.Add(robot); else LeaveCommandMode(); } // 选中之后：单击另一台就换成它，点空地取消选中
+            else if (cmdMode) LeaveCommandMode();   // 键鼠（TPL-R112、R114）：选中以后左键单击——点到自己的单位、点空地——都是取消选中；下指令用右键；要换一批就再拖框、再双击
             // 没选中时的单击是出手，不选机器人（免得打架时误选）
         }
 
-        /// <summary>右键（触屏单击）某处：敌人是集火，自己或队友是跟随，空地是移动（集合）。</summary>
+        /// <summary>
+        /// 选中以后下指令——键鼠是右键（TPL-R112），触屏是单击（TPL-R110、R113），同一套：敌人是集火，空地是移动（路上照打），
+        /// 己方单位（自己这个人、队友、己方机器人）是跟随。没有选中时不会走到这里：触屏上不双击选中，点己方单位什么指令都不下（TPL-R113）。
+        /// </summary>
         void Context(Vector2 p)
         {
             if (picked.Count == 0) { CmdSay("no robots selected", "还没有选中机器人"); return; }
             int e = EntityAt(p, false);
             RemoteEntity re;
+            // 选中以后点己方单位——自己这个人、己方的机器人（队友在下面）——是跟随，键鼠（右键）、触屏（单击）同一条（TPL-R112、R113）
+            int mine = EntityAt(p, true);
             if (e == core.Entity) { Order(RobotOrderKind.Follow, core.Predicted.Pos, core.Entity); return; }
+            if (mine >= 0 && core.GetRemote(mine, clockMs, out re)) { Order(RobotOrderKind.Follow, re.Pos, mine); return; }
             if (e >= 0 && core.GetRemote(e, clockMs, out re))
             {
                 if (core.Rules.IsHostile(core.Faction, re.Faction)) { Order(RobotOrderKind.Attack, re.Pos, e); return; }
@@ -205,7 +216,8 @@ namespace StarStaker.P0c
             if (picked.Count > 0) CmdSay(picked.Count + " robots selected", "选中 " + picked.Count + " 台机器人");
         }
 
-        /// <summary>双击一台机器人：选中画面里与它同一种的全部己方机器人（GDD-06-R013）。</summary>
+        const float SelectMargin = 0.2f;   // 双击选同一种时，屏幕四边各往外多算两成
+        /// <summary>双击一台机器人：选中画面里（四边各往外多两成）与它同一种——也就是同一种主武器——的全部己方机器人（GDD-06-R013、TPL-R110）。</summary>
         void SelectSameKind(int robot)
         {
             RemoteEntity first, e;
@@ -215,7 +227,8 @@ namespace StarStaker.P0c
             {
                 if (!MyRobot(id, out e) || e.Unit != first.Unit) continue;
                 Vector3 s = ScreenOf(e.Pos, e.Y);
-                if (s.z > 0f && s.x >= 0f && s.y >= 0f && s.x <= Screen.width && s.y <= Screen.height) picked.Add(id);
+                float mx = Screen.width * SelectMargin, my = Screen.height * SelectMargin;   // 比屏幕稍大一圈（TPL-R110“可以稍微再大一些”）
+                if (s.z > 0f && s.x >= -mx && s.y >= -my && s.x <= Screen.width + mx && s.y <= Screen.height + my) picked.Add(id);
             }
             CmdSay(picked.Count + " robots selected", "选中 " + picked.Count + " 台机器人");
         }
@@ -290,15 +303,16 @@ namespace StarStaker.P0c
             if (!CanCommand) return;
             if (!cmdMode)
             {
-                if (!touchUi) GUI.Label(new Rect(w - 184f, h - 322f, 170f, 20f), T("drag / dbl-click: robots", "拖框、双击：选机器人"), ink);
+                if (!touchUi && !SquadMatch) GUI.Label(new Rect(w - 184f, h - 322f, 170f, 20f), T("drag / dbl-click: robots", "拖框、双击：选机器人"), ink);   // 小队没有机器人：不提示
                 DragBox(scale);
                 return;
             }
-            if (touchUi) GuiBox(CmdToggleRect, T("CANCEL", "取消"), scale);
-            GUI.Label(new Rect(w * 0.5f - 220f, 84f, 440f, 22f),
+            GuiBox(CmdToggleRect, T("CANCEL", "取消"), scale);   // 鼠标、触屏都有（尽量用按钮）
+            float hintX = Mathf.Max(w * 0.5f - 420f, 264f);   // 不压左上角的对局面板（它到 x = 256；屏幕窄的时候居中的这一行会伸进去，r495 在 Unity 里看到）
+            GUI.Label(new Rect(hintX, 84f, 840f, 22f),   // 一行写得下的宽度（原来 440 宽，折成两行，和下面那句“选中 N 台”叠在一起）
                 cmdAim >= 0 ? T("pick a spot  (drag: move the map, right click / Esc: cancel)", "点一个位置（拖动：移动地图；右键或 Esc：取消）")
-                : touchUi ? T("double-tap: select   tap enemy / ground / yourself: attack / move / follow", "双击：选中　单击敌人、空地、自己：集火、集合、跟随")
-                : T("COMMAND  right click: order   click empty ground / Esc: back to combat", "指挥中　右键：下指令　点空地或 Esc：取消选中，回到攻击"), inkBold);
+                : touchUi ? T("tap enemy / ground / own unit: focus fire / move / follow   drag: move the map   CANCEL: back", "单击敌人、空地、己方单位：集火、移动、跟随　拖动：移动地图　“取消”：回到摇杆")
+                : T("COMMAND  right click ground / enemy / own unit: move / focus fire / follow   left click or Esc: back to combat", "指挥中　右键点空地、敌人、己方单位：移动、集火、跟随　左键单击或 Esc：取消选中，回到攻击"), inkBold);
             if (picked.Count > 0)
             {
                 GuiBox(PatrolRect, T("PATROL", "巡逻"), scale);
@@ -306,7 +320,7 @@ namespace StarStaker.P0c
                 if (ZonePvpMatch) GuiBox(PodRect, T("POD", "运兵舱"), scale);
             }
             DragBox(scale);
-            if (Time.unscaledTime < cmdNoteUntil) GUI.Label(new Rect(w * 0.5f - 220f, 108f, 440f, 22f), cmdNote, inkBold);
+            if (Time.unscaledTime < cmdNoteUntil) GUI.Label(new Rect(hintX, 110f, 840f, 22f), cmdNote, inkBold);
         }
 
         /// <summary>鼠标拖出来的选择方框。</summary>

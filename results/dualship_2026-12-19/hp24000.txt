@@ -1,0 +1,40 @@
+pvp-dualship | 2v2 | side 0 skilled vs side 1 skilled | 36 matches | Units.transport-ship.MaxShield=24000
+seed   landform     winner how        time  ship0% ship1% 1st-hit  lost0 lost1 down0 down1 pods
+101    Ruins        side0  ship        733     84      0     114    100   100    23    35   20
+8020   Archipelago  side1  ship       1245      0     32     522     85   100     9    19   20
+15939  Canyon       side1  ship        310      0    100     253     47    23     5     0   11
+23858  Desert       side0  wipe       1216     99     21     119    100   100    29    49   20
+31777  Plain        side1  wipe       1218    100    100     115    100   100    27    45   20
+39696  Flat         side1  wipe       1230     73     44     153    100   100    27    20   20
+47615  Ruins        side1  wipe       1215     83     88     114    100   100    50    30   20
+55534  Archipelago  side0  ship        277     97      0      93     40    38     9     4    8
+63453  Canyon       side1  wipe       1229     94     88     511     74    17     3     2   20
+71372  Desert       side1  wipe       1214     92     94     114    100   100    43    18   20
+79291  Plain        side0  ship        237     94      0     105     26    30     6     3    6
+87210  Flat         side1  wipe       1214     53     87     119    100   100    68    46   20
+95129  Ruins        side1  ship        113      0    100     104     10     2     2     0    4
+103048 Archipelago  side0  ship        437     94      0     142     56    59    12    12   18
+110967 Canyon       side1  wipe       1243     88     96     126     95   100    33    14   20
+118886 Desert       side0  ship        516      9      0      98     82    96    28    12   20
+126805 Plain        side0  wipe       1223     38     93     110     99   100    38    45   20
+134724 Flat         side0  ship        607     75      0     115    100   100    17    21   20
+142643 Ruins        side0  wipe       1222     65     44     187    100   100    37    52   20
+150562 Archipelago  side1  wipe       1215     97     95     102    100   100    50    45   20
+158481 Canyon       side1  ship        746      0     82     168     96    25     3    18   20
+166400 Desert       side1  wipe       1213     78     82     116    100   100    49    38   20
+174319 Plain        side0  ship        321     67      0     104     41    50    11    17   11
+182238 Flat         side0  ship        459     70      0     112     72    70    18    14   18
+190157 Ruins        side0  wipe       1374     23     18     103    100   100    46    46   20
+198076 Archipelago  side1  ship        562      0      0     138     99    99    28    26   20
+205995 Archipelago  side1  wipe       1216     55     79     536     62    89    19    11   20
+213914 Desert       side0  ship        428     49      0     101     60    70    15    15   16
+221833 Plain        side0  ship       1110     62      0     104    100    98    36    42   20
+229752 Flat         side0  wipe       1209    100     92     126    100   100    31    30   20
+237671 Ruins        side0  ship        415     45      0     226     58    58     5    11   13
+245590 Archipelago  side1  wipe       1207     53     19     100    100   100    65    75   20
+253509 Canyon       side1  ship        421      0     83     162     70    69    16    10   14
+261428 Desert       side1  wipe       1229     66     73     210    100   100    38    39   20
+269347 Plain        side0  ship        469     58      0      98     70    63    13     5   16
+277266 Flat         side1  ship        594      0     50     215    100    99    12    15   20
+
+side0 17  side1 19  draw 0  unfinished 0 | by ship 19  by wipe 17 | time avg 858 s  median 1207 s  shortest 113 s | ended before 5 min 3/36, before 10 min 14/36 | first ship hit avg 165 s

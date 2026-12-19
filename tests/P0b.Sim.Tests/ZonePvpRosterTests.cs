@@ -55,9 +55,13 @@ namespace StarStaker.Sim.Tests
             Assert.Equal("robot-ranged+laser", rules.Units[s.E[r[1]].Unit].Name);
             Assert.Equal(MatchRuleSet.WeaponNamed("laser"), rules.Units[s.E[r[1]].Unit].Weapon);
             Assert.Equal(5, s.AttrOf(r[1], Attr.Speed)); Assert.Equal(10, s.AttrOf(r[1], Attr.Shield)); Assert.Equal(1, s.RobotRogDim(r[1])); Assert.Equal(0, s.KitsLeft(r[1]));
-            // 强化的身板是临时机器人那个底子，护盾上限按 10 点放大
+            // 造出来的机器人护盾的底子是临时机器人的 1.5 倍（TPL-R118、R119）：没强化的就是这个底子；强化的在它上面再按 10 点护盾词条放大。临时的不放大。肉鸽维度照旧生效
             float plainMax = rules.Units[rules.UnitNamed("robot-ranged")].MaxShield;
-            Assert.Equal(plainMax * rules.Equip.ShieldMul(10), s.MaxShieldOf(r[1]), 3); Assert.Equal(s.MaxShieldOf(r[1]), s.E[r[1]].Shield, 3);
+            Assert.Equal(1.5f, MatchRuleSet.PvpForgedRobotShield);
+            Assert.Equal(plainMax * MatchRuleSet.PvpForgedRobotShield * rules.Equip.ShieldMul(10), s.MaxShieldOf(r[1]), 3); Assert.Equal(s.MaxShieldOf(r[1]), s.E[r[1]].Shield, 3);
+            Assert.Equal(plainMax * MatchRuleSet.PvpForgedRobotShield, s.MaxShieldOf(r[2]), 3); Assert.Equal(s.MaxShieldOf(r[2]), s.E[r[2]].Shield, 3);
+            Assert.Equal(rules.Units[s.E[r[3]].Unit].MaxShield, s.MaxShieldOf(r[3]), 3);
+            Assert.Equal(3, rules.RobotRogLevel);
             Assert.Equal("robot-ranged", rules.Units[s.E[r[2]].Unit].Name);
             // 第 4 台起是临时机器人：随机的主武器、没有强化、没有肉鸽、没有修理包
             var temps = new HashSet<string>();
@@ -80,8 +84,8 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(-1, MatchRuleSet.Create("pve-zone").UnitNamed("robot-ranged+laser"));
         }
 
-        // 修理包（TPL-R88“原地满血复活”、TPL-R102“每个机器人每局只能带一个修理包”）：被打掉时用掉它，原地修 10 秒——不动、不受伤害；修完满血。
-        // 再被打掉就退出本局。临时机器人、没带修理包的一下就没
+        // 修理包（TPL-R88“原地满血复活”、TPL-R102“每个机器人每局只能带一个修理包”、TPL-R108：用修理包复活照原来的做法）：
+        // 被打掉时用掉它，原地修 10 秒——不动、不受伤害；修完满血。再被打掉就退出本局。临时机器人、没带修理包的一下就没
         [Fact]
         public void ARepairKitBringsARobotBackWhereItFellAndWithoutOneItIsOut()
         {
@@ -95,7 +99,10 @@ namespace StarStaker.Sim.Tests
             Assert.True(s.E[r[0]].Alive); Assert.True(s.Covering(r[0])); Assert.False(s.RosterOut(Att, 0));
             Assert.True(Vec2.DistSq(fell, s.E[r[0]].M.Pos) < 0.01f, "the robot moved while it was being repaired");
             Assert.True(s.E[r[0]].Shield < s.MaxShieldOf(r[0]) * 0.1f);
-            Run(s, RobotForge.ReviveSec - 5f + 0.2f);
+            // 玩家这时候给它下指令也不打断：它是在用修理包复活，不是在执行“维修”指令（TPL-R108）
+            Vec2 away = new Vec2(fell.X, fell.Z + 20f); s.SubmitPlayerRobotOrder(Att, r[0], RobotOrderKind.Move, away, -1); Run(s, 1f);
+            Assert.True(s.Covering(r[0])); Assert.True(Vec2.DistSq(fell, s.E[r[0]].M.Pos) < 0.01f);
+            Run(s, RobotForge.ReviveSec - 6f + 0.2f);
             Assert.False(s.Covering(r[0])); Assert.Equal(s.MaxShieldOf(r[0]), s.E[r[0]].Shield, 3);
             // 修理包用掉了：这一下就没了，记下退出本局
             Kill(s, r[0]); Assert.False(s.E[r[0]].Alive); Assert.True(s.RosterOut(Att, 0)); Assert.Equal(1, s.RosterKitsUsed(Att, 0));
@@ -103,6 +110,33 @@ namespace StarStaker.Sim.Tests
             Kill(s, r[1]); Assert.False(s.E[r[1]].Alive); Assert.True(s.RosterOut(Att, 1)); Assert.Equal(0, s.RosterKitsUsed(Att, 1));
             Kill(s, r[2]); Assert.False(s.E[r[2]].Alive);
             Assert.Equal(1, log.Count(MatchEventType.RobotRepair));
+        }
+
+        // 玩家下的“维修”指令（GDD-06-R012.1；TPL-R107、R108“我说的修理是玩家主动下达修理指令，那是原地修理”）：原地逐渐回血，
+        // 修的时候照样挨打，再给它下别的指令修理就打断。临时机器人、自有机器人同一条
+        [Fact]
+        public void ARepairOrderHealsGraduallyCanBeHurtAndIsInterruptedByTheNextOrder()
+        {
+            var s = Match(null, out int d, out int a, out Log log, out List<int> r);
+            int e = r[0]; float full = s.MaxShieldOf(e);
+            s.E[e].Shield = full * 0.2f;
+            Vec2 here = s.E[e].M.Pos;
+            s.SubmitPlayerRobotOrder(Att, e, RobotOrderKind.Repair, here, -1); Run(s, 3f);
+            Assert.Equal(RobotOrderKind.Repair, s.E[e].Order);
+            float gained = s.E[e].Shield - full * 0.2f;
+            Assert.InRange(gained, full * s.Rules.RobotRepairPerSec * 3f * 0.8f, full * s.Rules.RobotRepairPerSec * 3f * 1.3f + 12f);   // 逐渐回：3 秒回的是每秒那个比例的三倍上下，不是一下满
+            Assert.True(s.E[e].Shield < full);
+            Assert.True(Vec2.DistSq(here, s.E[e].M.Pos) < 1f, "the robot wandered off while repairing");
+            float before = s.E[e].Shield;
+            s.Damage(-1, -1, 0, e, s.Rules.Weapons[MatchRuleSet.WeaponEnvironment], 30f, 0, 0, -1);
+            Assert.InRange(s.E[e].Shield, before - 30.01f, before - 29.99f);   // 修的时候照样挨打
+            Vec2 away = new Vec2(here.X, here.Z + 25f);
+            s.SubmitPlayerRobotOrder(Att, e, RobotOrderKind.Move, away, -1); s.Step();
+            Assert.Equal(RobotOrderKind.Move, s.E[e].Order);   // 下了别的指令：不再修
+            float at = s.E[e].Shield; Run(s, 3f);
+            Assert.True(s.E[e].Shield - at < gained * 0.5f,   // 只剩机器人自己那点恢复
+                 "the repair went on after the next order: gained " + (s.E[e].Shield - at) + " in 3 s, while repairing it gained " + gained + ", full " + full);
+            Assert.True(Vec2.DistSq(here, s.E[e].M.Pos) > 9f, "the robot did not follow the next order");
         }
 
         // 决战（GDD-06-R011）：临时机器人报废；在场的自有机器人变成打不坏的掩体，不动，不算退出本局，也不用修理包
@@ -183,6 +217,23 @@ namespace StarStaker.Sim.Tests
             Assert.True(s.E[a].Alive); Assert.True(s.E[d].Alive); Assert.True(s.E[a].Shield >= shieldA); Assert.True(s.E[d].Shield >= shieldD);
             Assert.Equal(walls, s.OuterWallsStanding); Assert.Equal(fort, s.DefenderFortLeft01(), 4);
             Assert.False(new Simulation(MatchRuleSet.Create("pve-zone")).MatchOver);
+        }
+
+        // 分出胜负以后机器人站住不出手、运兵舱不再充能（2026-12-19 在 Unity 里看到结算后机器人还在走、还飞弹道、“可投”还在涨）。
+        // 这里用“外墙全毁、进攻方赢”收场（不是决战），机器人都还活着
+        [Fact]
+        public void OnceTheMatchIsDecidedRobotsStandStillAndPodsStopCharging()
+        {
+            var s = Match(null, out int d, out int a, out Log log, out List<int> r);
+            Run(s, 2f);
+            Vec2 before = s.E[r[0]].M.Pos; Run(s, 1f);
+            for (int b = 0; b < Simulation.FortBuildingCount(s.Rules); b++) Kill(s, s.FortBuildingEntity(b));
+            Run(s, 0.2f);
+            Assert.True(s.Ended); Assert.False(s.Showdown); Assert.True(s.MatchOver); Assert.Equal(Att, s.Winner);
+            int charges = s.Pods[Att].Charges; var at = new List<Vec2>(); foreach (int e in r) { Assert.True(s.E[e].Alive); at.Add(s.E[e].M.Pos); }
+            Run(s, 70f);
+            Assert.Equal(charges, s.Pods[Att].Charges);
+            for (int k = 0; k < r.Count; k++) Assert.True(Vec2.DistSq(at[k], s.E[r[k]].M.Pos) < 0.25f, "robot " + k + " kept walking after the match was decided");
         }
 
         // 名单不合规矩的收不进来

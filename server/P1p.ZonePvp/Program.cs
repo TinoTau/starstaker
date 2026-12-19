@@ -15,9 +15,10 @@ static class Program
 {
     sealed class Tally : IEventSink
     {
-        public Simulation Sim; public int[] RobotsLost, PlayersDown; public int Elements, Pods;
+        public Simulation Sim; public int[] RobotsLost, PlayersDown; public int Elements, Pods; public Trace Trace;
         public void OnEvent(in MatchEvent e)
         {
+            if (Trace != null) Trace.OnEvent(Sim, e);
             if (e.Type == MatchEventType.ElementDropped) Elements++;
             if (e.Type == MatchEventType.PodCalled) Pods++;
             if (e.Type != MatchEventType.Kill || e.B < 0 || Sim.E[e.B].Faction >= RobotsLost.Length) return;
@@ -31,9 +32,11 @@ static class Program
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
-        if (args.Length > 0 && args[0] == "surround") return Surround.Run(args);   // 另一种量法：单个玩家被一舱机器人围住（Surround.cs）
+        if (args.Length > 0 && args[0] == "surround") return Surround.Run(args);
+        if (args.Length > 0 && args[0] == "dualship") return DualShip.Run(args);   // 双船的整局（DualShip.cs）   // 另一种量法：单个玩家被一舱机器人围住（Surround.cs）
         string attack = "skilled", defend = "skilled", label = "", outDir = null; int players = 2, matches = 10, seed = 1; double maxSeconds = 1800; Landform landform = Landform.Plain;
         var sets = new List<string>();
+        trace = Array.IndexOf(args, "--trace") >= 0; args = Array.FindAll(args, a => a != "--trace");
         for (int i = 0; i + 1 < args.Length; i += 2)
         {
             string v = args[i + 1];
@@ -78,6 +81,8 @@ static class Program
         return 0;
     }
 
+    static bool trace;   // --trace：每分钟一行过程（Trace.cs）
+
     static OpponentProfile[] Profiles(string name) { return name == "all" ? OpponentProfiles.All : new[] { OpponentProfiles.Find(name) }; }
 
     static void One(OpponentProfile pa, OpponentProfile pd, int players, Landform landform, int seed, double maxSeconds, List<string> sets, string label, StringBuilder csv, Sum sum)
@@ -88,6 +93,7 @@ static class Program
         if (pa.EnhancedRobots > 0) sim.SetRoster(p.Attackers, OpponentProfiles.Roster(pa, seed));
         if (pd.EnhancedRobots > 0) sim.SetRoster(p.Defenders, OpponentProfiles.Roster(pd, seed + 1));
         var tally = new Tally { Sim = sim, RobotsLost = new int[rules.Factions.Length], PlayersDown = new int[rules.Factions.Length] };
+        if (trace) tally.Trace = new Trace();
         sim.Events = tally;
         var from = new BotDifficulty { UseGrowth = true, Pathfind = true };   // 和服务器上产区里的代打同一份底子；档案只改反应、瞄准、闪避、专打目标
         var brains = new List<IController>(); var views = new List<WorldView>();
@@ -114,6 +120,7 @@ static class Program
         {
             for (int i = 0; i < brains.Count; i++) brains[i].Think(views[i], sim);
             sim.Step();
+            if (tally.Trace != null) tally.Trace.Step(sim);
         }
         float sec = sim.MatchTick / (float)rules.TickHz;
         int ship = sim.PveShipEntity; bool shipAlive = sim.E[ship].Alive;

@@ -146,7 +146,7 @@ namespace StarStaker.Sim
             if (Rules.Pve.Pvp && !MatchRunning) return;
             const int room = Terrain.MainRoom; // 运兵舱落在主房间（指令里还不带房间）
             // 产区 PvP 的守方没放光标：机器人从车间走出来——不用等运兵舱飞过来（TPL-R85）
-            bool walkOut = Rules.Pve.Pvp && f == Rules.Pve.Defenders && pos.X == FromWorkshop.X && pos.Z == FromWorkshop.Z;
+            bool walkOut = Rules.Pve.Pvp && !Rules.Pve.HasShip(f) && pos.X == FromWorkshop.X && pos.Z == FromWorkshop.Z;   // 有堡垒的一方才有车间；坐船来的一方（进攻方、双船的两边）只能投在己方单位附近
             if (walkOut) { pos = WorkshopExit(); if (rally.X == FromWorkshop.X && rally.Z == FromWorkshop.Z) rally = pos; }
             int refuse = 0;
             if (Pods[f].Charges <= 0) refuse = RefusedNoCharge;
@@ -223,7 +223,7 @@ namespace StarStaker.Sim
                 if (!Rules.Factions[f].HasPods) continue;
                 if (Rules.Pods.ProduceEverySec > 0f) { ProducePods(f); continue; }
                 if (Showdown) continue;   // 决战：充能作废，不再充（GDD-06-R011）
-                if (Tick >= Pods[f].NextChargeTick)
+                if (Tick >= Pods[f].NextChargeTick && !MatchOver)   // 分出胜负以后运兵舱不再充能
                 {
                     if (Pods[f].Charges < Rules.Pods.MaxCharges) Pods[f].Charges++;
                     Pods[f].NextChargeTick += Ticks(Rules.Pods.ChargeIntervalSec);

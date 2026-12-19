@@ -1,0 +1,12 @@
+pvp-dualship | 4v4 | side 0 skilled vs side 1 skilled | 8 matches | default rules
+seed   landform     winner how        time  ship0% ship1% 1st-hit  lost0 lost1 down0 down1 pods
+101    Ruins        side1  wipe       1256     92     95     224    100   100   107    98   20
+8020   Archipelago  side1  wipe       1260     56     90     517     88    93    31    31   20
+15939  Canyon       side1  wipe       1247     96    100     279    100    99    51    64   20
+23858  Desert       side1  ship        390      0     79     293     60    65    25    22   14
+31777  Plain        side1  wipe       1205     45     94     267    100   100    98    69   20
+39696  Flat         side0  ship       1286     33      0     210    100   100    58    71   20
+47615  Ruins        side1  wipe       1236     73    100     289    100   100    81    75   20
+55534  Archipelago  side0  ship       1231     89      0     194    100   100   141   139   20
+
+side0 2  side1 6  draw 0  unfinished 0 | by ship 3  by wipe 5 | time avg 1139 s  median 1247 s  shortest 390 s | ended before 5 min 0/8, before 10 min 1/8 | first ship hit avg 284 s

@@ -38,7 +38,7 @@ namespace StarStaker.Sim
             w[WeaponLaser] = new WeaponDef { Name = "laser",  Class = DamageClass.Ranged, Damage = 3f, Range = 14f, CooldownSec = 0.1f, ProjectileSpeed = 0f, Hitscan = true, FocusSec = 3f, FocusMaxMul = 3f, FocusGraceSec = 0.5f, MicroTrackMul = 1.5f, SweepPrimeSec = 3f /* 占位：横扫之后要等 1.5 秒才能再出手，留够接上的时间 */,
                                 FireStallSec = 0.2f, FireMoveFactor = 0.5f, WindupSec = 0.2f, HeavyWindupSec = 0.35f, BurstSkipsWindup = true, BurstMoveFactor = 0.35f,
                                 // 重击为横扫：打到面前扇形里的所有敌人，造成硬直（GDD-02-R006.3）
-                                HeavyDamage = 20f, HeavyCooldownSec = 1.5f, HeavyStallSec = 0.4f, StaggerSec = 0.6f, SweepRange = 8f, Severs = true };
+                                HeavyDamage = 60f, HeavyCooldownSec = 1.5f, HeavyStallSec = 0.4f, StaggerSec = 0.6f, SweepRange = 8f, Severs = true };
             // 榴弹炮：仅有轻击（GDD-02-R007.1）；出手原地停顿（CMB-03）；初速 18 米/秒，最远约 14 米
             w[WeaponGrenade] = new WeaponDef { Name = "grenade", Class = DamageClass.Ranged, Damage = 50f, Range = 16.5f, CooldownSec = 1.2f, ProjectileSpeed = 19.72f /* 同样的仰角落点远五分之一（CMB-24）：初速 18 × √1.2 */, MobaArcDistance = 8.5f /* 实际落点约 7.9 米，与其他视角 75 度高抛的落点一致（CMB-29） */, ArcGravity = 24f, BlastRadius = 2.5f, HighArcBonus = 0.5f,
                                 FireStallSec = 0.4f, FireMoveFactor = 0f, WindupSec = 0.25f, WindupMoveFactor = 0.3f, StaggerSec = 0.4f /* 爆炸带冲击：炸到的人硬直（CMB-16） */ };
@@ -139,7 +139,7 @@ namespace StarStaker.Sim
         // ---------- 规则集的身份：名字 + MatchParams。按名字取规则集只有这一个入口 ----------
         public static readonly string[] Names =
         {
-            "shell-arena", "mini-planet", "cylinder-arena", "station", "arena-4v4", "squad-4v4", "dualship-4v4", "solid-yard", "inner-side-test", "inner-puzzle-test", "inner-box-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pvp-zone", "pve-zone-400robots", "pve-infiltration-test", "zone-visit", "vehicle-yard", AirFortScene.RuleSet, LandingScene.RuinRules, LandingScene.FullRules,
+            "shell-arena", "mini-planet", "cylinder-arena", "station", "arena-4v4", "solid-yard", "inner-side-test", "inner-puzzle-test", "inner-box-test", "arena-4v4v4v4", "raid-12v4", "zone-4v4", "zone-4v4-200robots", "zone-4v4-400robots", "pve-zone", "pvp-zone", "pvp-dualship", "pvp-squad", "pve-zone-400robots", "pve-infiltration-test", "zone-visit", "vehicle-yard", AirFortScene.RuleSet, LandingScene.RuinRules, LandingScene.FullRules,
         };
 
         /// <summary>按名字取规则集（各量取默认值）。不认识的名字直接报错。</summary>
@@ -326,7 +326,7 @@ namespace StarStaker.Sim
         /// </summary>
         void ApplyLandform()
         {
-            if (Squad.Active) { PickSquadLandform(); Ceiling = Landform == Landform.Ruins ? OctagonCeiling : Land.FlightCeiling; return; }
+            if (MirroredGround) { PickSquadLandform(); Ceiling = Landform == Landform.Ruins ? OctagonCeiling : Land.FlightCeiling; return; }
             Vec2 spawn = Terrain.LandformSpawn(Landform, ArenaSize, TerrainSeed, Land);
             // 产区里立着玩家落下的那一座（ARC-R316，可以在产区的任何地方）：出生在它的中心，与内置那一座摆在出生点时一样
             if (Forts.IsZone(Pve.Fort.Layout)) spawn = ZoneFort.SpawnPoint(Bake.Run(Forts.Blueprint(Pve.Fort.Layout), new Vec3(0f, 0f, 0f)), ZoneFort.SpawnClear);

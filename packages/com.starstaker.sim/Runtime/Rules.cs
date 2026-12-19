@@ -13,7 +13,7 @@ namespace StarStaker.Sim
         public float ArenaSize = 200f;             // 占位
         public float WallDensity = 0.004f;         // 占位：每格生成墙段的概率
         /// <summary>对局结束后过多久服务器自动再开一局（主动 PvE、战术小队各有自己的数值；其余玩法不自动开）。</summary>
-        public float RematchAfterSec { get { return Pve.Active ? Pve.RematchAfterSec : Squad.Active ? Squad.RematchAfterSec : 0f; } }
+        public float RematchAfterSec { get { return Pve.Active ? Pve.RematchAfterSec : 0f; } }
         public float SpawnWallClearance = 10f;     // 占位：随机墙段离各阵营出生点至少这么远（米）
         public FactionSetup[] Factions = new FactionSetup[0];
         /// <summary>阵营关系表（TDD-05 A1）。为空时默认“不同阵营即敌对”。野怪阵营编号 = Factions.Length。</summary>
@@ -83,6 +83,8 @@ namespace StarStaker.Sim
         public string[] TerrainTemplates;          // 地形模板（MAP-02）；为空时用随机墙段
         // ---- 产区地图（WLD-74 起）：地形由（地貌、边长 ArenaSize、种子）生成，服务器与客户端各自生成同一张 ----
         public bool LandformTerrain;               // 地形来自地貌生成（Terrain.LoadLandform），不用模板与随机墙段
+        /// <summary>地貌生成半张、另一半对称（GroundKind.Mirrored：小队、双船）：每局按种子从 Squad.Landforms 里挑一种，旗、两艘船、船边的出生点和掩体由场地定（SquadGround.cs）。</summary>
+        public bool MirroredGround;
         public Landform Landform;                  // 哪种地貌（因局而变：MatchParams）
         public int TerrainSeed;                    // 地图种子（因局而变：MatchParams）
         public LandformRules Land = new LandformRules(); // 地貌的形状数值（全部占位）

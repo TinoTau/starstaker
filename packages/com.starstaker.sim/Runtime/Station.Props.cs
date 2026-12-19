@@ -7,7 +7,8 @@ using System.Collections.Generic;
 namespace StarStaker.Sim
 {
     /// <summary>走到功能物件跟前能做什么。只有 Ship（上运输船离站，STN-R06）现在接了；银行、拍卖行到后面几步接；其余先没有功能。</summary>
-    public enum StationUse : byte { None = 0, Ship = 1, Bank = 2, Auction = 3, StarMap = 4, Forge = 5, RobotWorks = 6, Storage = 7 }   // Storage：公共大厅的储物箱，站在旁边才能换装备（STN-R25）
+    public enum StationUse : byte { None = 0, Ship = 1, Bank = 2, Auction = 3, StarMap = 4, Forge = 5, RobotWorks = 6, Storage = 7, RobotBox = 8, PodBay = 9 }
+    // Storage：公共大厅的储物箱，站在旁边才能换装备（STN-R25；只管换装备，TPL-R136）。RobotBox：机器人制造中心里的制造箱，造好的机器人放在里面；PodBay：旁边一只空的运兵舱，编组用（TPL-R136、R137）
 
     /// <summary>一件摆设：在哪一圈哪一间；中心相对房间中心的位置（Along 沿圆环、Back 朝“背墙”——背离另一个圆环的那一面）；半长、半宽、高；颜色；挡不挡人；是不是功能物件。</summary>
     public struct StationProp
@@ -104,8 +105,8 @@ namespace StarStaker.Sim
                 foreach (float along in new[] { 33f, 39f })
                     Pair(a => { Block("bar table", a, back, 0.9f, 0.9f, 0.9f, 0.70f, 0.55f, 0.38f); Deco("bar stools", a, back + 1.9f, 1.4f, 0.4f, 0.6f, 0.40f, 0.30f, 0.25f); }, along);
 
-            // ---- 银行（STN-R07）：一排柜台、背墙正中的金库大门、两侧的保险箱墙、等候的长椅 ----
-            In(0, 2);
+            // ---- 银行（STN-R07；STN-R58：在第二圈，对着机库）：一排柜台、背墙正中的金库大门、两侧的保险箱墙、等候的长椅 ----
+            In(1, 0);
             Pair(a => Fixed("teller counter", StationUse.Bank, a, 14f, 9f, 1.2f, 1.25f, 0.50f, 0.40f, 0.28f), 14f);
             Block("vault door", 0f, 28f, 6f, 1.2f, 7f, 0.78f, 0.74f, 0.55f);
             Pair(a => Block("deposit boxes", a, 27f, 9f, 1.5f, 5f, 0.52f, 0.56f, 0.62f), 26f);
@@ -113,8 +114,8 @@ namespace StarStaker.Sim
                 Pair(a => Block("waiting bench", a, back, 5f, 0.7f, 0.55f, 0.45f, 0.35f, 0.30f), 16f);
             Pair(a => Block("pillar", a, 2f, 1f, 1f, 9f, 0.80f, 0.78f, 0.70f), 30f);
 
-            // ---- 拍卖行（STN-R08）：拍卖台、背后的成交价大屏、两侧的询价柜台、货样展台、一排排座位 ----
-            In(0, 3);
+            // ---- 拍卖行（STN-R08；STN-R58：在第二圈，对着指挥室）：拍卖台、背后的成交价大屏、两侧的询价柜台、货样展台、一排排座位 ----
+            In(1, 4);
             Fixed("auction podium", StationUse.Auction, 0f, 18f, 4f, 2.5f, 1.6f, 0.60f, 0.30f, 0.30f);
             Screen("price board", StationUse.None, 0f, 29f, 16f, 6f, 4f, 0.40f, 0.90f, 0.75f);
             foreach (float back in new[] { 6f, -10f })
@@ -141,9 +142,11 @@ namespace StarStaker.Sim
                 Pair(a => Block("workbench", a, back, 4f, 1.4f, 1f, 0.55f, 0.42f, 0.28f), 22f);
             Pair(a => Block("material rack", a, 27f, 7f, 1.3f, 4f, 0.45f, 0.50f, 0.42f), 26f);
 
-            // ---- 机器人制造中心（STN-R18；这一版只有摆设）：装配架、机器人停放架、传送带、零件箱 ----
+            // ---- 机器人制造中心（STN-R18）：装配架（造机器人、买修理包）、制造箱（造好的机器人）、一只空的运兵舱（编组），再是停放架、传送带、零件箱 ----
             In(1, 3);
             Fixed("assembly gantry", StationUse.RobotWorks, 0f, 20f, 8f, 3f, 6f, 0.60f, 0.62f, 0.30f);
+            Fixed("robot box", StationUse.RobotBox, -12f, 6f, 1.5f, 1.5f, 1.4f, 0.62f, 0.45f, 0.25f);          // 制造箱：和储物箱一个样子的箱子（占位）
+            Fixed("empty drop pod", StationUse.PodBay, 12f, 6f, 2f, 2f, 3.2f, 0.45f, 0.55f, 0.70f);            // 空的运兵舱（占位）
             Pair(a => Block("robot rack", a, 26f, 8f, 1.6f, 3f, 0.42f, 0.46f, 0.54f), 26f);
             Pair(a => Block("conveyor", a, 10f, 1.2f, 7f, 0.9f, 0.30f, 0.32f, 0.36f), 24f);
             Pair(a => Block("parts crates", a, -18f, 2.5f, 2f, 1.8f, 0.60f, 0.45f, 0.28f), 30f);

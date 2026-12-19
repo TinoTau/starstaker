@@ -1,0 +1,14 @@
+dualship-4v4 | 8 matches | default rules
+seed   winner reason          time   ship0% ship1%  flag0  flag1  kills0 kills1
+101    1      LastStanding     1209     100     85      0      0     124    129
+8020   0      LastStanding     1240     100    100      0      0       4      1
+15939  0      LastStanding     1232     100    100      0      0       4      1
+23858  1      LastStanding     1210      97    100      0      0     123    150
+31777  1      LastStanding     1213      50    100      0      0     126    138
+39696  1      LastStanding     1209      97     98      0      0     128    133
+47615  1      ShipDestroyed    1084       0     54      0      0     127    113
+55534  1      ShipDestroyed     847       0     17      0      0     113    116
+
+  LastStanding      6 / 8
+  ShipDestroyed     2 / 8
+  side 0 won 2, side 1 won 6; average length of a decided match 1155 s

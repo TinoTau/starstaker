@@ -204,7 +204,6 @@ namespace StarStaker.Sim
                 n += rules.Factions[f].Players + (rules.Factions[f].HasPods ? rules.Pods.TotalUnits : 0);
             if (rules.Pve.Active) n += PveEntityCount(rules);
             VehicleFirst = n; n += VehicleSlotCount(rules);   // 对局里造的载具（ARC-R250）占的位置
-            n += SquadEntityCount(rules);
             Count = n;
             E = new Entity[n];
             Parts = new PartState[n][];
@@ -271,7 +270,6 @@ namespace StarStaker.Sim
             }
 
             if (rules.Pve.Active) InitPve(idx);
-            if (rules.Squad.Active) InitSquad(n - SquadEntityCount(rules));
             InitRobotEnhance();
             if (rules.Growth.Enabled) InitGrowth();
             if (rules.Inner.Enabled) InitInner();
@@ -297,8 +295,7 @@ namespace StarStaker.Sim
             for (int i = 0; i < fields.Length; i++) fields[i] = new DistanceField(Terrain.NavN);
 
             DamageStages = new IDamageStage[] { new HostilityStage(), new LevelBandStage(), new InvulnerabilityStage(), new BarrierStage(), new BrokenPartStage(), new SingleHitCapStage() };
-            win = rules.WinEvaluator == "squad" ? WinEvaluators.Squad(rules.Squad.WinConditions) : WinEvaluators.Create(rules.WinEvaluator);
-            if (rules.Squad.Active != (rules.WinEvaluator == "squad")) throw new ArgumentException("Squad.Active and WinEvaluator=squad go together");
+            win = WinEvaluators.Create(rules.WinEvaluator);
             InitArena();
             RebuildSpatial();
             UpdateVisibility();
@@ -379,6 +376,7 @@ namespace StarStaker.Sim
             float max = Rules.Units[unit].MaxShield * Rules.Pve.PartyShield(unit);
             // 护盾上限属性：玩家来自装备（GDD-05-R006），机器人来自强化（GDD-06-R003）；同一条换算
             // 开着车的玩家：护盾就是车的血量（ARC-R95），不按自己装备的护盾上限放大
+            if (kind == EntityKind.Robot && RosterIndex(e) >= 0) max *= Rules.Pve.ForgedRobotShield;   // 造出来带进对局的机器人底子比临时的厚（TPL-R119）；强化的再照下面的护盾词条往上加
             int lv = (kind == EntityKind.Player || kind == EntityKind.Robot) && !Rules.Units[unit].Drivable ? AttrOf(e, Attr.Shield) : 0;
             return lv > 0 ? max * Rules.Equip.ShieldMul(lv) : max;
         }

@@ -1,0 +1,20 @@
+pvp-squad | 1v1 | side 0 skilled vs side 1 skilled | 16 matches | default rules
+seed   landform     winner how        time  ship0% ship1% 1st-hit  lost0 lost1 down0 down1 pods
+1      Plain        side1  ship        554      0     97      15      0     0    42     6    0
+7920   Flat         side0  wipe       1224    100     99    1222      0     0    11    41    0
+15839  Ruins        side0  wipe       1200     42     64      15      0     0    71    65    0
+23758  Canyon       side0  wipe       1203     78     90      41      0     0    78    38    0
+31677  Desert       side0  wipe       1236     99    100    1224      0     0     1     1    0
+39596  Plain        side1  wipe       1236     82     98      44      0     0    33    25    0
+47515  Flat         side0  wipe       1209    100    100      -1      0     0    26    26    0
+55434  Ruins        side1  ship        464      0     78      16      0     0    14    16    0
+63353  Canyon       side1  wipe       1204     57     60      18      0     0    38    36    0
+71272  Desert       side1  wipe       1201     70    100      32      0     0    21    35    0
+79191  Plain        draw   draw       1202    100     99    1131      0     0    75    76    0
+87110  Flat         side1  wipe       1205    100    100    1201      0     0    17    21    0
+95029  Ruins        side0  ship        788     40      0      15      0     0    25    35    0
+102948 Canyon       side0  ship       1097     30      0      24      0     0    44    19    0
+110867 Desert       side1  wipe       1215    100    100      -1      0     0    34    11    0
+118786 Plain        side1  wipe       1201     62     86      13      0     0    68    67    0
+
+side0 7  side1 8  draw 1  unfinished 0 | by ship 4  by wipe 11 | time avg 1090 s  median 1203 s  shortest 464 s | ended before 5 min 0/16, before 10 min 2/16 | first ship hit avg 358 s

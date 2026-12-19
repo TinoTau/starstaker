@@ -1,4 +1,4 @@
-# 代码地图（自动生成，2026-12-18）
+# 代码地图（自动生成，2026-12-19）
 
 每个代码文件第一行的说明汇总在这里。**改了文件第一行的说明、加了或删了文件，就重新生成**：在仓库根目录跑 `python3 tools/code-map.py`。没有说明的文件标“（没有说明）”；新写的文件请在第一行写一句它管什么。
 
@@ -23,17 +23,17 @@
 | `AirFortScene.cs` | 40 | 空中堡垒的演示场景（ARC-R434，用户 2026-12-14 22:45：“请为空中堡垒设计一个场景，远程土著打浮空堡垒的底部，把外墙打破， |
 | `Arena.cs` | 216 | 八角笼的进出、回合、金边与地形轮换（V0.25.4–V0.25.6）。 |
 | `Basics.cs` | 58 | 权威模拟的基础类型。模拟在 XZ 平面上进行（P0b 只测地面战斗的开销；飞行高度留待 P0c）。 |
-| `Battlefield.cs` | 364 | 搭战场（TPL-R01：“将所有对局和玩法放在一个流程里，搭建战场，先判断地形，是平地还是迷你星球还是壳中斗还是八角笼，再判断是PvP 还是pve，再判断双方各是谁， |
+| `Battlefield.cs` | 372 | 搭战场（TPL-R01：“将所有对局和玩法放在一个流程里，搭建战场，先判断地形，是平地还是迷你星球还是壳中斗还是八角笼，再判断是PvP 还是pve，再判断双方各是谁， |
 | `Beams.cs` | 190 | 能源光束（ARC-R74，用户 2026-12-12 09:13：“反射板是镜子，有独立的能源光束，不是玩家的子弹或者光束”）。 |
 | `Blueprint.cs` | 497 | 蓝图与定型（统一架构 A2 的第一步，ARC-01、ARC-03）：堡垒、载具、内部关卡共用的数据与“搭建时自由、运行时定型”的那一步（BLD-08）。 |
 | `BossBody.cs` | 294 | 首领的方块体与动作模组（BOSS-R01 至 R04，用户 2026-12-11 23:51；ARC-R452，用户 2026-12-15 00:49： |
 | `BuildingSet.cs` | 90 | 一座堡垒里的“哪几栋”（还在的、是外墙的、正在修的……）。 |
-| `ColonyWorld.cs` | 187 | 可殖民星球上的产区：每颗星球 60 个，一个产区用“星球 + 1 到 60 的编号”来指（TPL-R06：“产区号不要自增长，按星球+编号1-60即可”；WLD-07、41 每颗可殖民星球固定 60 个产区）。 |
+| `ColonyWorld.cs` | 190 | 可殖民星球上的产区：每颗星球 60 个，一个产区用“星球 + 1 到 60 的编号”来指（TPL-R06：“产区号不要自增长，按星球+编号1-60即可”；WLD-07、41 每颗可殖民星球固定 60 个产区）。 |
 | `CommandBox.cs` | 117 | 指挥室里的储物箱与传送门（ARC-R350、R353、R363、R375，ARC-R30、R31、R35、R36、R38、R366；用户 2026-12-14）。 |
 | `CommandRoom.cs` | 283 | 指挥室（ARC-R350 至 R373，用户 2026-12-14）。 |
-| `Commanders.cs` | 135 | 指挥层的控制器：代打指挥、机器人指挥、连招（2026-12-14 原样拆出：代码文件不超过 500 行） |
-| `Contracts.cs` | 308 | 模拟对外的接口形状：指令（TDD-05 A6）、事件流（A8）、伤害管线阶段（A4）、胜负判定器（A3）。 |
-| `Controllers.cs` | 362 | AI 作为“虚拟玩家”（TDD-05 A6）：只通过 WorldView 感知（受视野限制），只通过 ICommandSink 行动。 |
+| `Commanders.cs` | 161 | 指挥层的控制器：代打指挥、机器人指挥、连招（2026-12-14 原样拆出：代码文件不超过 500 行） |
+| `Contracts.cs` | 290 | 模拟对外的接口形状：指令（TDD-05 A6）、事件流（A8）、伤害管线阶段（A4）、胜负判定器（A3）。 |
+| `Controllers.cs` | 361 | AI 作为“虚拟玩家”（TDD-05 A6）：只通过 WorldView 感知（受视野限制），只通过 ICommandSink 行动。 |
 | `Cross.cs` | 247 | 主武器的交叉特性（特性项链，GDD-02-R009 至 R028）：五种主武器、交叉特性的数值（CrossRules）与各条特性的结算。 |
 | `EquipRules.cs` | 228 | 装备属性的规则数值（V0.27.2，GDD-05-R002、R006、R007）。六种属性各 0 到 10 级；逻辑在 Simulation（MaxShieldOf、Regen、充能）与 PlayerMotor（移动速度）。 |
 | `Facilities.cs` | 88 | 功能设施的种类表（ARC-R382 至 R387，用户 2026-12-14 19:16–19:22）：一种设施的存档词、名字、占位颜色、断电排在哪一级、室内摆的样子都写在这一处； |
@@ -54,7 +54,7 @@
 | `Furniture.cs` | 124 | 设施屋里的家具（ARC-R445、R446，用户 2026-12-14 23:35：“港口和七种娱乐设施的屋里先空着，具体放什么东西可以在蓝图编辑时让玩家自己设计…… |
 | `Growth.Loot.cs` | 293 | 局内成长：元素、装备与素材的丢与掉、地上没捡的怎么结算、被打死时掉什么（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：UseElement、DiscardElement、DiscardGear、DiscardMaterial、Wearing、Owns、DropMateria… |
 | `Growth.Objects.cs` | 254 | 局内成长：副武器放出来的东西、每个 tick（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：ThrowPoint、RemoveObject、CountObjects、TargetObject、HitObject、SmokeRadius、SegCircle、InSmoke、S… |
-| `Growth.cs` | 246 | 局内成长（V0.27.1，PVE-73 起）：肉鸽三个维度的等级与元素（GDD-04）、五种副武器（GDD-03）、素材清单（PVE-75）。 |
+| `Growth.cs` | 247 | 局内成长（V0.27.1，PVE-73 起）：肉鸽三个维度的等级与元素（GDD-04）、五种副武器（GDD-03）、素材清单（PVE-75）。 |
 | `GrowthRules.cs` | 240 | 局内成长的规则数值（V0.27.1，PVE-73 起）：肉鸽三个维度（GDD-04）、五种副武器（GDD-03）、素材掉落（PVE-25、46）。 |
 | `Hit.cs` | 224 | 命中几何的唯一实现（PVE-30）：瞄准线、近战扇形、弹道线段、追踪弹道各一份。 |
 | `Infiltration.cs` | 173 | 从堡垒外面闯进内部世界（ARC-R203 第 2 步的模拟那一半）。 |
@@ -72,9 +72,9 @@
 | `Levels.cs` | 393 | 手写的内部关卡（测试关、机关一览、箱庭测试关……）（2026-12-14 原样拆出：代码文件不超过 500 行） |
 | `Loadout.cs` | 262 | 装备与词条（V0.27.2，GDD-05）：一名玩家穿了哪七件，每件上有哪些词条、属于哪一套；合不合规；合起来是多少属性、几件套。 |
 | `Market.cs` | 56 | 交易所的买卖规则（ARC-R339、R340，用户 2026-12-14：全服共用一个交易所，卖素材换货币、用货币买素材，抽税 15%；设定按魔兽世界拍卖行，从最低价的开始买）。 |
-| `MatchEntries.cs` | 87 | 对局的入口（对局模版第四步，TPL-R01、R12）：玩家从哪个入口进（服务器房间的 mode=、启动参数 --arena 的词），就是选了哪一张模版。 |
-| `MatchTemplate.cs` | 130 | 对局模版（TPL-R01、R03、R06；设计文档 V0.27.6）：一局对局由一张表说清楚—— |
-| `MatchTemplates.cs` | 203 | 对局模版的表（TPL-R01；设计文档 V0.27.6 第二、三节）：每个规则集的名字是一张填好的模版。加一种对局是在这里加一张表，不再另写一个函数。 |
+| `MatchEntries.cs` | 89 | 对局的入口（对局模版第四步，TPL-R01、R12）：玩家从哪个入口进（服务器房间的 mode=、启动参数 --arena 的词），就是选了哪一张模版。 |
+| `MatchTemplate.cs` | 126 | 对局模版（TPL-R01、R03、R06；设计文档 V0.27.6）：一局对局由一张表说清楚—— |
+| `MatchTemplates.cs` | 232 | 对局模版的表（TPL-R01；设计文档 V0.27.6 第二、三节）：每个规则集的名字是一张填好的模版。加一种对局是在这里加一张表，不再另写一个函数。 |
 | `Mech.Devices.cs` | 257 | 机关：倒计时板、传送、门等各种装置的每一步（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：StepCountdownPlate、StepShooter、StepTeleport、Stepped、OnPad、PlayersPresent、SomeoneOn、SomeoneIn… |
 | `Mech.Sensors.cs` | 221 | 机关：感应器、尖刺、射击装置（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：SomeoneNear、StepMech、Strike、Strikable、CrateLost、MechMelee、MechBlast、MechShot |
 | `Mech.cs` | 271 | 机关在模拟里的那一半（统一架构 A4 第二步；IW-020、IW-037、IWA-05、IWA-06；ARC-R65、R66）。 |
@@ -84,20 +84,20 @@
 | `NativeGarrison.cs` | 67 | 有土著堡垒的占领局：土著的驻军（TPL-R55“土著既守堡垒”；TPL-R57 第 4、6 条；V0.27.6 第六十五节第三步）。 |
 | `OpponentProfile.cs` | 127 | 对手档案（TPL-R77“增加模拟玩家的对手工具，分别具有不同的肉鸽等级和装备，用来平衡和测试”；设计文档 V0.27.6 第九十节、第九十五节）： |
 | `Perf.cs` | 60 | 词条与套装效果在一局里的表现（EQP-26：记进数据收集，用来平衡数值）。 |
-| `Placement.cs` | 134 | 摆位：把每一方放在哪——只在这一处（对局模版第三步，TPL-R01：“把对应的玩家或者土著放在对应的进攻或者防御位置上”；设计文档 V0.27.6 第三节第 5 栏）。 |
-| `Pve.Pvp.cs` | 101 | 产区 PvP（TPL-R10 至 R12、R78、R79；设计文档 V0.27.6 第十五、九十一、九十二节）：地主一方守堡垒，别的玩家一方乘运输船落在进攻方落点来攻。 |
+| `Placement.cs` | 129 | 摆位：把每一方放在哪——只在这一处（对局模版第三步，TPL-R01：“把对应的玩家或者土著放在对应的进攻或者防御位置上”；设计文档 V0.27.6 第三节第 5 栏）。 |
+| `Pve.Pvp.cs` | 109 | 产区 PvP（TPL-R10 至 R12、R78、R79；设计文档 V0.27.6 第十五、九十一、九十二节）：地主一方守堡垒，别的玩家一方乘运输船落在进攻方落点来攻。 |
 | `Pve.Roster.cs` | 126 | 产区 PvP 里每一方带进来的自有机器人（永久、强化；TPL-R85、R88、R98、R101；设计文档 V0.27.6 第一百一十六节）。 |
 | `Pve.Zone.cs` | 330 | PvE：土著拆堡垒、信标、地貌的招牌事件、能源动物（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：WeakestFortBuilding、NativeAdvance、DefaultBeacon、BeaconValid、PlaceBeacon、StepZoneEvent、Se… |
-| `Pve.cs` | 403 | 主动 PvE 对局（V0.26.9）：对局的节奏、土著的进攻、堡垒的八个象限、地貌的招牌事件、能源动物。 |
-| `PveRules.cs` | 349 | 主动 PvE 对局的规则数值（V0.26.9，PVE-01 至 PVE-37）。全部是占位：取自原型 P1k 给负责人看过的数字，或在旁边写明理由。 |
+| `Pve.cs` | 413 | 主动 PvE 对局（V0.26.9）：对局的节奏、土著的进攻、堡垒的八个象限、地貌的招牌事件、能源动物。 |
+| `PveRules.cs` | 370 | 主动 PvE 对局的规则数值（V0.26.9，PVE-01 至 PVE-37）。全部是占位：取自原型 P1k 给负责人看过的数字，或在旁边写明理由。 |
 | `Registry.cs` | 30 | 按名字登记的内容（代码审查 2026-12-14：载具、堡垒、产区里的堡垒、关卡原来各有一份同样写法的登记表，而且只加不删）。 |
 | `RobotBuild.cs` | 140 | PvE 对局里的机器人怎么来、怎么付（对局模版 5e，TPL-R32、R33、R34）。所有 PvE 对局都收素材（仓库带进对局）；PvP 的机器人是另一套规矩（归档 GDD-06），不走这里。 |
 | `RobotForge.cs` | 140 | PvP 机器人的制造（设计文档 V0.27.6 第一百一十四节；TPL-R85、R88 至 R93、R98、R101；归档 GDD-06）：永久机器人和强化机器人是玩家在空间站里造的资产。 |
 | `RoomTable.cs` | 303 | 房间表与弯曲的地面：位置、地面块、弯的会动件与零件（2026-12-14 原样拆出：代码文件不超过 500 行） |
-| `RuleTypes.cs` | 335 | 规则集里用到的类型：武器、单位、部位、运兵舱、区域、阵营、对局参数、内部世界的规则（2026-12-14 原样拆出：代码文件不超过 500 行） |
+| `RuleTypes.cs` | 333 | 规则集里用到的类型：武器、单位、部位、运兵舱、区域、阵营、对局参数、内部世界的规则（2026-12-14 原样拆出：代码文件不超过 500 行） |
 | `Rules.Create.cs` | 371 | 规则集的占位数值表、身份（名字 + MatchParams）与按名字取规则集的唯一入口、数值覆盖（2026-12-14 原样拆出：代码文件不超过 500 行） |
-| `Rules.Sets.cs` | 152 | 各种玩法的规则集的入口和它们的来历（每个名字现在是一张模版，经 Battlefield.cs 的流程造出来，TPL-R01；这里留着按名字取的函数和原来的说明）。 |
-| `Rules.cs` | 280 | 对局规则集（TDD-05 A2）：一场对局的规则由数据描述，不按模式写分支。 |
+| `Rules.Sets.cs` | 145 | 各种玩法的规则集的入口和它们的来历（每个名字现在是一张模版，经 Battlefield.cs 的流程造出来，TPL-R01；这里留着按名字取的函数和原来的说明）。 |
+| `Rules.cs` | 282 | 对局规则集（TDD-05 A2）：一场对局的规则由数据描述，不按模式写分支。 |
 | `Secondary.Rules.cs` | 206 | 副武器：通用规则（挡攻击、挡视线……）、能量站的增益（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Stops、Crosses、ObjectStops、SegSphere、AreaObjects、SweepObjects、AimsAtObject、BlastObjects、… |
 | `Secondary.Use.cs` | 196 | 副武器：换装、精英与首领的副武器、使用、每个 tick 场上的东西（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Equip、DropSecondaryEffects、GiveNpcSecondary、NpcSecondary、UseSecondary、StepWearer… |
 | `Secondary.cs` | 500 | 副武器实体的行为与套装效果（V0.27.2，GDD-03、GDD-05-R010）。 |
@@ -105,27 +105,27 @@
 | `Simulation.Boss.cs` | 218 | 首领的动作模组在模拟里的那一半（BOSS-R01 至 R04、ARC-R452）：姿势、命中体积、选招、生效段扫到谁。身体与招式的数据在 BossBody.cs。 |
 | `Simulation.BossHits.cs` | 50 | 打在有方块体的首领身上以后发生的两件事：卡肉（出手的人攻击动作停一小段）与腿部倒地。部位的破坏与切断在 Simulation.Damage.cs（HitPart），这两件由它和 Damage 调。 |
 | `Simulation.Commands.cs` | 252 | 模拟收到的指令（ICommandSink）与运兵舱。从 Simulation.cs 原样拆出（2026-12-14：代码文件不超过 500 行）。 |
-| `Simulation.Damage.cs` | 200 | 伤害管线与死亡。从 Simulation.cs 原样拆出（2026-12-14：代码文件不超过 500 行）。 |
+| `Simulation.Damage.cs` | 201 | 伤害管线与死亡。从 Simulation.cs 原样拆出（2026-12-14：代码文件不超过 500 行）。 |
 | `Simulation.Grow.cs` | 129 | 首领的巨大化：濒死读条、玩家打断、变成巨大化以后的单位、补时（ARC-R461、R472 至 R479、R498）。成员：Growing、Grow01、GrowHitsNeeded、CanGrow、GrowCheck、GrowHit、StepBossGrow、GrowIntoTheOpen、Gr… |
 | `Simulation.Move.cs` | 340 | 移动与碰撞、弹道。从 Simulation.cs 原样拆出（2026-12-14：代码文件不超过 500 行）。 |
 | `Simulation.Players.cs` | 196 | 玩家的动作：按输入走一步、出手。从 Simulation.cs 原样拆出（2026-12-14：代码文件不超过 500 行）。 |
 | `Simulation.Station.cs` | 136 | 空间站里的八角笼（V0.27.5，STN-R15、R21；规则照 ARE、MAP）：访客从红门、蓝门走进笼子就成了红方、蓝方，出来又是访客。 |
-| `Simulation.Step.cs` | 317 | 模拟的主循环（每个 tick 的先后）、空间哈希、视野。从 Simulation.cs 原样拆出（2026-12-14：代码文件不超过 500 行）。 |
+| `Simulation.Step.cs` | 316 | 模拟的主循环（每个 tick 的先后）、空间哈希、视野。从 Simulation.cs 原样拆出（2026-12-14：代码文件不超过 500 行）。 |
 | `Simulation.Units.cs` | 300 | 非玩家单位的行为（机器人、怪物）。从 Simulation.cs 原样拆出（2026-12-14：代码文件不超过 500 行）。 |
 | `Simulation.Weapons.cs` | 429 | 各种出手（光束、横扫、抛射、爆炸）、硬直、瞄准与近战找目标、延迟补偿的历史位置。从 Simulation.cs 原样拆出（2026-12-14：代码文件不超过 500 行）。 |
-| `Simulation.cs` | 428 | 权威战斗模拟：固定步长、确定性、单线程、tick 内不分配内存。 |
-| `Six.cs` | 226 | 肉鸽 6 级效果（GDD-04-R003 至 R008）。 |
+| `Simulation.cs` | 426 | 权威战斗模拟：固定步长、确定性、单线程、tick 内不分配内存。 |
+| `Six.cs` | 229 | 肉鸽 6 级效果（GDD-04-R003 至 R008）。 |
 | `SolidGroup.cs` | 115 | 成组的方块体：姿态、整组移动、轨迹（2026-12-14 原样拆出：代码文件不超过 500 行） |
 | `Solids.cs` | 409 | 方块体（ARC-04，统一架构第一段 A1 的第一步）：堡垒的外部与内部关卡共用的碰撞几何。 |
-| `Squad.cs` | 268 | 战术小队 PvP（GDD-12 摘要：“小队无机器人”“摧毁对方船”“20分钟死斗”；用户 2026-12-11 13:27 的裁定 SQD-01 至 SQD-07）。 |
+| `Squad.cs` | 124 | 战术小队 PvP（GDD-12 摘要：“小队无机器人”“摧毁对方船”“20分钟死斗”；用户 2026-12-11 13:27 的裁定 SQD-01 至 SQD-07）。 |
 | `SquadGround.cs` | 183 | 战术小队、双船的场地（SQD-13）：随机的地貌，生成半张、另一半对称；旗、两条船、每条船的出生点与掩体都在这里定。 |
-| `Station.Props.cs` | 156 | 空间站各房间先摆好的东西（V0.27.5 第二步，STN-R03、R09、R10、R14）：一张表，全部是占位方块。 |
-| `Station.cs` | 125 | 星系空间站的布局（V0.27.5，STN-R01 至 R05、R18）：两个并排的圆环，每个圆环五等分成五间房。数只有这一处； |
+| `Station.Props.cs` | 159 | 空间站各房间先摆好的东西（V0.27.5 第二步，STN-R03、R09、R10、R14）：一张表，全部是占位方块。 |
+| `Station.cs` | 129 | 星系空间站的布局（V0.27.5，STN-R01 至 R05、R18；房间的排法 STN-R58）：两个并排的圆环，每个圆环五等分成五间房。数只有这一处； |
 | `Status.cs` | 266 | 角色身上的状态（V0.27.2；毒素、光学迷彩、附着的真眼；传播规则 GDD-04-R012 至 R017）。 |
 | `Terrain.Build.cs` | 211 | 地形：往场地里加墙、八角笼与清场（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：AddWall、Generate、ScatterWalls、OutsideOctagon、LoadArenaTemplate、Put、PackBits、LoadBits |
 | `Terrain.Curved.cs` | 278 | 地形：球面房间里跟着球面弯的方块（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：BoxesIn、SetCurved、CurvedDistSq、CurvedBody、CurvedCentre、Near、Beside、BoxLocal、BoxPoint、Round…… |
 | `Terrain.Ground.cs` | 216 | 地形：身体站在哪、头顶多高、掩体高度（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：SphereBody、SlideAlongWall、HasWalls、Terrain、Solid、Kind、BlocksSpan、Headroom、CoverTop、Height…… |
-| `Terrain.Landing.cs` | 236 | 地形：运输船落在产区的哪里（V0.27.5 第十七节，STN-R33、R35；NPC-28、29、34，WLD-52）。 |
+| `Terrain.Landing.cs` | 246 | 地形：运输船落在产区的哪里（V0.27.5 第十七节，STN-R33、R35；NPC-28、29、34，WLD-52）。 |
 | `Terrain.Nav.cs` | 107 | 地形：寻路格（地面单位绕路用）（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：EnsureNav、NavOpen、WalkClear |
 | `Terrain.Sight.cs` | 212 | 地形：视线、壳体场地的模板、圆形身体挡不挡（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Los、LosShell、LoadShell、SolidAt、Set、CircleBlocked、ClearDisc |
 | `Terrain.Station.cs` | 77 | 地形：空间站的墙（V0.27.5）。圆筒壳体的格子里，按 StationLayout 立起隔墙（留门洞）和两圈之间的那一段（留通道）。 |
@@ -140,7 +140,7 @@
 | `VehicleEditor.Furniture.cs` | 60 | 编辑器里给设施摆家具（ARC-R445、R446）：加一件、挪、转、拿掉。位置是那间屋自己的坐标，吸到格子上、夹在屋里。 |
 | `VehicleEditor.cs` | 422 | 载具编辑器的模型（V1c；ARC-R226 同一个编辑器、R228 同一套块按造物区分：载具三轴可转、贴着表面粘；R248 零件固定尺寸；R249 存在蓝图里、保存就上传）。 |
 | `VehicleMech.cs` | 206 | 载具的运动机构（ARC-R260：按规则运动，不做真实物理；R261 机构只给创作空间，走法仍由移动组件定；R270 形态是玩家用机构搭出来的）。 |
-| `WorldView.cs` | 375 | 控制器看到的世界（WorldView）（2026-12-14 原样拆出：代码文件不超过 500 行） |
+| `WorldView.cs` | 394 | 控制器看到的世界（WorldView）（2026-12-14 原样拆出：代码文件不超过 500 行） |
 | `ZoneFort.cs` | 373 | 把堡垒落到产区（ARC-R314 至 R318，用户 2026-12-14“好的，先做1-3”之后的四个选择）： |
 | `ZoneGarage.cs` | 203 | 产区的载具和停车场（对局模版 P2；TPL-R43 至 R47）。 |
 | `ZoneKeep.cs` | 124 | 载具和机器人留在产区上（对局模版 5f-3）。 |
@@ -155,20 +155,20 @@
 | `ArenaHost.Keep.cs` | 81 | 对局宿主：载具和机器人留在产区上（对局模版 5f-3，TPL-R17、R37、R41；模拟那一段在 ZoneKeep.cs、ZoneGarage.cs）。 |
 | `ArenaHost.Pvp.cs` | 62 | 对局宿主：产区 PvP 的测试期入口（设计文档 V0.27.6 第九十九节）。对面是代打：真人坐在选好的一方，另一方和己方缺的席位由代打按“对手档案” |
 | `ArenaHost.Receive.cs` | 260 | 对局宿主：收客户端的消息（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Receive、Handle、Reject、ValidSeat、Dispatch |
-| `ArenaHost.cs` | 425 | 对局宿主（TDD-05 B1）：一场对局的模拟、连接、控制器与事件流，全部在这一个类里；与进程内其他对局互不共享状态。 |
+| `ArenaHost.cs` | 417 | 对局宿主（TDD-05 B1）：一场对局的模拟、连接、控制器与事件流，全部在这一个类里；与进程内其他对局互不共享状态。 |
 | `ClientCore.Build.cs` | 102 | 客户端：当场建造（对局模版 5b-2，TPL-R15）。发请求（WriteBuildPlace、WriteBuildRemove），收新的一座（SFortLayout）、结果（SBuild）、能花的素材（SFunds）。 |
 | `ClientCore.Hits.cs` | 310 | 客户端核心：闪避判定一致性、命中争议（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：VisualImpacts、CompareIncoming、Expire、OnHitEvent、PredictShot、RayTargetOnScreen、MeleeTargetOnScre… |
 | `ClientCore.Predict.cs` | 197 | 客户端核心：预测校正、插值（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：TickOfInput、Reconcile、Replay、RenderTick、ProjectileTick、GetRemote、SampleRender、GetProjectiles、ScreenP… |
 | `ClientCore.Receive.cs` | 241 | 客户端核心：接收（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：OnMessage、ReadTerrain、ReadLandform、ReadWelcome、ReadSnapshot、ReadEvents、Forget |
-| `ClientCore.Send.cs` | 219 | 客户端核心：发送（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：WriteHello、WriteBeacon、WriteRobotOrder、WriteUseElement、FieldNow、WriteBuildVehicle、WriteWear、WriteSpawnCho… |
+| `ClientCore.Send.cs` | 218 | 客户端核心：发送（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：WriteHello、WriteBeacon、WriteRobotOrder、WriteUseElement、FieldNow、WriteBuildVehicle、WriteWear、WriteSpawnCho… |
 | `ClientCore.cs` | 149 | 客户端联网核心（不依赖 Unity）：自己角色的预测与校正、其他单位的插值、命中与闪避的一致性统计。 |
 | `LinkEmulator.cs` | 55 | 网络条件模拟（单方向）。模拟的是 WebSocket 所在的 TCP：数据不会丢，也不会乱序； |
 | `LocalMatch.cs` | 97 | 本机试玩的房间（ARC-09：试玩、创作者亲自通关都是“在本机用正式的模拟代码跑这份蓝图”）。 |
-| `Protocol.Segments.cs` | 413 | 协议：快照里的 PvE 对局状态段、局内成长段（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：WriteMech、ReadMech、WritePve、WriteGrowth、ReadGrowth、ReadPve、ReadSnapshotHeader |
+| `Protocol.Segments.cs` | 386 | 协议：快照里的 PvE 对局状态段、局内成长段（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：WriteMech、ReadMech、WritePve、WriteGrowth、ReadGrowth、ReadPve、ReadSnapshotHeader |
 | `Protocol.cs` | 425 | 线上协议（二进制，小端）。服务器与客户端共用这一份编解码。 |
-| `ProtocolTypes.cs` | 167 | 协议读出来的各种视图、读写用的 W 与 R、网络档位（2026-12-14 原样拆出：代码文件不超过 500 行） |
+| `ProtocolTypes.cs` | 166 | 协议读出来的各种视图、读写用的 W 与 R、网络档位（2026-12-14 原样拆出：代码文件不超过 500 行） |
 
-## Unity 客户端（`packages/com.starstaker.p0c/Runtime`，53 个文件）
+## Unity 客户端（`packages/com.starstaker.p0c/Runtime`，54 个文件）
 
 | 文件 | 行数 | 说明 |
 |---|---|---|
@@ -195,31 +195,32 @@
 | `P0cApp.Build.cs` | 338 | 对局里当场建造的界面（对局模版 5b-3，TPL-R15、R16、R24、R30）：占领无主产区时，屏幕上一直有“兑换建筑”的按钮，随时能开（不用在船边，TPL-R30）—— |
 | `P0cApp.Editor.cs` | 313 | 关卡编辑器的界面（统一架构 A4 第六步）。模型与规矩全在 StarStaker.Sim.LevelEditor（测试覆盖的是那里）；这里只把鼠标、键盘翻译成它的操作。 |
 | `P0cApp.EditorFiles.cs` | 320 | 关卡编辑器：保存、试玩、上传、界面、打开列表（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：EditorSave、EditorUpload、SafeName、EditorLoad、EditorNew、EditorLinkLabels、EdLinkTag、EditorGui、… |
-| `P0cApp.Field.cs` | 142 | 对局里画在场上的东西（代码审查 2026-12-14：从 P0cApp.cs 里拆出来，原样搬过来）：PvE 的场上标记，副武器放出来的东西、地上的掉落（元素、血瓶充能、素材、装备、一堆钱）。 |
+| `P0cApp.Field.cs` | 143 | 对局里画在场上的东西（代码审查 2026-12-14：从 P0cApp.cs 里拆出来，原样搬过来）：PvE 的场上标记，副武器放出来的东西、地上的掉落（元素、血瓶充能、素材、装备、一堆钱）。 |
 | `P0cApp.Focus.cs` | 25 | 指挥室大门上的两面“透镜”（用户 2026-12-14）： |
 | `P0cApp.Furniture.cs` | 144 | 编辑器堡垒模式：给设施屋里摆家具（ARC-R445、R446，用户 2026-12-14 23:35：“具体放什么东西可以在蓝图编辑时让玩家自己设计…… |
 | `P0cApp.HitStop.cs` | 77 | 卡肉的画面（ARC-R456、R458、R489、R496，用户 2026-12-15：“画面上的卡肉特效按怪物猎人联机效果来”）。 |
 | `P0cApp.Http.cs` | 45 | 客户端向游戏服务器发的请求（代码审查 2026-12-14：原来十几处各写一遍 UnityWebRequest、各自拼出错的说法）：都走 Http 这一个。 |
-| `P0cApp.Hud.cs` | 401 | 对局里的信息界面（代码审查 2026-12-14：从 P0cApp.cs 里拆出来，原样搬过来）：粘土风格的面板与样式、底部的技能栏、PvE 的对局状态与战果、 |
-| `P0cApp.Input.cs` | 305 | 客户端：输入（键鼠、触屏）（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：ReadInput、ReadTouch |
+| `P0cApp.Hud.cs` | 403 | 对局里的信息界面（代码审查 2026-12-14：从 P0cApp.cs 里拆出来，原样搬过来）：粘土风格的面板与样式、底部的技能栏、PvE 的对局状态与战果、 |
+| `P0cApp.Input.cs` | 306 | 客户端：输入（键鼠、触屏）（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：ReadInput、ReadTouch |
 | `P0cApp.Lobby.cs` | 212 | 客户端：结果导出、大厅里的堡垒与关卡列表（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：N、SaveStats、Post、LevelList、FortList、LoadFortList、JoinWithFort、SortLevels、DeleteLevel、LikeLeve… |
-| `P0cApp.Menu.cs` | 456 | 客户端：界面（大厅菜单、计分板……）（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：DrawEnemyBubbles、OnGUI、RoomQuery、Menu、Choice、Hud、Scoreboard、TouchButtons、Clock |
+| `P0cApp.Menu.cs` | 457 | 客户端：界面（大厅菜单、计分板……）（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：DrawEnemyBubbles、OnGUI、RoomQuery、Menu、Choice、Hud、Scoreboard、TouchButtons、Clock |
 | `P0cApp.Parking.cs` | 166 | 产区的停车场和机器人展示位（TPL-R43 至 R50）。 |
 | `P0cApp.PveView.cs` | 352 | 客户端：PvE 对局的画面文字、进出建筑的过场与镜头（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：PartName、ZoneText、Name、LeaveMatch、EnterBuildingIfInside、StartTransit、TransitStep、CamFol… |
-| `P0cApp.Render.cs` | 416 | 客户端：对局的画面、事件的处理（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：FarApart、ChaseClear、SelfRenderPos、GroundY、Render、ConsumeEvents、Note |
-| `P0cApp.RobotPods.cs` | 141 | 产区 PvP 开局前编组运兵舱（V0.27.6 第一百一十九节；TPL-R104“从仓库里把堆叠好的机器人拖进运兵舱，一个运兵舱最多容纳10个机器人”）。 |
-| `P0cApp.RobotWorks.cs` | 191 | PvP 机器人在客户端的界面（V0.27.6 第一百一十九节；TPL-R98、R101、R102、R104）。规矩和价目在模拟包的 RobotForge，存档和扣素材在服务器（/robots），这里只是界面。 |
-| `P0cApp.Setup.cs` | 280 | 客户端：镜头的搭建、身份、连接与 WebRTC（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：SetupCamera、SquadHud、PlayerKey、IdentityQuery、HttpBase、Connect、ConnectTo、Update、PumpRtc、Dra… |
-| `P0cApp.Space.cs` | 213 | 宇宙与行星轨道（STN-R36、R40、R45；WLD-25、27、61）：把星系场景 StarSystemApp 挂进游戏里。 |
-| `P0cApp.Station.cs` | 132 | 空间站在客户端的那一半（V0.27.5）：画圆环中心的轮毂；界面上写出自己在哪一间房。银行、拍卖行、机库离站的界面到后面几步加在这里。 |
+| `P0cApp.Render.cs` | 412 | 客户端：对局的画面、事件的处理（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：FarApart、ChaseClear、SelfRenderPos、GroundY、Render、ConsumeEvents、Note |
+| `P0cApp.RobotBox.cs` | 63 | 机器人制造箱（V0.27.6 第一百五十八节；TPL-R104“把制造好的机器人放在仓库里，而不是以列表形式展示在制造界面里”； |
+| `P0cApp.RobotPods.cs` | 142 | 编组运兵舱（V0.27.6 第一百一十九、一百五十八节；TPL-R104“从仓库里把堆叠好的机器人拖进运兵舱，一个运兵舱最多容纳10个机器人”）。 |
+| `P0cApp.RobotWorks.cs` | 165 | PvP 机器人在客户端的界面（V0.27.6 第一百一十九节；TPL-R98、R101、R102、R104）。规矩和价目在模拟包的 RobotForge，存档和扣素材在服务器（/robots），这里只是界面。 |
+| `P0cApp.Setup.cs` | 224 | 客户端：镜头的搭建、身份、连接与 WebRTC（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：SetupCamera、PlayerKey、IdentityQuery、HttpBase、Connect、ConnectTo、Update、PumpRtc、DrawIdle |
+| `P0cApp.Space.cs` | 215 | 宇宙与行星轨道（STN-R36、R40、R45；WLD-25、27、61）：把星系场景 StarSystemApp 挂进游戏里。 |
+| `P0cApp.Station.cs` | 167 | 空间站在客户端的那一半（V0.27.5）：画圆环中心的轮毂；界面上写出自己在哪一间房。银行、拍卖行、机库离站的界面到后面几步加在这里。 |
 | `P0cApp.Travel.cs` | 190 | 空间站与产区之间坐运输船来回（V0.27.5 第十六节，STN-R33 至 R38；WLD-04、48、49、61、62）。第一步：最短的一条路—— |
 | `P0cApp.VehicleEditor.cs` | 501 | 载具编辑器的界面（V1c）。ARC-R226：同一个编辑器入口——编辑器顶上第一个按钮在“关卡”和“载具”之间切换，两种模式的界面摆法一样（R209）。 |
 | `P0cApp.VehicleList.cs` | 106 | 载具与堡垒编辑器：服务器上存着的列表、打开；对局里造载具的面板（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：VedOpenList、VedOpen、VehPanelToggle、VehFetch、VehiclePanel |
 | `P0cApp.VehicleView.cs` | 277 | 对局里的载具：组装、开火等事件与画法、此刻的零件位置（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：VehicleBuiltEvent、VehicleRefusedEvent、AssemblyDone、VehicleTransformEvent、DrawVehicleFx、… |
 | `P0cApp.Zone.cs` | 241 | 大厅里的“我的产区”（ARC-R314 至 R318）：地主仓库里的素材、产区的小地图（立着的那一座、不能建设的进攻方落点）、 |
-| `P0cApp.ZonePvp.cs` | 179 | 产区 PvP 的入口和界面（设计文档 V0.27.6 第九十九节；测试期对面是代打）。 |
+| `P0cApp.ZonePvp.cs` | 338 | 产区 PvP 的入口和界面（设计文档 V0.27.6 第九十九节；测试期对面是代打）。 |
 | `P0cApp.cs` | 406 | P0c 客户端：公共八角笼的可玩版本，同时是联网手感的测量工具。 |
-| `RobotCommandUi.cs` | 330 | 指挥机器人的界面（只在俯视视角）：框选、单击、双击选机器人，右键下指令（GDD-06-R012、R013；PVE-113）。 |
+| `RobotCommandUi.cs` | 344 | 指挥机器人的界面（只在俯视视角）：框选、单击、双击选机器人，右键下指令（GDD-06-R012、R013；PVE-113）。 |
 | `StarSystemApp.Draw.cs` | 256 | 星系原型：绘制、界面（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：DrawList、DrawOne、Draw、DrawZones、OnGUI、DrawMap、Line |
 | `StarSystemApp.Low.cs` | 263 | 星系场景：低空飞行（STN-R40“低空是飞跃荒野的模式，也就是在星球表面探索游历，可以直接飞跃荒野进入邻近的产区”； |
 | `StarSystemApp.Step.cs` | 232 | 星系原型：每帧（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Update、TravelKeys、TravelList、Arrive、EnterOrbit、SpaceStep、OrbitStep、OrbitCamPos、EnterZone、LeaveZone…… |
@@ -268,29 +269,25 @@
 |---|---|---|
 | `Program.cs` | 140 | 套装对决（V0.27.2，EQP-17）：在一个 PvP 规则集里，让一方（A）穿指定的一身装备，其余各方（B）穿另一身，机器人代打，量 A 的击杀占比。 |
 
-## 服务器与工具：P1n.SquadMatch（`server/P1n.SquadMatch`，1 个文件）
+## 服务器与工具：P1p.ZonePvp（`server/P1p.ZonePvp`，4 个文件）
 
 | 文件 | 行数 | 说明 |
 |---|---|---|
-| `Program.cs` | 116 | 战术小队自动对局（SQD-01 至 SQD-07）：代打打完整局，直到分出胜负。量：每种胜利方式出现的比例、对局时长、两边谁赢、船还剩多少、各占了多久的旗、击杀数。 |
-
-## 服务器与工具：P1p.ZonePvp（`server/P1p.ZonePvp`，2 个文件）
-
-| 文件 | 行数 | 说明 |
-|---|---|---|
-| `Program.cs` | 138 | 产区 PvP 自动对局（方案第四步；设计文档 V0.27.6 第九十节、第九十七节）：代打打完整局，直到分出胜负。 |
-| `Surround.cs` | 117 | 量法“单个玩家被一舱机器人围住”（TPL-R88：“PvP 机器人的强度应该是让单个玩家需要避开被围攻的”；V0.27.6 第一百零一、一百零二节）。 |
+| `DualShip.cs` | 143 | 双船的自动对局（设计文档 V0.27.6 第一百五十节；双船迁移第四步）：规则集 pvp-dualship，代打打完整局。 |
+| `Program.cs` | 145 | 产区 PvP 自动对局（方案第四步；设计文档 V0.27.6 第九十节、第九十七节）：代打打完整局，直到分出胜负。 |
+| `Surround.cs` | 142 | 量法“单个玩家被一舱机器人围住”（TPL-R88：“PvP 机器人的强度应该是让单个玩家需要避开被围攻的”；V0.27.6 第一百零一、一百零二节）。 |
+| `Trace.cs` | 43 | 产区 PvP 自动对局的“过程”（--trace）：每分钟一行，看一局是怎么僵住的（设计文档 V0.27.6 第一百三十七节）。 |
 
 ## 服务器与工具：StarStaker.Server（`server/StarStaker.Server`，8 个文件）
 
 | 文件 | 行数 | 说明 |
 |---|---|---|
 | `Api.cs` | 334 | 带身份的文字接口（代码审查 2026-12-14：原来写在 Program.cs 的请求处理里，九处各写一遍“回文字、取身份、没带身份回 401”）： |
-| `Colony.cs` | 191 | 殖民星球上的产区归属与占领登记（STN-R51）： |
+| `Colony.cs` | 210 | 殖民星球上的产区归属与占领登记（STN-R51）： |
 | `Outlines.cs` | 44 | 堡垒轮廓的记录（TPL-R42：“堡垒轮廓的同步最好是每个星球一个记录，定时更新就好，而不是每个用户进出都要请求最新数据”；TPL-R43：五分钟更新）。 |
-| `Program.cs` | 373 | 八角笼服务器（P0c）。一个进程一个八角笼实例： |
-| `RobotsApi.cs` | 103 | PvP 机器人的接口（V0.27.6 第一百一十四节；规矩和价目在 RobotForge，存档在 EstateStore 的 Robots.cs）：空间站的机器人制造中心用。 |
-| `Rooms.cs` | 281 | 服务器的房间（--rooms）：按查询串找到或开一个对局、玩家的身份、关卡与堡垒内部的房间（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：IdentityOf、AddRoom、RoomFor、HookLevelStats、FindLevel、FortInnerRoom |
+| `Program.cs` | 374 | 八角笼服务器（P0c）。一个进程一个八角笼实例： |
+| `RobotsApi.cs` | 105 | PvP 机器人的接口（V0.27.6 第一百一十四节；规矩和价目在 RobotForge，存档在 EstateStore 的 Robots.cs）：空间站的机器人制造中心用。 |
+| `Rooms.cs` | 288 | 服务器的房间（--rooms）：按查询串找到或开一个对局、玩家的身份、关卡与堡垒内部的房间（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：IdentityOf、AddRoom、RoomFor、HookLevelStats、FindLevel、FortInnerRoom |
 | `Serving.cs` | 232 | 服务器：对局循环、一条连接的收发、WebRTC、托管网页文件（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：GameLoop、Serve、StartRtc、Mime、ServeFile |
 | `ZonePick.cs` | 86 | 四 产区数据（对局模版第四步，TPL-R01）：这一局用哪块地、上面立着什么——服务器这边的来源收在这一处。 |
 
@@ -299,14 +296,14 @@
 | 文件 | 行数 | 说明 |
 |---|---|---|
 | `Accounts.cs` | 124 | 账号与密码（TEL-06、TEL-12）：先存在服务器本机的 SQLite 文件里，进入不删档测试时换成云端的登录服务。 |
-| `Colony.cs` | 245 | 殖民星球上的产区（产区用“星球 + 1 到 60 的编号”来指，TPL-R06）：归谁，和它的内容——地貌、地形种子、立着的那一座、每块零件的损伤、是不是自动维修（TPL-R37：产区的内容按星球 + 编号存）。 |
+| `Colony.cs` | 276 | 殖民星球上的产区（产区用“星球 + 1 到 60 的编号”来指，TPL-R06）：归谁，和它的内容——地貌、地形种子、立着的那一座、每块零件的损伤、是不是自动维修（TPL-R37：产区的内容按星球 + 编号存）。 |
 | `Estates.cs` | 315 | 每名玩家的家当：产区、地主仓库、钱包（交易所的挂单在 Exchange.cs，同一个类、同一个库）。原来叫 ZoneStore，加了钱包和挂单以后改名（代码审查 2026-12-14）。 |
 | `Exchange.cs` | 210 | 交易所（ARC-R339、R340，用户 2026-12-14）：全服共用一个，玩家挂单卖素材换货币、用货币买素材，成交抽税 15%（从卖家所得里扣），买的时候从最低价的开始买。 |
 | `Levels.cs` | 218 | 玩家传上服务器的关卡（IW-029、ARC-R72、ARC-R186：“留好换成账号的接口就行，开始做4吧”）。 |
 | `Loadouts.cs` | 63 | 每名玩家存着的那一身装备（EQP-69）：用户原话“每次用户对局结束以后，包括PVE和PVP，都应该记录用户装备的信息，下次对局就直接使用，直到用户手动切换”。 |
-| `MatchRecorder.cs` | 353 | 对局内的数据（TEL-10）：服务器旁听对局的事件流，一局（PvE）或一个回合（PvP）结束时写出汇总。 |
+| `MatchRecorder.cs` | 310 | 对局内的数据（TEL-10）：服务器旁听对局的事件流，一局（PvE）或一个回合（PvP）结束时写出汇总。 |
 | `Robots.cs` | 204 | 每名玩家名下的 PvP 机器人（设计文档 V0.27.6 第一百一十四节；TPL-R98、R101；规矩和价目在模拟里的 RobotForge）： |
-| `Schema.cs` | 114 | 记什么（TEL-08）：所有记录的种类与字段集中定义在这一个文件里。要加、要删字段或种类，只改这里。 |
+| `Schema.cs` | 112 | 记什么（TEL-08）：所有记录的种类与字段集中定义在这一个文件里。要加、要删字段或种类，只改这里。 |
 | `Store.cs` | 157 | 存到哪里（TEL-11）：服务器本机的一个 SQLite 文件。写入走后台线程，不占对局的 tick；定期清理旧数据。 |
 | `Vehicles.cs` | 163 | 玩家搭的载具与堡垒（V1c；ARC-R249，用户 2026-12-13 19:25：“玩家的车也存在蓝图里，保存后直接上传”；ARC-R299、R303 堡垒同一种存法）。 |
 | `WarehouseLocks.cs` | 39 | 进 PvE 对局时冻结仓库（TPL-R59：用户 2026-12-17 选“进局时冻结仓库”）。 |
@@ -317,7 +314,7 @@
 |---|---|---|
 | `CoreTests.cs` | 287 | （没有说明） |
 
-## 测试：P0b.Sim.Tests（`tests/P0b.Sim.Tests`，116 个文件）
+## 测试：P0b.Sim.Tests（`tests/P0b.Sim.Tests`，121 个文件）
 
 | 文件 | 行数 | 说明 |
 |---|---|---|
@@ -335,6 +332,8 @@
 | `ColonyWorldTests.cs` | 308 | 殖民星球上的产区：每颗 60 个，用“星球 + 1 到 60 的编号”来指（STN-R45、TPL-R05、R06）。 |
 | `CombatRulingsTests.cs` | 167 | （没有说明） |
 | `CommandRoomTests.cs` | 122 | 指挥室（ARC-R350 至 R363，用户 2026-12-14）第一步：它是一种功能设施，每座堡垒必须有；不是内部世界、不能挂关卡； |
+| `DualShipEntryTests.cs` | 110 | 双船迁移第三步（设计文档 V0.27.6 第一百四十八节）：入口。服务器房间的 mode=dualship 指到新的那张表 pvp-dualship；和产区 PvP 的测试期入口是同一套—— |
+| `DualShipPvpTests.cs` | 434 | 双船迁移第二步（TPL-R124、R125；设计文档 V0.27.6 第一百四十四、一百四十七节）：双船做成产区 PvP 那一套上的第二张模版表（pvp-dualship）。 |
 | `FacilityKindTests.cs` | 134 | 设施种类（ARC-R382 至 R387，用户 2026-12-14 19:16–19:22）：指挥室、能源设施、机器人车间、载具车间、港口、七种娱乐设施； |
 | `FortBuildNetTests.cs` | 383 | 当场建造过联网（对局模版 5b-2，TPL-R15、R21、R24）：客户端发请求，服务器取他自己存的蓝图、从他的仓库扣、把新的一座发给所有人。 |
 | `FortBuildTests.cs` | 405 | 对局里当场建造（对局模版 5b-1，TPL-R15、R16、R24）：占领无主产区时兑换一栋放在空地上。 |
@@ -370,7 +369,7 @@
 | `LandformTests.cs` | 442 | （没有说明） |
 | `LandingSceneTests.cs` | 54 | 运输船落点的测试场景（STN-R44）和“游历也显示废墟”（STN-R43）。 |
 | `MarketTests.cs` | 57 | 交易所的买卖规则（ARC-R339、R340）：从最低价的开始买、同价先买挂得早的、不买自己的、钱不够买齐就能买多少买多少、卖家所得扣税 15%。 |
-| `MatchTemplateTests.cs` | 172 | 对局模版（TPL-R01、R03、R06；V0.27.6）：每个规则集的名字是一张模版，经“搭战场”的流程造出来。 |
+| `MatchTemplateTests.cs` | 173 | 对局模版（TPL-R01、R03、R06；V0.27.6）：每个规则集的名字是一张模版，经“搭战场”的流程造出来。 |
 | `MotorStateTests.cs` | 230 | （没有说明） |
 | `NativeClaimTests.cs` | 146 | 进攻占领有土著堡垒的无主产区（TPL-R03、R04、R55、R57）第一步：堡垒里的建筑分归属——土著的、玩家当场建的。 |
 | `NativeClaimWinTests.cs` | 141 | 进攻占领有土著堡垒的无主产区第二步：胜负（TPL-R04、R55）。 |
@@ -382,7 +381,7 @@
 | `NonPlayerHitTests.cs` | 184 | （没有说明） |
 | `NonPlayerStaggerTests.cs` | 321 | （没有说明） |
 | `OpponentProfileTests.cs` | 196 | 产区 PvP 第二步（设计文档 V0.27.6 第九十节、第九十五节；TPL-R77）：对手档案（一张表：主武器、肉鸽等级、一身装备、打法）、每个席位各自的肉鸽起始等级、 |
-| `PlacementTests.cs` | 182 | 摆位（对局模版第三步，TPL-R01：“把对应的玩家或者土著放在对应的进攻或者防御位置上”；TPL-R09：“如果有必要的话就生成一些堡垒和玩家来测试pve和PvP的战场建立流程”）。 |
+| `PlacementTests.cs` | 183 | 摆位（对局模版第三步，TPL-R01：“把对应的玩家或者土著放在对应的进攻或者防御位置上”；TPL-R09：“如果有必要的话就生成一些堡垒和玩家来测试pve和PvP的战场建立流程”）。 |
 | `PlanetTests.cs` | 166 | （没有说明） |
 | `PveMatchTests.2.cs` | 430 | PveMatchTests 的第 2 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：FortressDurabilityIsSharedEvenlyAmongItsWallBuildings、TwentyGruntsBreakOneWallBuildingInAbou… |
 | `PveMatchTests.3.cs` | 413 | PveMatchTests 的第 3 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：TheWorkshopSendsPodsOfTenUpToFiftyRobotsAndRefillsLosses、TheBeaconMustBeNextToTheFortressOrT… |
@@ -396,6 +395,8 @@
 | `PveMatchTests.Giant.cs` | 351 | 首领改设定的测试（ARC-R456 起）的前一半：两个单位与体型、先打玩家、机器人追踪范围、读条与打断、巨大化、腿部倒地、锯齿断尾。后一半在 PveMatchTests.Giant2.cs。 |
 | `PveMatchTests.Giant2.cs` | 294 | PveMatchTests.Giant.cs 的后一半（代码文件不超过 500 行）：卡肉、变大不卡墙、爆头、首领小队只有最后三只巨大化、代打队友。 |
 | `PveMatchTests.cs` | 448 | （没有说明） |
+| `PvpSquadEntryTests.cs` | 127 | 战术小队迁移第二步（设计文档 V0.27.6 第一百五十五节）：入口和协议。服务器房间的 mode=squad 指到新的那张表 pvp-squad； |
+| `PvpSquadTests.cs` | 217 | 战术小队迁到产区 PvP 那一套上（TPL-R131；设计文档 V0.27.6 第一百五十四节）：第三张模版表 pvp-squad。 |
 | `RespawnResetTests.cs` | 153 | （没有说明） |
 | `ReviewFixTests.cs` | 106 | 代码审查（2026-12-17）后修的“和设计不符”几条（V0.27.6 第七十一节）：建造中不用电、不能接到废墟上、接到建好的上不停工不回血、 |
 | `ReviewR441Tests.cs` | 110 | 代码审查 r420 至 r440（2026-12-18）后修的几条（V0.27.6 第八十九节，r441）：不限时的占领局里精英的位置循环用、打死守指挥室的首领不算赢、 |
@@ -410,11 +411,11 @@
 | `SimTests.cs` | 400 | （没有说明） |
 | `SolidTests.cs` | 441 | 方块体的几何（ARC-04、ARC-R01）：任意朝向与轴对齐两种长方体，射线、身体、顶面高度。 |
 | `SphereTests.cs` | 269 | （没有说明） |
-| `SquadTests.2.cs` | 162 | SquadTests 的第 2 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：DualShipIsTheSquadFrameWithRobotsAndPodsNoFlagAndItemsEarnedByKillingEnemyRobots、EachShipHasSev… |
-| `SquadTests.cs` | 408 | （没有说明） |
+| `SquadTests.2.cs` | 110 | SquadTests 的第 2 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：EachShipHasSeveralSpawnPointsWalledOffFromEachOtherAndAPlayerRespawnsAtTheOneTheyChose、OnceTheM… |
+| `SquadTests.cs` | 205 | （没有说明） |
 | `StaggerTests.cs` | 231 | （没有说明） |
 | `StationCageTests.cs` | 280 | 空间站公共大厅里的八角笼（V0.27.5 第三步，STN-R15、R16、R20）：从门走进去就成了红方或蓝方、能互相打；笼子外面的人伤不到也被伤不到； |
-| `StationTests.cs` | 156 | 星系空间站（V0.27.5）的测试：布局的数、墙与门洞、两圈之间的通道、绕一圈回到原地、全站谁也伤不到谁。 |
+| `StationTests.cs` | 176 | 星系空间站（V0.27.5）的测试：布局的数、墙与门洞、两圈之间的通道、绕一圈回到原地、全站谁也伤不到谁。 |
 | `TempoTests.cs` | 136 | （没有说明） |
 | `TravelTests.cs` | 126 | 空间站与产区之间坐运输船来回（V0.27.5 第十六、十七节，STN-R33 起）：游历产区时人出现在停着的运输船旁边； |
 | `VehicleArmsTests.cs` | 261 | 载具的攻击组件（V2b；ARC-R264、R268、R269、R271）：按住攻击键时各自瞄准、轮流开火，各有冷却；锯齿碰到就扣、跟着机构摆； |
@@ -432,10 +433,11 @@
 | `ZoneGarageTests.cs` | 213 | 产区的停车场（TPL-R43 至 R47）：车位上只停一台（地主最后开过的，没有就是最后造的）；菜单选一台停上来、原来那台收起来；开走了换下一台； |
 | `ZoneKeepTests.cs` | 136 | 载具和机器人留在产区上（对局模版 5f-3，TPL-R17、R37、R41）：打完时活着的机器人、没坏的载具记下来；下一局开局就在车间旁边、满血、马上能用； |
 | `ZoneOutlineTests.cs` | 38 | 产区堡垒的粗略轮廓（ZoneOutline；STN-R48、TPL-R38、R42、R43）：16×16 格，每格记最高的零件有多高、港口另记；写成文字再读回来一样。 |
+| `ZonePvpCommanderTests.cs` | 78 | 产区 PvP 里代打指挥的两处打法（设计文档 V0.27.6 第一百三十八节）： |
 | `ZonePvpEntryTests.cs` | 112 | 产区 PvP 第五步（设计文档 V0.27.6 第九十九节）：入口。服务器房间的 mode=pvp 就是模版“产区 PvP”；测试期对面是代打——真人坐在开房间时选好的一方， |
-| `ZonePvpRobotTests.cs` | 272 | 产区 PvP 第三步（设计文档 V0.27.6 第九十六节）：机器人和运兵舱。每方 100 台、10 个运兵舱分批投（GDD-06-R001.3、R027、R028）； |
-| `ZonePvpRosterTests.cs` | 224 | 产区 PvP 里每一方带进来的自有机器人（设计文档 V0.27.6 第一百一十六节；TPL-R85、R88、R98、R101）：名单里的先投、每台各自的强化和主武器； |
-| `ZonePvpSpawnTests.cs` | 88 | 产区 PvP 第五步（下）（设计文档 V0.27.6 第一百零六节；TPL-R80“给几个固定的复活点，避免被堵”）：进攻方自己选在船边哪一个复活点复活； |
+| `ZonePvpRobotTests.cs` | 303 | 产区 PvP 第三步（设计文档 V0.27.6 第九十六节）：机器人和运兵舱。每方 100 台、10 个运兵舱分批投（GDD-06-R001.3、R027、R028）； |
+| `ZonePvpRosterTests.cs` | 275 | 产区 PvP 里每一方带进来的自有机器人（设计文档 V0.27.6 第一百一十六节；TPL-R85、R88、R98、R101）：名单里的先投、每台各自的强化和主武器； |
+| `ZonePvpSpawnTests.cs` | 104 | 产区 PvP 第五步（下）（设计文档 V0.27.6 第一百零六节；TPL-R80“给几个固定的复活点，避免被堵”）：进攻方自己选在船边哪一个复活点复活； |
 | `ZonePvpTests.cs` | 455 | 产区 PvP 第一步：规则集和胜负（TPL-R10 至 R12、R78、R79；设计文档 V0.27.6 第九十一、九十二节）。 |
 
 ## 测试：P2a.Telemetry.Tests（`tests/P2a.Telemetry.Tests`，5 个文件）
@@ -444,6 +446,6 @@
 |---|---|---|
 | `TelemetryTests.2.cs` | 498 | TelemetryTests 的第 2 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：APvpPlayerWhoLeavesMidRoundStillGetsThatRoundsRecord、ASquadMatchLeavesItsOutcomeTheShipCurv… |
 | `TelemetryTests.3.cs` | 63 | 蓝图库（TPL-R60：“一模一样的也是两份蓝图，根本不需要去重”）。 |
-| `TelemetryTests.Pvp.cs` | 64 | TelemetryTests 的产区 PvP 部分（V0.27.6 第一百零九节）：结算——损伤存回产区、进攻方接管换主人、放弃接管变成无主。 |
+| `TelemetryTests.Pvp.cs` | 91 | TelemetryTests 的产区 PvP 部分（V0.27.6 第一百零九节）：结算——损伤存回产区、进攻方接管换主人、放弃接管变成无主。 |
 | `TelemetryTests.Robots.cs` | 106 | TelemetryTests 的 PvP 机器人部分（V0.27.6 第一百一十四、一百一十七节）：每个人名下的机器人——造、强化、局外维修、拆解，都从他的仓库收或者退素材；修理包买了放在仓库里。 |
 | `TelemetryTests.cs` | 460 | （没有说明） |

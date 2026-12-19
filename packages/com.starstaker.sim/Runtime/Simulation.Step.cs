@@ -34,7 +34,6 @@ namespace StarStaker.Sim
             if (RogMain != null) StepGrowth();
             Regen();
             RecordHistory();
-            if (Rules.Squad.Active) StepSquad();
             if (!Ended)
             {
                 int w = win.Evaluate(this);

@@ -1,0 +1,16 @@
+pvp-dualship | 2v2 | side 0 maxed vs side 1 novice | 12 matches | Units.transport-ship.MaxShield=24000
+seed   landform     winner how        time  ship0% ship1% 1st-hit  lost0 lost1 down0 down1 pods
+101    Ruins        side0  ship        166    100      0     107      1    20     0     8    6
+8020   Archipelago  side0  ship        578     79      0     511     18    42     0     5   20
+15939  Canyon       side0  ship        386    100      0     234     27    60     0    13   13
+23858  Desert       side0  ship        183    100      0      97      6    30     0    12    6
+31777  Plain        side0  ship        179    100      0     105      0    20     0    22    5
+39696  Flat         side0  ship        152    100      0     119      0    30     0    11    6
+47615  Ruins        side0  ship        191    100      0     100      8    22     0    16    8
+55534  Archipelago  side0  ship         85    100      0      78      1    20     0     1    5
+63453  Canyon       side0  ship        506    100      0     364     38    93     0    16   20
+71372  Desert       side0  ship        155    100      0      97      0    20     0    14    5
+79291  Plain        side0  ship        354    100      0      94     12    50     0    53   11
+87210  Flat         side0  ship        233    100      0     124     16    30     0    20    7
+
+side0 12  side1 0  draw 0  unfinished 0 | by ship 12  by wipe 0 | time avg 264 s  median 191 s  shortest 85 s | ended before 5 min 8/12, before 10 min 12/12 | first ship hit avg 169 s

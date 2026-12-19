@@ -112,7 +112,8 @@ namespace StarStaker.P0c
             if (ModeKeys[mode] == "airfort") return q + "&landform=plain&civ=1&bots=0";   // 空中堡垒的演示场景（ARC-R434）：平原、1 级文明、没有代打
             if (InnerModeKey(ModeKeys[mode])) return q + "&bots=0";   // 内部关卡：合作闯关，没有代打；成长线由规则集关着，没有别的选项
             if (ModeKeys[mode] == "solidyard" || ModeKeys[mode] == "vehicleyard" || ModeKeys[mode] == "station") return q + "&bots=0";   // 载具试验场（ARC-R229、R230）：一样不要代打   // 测试场用来试走方块体：不要代打（进去就被打死，什么也试不了）
-            if (ModeKeys[mode] == "squad" || ModeKeys[mode] == "dualship") return q;   // 战术小队：成长线与 15 个升级道具是这个玩法自带的，没有别的选项
+            if (ModeKeys[mode] == "squad") return q + SquadQuery();   // 战术小队：产区 PvP 那一套（对手档案、每方几个人；15 个升级道具是这个玩法自带的，P0cApp.ZonePvp.cs）
+            if (ModeKeys[mode] == "dualship") return q + DualShipQuery();   // 双船：产区 PvP 那一套（对手档案、每方几个人、自己的机器人，P0cApp.ZonePvp.cs）
             if (ModeKeys[mode] == "pvp") return q + ZonePvpQuery();   // 产区 PvP（测试期对面是代打，P0cApp.ZonePvp.cs）
             if (!pveMode && !pvpGrowth) return q;
             if (pveMode)
@@ -178,8 +179,8 @@ namespace StarStaker.P0c
                     pveCase = c + 1 < PveTestCases.Names.Length ? Choice(new[] { PveTestCases.Names[c], PveTestCases.Names[c + 1] }, new[] { c, c + 1 }, pveCase) : Choice(new[] { PveTestCases.Names[c] }, new[] { c }, pveCase);
                 FortList();
             }
-            if (ModeKeys[mode] == "squad") GUILayout.Label("tactical squad: no robots, 15 upgrade items each (keys 1-6 spend them). Win: destroy the enemy ship, hold the flag 10 min in total, or wipe them after minute 20.", small);
-            if (ModeKeys[mode] == "dualship") GUILayout.Label("dual ship: 100 robots a side from drop pods (B places the beacon), no items at the start: kill enemy robots to earn them (keys 1-6 spend them). Win: destroy the enemy ship, or wipe them after minute 20.", small);
+            if (ModeKeys[mode] == "squad") SquadMenu();
+            if (ModeKeys[mode] == "dualship") DualShipMenu();
             if (InnerModeKey(ModeKeys[mode]))
             {
                 GUILayout.Label("inner world level: A/D walk, Space jump, mouse aims in the plane of the screen. Fall and you return to the last checkpoint. Press the red emergency stop to clear it.");
@@ -267,7 +268,7 @@ namespace StarStaker.P0c
             // 底部的护盾条与那排格子所有玩法共用一套（用户 2026-12-11 21:31：“请把所有PVE和PVP模式的UI都更新”）：八角笼原来左下角的三条不再画
             if (pve) HudPve(w, h);
             else if (c.Rules != null) { ClayStyles(); HudBar(w, h); }
-            if (c.Rules != null && c.Rules.Growth.Enabled) { ClayStyles(); StatusRow(w, h); SquadHud(w, h); GearUi(w, h); }
+            if (c.Rules != null && c.Rules.Growth.Enabled) { ClayStyles(); StatusRow(w, h); GearUi(w, h); }
             if (c.Entity >= 0 && c.Alive)
             {
                 var hw = c.Rules.Weapons[c.Rules.UnitDefAt(c.Unit).Weapon];
@@ -304,9 +305,8 @@ namespace StarStaker.P0c
                 int ts = c.TerrainTicksLeft / hz;
                 top += ts <= 30 ? "      TERRAIN CHANGES IN " + ts + " s" : "      terrain " + Clock(ts);
             }
-            // 顶部居中的黏土面板，与战术小队顶部那块同一种画法（UI-05）。小队、双船有自己的面板（SquadHud），那里不分回合，这一条不画
-            bool squadMode = c.Rules != null && c.Rules.Squad.Active;
-            if (!pve && !squadMode)
+            // 顶部居中的黏土面板（UI-05）
+            if (!pve)
             {
                 ClayStyles();
                 var tr = new Rect(w * 0.5f - 230f, 12f, 460f, 34f);
@@ -341,7 +341,7 @@ namespace StarStaker.P0c
                 // 指挥室被毁：守方不能复活（ARC-R352）
                 bool noRespawn = c.Terrain != null && c.Terrain.CommandBuilding >= 0 && !c.Terrain.CommandRoomOpen && c.Faction == c.Rules.Pve.Defenders && !c.Rules.Pve.Pvp;   // 产区 PvP 里指挥室被毁也能复活（TPL-R82）
                 if (!c.Alive) GUI.Label(new Rect(w * 0.5f - 160, h * 0.4f, 320, 30), sweptNow ? T("swept away...", "被卷走了……") : noRespawn ? T("command room destroyed: no respawn", "指挥室被毁：不能复活") : "respawn in " + (c.RespawnTicks / hz + 1) + " s", big);
-                if (c.Predicted.SafeLeft > 0) GUI.Label(new Rect(14, h - 160f, 520, 24), T("protected " + (c.Predicted.SafeLeft / hz + 1) + " s (ends when you attack or leave)", "无敌 " + (c.Predicted.SafeLeft / hz + 1) + " 秒（按攻击或离开就没了）"), small);
+                if (c.Predicted.SafeLeft > 0 && !ZonePvpOver) GUI.Label(new Rect(14, h - 160f, 520, 24), T("protected " + (c.Predicted.SafeLeft / hz + 1) + " s (ends when you attack or leave)", "无敌 " + (c.Predicted.SafeLeft / hz + 1) + " 秒（按攻击或离开就没了）"), small);
                 if (InCommandRoom)
                 {
                     GUI.Label(new Rect(w * 0.5f - 300, 96f, 600, 24), T("command room: safe in here, walking only. Go out through the door (first time out after spawning: 30 s protected)", "指挥室：屋里安全，只能走路。从大门出去（出生、复活后第一次出去有 30 秒无敌）"), small);
@@ -397,8 +397,8 @@ namespace StarStaker.P0c
             if (!pve && feed.Count > 0)
             {
                 ClayStyles();
-                Panel(new Rect(8f, squadMode ? 96f : 12f, 420f, 12f + feed.Count * 20f));
-                for (int i = 0; i < feed.Count; i++) GUI.Label(new Rect(18, (squadMode ? 102f : 18f) + i * 20, 400, 22), feed[i], ink);
+                Panel(new Rect(8f, 12f, 420f, 12f + feed.Count * 20f));
+                for (int i = 0; i < feed.Count; i++) GUI.Label(new Rect(18, 18f + i * 20, 400, 22), feed[i], ink);
             }
 
             if (showScore || touchUi) Scoreboard(w, h);
@@ -440,6 +440,7 @@ namespace StarStaker.P0c
             Rect d = DodgeRect, hv = HeavyRect;
             GUI.Box(new Rect(d.x / scale, (Screen.height - d.yMax) / scale, d.width / scale, d.height / scale), "DODGE");
             GUI.Box(new Rect(hv.x / scale, (Screen.height - hv.yMax) / scale, hv.width / scale, hv.height / scale), "HEAVY");
+            Rect it = InteractRect; if (StationIcon.Length > 0) GUI.Box(new Rect(it.x / scale, (Screen.height - it.yMax) / scale, it.width / scale, it.height / scale), StationIcon);   // 空间站的功能键（TPL-R136）
             if (core.Rules != null && core.Rules.Growth.Enabled)
             {
                 Rect sc = SecondaryRect, gr = GearRect;

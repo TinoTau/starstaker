@@ -109,11 +109,13 @@ namespace StarStaker.Sim
         {
             lastDamageHit = false;
             if (!E[target].Alive) return;
-            if (Covering(target)) return;      // 正在原地修理、决战里当掩体的自有机器人：不受伤害（Pve.Roster.cs）
+            if (Covering(target)) return;      // 用修理包原地修理中、决战里当掩体的自有机器人：不受伤害（Pve.Roster.cs）
             if (Untouchable(target)) return;   // 人在内部世界里（外面的身体，ARC-R214）、躲在指挥室里（ARC-R372）：什么伤害都不算
             if (MatchOver) return;   // 分出胜负之后不再有伤害（SQD-12）：结算画面出来以后场上不再死人
             if (Rules.PlayersUnhurtForTest && E[target].Kind == EntityKind.Player) { EmitHit(source, target, shotSeq, projId, HitVerdict.SafeZone, 0f); return; }   // 测试开关：玩家不受伤害、照样能出手
             if (E[target].GrowTick > 0) { GrowHit(source, target); EmitHit(source, target, shotSeq, projId, HitVerdict.SafeZone, 0f); return; }   // 变身读条：无敌，玩家的命中只算次数（ARC-R475）
+            // 机器人出手：按打的是建筑还是别的乘一个倍率（Pve.RobotVsBuildingMul、RobotVsUnitMul；所有机器人、所有武器同一个数）
+            if (source >= 0 && E[source].Kind == EntityKind.Robot) amount *= E[target].Kind == EntityKind.Structure ? Rules.Pve.RobotVsBuildingMul : Rules.Pve.RobotVsUnitMul;
             var c = new DamageCtx { Source = source, SourceFaction = sourceFaction, SourceBand = sourceBand, Target = target, Amount = amount, Class = w.Class, Flags = w.Flags, Part = part };
             for (int s = 0; s < DamageStages.Length; s++)
             {
@@ -183,7 +185,6 @@ namespace StarStaker.Sim
             Emit(MatchEventType.Kill, source, target, E[target].M.Pos);
             if (RogMain != null) GrowthDeath(source, sourceFaction, target);   // 先掉东西：打死首领对局当场结束（PveDeath），它掉的那堆钱要赶在结算地上没捡的之前落地（ARC-R345）
             if (Rules.Pve.Active) PveDeath(source, target);
-            if (Rules.Squad.Active) SquadDeath(source, target);
             if (Rules.RoundSec > 0f) UpdateGolden();
         }
 

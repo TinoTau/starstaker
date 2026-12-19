@@ -57,7 +57,7 @@ namespace StarStaker.Sim
         /// 产区 PvP 里一方想把运兵舱投在 pos，行不行（0 是行，否则是拒绝的原因）。pos 是玩家放的光标（TPL-R85“玩家放了光标就把运兵舱投放到光标位置”）。
         /// 双方同一条（TPL-R86“运兵光标只能投放在己方单位附近就是指玩家和机器人”；GDD-06-R031）：光标要在离己方某个活着的玩家或机器人 MaxDistFromFriendly 以内。
         /// 进攻方的人在进攻方落点下船，所以第一批自然落在落点（WLD-63）；堡垒围墙里面进攻方不能投（R031）。
-        /// 守方没放光标（FromWorkshop）总是行：从车间走出来（落在哪见 WorkshopExit）。
+        /// 守方没放光标（FromWorkshop）总是行：从车间走出来（落在哪见 WorkshopExit）。双船两边都没有堡垒、没有车间：都只有上面“己方单位附近”这一条。
         /// </summary>
         int PvpPodRefuse(int f, Vec2 pos)
         {
@@ -75,6 +75,7 @@ namespace StarStaker.Sim
         void StepPvp()
         {
             StepRoster();
+            if (Rules.Pve.PvpFlag) StepFlag();   // 小队：中场的旗（Squad.cs）
             if (Showdown || MatchTick < MatchTotalTicks) return;
             Showdown = true; ShowdownRoster(); ShowdownRobots();
             // 决战开始后安全区失效（TPL-R99）：不然有人站在自己的圈里不出来，这一局永远分不出胜负
@@ -91,10 +92,17 @@ namespace StarStaker.Sim
         {
             var p = Rules.Pve;
             // 决战有时限（TPL-R99“5 分钟内还没有一方被全灭，算守方赢”）：进攻方没拿下。放在最前面：同一步里别的条件也够了，还是守方赢
-            if (Showdown && MatchTick >= MatchTotalTicks + Ticks(p.PvpShowdownSec)) { EndMatch(PvePhase.Won); return; }
-            if (Showdown && PlayersStanding(p.Attackers) == 0) { EndMatch(PvePhase.Won); return; }   // 决战里进攻方先被全灭（或和守方同一步）
-            if (OuterWallsStanding == 0) { EndMatch(PvePhase.Lost); return; }                          // 外墙全毁
-            if (Showdown && PlayersStanding(p.Defenders) == 0) EndMatch(PvePhase.Lost);              // 决战里守方被全灭
+            // 分不出先后的（时限到了、同一步里双方都被全灭）：产区 PvP 守方赢；双船没有守方，平局（Pve.PvpTimeoutDraw，TPL-R125）
+            var tie = p.PvpTimeoutDraw ? PvePhase.Draw : PvePhase.Won;
+            // 小队的旗（SQD-04）：累计占满的一方直接赢。放在时限前面：同一步里占满了又到时，算占满的那一方赢。一步里只有一方在占，不会两边同时占满
+            if (p.PvpFlag)
+                foreach (int f in new[] { p.Defenders, p.Attackers })
+                    if (FlagHeldTicks[f] >= Ticks(Rules.Squad.FlagHoldSec)) { WonBy = WinReason.FlagHeld; EndMatch(f == p.Defenders ? PvePhase.Won : PvePhase.Lost); return; }
+            if (Showdown && MatchTick >= MatchTotalTicks + Ticks(p.PvpShowdownSec)) { EndMatch(tie); return; }
+            bool attDown = Showdown && PlayersStanding(p.Attackers) == 0, defDown = Showdown && PlayersStanding(p.Defenders) == 0;
+            if (attDown) { if (!defDown || tie != PvePhase.Draw) WonBy = WinReason.LastStanding; EndMatch(defDown ? tie : PvePhase.Won); return; }   // 决战里进攻方先被全灭（或和守方同一步）
+            if (Terrain.HasFort && OuterWallsStanding == 0) { EndMatch(PvePhase.Lost); return; }      // 外墙全毁；没有堡垒的对局（双船，TPL-R124“排除堡垒建筑的条件”）不看这一条
+            if (defDown) { WonBy = WinReason.LastStanding; EndMatch(PvePhase.Lost); }                 // 决战里守方被全灭
         }
     }
 }

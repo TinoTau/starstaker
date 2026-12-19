@@ -33,7 +33,8 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(SidePlace.OwnShip, place("zone-visit", 0));
             Assert.Equal(SidePlace.OwnShip, place(ColonyWorld.RuleName(new ZoneId(1, 4)), 0));
             Assert.Equal(SidePlace.OwnShip, place(LandingScene.RuinRules, 0));
-            Assert.Equal(SidePlace.SquadSpawn, place("squad-4v4", 0)); Assert.Equal(SidePlace.SquadSpawn, place("dualship-4v4", 1));
+            Assert.Equal(SidePlace.OwnShip, place("pvp-squad", 0)); Assert.Equal(SidePlace.OwnShip, place("pvp-squad", 1));   // 小队：和双船一样在自己船边（r503；老写法的 SquadSpawn 这一种摆位删了）
+            Assert.Equal(SidePlace.OwnShip, place("pvp-dualship", 0)); Assert.Equal(SidePlace.OwnShip, place("pvp-dualship", 1));   // 双船：两边都在自己船边（r494；原来是老写法的 SquadSpawn）
             Assert.Equal(SidePlace.LevelMark, place("inner-side-test", 0));
             for (int f = 0; f < 4; f++) { Assert.Equal(SidePlace.SafeZone, place("shell-arena", f)); Assert.Equal(SidePlace.SafeZone, place("mini-planet", f)); }
             Assert.Equal(SidePlace.SafeZone, place("cylinder-arena", 0)); Assert.Equal(SidePlace.SafeZone, place("cylinder-arena", 1));
@@ -125,12 +126,12 @@ namespace StarStaker.Sim.Tests
             }
         }
 
-        // PvP，战术小队：在自己那一方的小队出生点（场地给的）旁边
+        // PvP，战术小队：在自己那一方船边的出生点（场地给的）旁边
         [Fact]
         public void SquadSidesStartAtASquadSpawnOfTheirOwn()
         {
-            var p = MatchRuleSet.Create("squad-4v4").Params; p.Seed = 6; p.DynamicJoin = true;
-            var s = new Simulation(MatchRuleSet.Create("squad-4v4", p));
+            var p = MatchRuleSet.Create("pvp-squad").Params; p.Seed = 6; p.DynamicJoin = true;
+            var s = new Simulation(MatchRuleSet.Create("pvp-squad", p));
             for (int f = 0; f < 2; f++)
             {
                 int i = s.JoinPlayer(f, Rifle); s.Step();

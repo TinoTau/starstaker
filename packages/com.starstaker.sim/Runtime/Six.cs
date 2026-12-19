@@ -61,6 +61,9 @@ namespace StarStaker.Sim
         {
             public override void Hit(Simulation s, int source, int target, float amount)
             {
+                // 对建筑一类的目标不生效（TPL-R129“永久标靶对建筑不生效就行”）：运输船不挂标靶，也就没有按它最大护盾 1% 的派生弹道——
+                // 不然拿激光枪照着船，10 秒一艘，船有多少血都一样（V0.27.6 第一百五十节）。堡垒的建筑本来就挂不上（Fire 里只认 Body）
+                if (s.Rules.Units[s.E[target].Unit].Structure || s.E[target].Kind == EntityKind.Structure) return;
                 s.Afflict(target, StatusKind.Mark, s.E[source].Faction, source, false, 0f, 0, -1f);
             }
             public override void Fire(Simulation s, int source, WeaponDef w, int weaponId, float amount, bool moving)

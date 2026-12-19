@@ -37,8 +37,6 @@ namespace StarStaker.Sim
         Default,
         /// <summary>八角笼那一套：分回合，几回合换一次掩体。</summary>
         CageRounds,
-        /// <summary>战术小队那一套：一局定胜负（占旗、全灭；双船是摧毁运输船、决战）。</summary>
-        Squad,
         /// <summary>没有输赢（闯关：到终点不结束）。</summary>
         None,
     }
@@ -103,8 +101,6 @@ namespace StarStaker.Sim
 
         // 二 对抗
         public ContestKind Contest; public WinKind Win;
-        /// <summary>Squad：怎么算赢（null 用小队默认的）。</summary>
-        public string WinConditions;
         /// <summary>随时进出（联网的玩法：座位开局是空的，玩家握手后入场）。</summary>
         public bool OpenJoin;
 

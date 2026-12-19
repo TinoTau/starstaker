@@ -53,6 +53,8 @@ namespace StarStaker.Sim
         public void EndSafeZones() { SafeZonesEnded = true; SafeRings = new SafeRing[0]; }
         /// <summary>第 k 块此刻有没有（等某一栋成了废墟才有的，那一栋还立着时没有）。</summary>
         public bool SafeRingOn(int k) { return SafeRings[k].Ruin < 0 || !FortBuildingAlive(SafeRings[k].Ruin); }
+        /// <summary>f 方的运输船停在哪：对称地貌上每方一艘（ShipSpots，SquadGround.cs）；别的对局全场一艘，在 ShipLanding。</summary>
+        public Vec2 ShipSpotOf(int f) { return f >= 0 && f < ShipSpots.Length ? ShipSpots[f] : ShipLanding; }
         /// <summary>船身朝哪（弧度；落在港口上时跟着高台转，别处是 0）。</summary>
         public float ShipYaw;
         /// <summary>p 在不在自动定的那艘船边（没挑落点的人的船）。挑了落点的人看 SpotFor(...).Near。</summary>
@@ -179,6 +181,7 @@ namespace StarStaker.Sim
         ///   产区 PvP 进攻方：船边几个固定复活点，各带一小圈安全区——不是船周围一整圈，船在圈外，守方的近战照样够得着它。
         ///   产区 PvP 守方：指挥室还在就在指挥室里复活（ARC-R350）；被打毁以后，指挥室废墟那块地变成守方的安全区，在那里复活（TPL-R82“没有的话就把指挥室废墟变成安全区域”）；
         ///   蓝图里根本没有指挥室的堡垒：堡垒中心一小圈（TPL-R84 确认）。
+        ///   双船：两边都是“坐船来的一方”，都在自己船边的复活点（TPL-R124；第一百四十四节）。
         /// 复活点记在 SquadSpawns 里（每方几个出生点，和小队、双船是同一张表）。个数、距离、半径是占位。
         /// </summary>
         void PlaceSpawnRings(MatchRuleSet rules)
@@ -187,16 +190,23 @@ namespace StarStaker.Sim
             if (p.Ship && !p.Pvp) rings.Add(new SafeRing { At = ShipLanding, Radius = p.ShipSafeRadius, Faction = p.ShipFaction, Ruin = -1 });
             if (p.Pvp)
             {
-                SquadSpawns = new Vec2[rules.Factions.Length][];
-                SquadSpawns[p.Attackers] = SpawnRing(ShipLanding, p.PvpShipSpawnRing, p.PvpSpawnPoints);
-                foreach (var at in SquadSpawns[p.Attackers]) rings.Add(new SafeRing { At = at, Radius = p.PvpSpawnSafeRadius, Faction = p.Attackers, Ruin = -1 });
-                if (CommandBuilding >= 0)
+                // 坐船来的一方（产区 PvP 的进攻方、双船的两边）：自己船边的几个复活点，各带一小圈安全区。
+                // 对称地貌上这几个点是场地摆好的（船朝中场一侧的一段弧，相邻两个之间有掩体，SquadGround.cs）；产区上是绕着船等角度分开的几个
+                if (!rules.MirroredGround) SquadSpawns = new Vec2[rules.Factions.Length][];
+                foreach (int f in new[] { p.Attackers, p.Defenders })
+                {
+                    if (!p.HasShip(f)) continue;
+                    if (SquadSpawns[f] == null) SquadSpawns[f] = SpawnRing(ShipSpotOf(f), p.PvpShipSpawnRing, p.PvpSpawnPoints);
+                    foreach (var at in SquadSpawns[f]) rings.Add(new SafeRing { At = at, Radius = p.PvpSpawnSafeRadius, Faction = f, Ruin = -1 });
+                }
+                // 有堡垒的一方（产区 PvP 的守方）：指挥室，或它的废墟；蓝图里没有指挥室的在堡垒中心
+                if (!p.HasShip(p.Defenders) && CommandBuilding >= 0)
                 {
                     var u = Fort.Units[CommandBuilding];
                     SquadSpawns[p.Defenders] = new[] { u.Centre };
                     rings.Add(new SafeRing { At = u.Centre, HalfX = (u.Max.X - u.Min.X) * 0.5f, HalfZ = (u.Max.Z - u.Min.Z) * 0.5f, Faction = p.Defenders, Ruin = CommandBuilding });
                 }
-                else
+                else if (!p.HasShip(p.Defenders))
                 {
                     SquadSpawns[p.Defenders] = new[] { HasFort ? FortCentre : Spawn };
                     rings.Add(new SafeRing { At = SquadSpawns[p.Defenders][0], Radius = p.PvpSpawnSafeRadius, Faction = p.Defenders, Ruin = -1 });
