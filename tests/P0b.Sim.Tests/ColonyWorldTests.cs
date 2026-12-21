@@ -50,6 +50,27 @@ namespace StarStaker.Sim.Tests
             Assert.True(t.AtShip(s.E[a].M.Pos));
         }
 
+        // 测试开关 start-land.txt（STN-R79）：写的那一点落不了整艘船时，落在它周围最近的一处空地；本来就落得下的原样。玩家自己挑落点的规矩不变（落不了照自动的，下一项）
+        [Fact]
+        public void TheTestSwitchLandsOnTheNearestOpenGroundAroundItsPoint()
+        {
+            ZoneId plain = ZoneId.None;
+            foreach (int n in ColonyWorld.PlaceholderNumbers) { var slot = new ZoneId(0, n); if (Open(slot).Terrain.PortRoom < 0) plain = slot; }
+            var t = Open(plain).Terrain;
+            var auto = t.SpotFor(default(Vec2), false);
+            var open = new Vec2(auto.Pos.X + 40f, auto.Pos.Z);
+            Assert.Equal(open, t.NearestLanding(open, Terrain.TestLandingReach));
+            Assert.Equal(ShipLandingKind.None, t.LandingAt(t.FortCentre));
+            Vec2 near = t.NearestLanding(t.FortCentre, Terrain.TestLandingReach);
+            Assert.Equal(ShipLandingKind.OpenGround, t.LandingAt(near));
+            Assert.True((near - t.FortCentre).Len <= Terrain.TestLandingReach + 0.01f);
+            Assert.True((near - t.FortCentre).Len < (auto.Pos - t.FortCentre).Len, "the nearest open ground is no nearer than the automatic landing");
+            Assert.Equal(near, t.SpotFor(near, true).Pos);
+            // 够不着的（reach 太小）：原样还给他，照自动的落
+            Assert.Equal(t.FortCentre, t.NearestLanding(t.FortCentre, 2f));
+            Assert.Equal(auto.Pos, t.SpotFor(t.FortCentre, true).Pos);
+        }
+
         // STN-R50、R51：玩家开着船自己找地方落，各有各的船，同在一场游历里——
         // 挑的空地放得下就落在那；挑的地方落不了（压着堡垒、地图外面）照自动的；挑在港口的台面上落港口；有港口也可以挑旁边的空地；没挑的照自动的
         [Fact]

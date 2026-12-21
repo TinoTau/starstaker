@@ -86,5 +86,32 @@ namespace StarStaker.Telemetry.Tests
                 Assert.True(zones.Abandon(g5, "guest:a")); Assert.False(zones.PvpClosed(g5));
             }
         }
+
+        // STN-R70“另一种是用户自己重命名的”：地主给产区起的名字存在这一号上、别人看这一号也看得到；只改名字别的不动；换了主人名字不跟着走；重开库还在
+        [Fact]
+        public void AZoneKeepsTheNameItsOwnerGaveItUntilItChangesHands()
+        {
+            string file = TempFile("zones-name.db");
+            ZoneId g5 = ColonyWorld.Of("Ganymede", 5);
+            using (var zones = new EstateStore(file, new[] { "m0", "m1", "m2" }))
+            {
+                zones.Claim(g5, "guest:a");
+                Assert.Equal("", EstateStore.State(zones.Get("guest:a", g5)).Name);
+                zones.Change("guest:a", z => { z.Name = "老家 one"; return true; }, g5);
+                var mine = EstateStore.State(zones.Get("guest:a", g5));
+                Assert.Equal("老家 one", mine.Name);
+                Assert.Equal("老家 one", ZoneState.Parse(mine.ToText()).Name);          // 发给客户端的那份文字里带着
+                Assert.Equal("老家 one", EstateStore.State(zones.Seen("guest:b", g5)).Name);   // 别人来游历也看得到
+                zones.Change("guest:a", z => { z.AutoRepair = true; return true; }, g5);       // 改别的：名字还在
+                Assert.Equal("老家 one", zones.Get("guest:a", g5).Name);
+            }
+            using (var zones = new EstateStore(file, new[] { "m0", "m1", "m2" }))
+            {
+                Assert.Equal("老家 one", zones.Get("guest:a", g5).Name);
+                zones.SettlePvp(g5, null, null, "guest:b");                                  // 换了主人
+                Assert.Equal("guest:b", zones.ColonyOwner(g5));
+                Assert.Equal("", zones.Get("guest:b", g5).Name);
+            }
+        }
     }
 }

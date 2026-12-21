@@ -94,15 +94,18 @@ namespace StarStaker.Sim.Tests
             host.Receive(id, buf, pipe.Core.WriteHello(buf, Proto.SideAuto, Proto.TierNone, "p"), now);
             run(0.5);
             var s = host.Sim;
-            // 两边的人都钉在自己的出生点上、打不着对方：等决战的时限走完
+            // 两边的人都钉在自己的出生点上、打不着对方：等决战的时限走完。决战里客户端收到的“还剩几个 tick”跟着服务器走（v133）
+            bool sawShowdown = false;
             for (int k = 0; k < 9 * r.TickHz && !s.Ended; k++)
             {
                 foreach (int e in s.SlotEntity) if (s.E[e].Deployed) { s.E[e].Shield = s.MaxShieldOf(e); s.E[e].M.Pos = s.SquadSpawns[s.E[e].Faction][0]; }
                 run(1.0 / r.TickHz);
+                if (s.Showdown && !s.Ended && pipe.Core.Pve.ShowdownTicksLeft > 0) { sawShowdown = true; Assert.InRange(pipe.Core.Pve.ShowdownTicksLeft - s.ShowdownTicksLeft, 0, r.TickHz); }
             }
-            Assert.True(s.Ended); Assert.Equal(PvePhase.Draw, s.Phase); Assert.Equal(-1, s.Winner);
+            Assert.True(sawShowdown);
+            Assert.True(s.Ended); Assert.Equal(PvePhase.Draw, s.Phase); Assert.Equal(-1, s.Winner); Assert.Equal(WinReason.TimeUp, s.WonBy);
             run(0.5);
-            Assert.Equal(PvePhase.Draw, pipe.Core.Pve.Phase);
+            Assert.Equal(PvePhase.Draw, pipe.Core.Pve.Phase); Assert.Equal(WinReason.TimeUp, pipe.Core.Pve.WonBy);
             Assert.Equal(1, settled);
         }
     }

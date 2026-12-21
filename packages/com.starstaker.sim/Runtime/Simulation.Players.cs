@@ -96,6 +96,7 @@ namespace StarStaker.Sim
             // 坠落伤害：满级之前都有，落差超过自己的跳跃高度才受伤（ARN-26）
             float safeFall = Rules.FallSafeHeight(E[i].M.Flight);
             if (res.Fell > safeFall && E[i].Alive) FallDamage(i, (res.Fell - safeFall) * Rules.FallDamagePerM);
+            if (res.Tipped) Tipped(i);   // 车翻了（坡太陡、台阶太高，STN-R96.2；Simulation.Tip.cs）
             if (!E[i].Alive) return;
             if (growth && res.FlaskHeal) FlaskHeal(i);
             if (growth && E[i].M.FlaskLeft == 0 && (c.Buttons & InputCmd.Secondary) != 0) UseSecondary(i);

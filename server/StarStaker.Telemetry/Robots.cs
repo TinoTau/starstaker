@@ -84,11 +84,12 @@ namespace StarStaker.Telemetry
             if (Array.IndexOf(RobotForge.Weapons, weapon) < 0) throw new ArgumentException("a robot's main weapon is one of " + string.Join(", ", RobotForge.Weapons) + ", got '" + weapon + "'");
             return Atomic(() =>
             {
+                WarehouseLocks.CheckFree(player);   // 仓库押在对局里的时候不能动（TPL-R59）：和动仓库在同一把锁里查
                 PayFromWarehouse(player, RobotForge.MakeCost(materialCount));
                 using (var c = db.CreateCommand())
                 {
                     c.CommandText = "INSERT INTO robots (owner, kind, weapon, made) VALUES ($o, $k, $w, $t); SELECT last_insert_rowid()";
-                    c.Parameters.AddWithValue("$o", player); c.Parameters.AddWithValue("$k", RobotForge.KindFor(weapon)); c.Parameters.AddWithValue("$w", weapon); c.Parameters.AddWithValue("$t", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+                    c.Parameters.AddWithValue("$o", player); c.Parameters.AddWithValue("$k", RobotForge.KindFor(weapon)); c.Parameters.AddWithValue("$w", weapon); c.Parameters.AddWithValue("$t", NowText());
                     return OwnRobot(player, (long)c.ExecuteScalar());
                 }
             });
@@ -103,6 +104,7 @@ namespace StarStaker.Telemetry
             CheckKey(player);
             return Atomic(() =>
             {
+                WarehouseLocks.CheckFree(player);   // 仓库押在对局里的时候不能动（TPL-R59）：和动仓库在同一把锁里查
                 var r = OwnRobot(player, id);
                 if (r.Enhanced) throw new InvalidOperationException("robot " + id + " is already enhanced: an enhancement cannot be redone");
                 PayFromWarehouse(player, RobotForge.EnhanceCost(materialCount, partMaterial));
@@ -112,28 +114,28 @@ namespace StarStaker.Telemetry
             });
         }
 
-        /// <summary>仓库里有几个修理包（warehouse 表里 RobotForge.KitItem 那一行；它不是对局里的素材，Read 不认它）。调用的人拿着锁或在事务里。</summary>
-        int KitStock(string player)
+        /// <summary>仓库里某一种只在仓库里的物品有几个（修理包、远征材料……：不是对局里的素材，按名字记在仓库那张表里，Read 不认它）。调用的人拿着锁或在事务里。</summary>
+        int ItemStock(string player, string item)
         {
             using (var c = db.CreateCommand())
             {
                 c.CommandText = "SELECT amount FROM warehouse WHERE player = $p AND material = $m";
-                c.Parameters.AddWithValue("$p", player); c.Parameters.AddWithValue("$m", RobotForge.KitItem);
+                c.Parameters.AddWithValue("$p", player); c.Parameters.AddWithValue("$m", item);
                 object v = c.ExecuteScalar(); return v == null ? 0 : (int)(long)v;
             }
         }
-        void SetKitStock(string player, int count)
+        void SetItemStock(string player, string item, int count)
         {
             using (var c = db.CreateCommand())
             {
                 c.CommandText = "INSERT INTO warehouse (player, material, amount, owed) VALUES ($p, $m, $a, 0) ON CONFLICT(player, material) DO UPDATE SET amount = $a";
-                c.Parameters.AddWithValue("$p", player); c.Parameters.AddWithValue("$m", RobotForge.KitItem); c.Parameters.AddWithValue("$a", count);
+                c.Parameters.AddWithValue("$p", player); c.Parameters.AddWithValue("$m", item); c.Parameters.AddWithValue("$a", count);
                 c.ExecuteNonQuery();
             }
         }
 
         /// <summary>这个人的仓库里有几个修理包。</summary>
-        public int RepairKits(string player) { CheckKey(player); lock (gate) return KitStock(player); }
+        public int RepairKits(string player) { CheckKey(player); lock (gate) return ItemStock(player, RobotForge.KitItem); }
 
         /// <summary>买一个修理包放进仓库（RobotForge.KitCost；TPL-R102“玩家可以提前买好放在仓库里”）。返回买完有几个。</summary>
         public int BuyRepairKit(string player)
@@ -141,8 +143,9 @@ namespace StarStaker.Telemetry
             CheckKey(player);
             return Atomic(() =>
             {
+                WarehouseLocks.CheckFree(player);   // 仓库押在对局里的时候不能动（TPL-R59）：和动仓库在同一把锁里查
                 PayFromWarehouse(player, RobotForge.KitCost(materialCount));
-                int n = KitStock(player) + 1; SetKitStock(player, n);
+                int n = ItemStock(player, RobotForge.KitItem) + 1; SetItemStock(player, RobotForge.KitItem, n);
                 return n;
             });
         }
@@ -153,6 +156,7 @@ namespace StarStaker.Telemetry
             CheckKey(player);
             return Atomic(() =>
             {
+                WarehouseLocks.CheckFree(player);   // 仓库押在对局里的时候不能动（TPL-R59）：和动仓库在同一把锁里查
                 var r = OwnRobot(player, id);
                 if (r.Usable) throw new InvalidOperationException("robot " + id + " needs no repair");
                 PayFromWarehouse(player, RobotForge.RepairCost(materialCount));
@@ -167,11 +171,10 @@ namespace StarStaker.Telemetry
             CheckKey(player);
             return Atomic(() =>
             {
+                WarehouseLocks.CheckFree(player);   // 仓库押在对局里的时候不能动（TPL-R59）：和动仓库在同一把锁里查
                 var r = OwnRobot(player, id);
                 int[] back = RobotForge.DismantleValue(r, materialCount);
-                var z = Read(player, ZoneId.None);
-                for (int m = 0; m < back.Length; m++) z.Materials[m] += back[m];
-                Write(z);
+                AddMaterials(player, back);
                 using (var c = db.CreateCommand()) { c.CommandText = "DELETE FROM robots WHERE id = $i"; c.Parameters.AddWithValue("$i", id); c.ExecuteNonQuery(); }
                 return back;
             });
@@ -195,7 +198,7 @@ namespace StarStaker.Telemetry
                     if (mine.Count == 0 || mine[0].Owner != player) continue;
                     mine[0].Usable = false; SaveRobot(mine[0]);
                 }
-                if (used > 0) SetKitStock(player, Math.Max(0, KitStock(player) - used));
+                if (used > 0) SetItemStock(player, RobotForge.KitItem, Math.Max(0, ItemStock(player, RobotForge.KitItem) - used));
                 return 0;
             });
         }

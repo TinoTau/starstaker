@@ -40,41 +40,6 @@ namespace StarStaker.Sim
             return spent;
         }
 
-        /// <summary>room 号房间里的位置 p 在不在 faction 一方自己的安全区里。</summary>
-        public static bool InsideOwnSafeZone(int room, Vec2 p, List<ZoneVolume> zones, int faction, Terrain t) { return InsideOwnSafeZone(room, p, t.FieldHeight(p.X, p.Z), zones, faction, t); }
-        public static bool InsideOwnSafeZone(int room, Vec2 p, float y, List<ZoneVolume> zones, int faction, Terrain t)
-        {
-            // 场地自己带的那几圈：运输船周围（TPL-R23）、产区 PvP 守方的固定复活点（TPL-R80）
-            if (room == Terrain.MainRoom)
-                for (int k = 0; k < t.SafeRings.Length; k++)
-                    if (t.SafeRings[k].Faction == faction && t.SafeRingOn(k) && t.SafeRings[k].Contains(p)) return true;
-            for (int i = 0; i < zones.Count; i++)
-                if ((zones[i].Flags & ZoneFlags.SafeZone) != 0 && zones[i].Owner == faction && zones[i].Contains(room, p, t)) return true;
-            return t.NearCommandRoom(room, p, y);   // 指挥室里和它的门口附近：从里面出来得到的无敌离开这里就没了（ARC-R356）
-        }
-
-        /// <summary>从 from 走到 (x,z) 会不会被挡住：地形（掩体、陡坡、深水，Terrain.MoveBlocked），或对方的安全区（ARE-26：敌方玩家本人不能进入对方安全区）。</summary>
-        public static bool Blocked(int room, Vec2 from, float x, float z, float r, Terrain t, List<ZoneVolume> zones, int faction, float y)
-        {
-            if (t.MoveBlocked(room, from.X, from.Z, x, z, r, y)) return true;
-            if (t.EdgeBuffer > 0f) { float d = t.EdgeDistance(x, z); if (d < t.EdgeBuffer && d < t.EdgeDistance(from.X, from.Z)) return true; } // 边缘缓冲带：不能主动往里走得更深（PVE-53）
-            for (int i = 0; i < zones.Count; i++)
-            {
-                var zv = zones[i];
-                if ((zv.Flags & ZoneFlags.SafeZone) == 0 || zv.Owner == faction) continue;
-                if (zv.Overlaps(room, x, z, r, t)) return true;
-            }
-            // 场地自己带的安全区（Terrain.SafeRings）同一条规矩：对方玩家走不进来。它出现时已经站在里面的（刚打毁指挥室的进攻方）只能往外走
-            if (room == Terrain.MainRoom)
-                for (int k = 0; k < t.SafeRings.Length; k++)
-                {
-                    var ring = t.SafeRings[k];
-                    if (ring.Faction == faction || !t.SafeRingOn(k) || !ring.Overlaps(x, z, r)) continue;
-                    if (!ring.Overlaps(from.X, from.Z, r) || Vec2.DistSq(new Vec2(x, z), ring.At) <= Vec2.DistSq(from, ring.At)) return true;
-                }
-            return false;
-        }
-
         /// <summary>满护盾时按血瓶不算数（EQP-51，用户 2026-12-10：“满护甲时阻止消耗血瓶”）。运动状态里没有护盾，所以由调用方在走这一步之前过一遍：服务器（Simulation.StepPlayer）与客户端预测（ClientCore）用的是同一个函数。</summary>
         public static InputCmd GateFlask(InputCmd c, float shield, float maxShield)
         {
@@ -96,7 +61,7 @@ namespace StarStaker.Sim
             if (def.Vehicle != null && s.NoPower) { c.MoveX = 0; c.MoveZ = 0; c.MoveY = 0; c.Buttons = (byte)(c.Buttons & ~(InputCmd.Jump | InputCmd.Dodge)); }
             // 自带走法的单位（载具，ARC-R229；BLD-08 由零件算出来的坡度、水、台阶、浮空）：这一步按它的走法，走完换回走路的规矩
             if (!def.OwnMobility) return StepAs(ref s, c, terrain, rules, def, faction, around);
-            var walk = terrain.BeginMove(def.Mobility);
+            var walk = terrain.BeginMove(MobilityNow(def, s));   // 翻倒的车按这个倒向的走法（STN-R96.3，Motor.Tip.cs）
             try { return StepAs(ref s, c, terrain, rules, def, faction, around); }
             finally { terrain.EndMove(walk); }
         }
@@ -158,10 +123,20 @@ namespace StarStaker.Sim
             }
 
             Vec2 mv = staggered ? new Vec2(0f, 0f) : c.Move;
+            // 蓝图搭的载具（STN-R96.1 车头会转，Motor.Drive.cs）：前后是油门、左右是转弯，沿车头走。横版关卡里照旧（左右就是走）
+            bool drive = def.Vehicle != null && !side;
+            // 翻倒的那一下（STN-R96，Motor.Tip.cs）：这期间开不了。倒着的车按这个倒向的走法开（贴地的有移动组件才开得了，STN-R96.3），不跳不冲；
+            // 变形以后翻倒了、开不了：按几下方向键往那边爬起来（STN-R102.3）
+            if (drive && s.FlipLeft > 0) s.FlipLeft--;
+            if (drive) GetUp(ref s, c, def, rules);
+            bool lying = drive && (s.FlipLeft > 0 || s.Lay != Lay.Upright);
+            if (lying) c.Buttons = (byte)(c.Buttons & ~(InputCmd.Jump | InputCmd.Dodge));
+            if (drive) mv = Drive(ref s, c, def, rules, dt, staggered || s.FlipLeft > 0);
             if (s.FlaskLeft > 0) mv = mv * rules.Growth.Flask.MoveMul;
             if (s.Slow > 0) mv = mv * (1f - s.Slow / 100f);
             float aim = c.AimRad;
-            s.Facing = aim;
+            if (drive) aim = s.Facing;   // 车上的炮各自瞄准（ARC-R269），和车头分开；车的朝向就是车头
+            else s.Facing = aim;
 
             // 闪避：冷却 6 秒，无敌 0.3 秒（GDD-01-R005.1、R005.2）
             // 空中：人跳起来、掉下去的半路上也能闪避（STN-R46 改掉了 ARN-14 的“没有飞行等级空中不能闪避”）：没有飞行等级时照样受重力（边闪边落），
@@ -178,9 +153,9 @@ namespace StarStaker.Sim
                 chainDodge = false;
                 bool wantJump = (c.Buttons & InputCmd.Jump) != 0;
                 c.Buttons = (byte)(c.Buttons & ~InputCmd.Jump);
-                bool hoverForm = def.OwnMobility && def.Mobility.Hover;
+                bool hoverForm = def.OwnMobility && MobilityNow(def, s).Hover;
                 if (rockets == 0 || (def.Form == 0 && !hoverForm)) c.Buttons = (byte)(c.Buttons & ~InputCmd.Dodge);
-                bool onFloor = grounded || (def.OwnMobility && def.Mobility.Hover && s.Y <= Math.Max(terrain.Ground(s.Room, s.Pos.X, s.Pos.Z, def.Radius, s.Y), terrain.WaterLevel) + def.HoverHeight + GroundEps);
+                bool onFloor = grounded || (def.OwnMobility && MobilityNow(def, s).Hover && s.Y <= Math.Max(terrain.Ground(s.Room, s.Pos.X, s.Pos.Z, def.Radius, s.Y), terrain.WaterLevel) + MobilityNow(def, s).StepUp + GroundEps);
                 if (wantJump && rockets > 0 && def.Form == 0 && !hoverForm && s.DodgeCd == 0 && onFloor && !staggered && !s.NoPower)
                 {
                     s.VelY = rules.Vehicles.RocketJumpSpeed[rockets - 1]; s.RocketJump = true; s.PeakY = s.Y;
@@ -188,7 +163,7 @@ namespace StarStaker.Sim
                     res.Jumped = true;
                 }
             }
-            if ((c.Buttons & InputCmd.Dodge) != 0 && (s.DodgeCd == 0 || chainDodge) && (!rocket || grounded || s.Flight > 0 || (def.OwnMobility && def.Mobility.Hover && !s.NoPower)) && !staggered)   // 浮空的载具浮着也算站稳（火箭冲刺） // 硬直期间不能主动闪避（GDD-01-R005.3）
+            if ((c.Buttons & InputCmd.Dodge) != 0 && (s.DodgeCd == 0 || chainDodge) && (!rocket || grounded || s.Flight > 0 || (def.OwnMobility && MobilityNow(def, s).Hover && !s.NoPower)) && !staggered)   // 浮空的载具浮着也算站稳（火箭冲刺） // 硬直期间不能主动闪避（GDD-01-R005.3）
             {
                 s.DashFloat = s.Flight > 0; s.DashVelY = 0f;
                 int inv = Ticks(rules.DodgeInvulnSec, hz);
@@ -197,7 +172,8 @@ namespace StarStaker.Sim
                 s.DashLeft = rocket ? Ticks(rules.Vehicles.RocketDashSec[rockets - 1], hz) : inv;
                 s.DashSpeed = rocket ? rules.Vehicles.RocketDashSpeed[rockets - 1] : rules.DodgeSpeed * rules.Weapons[def.Weapon].DodgeDistanceMul;
                 s.StallLeft = 0;
-                s.DashDir = mv.LenSq > 0.01f ? mv.Normalized : new Vec2((float)Math.Cos(aim), (float)Math.Sin(aim));   // 火箭冲刺同样朝推的方向（R282）
+                Vec2 push = drive ? StickWorld(s.Facing, c) : mv;   // 开着车：摇杆是相对车头的（往左推就往车的左边冲）
+                s.DashDir = push.LenSq > 0.01f ? push.Normalized : new Vec2((float)Math.Cos(aim), (float)Math.Sin(aim));   // 火箭冲刺同样朝推的方向（R282）
                 res.Dodged = true;
                 s.WindLeft = 0; s.ChargeTicks = 0; s.SpinLeft = 0; // 闪避取消前摇、蓄力与大风车
                 // 主动闪避收尾不骤停：速度平滑降回走路速度；连段闪避（重击后接的那一下）保留原来的收招停顿（CMB-28）
@@ -419,7 +395,7 @@ namespace StarStaker.Sim
             if (terrain.HasMagnets && terrain.ZonesOn != 0 && rules.Weapons[def.Weapon].Class == DamageClass.Melee
                 && terrain.StickToMagnet(s.Room, ref s.Pos, ref s.Y, ref s.VelY, rules.BodyHeight, r, upDown, jump, def.Speed, rules.JumpSpeed, dt, rules.Inner)) s.PeakY = s.Y;
             // 降落伞（ARC-R245）：往下最快这么快；一路把起落点跟着往下挪，落地不算坠落
-            bool landing = s.NoPower && def.OwnMobility && def.Mobility.Hover;   // 断了电的浮空载具：像打着降落伞一样慢慢落地（ARC-R278）
+            bool landing = s.NoPower && def.OwnMobility && MobilityNow(def, s).Hover;   // 断了电的浮空载具：像打着降落伞一样慢慢落地（ARC-R278）
             if ((s.Chute || landing) && s.VelY < -rules.ChuteFallSpeed) s.VelY = -rules.ChuteFallSpeed;
             float ny = s.Y + s.VelY * dt;
             if (s.Chute || landing) s.PeakY = Math.Min(s.PeakY, ny);
@@ -450,11 +426,11 @@ namespace StarStaker.Sim
             // 下坡：原来站在地面上，新位置的地面低了，但坡度可行走、落差也在这一步之内，就贴着地面走下去，不算离地。走出崖边则照常坠落
             if (onField && s.VelY <= 0f && ny > ground + GroundEps && ground == field && !steep
                 && ny - ground <= terrain.MaxWalkSlope * (s.Pos - prePos).Len + Terrain.StepEps) { ny = ground; s.PeakY = ground; }   // 地形的坡度上限就是规则集的（Terrain.ApplyRules），载具这一步换成它自己的
-            if (def.OwnMobility && def.Mobility.Hover && !s.NoPower)
+            if (def.OwnMobility && MobilityNow(def, s).Hover && !s.NoPower)
             {
                 // 浮空的载具（ARC-R232 浮空优先）：托在地面或水面以上 HoverHeight，坡度、水都不管；不会掉下去，也不结算坠落
                 // 升到浮空高度不是一下子跳上去：最快按飞行的上升速度升（大的离地十几米，ARC-R244）；但不会低于脚下的地面
-                float floor = Math.Max(ground, terrain.WaterLevel) + def.HoverHeight;
+                float floor = Math.Max(ground, terrain.WaterLevel) + MobilityNow(def, s).StepUp;
                 if (ny <= floor) { ny = Math.Max(ground, Math.Min(floor, Math.Max(ny, s.Y + rules.FlySpeed * dt))); s.PeakY = ny; s.Hover = false; if (s.VelY < 0f) s.VelY = 0f; if (s.RocketJump) { s.RocketJump = false; res.RocketLanded = true; } }
                 else if (ny > s.PeakY) s.PeakY = ny;
                 s.Y = ny;
@@ -488,11 +464,13 @@ namespace StarStaker.Sim
             if (around != null && around.Count > 0) around.Apply(ref s, startPos, terrain, rules, def, faction);
 
             // 从指挥室的大门走出来（ARC-R356、R369、R373）：出生、复活后第一次出来得到 SafeSec 的无敌，之后再进再出不再给
-            if (indoors >= 0 && indoors == terrain.CommandRoom && !s.CommandOut && !terrain.InCommandRoom(s.Room, s.Pos, s.Y)) { s.SafeLeft = Ticks(terrain.CommandSafeSec, hz); s.CommandOut = true; }
+            if (terrain.CommandIndex(indoors) >= 0 && !s.CommandOut && !terrain.InCommandRoom(s.Room, s.Pos, s.Y)) { s.SafeLeft = Ticks(terrain.CommandSafeSec, hz); s.CommandOut = true; }
             // 离开安全区即失去无敌，回来也不再获得（ARE-19）
             if (s.SafeLeft > 0 && !InsideOwnSafeZone(s.Room, s.Pos, s.Y, rules.Zones, faction, terrain)) s.SafeLeft = 0;
 
             if (side) { s.Pos = new Vec2(s.Pos.X, course.PlaneZ); s.Vel = new Vec2(s.Vel.X, 0f); }
+            if (drive && TipCheck(ref s, terrain, def, rules)) res.Tipped = true;   // 坡太陡、台阶太高（STN-R96.2）
+            if (drive && s.VelY == 0f) Bumped(ref s, terrain.ShapeOf(s.Room).Delta(prePos, s.Pos).Len, dt);
             return res;
         }
     }

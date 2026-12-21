@@ -9,6 +9,11 @@ namespace StarStaker.Sim.Net
     {
         /// <summary>产区里此刻当场建出来的那一座（没有是 null）；每换一次 FortLayoutSeq 加一（画面据此重建）。</summary>
         public Blueprint FortLayout; public int FortLayoutSeq;
+        /// <summary>
+        /// 在建的建筑（SBuildPace，STN-R72）：按栋——还要多少步（0 是不在建）、旁边站定了几个人；每收到一次 BuildPaceSeq 加一。
+        /// 画面在收到的那一刻记下时间，之后照 BuildPace.Done01 自己往前推（服务器只在快慢变了的时候再发）。
+        /// </summary>
+        public int[] BuildLeft = new int[0], BuildHelp = new int[0]; public int BuildPaceSeq;
         /// <summary>最近一次放、拆的结果：做的是什么（Proto.BuildPlace、BuildRemove）、成没成、没成的原因；每收到一次 BuildSeq 加一。</summary>
         public int BuildAction; public bool BuildOk; public string BuildReason = ""; public int BuildSeq;
         /// <summary>此刻能拿来建造的素材（按素材序号）；没收到过是 null。</summary>
@@ -53,7 +58,7 @@ namespace StarStaker.Sim.Net
             var piece = new byte[n]; r.Bytes(piece, 0, n);
             r.Done();
             if (!Welcomed || Terrain == null) throw new ProtocolException("a fortress layout arrived before the terrain");
-            if (!Rules.Pve.Build.Enabled) throw new ProtocolException("a fortress layout arrived in rule set '" + Rules.Name + "', which does not allow building");
+            if (!Rules.Pve.Build.Live) throw new ProtocolException("a fortress layout arrived in rule set '" + Rules.Name + "', where the fortress does not change during the match");
             if ((flags & 1) != 0) layoutBytes = new MemoryStream();
             if (layoutBytes == null) throw new ProtocolException("a later piece of a fortress layout arrived without its first piece");
             layoutBytes.Write(piece, 0, n);
@@ -69,7 +74,24 @@ namespace StarStaker.Sim.Net
                 BuiltFort.Apply(Rules, Terrain, FortLayout, health);   // 和服务器同一个函数：场地、每栋的血量上限两边一样
             }
             catch (Exception e) when (e is FormatException || e is ArgumentException) { throw new ProtocolException("the fortress layout from the server cannot be used: " + e.Message); }
+            BuildLeft = new int[0]; BuildHelp = new int[0]; BuildPaceSeq++;   // 栋的编号变了：在建的进度等紧跟着的 SBuildPace
             FortLayoutSeq++; TerrainVersionSeen++;
+        }
+
+        void ReadBuildPace(ref R r)
+        {
+            int n = r.U8();
+            if (!Welcomed || Terrain == null) throw new ProtocolException("build progress arrived before the terrain");
+            int buildings = Terrain.FortBuildings;
+            var left = new int[buildings]; var help = new int[buildings];
+            for (int k = 0; k < n; k++)
+            {
+                int b = r.U8(), l = r.U16(), h = r.U8();
+                if (b >= buildings) throw new ProtocolException("build progress names building " + b + "; the fortress has " + buildings);
+                left[b] = l; help[b] = h;
+            }
+            r.Done();
+            BuildLeft = left; BuildHelp = help; BuildPaceSeq++;
         }
 
         void ReadBuild(ref R r)

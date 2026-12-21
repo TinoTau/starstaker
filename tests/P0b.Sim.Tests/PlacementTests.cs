@@ -55,8 +55,8 @@ namespace StarStaker.Sim.Tests
             int a = s.JoinPlayer(-1, Rifle), b = s.JoinPlayer(-1, Rifle); s.Step();
             Assert.True(a >= 0 && b >= 0 && a != b);
             float reach = s.Rules.Pve.Fort.Command.RespawnSpread + 1.5f;
-            Assert.True(Dist(At(s, a), t.CommandRespawn) <= reach, "defender a is " + Dist(At(s, a), t.CommandRespawn) + " m from the command room's respawn point");
-            Assert.True(Dist(At(s, b), t.CommandRespawn) <= reach);
+            Assert.True(Dist(At(s, a), t.CommandRespawn(0)) <= reach, "defender a is " + Dist(At(s, a), t.CommandRespawn(0)) + " m from the command room's respawn point");
+            Assert.True(Dist(At(s, b), t.CommandRespawn(0)) <= reach);
             Assert.True(Dist(At(s, a), At(s, b)) > 0.5f, "the two defenders stand on the same spot");
         }
 
@@ -89,7 +89,7 @@ namespace StarStaker.Sim.Tests
             Assert.True(t.CommandRoomOpen);
             int a = s.JoinPlayer(-1, Rifle); s.Step();
             Assert.True(s.ShipOf(a).Near(s.E[a].M.Pos));
-            Assert.True(Dist(At(s, a), t.CommandRespawn) > 5f);
+            Assert.True(Dist(At(s, a), t.CommandRespawn(0)) > 5f);
         }
 
         // 对等的两方、四方（性能与网络测试用的场景：墙段平地，没有堡垒；zone-4v4 的名字是历史叫法，不是产区的 PvP）：各在各的出生点，离对面的出生点远

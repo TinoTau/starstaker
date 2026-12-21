@@ -13,45 +13,18 @@ using StarStaker.Sim;
 
 static class Program
 {
-    sealed class Tally : IEventSink
-    {
-        public Simulation Sim; public int[] RobotsLost, PlayersDown; public int Elements, Pods; public Trace Trace;
-        public void OnEvent(in MatchEvent e)
-        {
-            if (Trace != null) Trace.OnEvent(Sim, e);
-            if (e.Type == MatchEventType.ElementDropped) Elements++;
-            if (e.Type == MatchEventType.PodCalled) Pods++;
-            if (e.Type != MatchEventType.Kill || e.B < 0 || Sim.E[e.B].Faction >= RobotsLost.Length) return;
-            if (Sim.E[e.B].Kind == EntityKind.Robot && !Sim.Showdown) RobotsLost[Sim.E[e.B].Faction]++;   // 决战时报废的不算损失
-            else if (Sim.E[e.B].Kind == EntityKind.Player) PlayersDown[Sim.E[e.B].Faction]++;
-        }
-    }
-
     sealed class Sum { public int N, AttWins, DefWins, Unfinished, Walls, Ship, Wipe; public double Sec, WallsLeft, Fort, ShipLeft, LostA, LostD; }
 
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         if (args.Length > 0 && args[0] == "surround") return Surround.Run(args);
-        if (args.Length > 0 && args[0] == "dualship") return DualShip.Run(args);   // 双船的整局（DualShip.cs）   // 另一种量法：单个玩家被一舱机器人围住（Surround.cs）
-        string attack = "skilled", defend = "skilled", label = "", outDir = null; int players = 2, matches = 10, seed = 1; double maxSeconds = 1800; Landform landform = Landform.Plain;
-        var sets = new List<string>();
+        if (args.Length > 0 && args[0] == "dualship") return DualShip.Run(args);   // 双船、小队的整局（DualShip.cs）；上一行是另一种量法：单个玩家被一舱机器人围住（Surround.cs）
         trace = Array.IndexOf(args, "--trace") >= 0; args = Array.FindAll(args, a => a != "--trace");
-        for (int i = 0; i + 1 < args.Length; i += 2)
-        {
-            string v = args[i + 1];
-            if (args[i] == "--attack") attack = v;
-            else if (args[i] == "--defend") defend = v;
-            else if (args[i] == "--players") players = int.Parse(v);
-            else if (args[i] == "--matches") matches = int.Parse(v);
-            else if (args[i] == "--seed") seed = int.Parse(v);
-            else if (args[i] == "--max-seconds") maxSeconds = double.Parse(v, CultureInfo.InvariantCulture);
-            else if (args[i] == "--landform") landform = (Landform)Enum.Parse(typeof(Landform), v, true);
-            else if (args[i] == "--set") sets.Add(v);
-            else if (args[i] == "--label") label = v;
-            else if (args[i] == "--out") outDir = v;
-            else throw new ArgumentException("unknown option " + args[i]);
-        }
+        var o = new Options(args, 0, "--attack", "--defend", "--players", "--matches", "--seed", "--max-seconds", "--landform", "--set", "--label", "--out");
+        string attack = o.Text("--attack", "skilled"), defend = o.Text("--defend", "skilled"), label = o.Text("--label", ""), outDir = o.Text("--out", null);
+        int players = o.Int("--players", 2), matches = o.Int("--matches", 10), seed = o.Int("--seed", 1); double maxSeconds = o.Number("--max-seconds", 1800);
+        var landform = (Landform)Enum.Parse(typeof(Landform), o.Text("--landform", "Plain"), true); var sets = o.All("--set");
         var attackers = Profiles(attack); var defenders = Profiles(defend);
         var csv = new StringBuilder("label,tuning,attack,defend,players,landform,seed,winner,how,seconds,walls_left,fort_pct,ship_pct,robots_lost_att,robots_lost_def,players_down_att,players_down_def,pods,elements,showdown\n");
         Console.WriteLine("pvp-zone | " + players + "v" + players + " | " + landform + " | " + matches + " matches each | " + (sets.Count > 0 ? string.Join(" ", sets) : "default rules") + (label.Length > 0 ? " | " + label : ""));
@@ -71,13 +44,7 @@ static class Program
         Console.WriteLine();
         Console.WriteLine("attack    defend    wins                         | decided by              | averages (time over decided matches)");
         foreach (string line in lines) Console.WriteLine(line);
-        if (outDir != null)
-        {
-            Directory.CreateDirectory(outDir);
-            string path = Path.Combine(outDir, "p1p_zone_pvp_" + (label.Length > 0 ? label + "_" : "") + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss") + ".csv");
-            File.WriteAllText(path, csv.ToString());
-            Console.WriteLine("saved: " + path);
-        }
+        Csv.Save(outDir, "p1p_zone_pvp_" + (label.Length > 0 ? label + "_" : ""), csv.ToString());
         return 0;
     }
 
@@ -92,7 +59,7 @@ static class Program
         // 老手、满配带强化机器人（OpponentProfiles.Roster；和服务器上代打带的是同一份办法）
         if (pa.EnhancedRobots > 0) sim.SetRoster(p.Attackers, OpponentProfiles.Roster(pa, seed));
         if (pd.EnhancedRobots > 0) sim.SetRoster(p.Defenders, OpponentProfiles.Roster(pd, seed + 1));
-        var tally = new Tally { Sim = sim, RobotsLost = new int[rules.Factions.Length], PlayersDown = new int[rules.Factions.Length] };
+        var tally = new Tally(sim);
         if (trace) tally.Trace = new Trace();
         sim.Events = tally;
         var from = new BotDifficulty { UseGrowth = true, Pathfind = true };   // 和服务器上产区里的代打同一份底子；档案只改反应、瞄准、闪避、专打目标
@@ -128,7 +95,7 @@ static class Program
         int walls = sim.OuterWallsStanding;
         // 怎么赢的：进攻方赢——外墙没了是“外墙全毁”，外墙还有是“决战全灭”；守方赢——船没了是“船被打掉”，船还在是“决战全灭”
         string winner = !sim.Ended ? "-" : sim.Winner == p.Attackers ? "att" : "def";
-        string how = !sim.Ended ? "unfinished" : sim.Winner == p.Attackers ? (walls == 0 ? "walls" : "wipe") : (!shipAlive ? "ship" : "wipe");
+        string how = How.Of(sim);
         Console.WriteLine(string.Format("{0,-6} {1,-6} {2,-10} {3,4:F0}  {4,5} {5,5:F0} {6,5:F0}  {7,5} {8,5} {9,5} {10,5} {11,4} {12,4}", seed, winner, how, sec, walls, fortPct, shipPct,
             tally.RobotsLost[p.Attackers], tally.RobotsLost[p.Defenders], tally.PlayersDown[p.Attackers], tally.PlayersDown[p.Defenders], tally.Pods, tally.Elements));
         csv.Append(label).Append(',').Append(string.Join(" ", sets)).Append(',').Append(pa.Name).Append(',').Append(pd.Name).Append(',').Append(players).Append(',').Append(landform).Append(',').Append(seed).Append(',')

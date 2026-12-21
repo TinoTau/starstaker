@@ -12,13 +12,13 @@ namespace StarStaker.Sim
 {
     public sealed partial class Terrain
     {
-        /// <summary>第 k 扇传送门在屋里的位置（一共 n 扇，靠背面的墙排成两列）。</summary>
-        public Vec2 CommandPortal(int k, int n)
+        /// <summary>第 room 间指挥室里第 k 扇传送门的位置（一共 n 扇，靠背面的墙排成两列）。每一间各摆一排，绑的是同一批载具（STN-R80）。</summary>
+        public Vec2 CommandPortal(int room, int k, int n)
         {
             var c = commandRules;
             int rows = (n + 1) / 2, row = k / 2;
             float z = rows <= 1 ? 0f : -c.PortalSpanZ + 2f * c.PortalSpanZ * row / (rows - 1);
-            return CommandPoint(c.PortalX + (k % 2) * c.PortalGapX, z);
+            return CommandPoint(room, c.PortalX + (k % 2) * c.PortalGapX, z);
         }
     }
 
@@ -27,35 +27,43 @@ namespace StarStaker.Sim
         /// <summary>按席位：存进储物箱的素材（按素材序号）。不占背包的格子；带出对局时与背包里的合在一起（TakeHomeMaterials）。</summary>
         public int[][] StoredOf;
 
+        /// <summary>这名玩家此刻躲在第几间指挥室里；不在是 -1。</summary>
+        public int CommandOf(int player) { return Sheltered(player) ? Terrain.CommandAt(E[player].M.Room, E[player].M.Pos, E[player].M.Y) : -1; }
+
         /// <summary>这名玩家此刻站在储物箱旁（在指挥室里、离箱子不超过 BoxReach）。</summary>
         public bool AtCommandBox(int player)
         {
             float r = Rules.Pve.Fort.Command.BoxReach;
-            return Sheltered(player) && Vec2.DistSq(E[player].M.Pos, Terrain.CommandBox) <= r * r;
+            int room = CommandOf(player);
+            return room >= 0 && Vec2.DistSq(E[player].M.Pos, Terrain.CommandBox(room)) <= r * r;
         }
 
         /// <summary>这名玩家此刻站在第几扇传送门上；不在任何一扇上（或不在指挥室里）是 -1。</summary>
         public int PortalUnder(int player)
         {
-            if (!Sheltered(player)) return -1;
+            int room = CommandOf(player);
+            if (room < 0) return -1;
             int n = VehicleSlotCount(Rules); float r = Rules.Pve.Fort.Command.PortalReach;
-            for (int k = 0; k < n; k++) if (Vec2.DistSq(E[player].M.Pos, Terrain.CommandPortal(k, n)) <= r * r) return k;
+            for (int k = 0; k < n; k++) if (Vec2.DistSq(E[player].M.Pos, Terrain.CommandPortal(room, k, n)) <= r * r) return k;
             return -1;
         }
 
         /// <summary>第 k 扇传送门绑的那辆车在不在场（造出来了、没被毁）。</summary>
         public bool PortalBound(int k) { return (uint)k < (uint)VehicleSlotCount(Rules) && E[VehicleFirst + k].Alive && E[VehicleFirst + k].Deployed; }
 
-        /// <summary>第 k 扇传送门此刻能不能用：绑的车在场，指挥室还在、有电。</summary>
-        public bool PortalWorks(int k)
+        /// <summary>第 room 间指挥室里的第 k 扇传送门此刻能不能用：绑的车在场，这一间指挥室还在、有电。</summary>
+        public bool PortalWorks(int room, int k)
         {
             var t = Terrain;
-            if (!t.CommandRoomOpen || !PortalBound(k)) return false;
-            return t.CommandBuilding >= FortDown.Length || (FortDown[t.CommandBuilding] & BuildingDown.Unpowered) == 0;
+            if ((uint)room >= (uint)t.CommandRooms.Length || !t.CommandAlive(room) || !PortalBound(k)) return false;
+            int b = t.CommandBuildingOf(room);
+            return b >= FortDown.Length || (FortDown[b] & BuildingDown.Unpowered) == 0;
         }
+        /// <summary>第 k 扇传送门在哪一间指挥室里都能不能用（至少一间）。</summary>
+        bool PortalWorksSomewhere(int k) { for (int room = 0; room < Terrain.CommandRooms.Length; room++) if (PortalWorks(room, k)) return true; return false; }
 
         /// <summary>能用的传送门（位掩码，第 k 位是第 k 扇）：随 PvE 的快照发给客户端画。</summary>
-        public int PortalMask { get { int m = 0, n = Math.Min(VehicleSlotCount(Rules), 16); for (int k = 0; k < n; k++) if (PortalWorks(k)) m |= 1 << k; return m; } }
+        public int PortalMask { get { int m = 0, n = Math.Min(VehicleSlotCount(Rules), 16); for (int k = 0; k < n; k++) if (PortalWorksSomewhere(k)) m |= 1 << k; return m; } }
 
         /// <summary>绑了载具的传送门有几扇（指挥室按它耗电，ARC-R366）。</summary>
         int PortalsBound() { int c = 0, n = VehicleSlotCount(Rules); for (int k = 0; k < n; k++) if (PortalBound(k)) c++; return c; }
@@ -87,7 +95,7 @@ namespace StarStaker.Sim
                 return;
             }
             int k = PortalUnder(player);
-            if (k < 0 || !PortalWorks(k)) return;
+            if (k < 0 || !PortalWorks(CommandOf(player), k)) return;
             Vec2 to = FindFree(Terrain.MainRoom, E[VehicleFirst + k].M.Pos, Rules.Pve.Fort.Command.PortalLanding);
             E[player].M = OnGround(E[player].M, Terrain.MainRoom, to);
             E[player].M.Vel = new Vec2(0f, 0f); E[player].M.VelY = 0f;

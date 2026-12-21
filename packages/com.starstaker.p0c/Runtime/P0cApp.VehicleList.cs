@@ -15,7 +15,7 @@ namespace StarStaker.P0c
     {
         void VedOpenList()
         {
-            GUILayout.Label(ved.Fortress ? "your fortresses (on the server)" : "your vehicles (on the server)", big);
+            GUILayout.Label("your fortresses (on the server)", big);
             if (vedListMsg.Length > 0) GUILayout.Label(vedListMsg, small);
             edOpenScroll = GUILayout.BeginScrollView(edOpenScroll);
             foreach (var f in vedList)
@@ -28,7 +28,7 @@ namespace StarStaker.P0c
                 else if (GUILayout.Button("sure?", GUILayout.Width(60)))
                 {
                     vedDeleteAsk = null;
-                    StartCoroutine(Http("DELETE", "/" + VedKind + "/" + id + "?" + IdentityQuery(), _ => { if (vedSavedId == id) vedSavedId = null; StartCoroutine(VedFetchList()); }, why => vedListMsg = why));   // 删的是正在编辑的那一份：它不再是“存好的”
+                    StartCoroutine(Http("DELETE", "/" + VedKind + "/" + id + "?", _ => { if (vedSavedId == id) vedSavedId = null; StartCoroutine(VedFetchList()); }, why => vedListMsg = why));   // 删的是正在编辑的那一份：它不再是“存好的”
                 }
                 GUILayout.EndHorizontal();
             }
@@ -38,7 +38,7 @@ namespace StarStaker.P0c
 
         System.Collections.IEnumerator VedOpen(string id)
         {
-            return Http("GET", "/" + VedKind + "/" + id + "?" + IdentityQuery(),   // 带上身份：自己存的不合规的也拿得到（TPL-R53）
+            return Http("GET", "/" + VedKind + "/" + id + "?",   // 带上身份：自己存的不合规的也拿得到（TPL-R53）
                 text =>
                 {
                     ved = VehicleEditor.FromBlueprint(Blueprint.Parse(text)); vedSel = -1; vedOpenList = false;
@@ -61,20 +61,20 @@ namespace StarStaker.P0c
         {
             vehList.Clear(); vehMsg = "loading your vehicles...";
             bool listed = false;
-            yield return Http("GET", "/vehicles?" + IdentityQuery(), text => { vehList.AddRange(Rows(text, 2)); listed = true; }, why => vehMsg = "list failed: " + why);
+            yield return Http("GET", "/vehicles?", text => { vehList.AddRange(Rows(text, 2)); listed = true; }, why => vehMsg = "list failed: " + why);
             if (!listed) yield break;
             vehMsg = vehList.Count == 0 ? "you have not saved a vehicle yet: build one in the editor (vehicle mode) first" : "";
             foreach (var f in vehList.ToArray())
             {
                 string id = f[0];
-                if (!vehBp.ContainsKey(id)) yield return Http("GET", "/vehicles/" + id + "?" + IdentityQuery(), text => vehBp[id] = Blueprint.Parse(text), why => { });   // 取不到的这一行就没有价钱，下次打开再取
+                if (!vehBp.ContainsKey(id)) yield return Http("GET", "/vehicles/" + id + "?", text => vehBp[id] = Blueprint.Parse(text), why => { });   // 取不到的这一行就没有价钱，下次打开再取
             }
         }
 
         void VehiclePanel(float w, float h)
         {
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.N && GUIUtility.keyboardControl == 0 && Simulation.VehicleSlotCount(core.Rules) > 0) { VehPanelToggle(); ev.Use(); }
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.N && GUIUtility.keyboardControl == 0 && core.Rules != null && Simulation.VehicleSlotCount(core.Rules) > 0) { VehPanelToggle(); ev.Use(); }
             if (!vehPanel) return;
             var r = new Rect(w * 0.5f - 230f, 90f, 460f, Mathf.Min(420f, h - 180f));
             GUILayout.BeginArea(r, boxStyle);

@@ -399,7 +399,7 @@ namespace StarStaker.Sim
                 if (!Terrain.FortBuildingIsNative(octant)) FortBuildingsLost++;   // 土著的建筑被打毁不算守方损失的（TPL-R58）
                 Terrain.SetFortBuildings(Terrain.FortBuildingMask.Without(octant)); StepFortPower(); // 这个象限的墙不再挡路、挡弹道，也不再吸收伤害（PVE-07）
                 Emit(MatchEventType.FortBuildingDestroyed, source, octant, E[target].M.Pos);
-                if (Terrain.FortBuildingMask.IsEmpty && MatchRunning && !Rules.Pve.Build.Enabled && !Rules.Pve.Pvp) EndMatch(PvePhase.Lost);   // 当场建造的那一局输赢看运输船（TPL-R16）；产区 PvP 只看外墙、每步判一次（StepPvp）
+                if (Terrain.FortBuildingMask.IsEmpty && MatchRunning && !Rules.Pve.Ship && !Rules.Pve.Pvp) EndMatch(PvePhase.Lost);   // 带船的那一局（占领无主产区）输赢看运输船（TPL-R16）；守自己产区的对局能当场建造（STN-R72）也照旧——建筑全没了算输；产区 PvP 只看外墙、每步判一次（StepPvp）
                 return;
             }
             if (E[target].Faction != Rules.WildFaction) return;

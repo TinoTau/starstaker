@@ -15,7 +15,6 @@ namespace StarStaker.P0c
         /// <summary>仓库里的一堆（RobotForge.StackKey 相同的机器人，最多 RobotForge.StackMax 台）。</summary>
         sealed class RobotStack { public string Key; public ForgedRobot Sample; public readonly List<long> Ids = new List<long>(); }
 
-        bool worksOpen;                                   // 装配架的面板开着
         string worksMsg = "";                             // 上一次的结果：服务器说的话，或者“造出了一台……”
         int[] worksStock = new int[0]; int worksKits;     // 仓库里的素材数、修理包数
         readonly List<ForgedRobot> worksRobots = new List<ForgedRobot>();
@@ -24,12 +23,12 @@ namespace StarStaker.P0c
         string worksPick;                                 // 制造箱里点中的那一堆
         long worksNewest = -1;                            // 上一次看到的最大编号（认出刚造出来的那台）
 
-        void ToggleRobotWorks() { worksOpen = !worksOpen; worksMsg = ""; if (worksOpen) WorksAsk("GET", "/robots", "", null); }
+        void WorksOpened() { worksMsg = ""; WorksAsk("GET", "/robots", "", null); }   // 装配架的面板刚打开（P0cApp.Station.cs 的 StationThings）
 
         /// <summary>向服务器要一次：成功就照它回的整张表更新（said 不是 null 时交给它写一句结果），不成就把它说的话写在面板上。</summary>
         void WorksAsk(string method, string path, string query, System.Func<string> said)
         {
-            StartCoroutine(Http(method, path + "?" + IdentityQuery() + query, text => { ReadWorks(text); worksMsg = said != null ? said() : ""; }, why => worksMsg = why));
+            StartCoroutine(Http(method, path + "?" + query, text => { ReadWorks(text); worksMsg = said != null ? said() : ""; }, why => worksMsg = why));
         }
 
         /// <summary>读服务器回的表（RobotsApi.cs）：materials 一行、kits 一行，后面一行一台机器人；再分成堆。</summary>
@@ -41,6 +40,7 @@ namespace StarStaker.P0c
                 string[] f = line.Split(' ');
                 if (f[0] == "materials") { worksStock = new int[f.Length - 1]; for (int m = 0; m < worksStock.Length; m++) int.TryParse(f[m + 1], out worksStock[m]); }
                 else if (f[0] == "kits" && f.Length >= 2) int.TryParse(f[1], out worksKits);
+                else if (f[0] == "formation" || f[0] == "formation-pick") ReadFormation(f);   // P0cApp.RobotForms.cs
                 else if (f[0] == "robot" && f.Length >= 8)
                     worksRobots.Add(new ForgedRobot { Id = long.Parse(f[1]), Kind = f[2], Usable = f[3] == "1", Part = int.Parse(f[4]), Rog = int.Parse(f[5]), Weapon = f[6] == "-" ? "" : f[6], Enhance = f[7] == "-" ? "" : f[7] });
             }
@@ -83,7 +83,7 @@ namespace StarStaker.P0c
             GUILayout.BeginArea(new Rect(box.x + 16f, box.y + 12f, box.width - 32f, box.height - 24f));
             GUILayout.BeginHorizontal();
             GUILayout.Label(T("ROBOT WORKS", "机器人制造中心"), inkBig);
-            if (GUILayout.Button(T("close", "关上"), GUILayout.Width(80f), GUILayout.Height(32))) worksOpen = false;
+            if (GUILayout.Button(T("close", "关上"), GUILayout.Width(80f), GUILayout.Height(32))) CloseStationPanel();
             GUILayout.EndHorizontal();
             WorksMakeView();
             GUILayout.Label(T("finished robots are in the robot box beside this: ", "造好的在旁边的制造箱里：") + worksRobots.Count + T("", " 台"), ink);
@@ -158,7 +158,7 @@ namespace StarStaker.P0c
             float until;
             bool fixing = repairUntil.TryGetValue(id, out until) && until > Time.realtimeSinceStartup;
             if (fixing) { view.DrawMarker(at, new Color(1f, 0.85f, 0.2f), 2.6f); view.DrawRepairSign(at + Vector3.up * 2.6f); }
-            else if (pvpShowdownAt >= 0f) view.DrawMarker(at, new Color(0.6f, 0.6f, 0.65f), 1.8f);
+            else if (PvpShowdown) view.DrawMarker(at, new Color(0.6f, 0.6f, 0.65f), 1.8f);
         }
     }
 }

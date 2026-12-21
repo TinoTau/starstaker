@@ -39,7 +39,7 @@ namespace StarStaker.Sim.Tests
             g.Run(1, InputCmd.Jump); g.Run(5, 0);
             Assert.InRange(g.S.E[g.P].M.Y - y1, -0.05f, 0.05f);
             p0 = g.S.E[g.P].M.Pos;
-            g.Run(1, new Vec2(0f, 1f), InputCmd.Dodge); g.Run((int)Math.Round(v.RocketDashSec[1] * g.R.TickHz) + 6, 0);
+            g.Run(1, new Vec2(-1f, 0f), InputCmd.Dodge); g.Run((int)Math.Round(v.RocketDashSec[1] * g.R.TickHz) + 6, 0);   // 往左推（车头朝 +x，左边是 +z；摇杆相对车头，STN-R96.1）
             Vec2 d = g.S.E[g.P].M.Pos - p0;
             Assert.True(d.Z > v.RocketDashSpeed[1] * v.RocketDashSec[1] * 0.8f && Math.Abs(d.X) < 0.5f, "dashed " + d.X + ", " + d.Z);
             // 没有火箭的车
@@ -72,7 +72,7 @@ namespace StarStaker.Sim.Tests
             g.Park(); g.Run(3, 0);
             g.Run(1, InputCmd.Transform); g.Run(g.R.TickHz * 2, 0);
             Vec2 p0 = g.S.E[g.P].M.Pos;
-            g.Run(1, new Vec2(1f, 0f), InputCmd.Dodge); g.Run(g.R.TickHz, 0);
+            g.Run(1, new Vec2(0f, 1f), InputCmd.Dodge); g.Run(g.R.TickHz, 0);   // 往前推（摇杆相对车头）
             return (g.S.E[g.P].M.Pos - p0).Len;
         }
 
@@ -149,7 +149,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(500f, g.S.E[f].Shield);
             float gFull = g.S.E[grunt].Shield;
             g.S.E[g.P].M.Pos = p0;
-            g.Run(1, new Vec2(1f, 0f), InputCmd.Dodge); g.Run((int)Math.Round(v.RocketDashSec[0] * g.R.TickHz) + 4, 0);
+            g.Run(1, new Vec2(0f, 1f), InputCmd.Dodge); g.Run((int)Math.Round(v.RocketDashSec[0] * g.R.TickHz) + 4, 0);   // 往前推（摇杆相对车头）
             Assert.True(g.S.E[g.P].M.Pos.X - p0.X > d * 0.5f, "dashed " + (g.S.E[g.P].M.Pos.X - p0.X));
             Assert.Equal(500f - v.StompDamage[(int)me.VehicleSize], g.S.E[f].Shield);
             Assert.Equal(gFull, g.S.E[grunt].Shield);
@@ -164,14 +164,14 @@ namespace StarStaker.Sim.Tests
             var me = g.R.Units[g.S.E[g.P].Unit];
             var fc = g.S.Terrain.FortCentre;
             VehicleArmsTests.Put(g.S, g.P, fc.X + g.S.Terrain.FortHalf + me.Radius + 0.3f, fc.Z + g.S.Terrain.FortHalf * 0.5f);   // 贴着东边外墙的外面（避开墙正中的门）
-            g.S.E[g.P].M.Facing = 0f;
-            g.Run(g.R.TickHz / 2, new Vec2(-1f, 0f), 0);                                // 先开过去顶着墙
+            g.S.E[g.P].M.Facing = (float)Math.PI;                                       // 车头朝墙（-x），油门往前（摇杆相对车头，STN-R96.1）
+            g.Run(g.R.TickHz / 2, new Vec2(0f, 1f), 0);                                 // 先开过去顶着墙
             float ground = g.S.E[g.P].M.Y;
-            g.Run(1, new Vec2(-1f, 0f), InputCmd.Jump);                                 // 顶着墙起跳
+            g.Run(1, new Vec2(0f, 1f), InputCmd.Jump);                                  // 顶着墙起跳
             bool cleared = false;
             for (int k = 0; k < g.R.TickHz / 2 && !cleared; k++)
             {
-                g.Run(1, new Vec2(-1f, 0f), 0);                                         // 朝墙里推
+                g.Run(1, new Vec2(0f, 1f), 0);                                          // 朝墙里推
                 if (!g.S.E[g.P].M.RocketJump && g.S.E[g.P].M.Y > ground + 0.3f) cleared = true;
             }
             Assert.True(cleared, "the wall never stopped the rocket jump in the air");

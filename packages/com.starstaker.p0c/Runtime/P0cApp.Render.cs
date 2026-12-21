@@ -49,6 +49,13 @@ namespace StarStaker.P0c
         /// <summary>(x,z) 处的地面高度（产区的高度场；八角笼、壳体为 0）。影子、镜头都以它为地面。</summary>
         const float CommandZoomSec = 0.6f, CommandCamSlack = 1.6f;   // 占位：进出指挥室镜头拉近、拉远用多久；拉近以后比“正好抵消人变小”再远这么多倍
         float commandZoom;
+        /// <summary>
+        /// 在产区里游历时（坐船来的；不是对局）俯视镜头能用滚轮拉远到 TopPullMax 倍（Unity 查看 r554 至 r559：遗迹地貌里只看得到约 60 米，认路很难）。
+        /// 对局里不行：看得远是优势。面板开着的时候滚轮归面板（滚列表）。占位：只有滚轮，触屏的双指缩放以后再做。
+        /// </summary>
+        float topPull = 1f; const float TopPullMax = 6f, TopPullStep = 0.25f;
+        bool TopPullAllowed { get { return viewMode == 0 && CameByShip && !InStation && !SideView; } }
+        void TopPullWheel(float notches) { if (TopPullAllowed && !zoneDeskHere && !zonePveOpen && !zoneShipOpen && !gearOpen && !buildPanel) topPull = Mathf.Clamp(topPull - notches * TopPullStep, 1f, TopPullMax); }
         int lastIndoorRoom = -1;
         float GroundY(float x, float z) { return core.Terrain != null ? core.Terrain.FieldHeight(x, z) : 0f; }
 
@@ -63,6 +70,7 @@ namespace StarStaker.P0c
             if (shell && !core.OwnShape.Sphere) focus = new Vector3(4f, 0, core.OwnShape.Width * 0.5f);
             float dist = shell ? 30f : 46f, pitch = 68f;
             if (core.Entity >= 0) { focus = SelfRenderPos(); dist = touchUi ? 26f : 24f; pitch = 58f; }
+            if (core.Entity >= 0 && TopPullAllowed) dist *= topPull;   // 在产区里游历：滚轮把俯视镜头拉远，好认路
             // 自己正被卷走：镜头跟着被卷走的自己（PVE-127），不停在原地等复活
             for (int k = 0; k < carried.Count; k++) { Vector3 cpos; float cf; if (carried[k].Self && CarriedPos(carried[k], out cpos, out cf)) focus = cpos; }
             if (cmdMode && core.Entity >= 0) { focus.x += camPan.x; focus.z += camPan.z; focus.y = GroundY(focus.x, focus.z); } // 指挥时拖动了地图
@@ -76,15 +84,16 @@ namespace StarStaker.P0c
             commandZoom = Mathf.MoveTowards(commandZoom, indoorNow >= 0 ? 1f : 0f, Time.unscaledDeltaTime / CommandZoomSec);
             // 从指挥室里离开这一局：还没连上下一处的那几帧没有场地；连上以后的场地（空间站）没有指挥室——都不按指挥室的比例缩
             // （r367 只管了没有场地的那几帧；r383 在 Unity 里从指挥室点 leave 回空间站，这里仍报空引用：新场地没有指挥室的数值）
-            if (core.Terrain == null || core.Terrain.CommandBuilding < 0) commandZoom = 0f;
+            if (core.Terrain == null || !core.Terrain.HasCommandRoom) commandZoom = 0f;
             float bodyScale = commandZoom > 0f ? Mathf.Lerp(1f, core.Terrain.CommandScale, Mathf.SmoothStep(0f, 1f, commandZoom)) : 1f;
             cam.nearClipPlane = Mathf.Lerp(0.3f, 0.05f, commandZoom);
             if (BoxView && viewMode == 2) viewMode = 1;   // 从别的玩法带着第一人称进了箱庭：换成第三人称
-            if (CloseView)
+            bool asmCam = Assembling && core.Entity >= 0;   // 在拼装台上拼着：不管哪种视角，都从人这一侧斜着看台子正中（P0cApp.Assembly.cs）
+            if (CloseView && !asmCam)
             {
                 // 第三人称：越肩；第一人称：眼睛的位置。箱庭的第三人称在身后正中、高一点（《双影奇境》那样），并且不穿墙
                 Vector3 eye = view.ToWorld(SelfRenderPos() + Vector3.up * EyeHeight() * bodyScale);
-                var look = Quaternion.LookRotation(lookW, camUpW);
+                var look = Quaternion.LookRotation(lookW, carLookOn ? CarUpW() : camUpW);   // 开着车：镜头的上是车身的上（翻倒了看出去是歪的）
                 Vector3 at = viewMode == 2 ? eye + look * Vector3.forward * 0.1f
                     : BoxView ? eye - look * Vector3.forward * BoxChaseDist + look * Vector3.up * BoxChaseLift
                     : eye - look * Vector3.forward * 5f * bodyScale + look * Vector3.right * 0.7f * bodyScale + look * Vector3.up * 0.3f * bodyScale;
@@ -97,7 +106,7 @@ namespace StarStaker.P0c
                 cam.transform.rotation = look;
                 cam.fieldOfView = 65f;
             }
-            else if (SideView)
+            else if (SideView && !asmCam)
             {
                 // 横版：镜头在平面的外侧，正对着平面，跟着人左右、上下移（距离与抬高是占位）
                 Vector3 want = view.ToWorld(focus) + new Vector3(0f, SideCamLift, -SideCamDist);
@@ -112,6 +121,7 @@ namespace StarStaker.P0c
                 if (core.Entity >= 0) { float up = AirFortOverhead(focus); dist += up * AirCamBack; focus.y += up * AirCamLift; }
                 // 在指挥室里（ARC-R370、R371）：镜头拉近（人变小了多少就拉近多少，再略远一点好看全屋）；出来时放回去。CamFollow 是平滑跟的，所以进出有一个拉近、拉远的过程
                 if (commandZoom > 0f) dist = Mathf.Lerp(dist, dist * core.Terrain.CommandScale * CommandCamSlack, Mathf.SmoothStep(0f, 1f, commandZoom));
+                if (asmCam) AssemblyCamera(ref focus, ref dist, ref pitch, ref frame);
                 var rot = Quaternion.Euler(pitch, 0, 0);
                 Vector3 off = -(rot * Vector3.forward) * dist;
                 // 壳体里镜头不能退到圆筒外面
@@ -126,8 +136,9 @@ namespace StarStaker.P0c
             }
 
             cam.transform.position += HitCamShake();   // 卡肉时镜头震一下（ARC-R456）
+            ArrivalShot();   // 飞到好友的最佳产区：落地的镜头（P0cApp.SpaceArrive.cs）
             CineCamera();
-            if (CloseView && viewMode == 2 && Driving && transit == null && cine == null) view.DrawCockpit(cam);   // 驾驶舱的窗框（ARC-R234、R238）
+            if (CloseView && viewMode == 2 && Driving && transit == null && cine == null) view.DrawCockpit(cam, CockpitPose());   // 驾驶舱的窗框（ARC-R234、R238）
             DrawCommandMarkers();
 
             // 多层房间：俯视里只画当前这一层（ARC-R124）。“当前这一层”按脚下的地面算（跳起来不变）；第一、第三人称和横版不受影响
@@ -192,8 +203,8 @@ namespace StarStaker.P0c
                     var sPose = Animate(id, sp, sWind, true, s01, sHeavy, selfFired, selfFiredHeavy, core.Predicted.StaggerLeft > 0, core.Predicted.InvulnLeft > 0, clockMs < core.OwnBeamUntilMs, clockMs);
                     selfFired = false;
                     view.Alpha = AwayInside(id) ? GhostAlpha : 1f;
-                    var selfCar = core.Rules.UnitDefAt(e.Unit).Vehicle;
-                    if (selfCar != null) DrawDriven(id, core.Unit, sp + HitCarShake(), core.Predicted.Facing, e.Faction, -1f, core.Predicted.DashLeft > 0, new Vector3(core.Predicted.DashDir.X, 0f, core.Predicted.DashDir.Z), core.Predicted.RocketJump && core.Predicted.VelY > 0f, core.Predicted.NoPower);   // 开着蓝图搭的载具：画车（ARC-R229），零件按机构此刻的位置（ARC-R270），移动组件动起来、火箭风扇（ARC-R289）
+                    var selfCar = core.Rules.UnitDefAt(e.Unit).Vehicle;   // 判断和画都用同一个单位：下车那一帧 core.Unit 已经换回人、快照里还是车（Unity 第十一次查看：DrawVehicle 空引用）
+                    if (selfCar != null) DrawDriven(id, e.Unit, sp + HitCarShake(), core.Predicted.Facing, e.Faction, -1f, core.Predicted.DashLeft > 0, new Vector3(core.Predicted.DashDir.X, 0f, core.Predicted.DashDir.Z), core.Predicted.RocketJump && core.Predicted.VelY > 0f, core.Predicted.NoPower, core.Predicted.Lay);   // 开着蓝图搭的载具：画车（ARC-R229），零件按机构此刻的位置（ARC-R270），移动组件动起来、火箭风扇（ARC-R289）
                     else view.DrawPlayer(sp, core.Predicted.Facing, e.Faction, e.Unit, e.Golden, core.Predicted.SafeLeft > 0, core.Predicted.InvulnLeft > 0, -1f, true, radius * StationBodyScale(e.Faction, e.Golden), sPose);
                     if (core.Predicted.Chute) view.DrawChute(sp, e.Faction);   // 降落伞（ARC-R245）；别人的在下面画（ARC-R289）
                     view.Alpha = 1f;
@@ -211,7 +222,7 @@ namespace StarStaker.P0c
                     {
                         float built = AssemblyDone(id);
                         if (built < 1f) view.DrawVehicleAssembling(unitPos, e.Facing, parked, e.Faction, built, (float)(clockMs * 0.001));
-                        else view.DrawVehicle(unitPos, e.Facing, PosedVehicle(id, e.Unit, false), e.Faction, e.Shield01);
+                        else view.DrawVehicle(unitPos, e.Facing, PosedVehicle(id, e.Unit, false), e.Faction, e.Shield01, null, 0f, 0f, LayTilt(id, e.Unit, e.Lay));   // 停着的车翻倒着（STN-R96.3：等人推一把）
                         continue;
                     }
                     if (!DrawBossBody(id, in e, unitPos)) view.DrawUnit(unitPos, e.Facing, e.Kind, e.Faction, e.Unit, e.Shield01, radius);   // 首领是方块体（ARC-R452）：按姿势一块一块画，护甲、断尾都在里面
@@ -227,7 +238,7 @@ namespace StarStaker.P0c
                 var ep = new Vector3(e.Pos.X, e.Y, e.Pos.Z);
                 view.Alpha = AwayInside(id) ? GhostAlpha : 1f;   // 人在建筑的内部世界里：留在外面的身体半透明（ARC-R214）
                 var theirCar = core.Rules.UnitDefAt(e.Unit).Vehicle;
-                if (theirCar != null) { DrawDriven(id, e.Unit, ep, e.Facing, e.Faction, e.Shield01, e.RocketDash, Vector3.zero, e.RocketUp, e.NoPower); view.Alpha = 1f; continue; }   // 别人开着蓝图搭的载具：和自己的同一段画法（ARC-R289）
+                if (theirCar != null) { DrawDriven(id, e.Unit, ep, e.Facing, e.Faction, e.Shield01, e.RocketDash, Vector3.zero, e.RocketUp, e.NoPower, e.Lay); view.Alpha = 1f; continue; }   // 别人开着蓝图搭的载具：和自己的同一段画法（ARC-R289）
                 view.DrawPlayer(ep, e.Facing, e.Faction, e.Unit, e.Golden, e.Safe, e.Dodging, e.Shield01, false, radius * StationBodyScale(e.Faction, e.Golden),
                     Animate(id, ep, e.Windup, false, 0f, false, false, false, e.Staggered, e.Dodging, e.Beam && e.BeamTarget != -2, clockMs));
                 view.Alpha = 1f;
@@ -239,7 +250,10 @@ namespace StarStaker.P0c
 
             view.DrawIn(view.Room);
             RenderStation();   // 空间站圆环中心的轮毂（V0.27.5）
+            AssemblyYardMark();   // 从试验台去试开拼好的车：载具试验场里标出自己的那一辆（P0cApp.Assembly.cs）
+            AssemblyFrame();      // 拼装台上的东西：自己在拼的、或者正在看的那个人的（空间站的蓝图试验场、自己产区的载具车间门口）
             RenderZoneShip();  // 产区里停在落点的运输船（STN-R33）
+            RenderGroundPlaceGhost();   // 在产区里对着地面摆蓝图的虚影（STN-R67 第 2 步）
             RenderBuildGhost();   // 当场建造：正在放的那一栋的虚影（TPL-R15）
             if (core.Pve.Seen) RenderPve();
             else if (core.Terrain != null && core.Terrain.HasFort) RenderVisitFort();   // 闲逛（ARC-R216）：没有 PvE 对局，堡垒好好的，入口开着
@@ -319,8 +333,8 @@ namespace StarStaker.P0c
                 TraceEvent(e);
                 switch (e.Type)
                 {
-                    case MatchEventType.VehicleBuilt: VehicleBuiltEvent(e); break;
-                    case MatchEventType.VehicleTransform: VehicleTransformEvent(e); break;   // 变形：机构真的动过去（ARC-R270）       // 对局里造载具（ARC-R258）：开始放组装动画
+                    case MatchEventType.VehicleBuilt: VehicleBuiltEvent(e); break;   // 对局里造载具（ARC-R258）：开始放组装动画
+                    case MatchEventType.VehicleTransform: VehicleTransformEvent(e); break;   // 变形：机构真的动过去（ARC-R270）
                     case MatchEventType.VehicleRefused: VehicleRefusedEvent(e); break;
                     case MatchEventType.VehicleFire: VehicleFireEvent(e); break;     // 车上的攻击组件开火（ARC-R269）
                     case MatchEventType.VehicleCage: VehicleCageEvent(e); break;     // 铁笼扔出去、落下（ARC-R268）
@@ -345,7 +359,7 @@ namespace StarStaker.P0c
                     case MatchEventType.MaterialDrop: if (e.D != 255) Feed(T("the chief dropped ", "首领掉了 ") + ((int)e.C < core.Rules.Materials.Length ? core.Rules.Materials[(int)e.C] : "material")); break; // 只报首领部位掉的（落在地上，谁捡归谁）；小怪掉的太多
                     case MatchEventType.LootRefused:
                         if (e.A != core.Entity) break;
-                        Feed((int)e.C == (int)LootRefusal.PackFull ? T("backpack is full: drop something (I, right-click)", "背包满了，捡不起来：按 I 打开背包，右键扔掉一些") : T("the ground here is full: cannot drop", "地上放满了，扔不下去"));
+                        Feed((int)e.C == (int)LootRefusal.PackFull ? T("backpack is full: drop something (C, then pick and drop)", "背包满了，捡不起来：按 C 打开背包，选中再扔掉一些") : T("the ground here is full: cannot drop", "地上放满了，扔不下去"));
                         break;
                     case MatchEventType.InnerCleared:   // 每个人第一次到终点各一条；第一个到的那一下关卡通关，之后照常玩（ARC-R188）
                         if (e.A == core.Entity) innerMyTime = e.V;   // 自己的通关用时（服务器算的）：顶部的用时停在这里
@@ -362,8 +376,12 @@ namespace StarStaker.P0c
                     case MatchEventType.LootTaken:
                         if (e.A != core.Entity) break;
                         if (e.B == Pickup.Coins) Feed(T("picked up coins: ", "捡到货币：") + (int)e.C);   // 一堆钱（ARC-R345）
-                        else if (e.B == Pickup.Gear) Feed(T("picked up gear: ", "捡到装备：") + ((int)e.C < core.Rules.Equip.Catalogue.Length ? core.Rules.Equip.Catalogue[(int)e.C] : "?"));
-                        else Feed(T("picked up ", "捡到 ") + (e.B - Pickup.MaterialBase < core.Rules.Materials.Length ? core.Rules.Materials[e.B - Pickup.MaterialBase] : "?") + " x" + (int)e.C);
+                        else if (e.B == Pickup.Gear) Feed(T("picked up gear: ", "捡到装备：") + (core.GearText((int)e.C) != null ? ItemDetail(core.Rules, EquipRules.OneItem(core.GearText((int)e.C))) : "?"));
+                        else
+                        {
+                            Feed(T("picked up ", "捡到 ") + (e.B - Pickup.MaterialBase < core.Rules.Materials.Length ? core.Rules.Materials[e.B - Pickup.MaterialBase] : "?") + " x" + (int)e.C);
+                            if (RobotForge.IsPartMaterial(e.B - Pickup.MaterialBase)) RemindPassword("parts");   // 第一次拿到首领部位材料：没设密码的提醒一次（TPL-R176）
+                        }
                         break;
                     case MatchEventType.ElementTaken: if (e.A == core.Entity && e.B == Pickup.FlaskCharge) Feed(T("picked up a flask charge", "捡到一次血瓶充能")); else if (e.A == core.Entity) Feed("picked up a " + Rog.Names[e.B % Rog.Dims] + " element: " + (e.B % Rog.Dims + 1) + " = main weapon, " + (e.B % Rog.Dims + 4) + " = secondary"); break;
                     case MatchEventType.RogueLevel: if (e.A == core.Entity) Feed(T((e.D == 1 ? "secondary " : "main weapon ") + Rog.Names[e.B % Rog.Dims] + " is now level " + e.C, (e.D == 1 ? "副武器" : "主武器") + new[] { "范围", "速度", "追踪" }[e.B % Rog.Dims] + "升到 " + e.C + " 级")); break;

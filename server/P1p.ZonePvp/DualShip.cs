@@ -11,47 +11,15 @@ using StarStaker.Sim;
 
 static class DualShip
 {
-    sealed class Tally : IEventSink
-    {
-        public Simulation Sim; public int[] RobotsLost = new int[2], PlayersDown = new int[2]; public int Pods; public float FirstShipHit = -1f; public Dictionary<string, float[]> ShipHits;
-        public void OnEvent(in MatchEvent e)
-        {
-            if (e.Type == MatchEventType.PodCalled) Pods++;
-            if (ShipHits != null && e.Type == MatchEventType.Hit && e.B >= 0 && Sim.IsPveShip(e.B) && e.V > 0f)
-            {
-                // 船挨的伤害按出手的是谁分开记（DUALSHIP_SHIPS=1）：没有出手者、玩家拿的哪种主武器、机器人拿的哪种
-                string who = e.A < 0 ? "no source" : Sim.E[e.A].Kind + " " + Sim.Rules.Units[Sim.E[e.A].Unit].Name;
-                float[] sum; if (!ShipHits.TryGetValue(who, out sum)) ShipHits[who] = sum = new float[3];
-                sum[0] += e.V; sum[1]++; if (e.V > sum[2]) sum[2] = e.V;
-            }
-            if (e.Type != MatchEventType.Kill || e.B < 0 || Sim.E[e.B].Faction >= 2) return;
-            if (Sim.E[e.B].Kind == EntityKind.Robot && !Sim.Showdown) RobotsLost[Sim.E[e.B].Faction]++;   // 决战时报废的不算损失
-            else if (Sim.E[e.B].Kind == EntityKind.Player) PlayersDown[Sim.E[e.B].Faction]++;
-        }
-    }
-
     static readonly bool shipTrace = Environment.GetEnvironmentVariable("DUALSHIP_SHIPS") == "1";
 
     public static int Run(string[] args)
     {
-        string a = "skilled", b = "skilled", label = "", outDir = null, landforms = null, ruleSet = "pvp-dualship"; /* --rules pvp-squad：战术小队（没有机器人，多一种赢法：占旗） */ int players = 2, matches = 10, seed = 1; double maxSeconds = 1800;
-        var sets = new List<string>();
-        for (int i = 1; i + 1 < args.Length; i += 2)
-        {
-            string v = args[i + 1];
-            if (args[i] == "--a") a = v;
-            else if (args[i] == "--b") b = v;
-            else if (args[i] == "--rules") ruleSet = v;
-            else if (args[i] == "--players") players = int.Parse(v);
-            else if (args[i] == "--matches") matches = int.Parse(v);
-            else if (args[i] == "--seed") seed = int.Parse(v);
-            else if (args[i] == "--max-seconds") maxSeconds = double.Parse(v, CultureInfo.InvariantCulture);
-            else if (args[i] == "--landforms") landforms = v;
-            else if (args[i] == "--set") sets.Add(v);
-            else if (args[i] == "--label") label = v;
-            else if (args[i] == "--out") outDir = v;
-            else throw new ArgumentException("unknown option " + args[i]);
-        }
+        var o = new Options(args, 1, "--a", "--b", "--rules", "--players", "--matches", "--seed", "--max-seconds", "--landforms", "--set", "--label", "--out");
+        string a = o.Text("--a", "skilled"), b = o.Text("--b", "skilled"), label = o.Text("--label", ""), outDir = o.Text("--out", null), landforms = o.Text("--landforms", null);
+        string ruleSet = o.Text("--rules", "pvp-dualship");   // --rules pvp-squad：战术小队（没有机器人，多一种赢法：占旗）
+        int players = o.Int("--players", 2), matches = o.Int("--matches", 10), seed = o.Int("--seed", 1); double maxSeconds = o.Number("--max-seconds", 1800);
+        var sets = o.All("--set");
         if (landforms != null) sets.Add("Squad.Landforms=" + landforms);
         var pa = OpponentProfiles.Find(a); var pb = OpponentProfiles.Find(b);
         Console.WriteLine(ruleSet + " | " + players + "v" + players + " | side 0 " + pa.Name + " vs side 1 " + pb.Name + " | " + matches + " matches | " + (sets.Count > 0 ? string.Join(" ", sets) : "default rules") + (label.Length > 0 ? " | " + label : ""));
@@ -66,7 +34,7 @@ static class DualShip
             bool pods = rules.Factions[0].HasPods;
             if (pods && pa.EnhancedRobots > 0) sim.SetRoster(0, OpponentProfiles.Roster(pa, s));
             if (pods && pb.EnhancedRobots > 0) sim.SetRoster(1, OpponentProfiles.Roster(pb, s + 1));
-            var tally = new Tally { Sim = sim, ShipHits = shipTrace ? new Dictionary<string, float[]>() : null }; sim.Events = tally;
+            var tally = new Tally(sim) { ShipHits = shipTrace ? new Dictionary<string, float[]>() : null }; sim.Events = tally;
             var from = new BotDifficulty { UseGrowth = true, Pathfind = true };
             var brains = new List<IController>(); var views = new List<WorldView>(); var pick = new Rng(s * 31 + 5);
             for (int k = 0; k < players; k++)
@@ -108,10 +76,10 @@ static class DualShip
             }
             if (shipTrace) foreach (var kv in tally.ShipHits) Console.WriteLine("  ships hit by " + kv.Key + ": total " + kv.Value[0].ToString("F0") + " in " + kv.Value[1] + " hits, biggest " + kv.Value[2].ToString("F0"));
             float sec = sim.MatchTick / (float)rules.TickHz;
-            var left = new float[2]; bool shipDown = false;
-            for (int f = 0; f < 2; f++) { int ship = sim.PveShipOf(f); left[f] = sim.E[ship].Alive ? 100f * sim.E[ship].Shield / sim.MaxShieldOf(ship) : 0f; if (!sim.E[ship].Alive) shipDown = true; }
+            var left = new float[2];
+            for (int f = 0; f < 2; f++) { int ship = sim.PveShipOf(f); left[f] = sim.E[ship].Alive ? 100f * sim.E[ship].Shield / sim.MaxShieldOf(ship) : 0f; }
             string winner = !sim.Ended ? "-" : sim.Winner < 0 ? "draw" : "side" + sim.Winner;
-            string how = !sim.Ended ? "unfinished" : sim.Winner < 0 ? "draw" : shipDown ? "ship" : sim.WonBy == WinReason.FlagHeld ? "flag" : "wipe";
+            string how = How.Of(sim);
             Console.WriteLine(string.Format("{0,-6} {1,-12} {2,-6} {3,-10} {4,4:F0}  {5,5:F0}  {6,5:F0}  {7,6:F0}  {8,5} {9,5} {10,5} {11,5} {12,4}", s, rules.Landform, winner, how, sec, left[0], left[1], tally.FirstShipHit,
                 tally.RobotsLost[0], tally.RobotsLost[1], tally.PlayersDown[0], tally.PlayersDown[1], tally.Pods));
             csv.Append(label).Append(',').Append(string.Join(" ", sets)).Append(',').Append(pa.Name).Append(',').Append(pb.Name).Append(',').Append(players).Append(',').Append(s).Append(',').Append(rules.Landform).Append(',')
@@ -120,7 +88,7 @@ static class DualShip
             if (tally.FirstShipHit >= 0f) { firstHit += tally.FirstShipHit; firstHits++; }
             if (!sim.Ended) { unfinished++; continue; }
             times.Add(sec);
-            if (sim.Winner < 0) draws++; else { wins[sim.Winner]++; if (shipDown) byShip++; else if (how == "flag") byFlag++; else byWipe++; }
+            if (sim.Winner < 0) draws++; else { wins[sim.Winner]++; if (how == "ship") byShip++; else if (how == "flag") byFlag++; else byWipe++; }
         }
         times.Sort();
         if (shipTrace) Console.WriteLine();
@@ -130,13 +98,7 @@ static class DualShip
         Console.WriteLine(string.Format("side0 {0}  side1 {1}  draw {2}  unfinished {3} | by ship {4}  by wipe {5} | time avg {6:F0} s  median {7:F0} s  shortest {8:F0} s | ended before 5 min {9}/{10}, before 10 min {11}/{10} | first ship hit avg {12:F0} s",
             wins[0], wins[1], draws, unfinished, byShip, byWipe, times.Count > 0 ? total / times.Count : 0, times.Count > 0 ? times[times.Count / 2] : 0, times.Count > 0 ? times[0] : 0, under5, matches, under10, firstHits > 0 ? firstHit / firstHits : 0));
         if (byFlag > 0) Console.WriteLine("by flag " + byFlag);
-        if (outDir != null)
-        {
-            Directory.CreateDirectory(outDir);
-            string path = Path.Combine(outDir, "p1p_dualship_" + (label.Length > 0 ? label + "_" : "") + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss") + ".csv");
-            File.WriteAllText(path, csv.ToString());
-            Console.WriteLine("saved: " + path);
-        }
+        Csv.Save(outDir, "p1p_dualship_" + (label.Length > 0 ? label + "_" : ""), csv.ToString());
         return 0;
     }
 }

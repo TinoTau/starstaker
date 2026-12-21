@@ -32,6 +32,17 @@ namespace StarStaker.Sim
             if (material < 0 || material >= rules.Materials.Length) throw new ArgumentException("the price of a " + p.Class + " part names material " + material + "; there are " + rules.Materials.Length);
         }
 
+        /// <summary>
+        /// 产区换主人时原主人拿回多少素材（按素材的序号）：这一座堡垒每块零件的价钱加起来（就是当初落地时收的那张价目），每种素材各取 ColonyWorld.TakeoverRefundPercent%，零头不算。
+        /// 按建好时的价值算，不看打坏了多少。
+        /// </summary>
+        public static int[] TakeoverRefund(Blueprint layout, MatchRuleSet rules)
+        {
+            int[] sum = Sum(layout.Parts, rules);
+            for (int m = 0; m < sum.Length; m++) sum[m] = sum[m] * ColonyWorld.TakeoverRefundPercent / 100;
+            return sum;
+        }
+
         /// <summary>这些零件一共要多少，按素材的序号。</summary>
         public static int[] Sum(IEnumerable<BlueprintPart> parts, MatchRuleSet rules)
         {
@@ -314,24 +325,35 @@ namespace StarStaker.Sim
         public ZoneId Slot = ZoneId.None;
         /// <summary>这一号是不是问的这个人的（别人的产区只能看：游历时取它的地貌、种子、立着的那一座；Materials、Coins 仍是问的人自己的）。</summary>
         public bool Mine = true;
+        /// <summary>地主给这个产区起的名字（STN-R70“另一种是用户自己重命名的”）；没起是空的。规矩在 ZoneNaming。</summary>
+        public string Name = "";
         /// <summary>每块零件存着的耐久（ARC-R324；null 是全满）。</summary>
         public float[] Health;
         /// <summary>结算后自动从仓库修（ARC-R330 可以切换成自动维修）。</summary>
         public bool AutoRepair;
         /// <summary>维修按比例扣、还不满一份的零头（ARC-R333、R335；局内、局外同一本账），按素材序号。</summary>
         public float[] RepairOwed;
+        /// <summary>每块零件还要多少秒建成（STN-R72.2：局外落下的也要 20 秒建造；0 是建好了，null 是都建好了）。是“服务器回话那一刻”的数——库里记的是什么时候建成（BuildPace）。</summary>
+        public float[] BuildLeft;
+        /// <summary>有没有零件还在建。</summary>
+        public bool Building { get { return BuildLeft != null; } }
         /// <summary>这名玩家的货币（ARC-R339：素材不够修时用它去交易所买）。</summary>
         public long Coins;
+        /// <summary>这个产区的供电计划（STN-R67 第 3 步：哪几栋关着、断电的先后；写法见 ZonePower.cs）。空的是没有计划。</summary>
+        public string Power = "";
 
         public string ToText()
         {
             var sb = new System.Text.StringBuilder();
             sb.Append("zone ").Append(Landform.ToString().ToLowerInvariant()).Append(' ').Append(Seed.ToString(System.Globalization.CultureInfo.InvariantCulture));
             if (Slot.Valid) sb.Append(' ').Append(Slot.ToString()).Append(Mine ? " mine" : " other");
+            if (Slot.Valid && !string.IsNullOrEmpty(Name)) sb.Append(' ').Append(Uri.EscapeDataString(Name));   // 名字里可以有空格：转义以后写成第六个词
             sb.Append("\nmaterials");
             foreach (int m in Materials) sb.Append(' ').Append(m.ToString(System.Globalization.CultureInfo.InvariantCulture));
             sb.Append("\ncoins ").Append(Coins.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (!string.IsNullOrEmpty(Power)) sb.Append(' ').Append(Power);   // 有供电计划才多这一个词：没有的和原来一个样
             sb.Append("\nrepair ").Append(AutoRepair ? "auto" : "manual").Append(' ').Append(Health == null ? "-" : ZoneRepair.ListText(Health)).Append(' ').Append(ZoneRepair.ListText(RepairOwed ?? new float[Materials.Length]));
+            if (BuildLeft != null) sb.Append(' ').Append(ZoneRepair.ListText(BuildLeft));   // 有在建的才多这一个词：都建好了的和原来一个样
             sb.Append('\n').Append(Layout.ToText());
             return sb.ToString();
         }
@@ -342,21 +364,28 @@ namespace StarStaker.Sim
             if (c < 0) throw new FormatException("a zone is four header lines and a blueprint");
             string[] coin = text.Substring(b + 1, w - b - 1).Split(' ');
             long coins;
-            if (coin.Length != 2 || coin[0] != "coins" || !long.TryParse(coin[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out coins)) throw new FormatException("the third line of a zone is 'coins <amount>'");
+            if ((coin.Length != 2 && coin.Length != 3) || coin[0] != "coins" || !long.TryParse(coin[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out coins)) throw new FormatException("the third line of a zone is 'coins <amount> [<power plan>]'");
             string[] rep = text.Substring(w + 1, c - w - 1).Split(' ');
-            if (rep.Length != 4 || rep[0] != "repair" || (rep[1] != "auto" && rep[1] != "manual")) throw new FormatException("the fourth line of a zone is 'repair auto|manual <health> <owed>'");
+            if ((rep.Length != 4 && rep.Length != 5) || rep[0] != "repair" || (rep[1] != "auto" && rep[1] != "manual")) throw new FormatException("the fourth line of a zone is 'repair auto|manual <health> <owed> [<seconds left to build>]'");
             string[] head = text.Substring(0, a).Split(' '), mats = text.Substring(a + 1, b - a - 1).Split(' ');
             Landform lf;
-            if ((head.Length != 3 && head.Length != 5) || (head.Length == 5 && head[4] != "mine" && head[4] != "other") || head[0] != "zone" || !Enum.TryParse(head[1], true, out lf) || !Enum.IsDefined(typeof(Landform), lf)) throw new FormatException("the first line of a zone is 'zone <landform> <seed> [<planet>:<number> mine|other]'");
+            if ((head.Length != 3 && head.Length != 5 && head.Length != 6) || (head.Length >= 5 && head[4] != "mine" && head[4] != "other") || head[0] != "zone" || !Enum.TryParse(head[1], true, out lf) || !Enum.IsDefined(typeof(Landform), lf)) throw new FormatException("the first line of a zone is 'zone <landform> <seed> [<planet>:<number> mine|other [<name>]]'");
             if (mats[0] != "materials") throw new FormatException("the second line of a zone is 'materials <counts>'");
             var z = new ZoneState { Landform = lf, Seed = int.Parse(head[2], System.Globalization.CultureInfo.InvariantCulture), Materials = new int[mats.Length - 1] };
             for (int k = 1; k < mats.Length; k++) if (!int.TryParse(mats[k], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out z.Materials[k - 1])) throw new FormatException("'" + mats[k] + "' is not a material count");
-            if (head.Length == 5) { z.Slot = ColonyWorld.Parse(head[3]); z.Mine = head[4] == "mine"; }
+            if (head.Length >= 5) { z.Slot = ColonyWorld.Parse(head[3]); z.Mine = head[4] == "mine"; }
+            if (head.Length == 6) z.Name = Uri.UnescapeDataString(head[5]);
             z.Layout = Blueprint.Parse(text.Substring(c + 1));
             z.Coins = coins;
+            if (coin.Length == 3) { ZonePower.Parse(coin[2]); z.Power = coin[2]; }
             z.AutoRepair = rep[1] == "auto";
             z.Health = rep[2] == "-" ? null : ZoneRepair.ParseHealth(rep[2], z.Layout.Parts.Length);
             z.RepairOwed = FloatText.ParseList(rep[3], "repair remainder");
+            if (rep.Length == 5)
+            {
+                z.BuildLeft = FloatText.ParseList(rep[4], "seconds left to build");
+                if (z.BuildLeft.Length != z.Layout.Parts.Length) throw new FormatException("the build times list " + z.BuildLeft.Length + " parts; the fortress has " + z.Layout.Parts.Length);
+            }
             if (z.RepairOwed.Length != z.Materials.Length) throw new FormatException("the repair remainder lists " + z.RepairOwed.Length + " materials; the warehouse has " + z.Materials.Length);
             return z;
         }

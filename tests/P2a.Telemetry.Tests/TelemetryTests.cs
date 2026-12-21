@@ -147,10 +147,12 @@ namespace StarStaker.Telemetry.Tests
                 int me = host.GetSession(id).Entity;
                 var sim = host.Sim;
                 for (int k = 0; k < 5; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
+                sim.E[me].M.Pos = sim.Terrain.CommandBox(0);   // 站到储物箱跟前：仓库里的装备在这里才拿得进背包（TPL-R150、R151）
                 Vec2 at = sim.E[me].M.Pos; byte here = sim.E[me].M.Room;   // 他刚入场，在指挥室的室内（ARC-R350）：脚边的东西摆在他所在的房间里
                 sim.Pickups[sim.PickupCount++] = new Pickup { Room = here, Pos = at, Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatHide), Count = 3, DieTick = int.MaxValue };
                 sim.Pickups[sim.PickupCount++] = new Pickup { Pos = new Vec2(at.X + 25f, at.Z), Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatCore), Count = 5, DieTick = int.MaxValue };
                 sim.Pickups[sim.PickupCount++] = new Pickup { Room = here, Pos = at, Dim = Pickup.Coins, Item = 20, Count = 1, DieTick = int.MaxValue };   // 一堆钱（ARC-R345）：捡的时候也要记得下来
+                sim.SubmitMoveGear(me, 2, true);   // 仓库里的不在身边（TPL-R150、R151）：在储物箱跟前拿进背包，再扔
                 sim.SubmitDropGear(me, 2);
                 for (int k = 0; k < 45 * rules.TickHz && !sim.Ended; k++) { now += 1000.0 / rules.TickHz; host.Tick(now); mr.AfterTick(); }
                 Assert.True(sim.Ended); Assert.Equal(PvePhase.TimeUp, sim.Phase);
@@ -191,7 +193,7 @@ namespace StarStaker.Telemetry.Tests
                 Assert.Equal(MatchRuleSet.UnitSword, host.Sim.E[me].Unit);            // 一把实物单手剑
                 Assert.Equal(pve.Equip.FirstLoadout + ";sec:none", host.Sim.Worn[host.Sim.SlotOf[me]].ToString());
                 Assert.True(host.Sim.Owns(me, pve.Equip.FirstLoadout));
-                host.Sim.E[me].M.Pos = host.Sim.Terrain.CommandBox;                    // 换装改到指挥室的储物箱旁（ARC-R375）：出生在指挥室里，走到储物箱
+                host.Sim.E[me].M.Pos = host.Sim.Terrain.CommandBox(0);                    // 换装改到指挥室的储物箱旁（ARC-R375）：出生在指挥室里，走到储物箱
                 host.Receive(id, buf, client.WriteWear(buf, worn), 0);                // 换成激光枪加一件头盔、带三角雷
                 Assert.Equal(MatchRuleSet.UnitLaser, host.Sim.E[me].Unit);
                 Assert.Equal(worn, store.Load(who));

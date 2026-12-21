@@ -13,6 +13,7 @@ namespace StarStaker.P0c
         StarSystemApp space;       // 不为 null：人在宇宙里或行星轨道上，游戏自己的每帧和界面都让给它
         ZoneId colonySlot = ZoneId.None;   // 正要连的是哪颗星球的第几号产区（只在发起连接的那一下用）
         ZoneId landedSlot = ZoneId.None;   // 现在落在哪颗星球的第几号产区（不在星球上是 None）：进轨道时镜头对着它
+        bool landNear;   // landAt 是测试开关 start-land.txt 给的：那一点落不了时改落在它周围最近的空地（Terrain.NearestLanding；服务器按 landnear=1 算的是同一处）
         Vector2 landAt = new Vector2(-1f, -1f);   // 低空飞行时玩家自己挑的落点（产区里的坐标；负数是没挑）：连那一号产区时带上 land=
         bool InSpace { get { return space != null; } }
 
@@ -31,7 +32,7 @@ namespace StarStaker.P0c
         /// <summary>取一遍木卫三上哪几号有主人、哪几号正在被占领。取不到就留着上一次的。</summary>
         System.Collections.IEnumerator LoadColony()
         {
-            yield return Http("GET", "/colony?" + IdentityQuery(), text =>
+            yield return Http("GET", "/colony?", text =>
             {
                 colonyMine.Clear(); colonyOther.Clear(); claimMine.Clear(); claimOther.Clear(); myZones.Clear(); colonyClosed.Clear();
                 foreach (string line in text.Split('\n'))
@@ -56,7 +57,7 @@ namespace StarStaker.P0c
                 float at;
                 if (outlinesFetched.TryGetValue(p, out at) && Time.realtimeSinceStartup - at < OutlineEverySec) continue;
                 int planet = p;
-                yield return Http("GET", "/colony/outlines?" + IdentityQuery() + "&planet=" + ColonyWorld.Planets[planet], text =>
+                yield return Http("GET", "/colony/outlines?" + "&planet=" + ColonyWorld.Planets[planet], text =>
                 {
                     foreach (var gone in new List<ZoneId>(colonyOutlines.Keys)) if (gone.Planet == planet) colonyOutlines.Remove(gone);
                     foreach (string line in text.Split('\n'))
@@ -84,7 +85,7 @@ namespace StarStaker.P0c
         {
             var slot = landedSlot; bool ok = false; string said = "";
             Notice(T("asking the station...", "正在向空间站登记……"), 10f);
-            yield return Http("POST", "/colony/claim?" + IdentityQuery() + "&planet=" + slot.PlanetName + "&number=" + slot.Number, text => { ok = text.Trim() == "ok"; said = text; }, why => { said = why; });
+            yield return Http("POST", "/colony/claim?" + "&planet=" + slot.PlanetName + "&number=" + slot.Number, text => { ok = text.Trim() == "ok"; said = text; }, why => { said = why; });
             if (!ok)
             {
                 Notice(said.Contains("claiming") ? T("this zone is already being claimed by another player: please move away soon", "这个产区已经被其他玩家申请占领，请尽快回避")
@@ -125,7 +126,7 @@ namespace StarStaker.P0c
         void EnterSpace(bool orbit, bool low = false, float lowX = 0f, float lowZ = 0f)
         {
             ClayStyles();   // 中文字体在这里备好
-            travelNote = null; zoneShipOpen = false; zonePveOpen = false; stationLeaveOpen = false;
+            travelNote = null; zoneShipOpen = false; zonePveOpen = false; zoneDeskHere = false; stationLeaveOpen = false;
             var go = new GameObject("StarSystem");
             space = go.AddComponent<StarSystemApp>();
             space.Hosted = true; space.TextFont = cjkFont; space.UseCamera = cam;
@@ -179,14 +180,14 @@ namespace StarStaker.P0c
         /// <summary>在轨道上选了一个产区降落：有主人的走“有主人的产区”那条路（FlyToZone），别的连到那一号的游历（占位堡垒或空地）。</summary>
         void SpaceLand(ZoneId slot)
         {
-            landAt = new Vector2(-1f, -1f);
+            landAt = DevLandAt(); landNear = landAt.x >= 0f;   // 平时是“没挑落点”；测试开关 start-land.txt 写了坐标就落在那里
             LandIn(slot);
         }
 
         /// <summary>低空飞行时自己挑了落点（STN-R49）：连那一号产区时带上落点，服务器按同一个函数定（落不了就照自动的先后）。</summary>
         void SpaceLandAt(ZoneId slot, float x, float z)
         {
-            landAt = new Vector2(x, z);
+            landAt = new Vector2(x, z); landNear = false;
             LandIn(slot);
         }
 

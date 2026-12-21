@@ -38,7 +38,7 @@ namespace StarStaker.Sim
                     continue;
                 }
                 var def = Rules.Units[E[i].Unit];
-                if (E[i].GrowTick > 0 || Covering(i) || MatchOver) { E[i].M.Vel = new Vec2(0, 0); continue; }   // 分出胜负以后（MatchOver）机器人、怪物都站住不出手：结算画面后面不该看着还在打   // 变身读条：站着不动、不出手（ARC-R475）
+                if (E[i].GrowTick > 0 || Covering(i) || MatchOver) { E[i].M.Vel = new Vec2(0, 0); continue; }   // 站着不动、不出手：变身读条（ARC-R475）、当掩体的、分出胜负以后（MatchOver：结算画面后面不该看着还在打）
                 if (def.Body != null && BossMoveStep(i, def.Body)) continue;   // 首领正在出招（ARC-R452）：原地把这一招走完
                 if (def.Brain == UnitBrain.Inert) continue; // 运输船：不动、不索敌、不出手
                 if (E[i].Jumping) { E[i].M.Vel = E[i].JumpVel; continue; } // 跳在空中的机器人：按起跳时定好的水平速度飞，落地之前不索敌、不出手、不转向
@@ -47,7 +47,8 @@ namespace StarStaker.Sim
                 bool robot = E[i].Kind == EntityKind.Robot || E[i].Posted;   // 守卫按机器人的指令规则走（守在一点）
                 bool canFight = !(robot && E[i].Order == RobotOrderKind.Repair);
 
-                if ((Tick + i) % retargetTicks == 0 || (E[i].Target >= 0 && (!ValidTarget(E[i].Target) || E[E[i].Target].M.Room != E[i].M.Room || NativesIgnore(f, E[i].Target))))
+                if (IsTrialDummy(i)) E[i].Target = TrialTarget(i);   // 试验区的对手：不主动找人，只打打过它的（TPL-R160、R161）
+                else if ((Tick + i) % retargetTicks == 0 || (E[i].Target >= 0 && (!ValidTarget(E[i].Target) || E[E[i].Target].M.Room != E[i].M.Room || NativesIgnore(f, E[i].Target))))
                 {
                     if (!canFight) E[i].Target = -1;
                     else if (robot && E[i].Order == RobotOrderKind.Attack && ValidTarget(E[i].OrderTarget) && E[E[i].OrderTarget].M.Room == E[i].M.Room && Vis[f][E[i].OrderTarget]
@@ -78,7 +79,7 @@ namespace StarStaker.Sim
                 int t = E[i].Target;
                 if (npcSecCount > 0 && NpcSecKind[i] >= 0 && t >= 0 && canFight) NpcSecondary(i, t);
                 // 敌方的副武器实体（屏障、能量站）也是目标：比手上的单位目标近就先打它（用户 2026-12-09：“土著应该打副武器实体”）
-                if (RogMain != null && canFight && !def.HuntsPlayers && ((Tick + i) % retargetTicks == 0 || E[i].ObjTarget != 0))
+                if (RogMain != null && canFight && !def.HuntsPlayers && !(IsTrialDummy(i) && t < 0) && ((Tick + i) % retargetTicks == 0 || E[i].ObjTarget != 0))
                 {
                     int oi = TargetObject(i, def, t);
                     if (oi >= 0)

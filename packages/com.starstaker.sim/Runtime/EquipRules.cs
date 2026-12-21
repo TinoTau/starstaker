@@ -30,7 +30,10 @@ namespace StarStaker.Sim
         public int WeaponRogMin = 1, WeaponRogMax = 3; // 主武器制造时自带的肉鸽等级合计 1 到 3（R005；“合计”是 Claude 的读法）
         public float SwitchCooldownSec = 60f;       // PvP：主副武器及全部装备共享 60 秒切换冷却（GDD-05-R008.2）
         public float SwitchCooldownPveSec = 0f;     // PvE：在堡垒里随时切换（EQP-58）
-        /// <summary>装备清单：对局里存在的每一件装备（文本写法见 Loadout.cs）。背包、地上的装备都用它里面的序号指代。仓库与制造做出来之前是测试清单（EQP-27）。</summary>
+        /// <summary>
+        /// 装备表：对局里存在的每一件装备（文本写法见 Loadout.cs）。仓库、背包、地上的装备都用它里面的序号指代。开头是测试清单（EQP-27；测试、代打、自动对局用它），
+        /// 玩家自己的装备进场时加在后面（AddItem）。
+        /// </summary>
         public string[] Catalogue = TestCatalogue();
         /// <summary>
         /// 背包固定这么多格（EQP-65：“每个人背包固定大小，拿不下了就捡不起来”）。占位：28 格（装备界面的背包是 4×7）。
@@ -55,7 +58,7 @@ namespace StarStaker.Sim
             }
             throw new ArgumentException("the equipment catalogue has no main weapon for unit " + unit);
         }
-        public int StartBagCount = 1;               // 占位：开局时背包里清单上的每件各有这么多（仓库做出来之后改成从仓库带进来的）
+        public int StartBagCount = 1;               // 没有交自己那份装备的席位（测试、代打、自动对局）：仓库里清单上的每件各有这么多（Simulation.SetOwned）
         System.Collections.Generic.Dictionary<string, int> catalogueIndex;
         /// <summary>这段装备文本在清单里的序号；不在清单里返回 -1。</summary>
         public int CatalogueIndex(string itemText)
@@ -63,18 +66,72 @@ namespace StarStaker.Sim
             if (catalogueIndex == null)
             {
                 catalogueIndex = new System.Collections.Generic.Dictionary<string, int>();
-                for (int k = 0; k < Catalogue.Length; k++) catalogueIndex[Catalogue[k]] = k;
+                for (int k = 0; k < Catalogue.Length; k++) if (Catalogue[k] != null) catalogueIndex[Catalogue[k]] = k;
             }
             int at;
             return catalogueIndex.TryGetValue(itemText, out at) ? at : -1;
         }
+        /// <summary>一件装备单独的文本（标准写法：仓库、装备库、协议里都是它）。</summary>
+        public static string TextOf(Item it)
+        {
+            var lo = new Loadout();
+            lo.Items[(int)it.Slot] = it;
+            return lo.ItemTexts()[0];
+        }
+        /// <summary>一段文本里的那一件装备。必须正好是一件、写法是标准的那一种（Loadout.ToString 写出来的样子：同一件装备只有一种文本，才能拿文本比是不是同一件）。</summary>
+        public static Item OneItem(string itemText)
+        {
+            var lo = Loadout.Parse(itemText);
+            var texts = lo.ItemTexts();
+            if (texts.Count != 1 || texts[0] != itemText) throw new ArgumentException("'" + itemText + "' is not exactly one item in its standard spelling");
+            foreach (var one in lo.Items) if (one != null) return one;
+            throw new ArgumentException("'" + itemText + "' holds no item");
+        }
+        int added;   // 清单之外加进来的条目占了几个序号（回收了的也算：序号还在表里）
+        /// <summary>装备表开头有几件是清单上的（两端一样，不用发）；从这个序号起是这一局里加进来的。</summary>
+        public int ListCount { get { return Catalogue.Length - added; } }
+        /// <summary>
+        /// 往这一局的装备表里加一件清单之外的装备（玩家自己造出来的：词条是随机的，不在哪张清单上；TPL-R148）。已经有就返回原来的序号，没有就加在末尾——
+        /// 和对局里造载具往单位表里加一条（MatchRuleSet.AddVehicleUnit）是同一个做法。规则集是每个房间自己的一份，重开一局时表回到清单原样。
+        /// </summary>
+        public int AddItem(string itemText)
+        {
+            int at = CatalogueIndex(itemText);
+            if (at >= 0) return at;
+            OneItem(itemText);
+            if (freed.Count > 0) at = freed.Pop();   // 先用回收的序号（ReleaseItem）
+            else
+            {
+                if (Catalogue.Length >= ushort.MaxValue) throw new InvalidOperationException("the equipment table of this match is full (" + ushort.MaxValue + " items)");
+                at = Catalogue.Length;
+                Array.Resize(ref Catalogue, at + 1); added++;
+            }
+            Catalogue[at] = itemText; catalogueIndex[itemText] = at;
+            return at;
+        }
+        readonly System.Collections.Generic.Stack<int> freed = new System.Collections.Generic.Stack<int>();
+        /// <summary>
+        /// 清单之外的第 item 件没有人在用了（谁的仓库、背包、地上都没有）：这个序号空出来（Catalogue 里是 null），下一次 AddItem 先用它。
+        /// 空间站这一局一直不重开，不回收的话进过站的每个人的每件装备、领过的每件临时装备都永远占着一条（审查 2026-12-20 X2）。谁在用由模拟数（Simulation.SweepGearTable）。
+        /// </summary>
+        public void ReleaseItem(int item)
+        {
+            if (item < ListCount || item >= Catalogue.Length || Catalogue[item] == null) return;
+            catalogueIndex.Remove(Catalogue[item]); Catalogue[item] = null; freed.Push(item);
+        }
+        /// <summary>
+        /// 一个人的装备库最多这么多件（占位；审查 2026-12-20 X3）：背包那一条消息（SBag）一次写完他所有的装备，一件的文本最长 120 字节，再多就装不下 60000 字节的一条消息。
+        /// 到了这个数：造不了、买不了（服务器的 EstateStore）、地上的捡不起来；进场最多带这么多件。
+        /// </summary>
+        public const int OwnedMax = 400;
         /// <summary>
         /// 一件装备的稀有程度（0 到 3，地上的光柱按它分颜色；占位）：C、B、A 档防具是 0、1、2；属于套装的再加 1；主武器按自带的肉鸽等级之和（1 到 3）减 1；项链 2。
         /// </summary>
-        public int GearRarity(int item)
+        public int GearRarity(int item) { return RarityOf(Catalogue[item]); }
+        /// <summary>同上，按装备的文本算（客户端认不得序号的那些——别人的、清单之外的装备——拿着文本问）。</summary>
+        public static int RarityOf(string itemText)
         {
-            Item it = null;
-            foreach (var one in Loadout.Parse(Catalogue[item]).Items) if (one != null) it = one;
+            Item it = OneItem(itemText);
             if (it.Slot == Slot.Weapon) return Math.Max(0, Math.Min(3, it.RogRange + it.RogSpeed + it.RogTrack - 1));
             if (it.Slot == Slot.Necklace) return 2;
             return Math.Min(3, (2 - it.Grade) + (it.SetSecondary >= 0 ? 1 : 0));
@@ -111,7 +168,10 @@ namespace StarStaker.Sim
         public int SetPiecesMax = 4;                // 一套最多算 4 件（最高的效果是 4 件；第 5 件不再有别的效果）
 
         /// <summary>这身装备合不合规则。合规返回 null，否则返回原因。主武器那一件决定玩家用哪种主武器，必须是玩家能用的一种。</summary>
-        public string Check(Loadout lo, GrowthRules growth)
+        public string Check(Loadout lo, GrowthRules growth) { return Check(lo, growth, false); }
+
+        /// <summary>同上；overCap：不查“单项属性合计不超过 AttrMax”那一条（带着试验箱临时装备的一身可以超，TPL-R166“超过上限就超过上限”；超出的部分不起作用，Capped）。</summary>
+        public string Check(Loadout lo, GrowthRules growth, bool overCap)
         {
             int[] total = new int[Attr.All];
             for (int s = 0; s < lo.Items.Length; s++)
@@ -159,7 +219,7 @@ namespace StarStaker.Sim
                     if (points != GradePoints[it.Grade]) return name + " is grade " + "ABC"[it.Grade] + " and must carry exactly " + GradePoints[it.Grade] + " attribute points, it carries " + points;
                 }
             }
-            for (int a = 0; a < Attr.All; a++) if (total[a] > AttrMax) return Attr.Names[a] + " adds up to " + total[a] + "; one attribute is at most " + AttrMax; // R002.3
+            if (!overCap) for (int a = 0; a < Attr.All; a++) if (total[a] > AttrMax) return Attr.Names[a] + " adds up to " + total[a] + "; one attribute is at most " + AttrMax; // R002.3
             if (lo.Secondary < -1 || lo.Secondary > (int)SecondaryKind.Station) return "unknown secondary weapon";
             return null;
         }
@@ -189,6 +249,21 @@ namespace StarStaker.Sim
             for (int t = 0; t < 20; t++) items.Add("necklace:trait:" + pairs[t % pairs.Length] + ":" + t);
             return items.ToArray();
         }
+
+        /// <summary>
+        /// 测试用的一小份装备（TPL-R153：“够测试对局就可以了，不要弄那么多占位装备增加服务器开销”）：五种主武器各一把，加一套三角雷 A 套（五件防具和套装项链），都取自测试清单。
+        /// 服务器的测试入口只发这一份、发过的不再发。
+        /// </summary>
+        public static string[] TestKit()
+        {
+            var e = new EquipRules(); var kit = new System.Collections.Generic.List<string>();
+            foreach (int unit in MatchRuleSet.PlayerUnits) kit.Add(e.WeaponItem(unit));
+            foreach (string text in e.Catalogue) if (text.EndsWith(":mine-A", StringComparison.Ordinal)) kit.Add(text);
+            return kit.ToArray();
+        }
+
+        /// <summary>一项属性合计 total 级实际按几级算：超过上限的按上限（界面上照写 11/10，TPL-R166）。</summary>
+        public int Capped(int total) { return Math.Min(total, AttrMax); }
 
         /// <summary>六种属性各几级：所有词条相加（防具的词条始终有效，不受副武器影响，R010.2）。</summary>
         public int[] Totals(Loadout lo)

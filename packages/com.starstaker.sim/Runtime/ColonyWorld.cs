@@ -28,6 +28,8 @@ namespace StarStaker.Sim
     {
         /// <summary>产区在 PvP 里换了主人以后封闭多久（小时）：一个生态狂潮周期（WLD-106、WLD-108：现行周期 30 现实小时）。封闭的时候不能再被打。</summary>
         public const float PvpClosedHours = 30f;
+        /// <summary>产区在 PvP 里换了主人，原主人拿回建筑价值的百分之几（旧档 D-G11、D-W12，V0.26.8；TPL-R145“把产权变化时的素材返回完成”）。</summary>
+        public const int TakeoverRefundPercent = 80;
 
         /// <summary>每颗星球的产区数（WLD-07、41）。</summary>
         public const int Zones = 60;
@@ -37,6 +39,13 @@ namespace StarStaker.Sim
         /// </summary>
         public static readonly string[] Planets = { "Ganymede", "Enceladus" }, PlanetsZh = { "木卫三", "土卫二" };
         static readonly int[] civ = { 1, 5 };
+        /// <summary>这些星球在哪个星系（STN-R45：第一个星系照太阳系做）。</summary>
+        public const string StarSystem = "Sol", StarSystemZh = "太阳系";
+        /// <summary>
+        /// 产区的标准名字（STN-R70“一种是某某星系某某星球几号产区”）：太阳系木卫三 1 号产区。界面上写产区是哪一个都用这一处；
+        /// 玩家自己起的名字是另一种（ZoneState.Name，ZoneNaming）。
+        /// </summary>
+        public static string NameOf(ZoneId z, bool zh) { Check(z); return zh ? StarSystemZh + PlanetsZh[z.Planet] + " " + z.Number + " 号产区" : StarSystem + " " + Planets[z.Planet] + " zone " + z.Number; }
         public static int CivLevelOf(int planet) { if (planet < 0 || planet >= Planets.Length) throw new ArgumentException("planet " + planet + " is not a colony planet"); return civ[planet]; }
         public static int CivLevelOf(ZoneId z) { Check(z); return civ[z.Planet]; }
         /// <summary>按名字找星球；没有返回 -1。</summary>

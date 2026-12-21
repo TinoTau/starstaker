@@ -2,7 +2,8 @@
 //
 // 依据（用户原话见设计文档 V0.27.4 第一百三十三至一百三十八节）：
 //   ARC-R354：指挥室是堡垒里一间单独的房间，不是内部世界；己方玩家通过入口进入；敌方玩家无法进入或者渗透。
-//   ARC-R350、R351：复活点在指挥室里，复活在里面，走出来才到外面。ARC-R352：指挥室被毁就不能复活。ARC-R355：一座堡垒只需要一个。
+//   ARC-R350、R351：复活点在指挥室里，复活在里面，走出来才到外面。ARC-R352：全部指挥室被毁就不能复活。
+//   STN-R80（2026-12-21）：一座堡垒可以有几间指挥室（加建出来的），每一间都是全功能；“指挥室还在不在”问的是“还有任何一间”。取代 ARC-R355“一座堡垒只需要一个”。
 //   ARC-R370：室内不把外面屏蔽掉——像帐篷一样敞开的大门，屋外的景色和单位仍然能从屋内看到。
 //   ARC-R371：进屋时视角拉近、人物变小，看起来就是房间相对变大了。ARC-R372：敌方的攻击打不进来。
 //   ARC-R356、R368、R369、R373：从走出大门算 30 秒无敌（只有出生、复活后第一次）；无敌期间不能攻击；离开指挥室附近就没了，回来也不再给。
@@ -82,32 +83,52 @@ namespace StarStaker.Sim
         /// <summary>堡垒里每座功能设施的室内（没有堡垒、没有设施是空的）；FortRoomOfPart[i]：第 i 块方块体是哪一间，不是设施是 -1。</summary>
         public FacilityRoom[] FortRooms = new FacilityRoom[0];
         public int[] FortRoomOfPart = new int[0];
-        /// <summary>指挥室是哪一间（FortRooms 里的编号）、第几栋建筑、堡垒方块体里的第几块；堡垒里没有指挥室（或没有堡垒）是 -1。有几座时是编号最小的那一座（ARC-R355 只需要一个；Claude 先定）。</summary>
-        public int CommandRoom = -1, CommandBuilding = -1, CommandPart = -1;
-        /// <summary>指挥室的壳（没有指挥室是空的）、大门正中、门外一步远的地方（代打的队友朝这里走出去）、复活点、储物箱。</summary>
-        public Sim.Solid[] CommandShell = new Sim.Solid[0];
-        public Vec2 CommandDoor, CommandDoorOut, CommandRespawn, CommandBox;
+        /// <summary>
+        /// 堡垒里给玩家用的每一间指挥室（FortRooms 里的编号，按堡垒方块体的先后）；没有堡垒、没有指挥室是空的。土著的指挥室不给玩家用（TPL-R55），不在里面。
+        /// 一座堡垒可以有不止一间（加建出来的），每一间都是全功能：复活点、储物箱、传送门、屋里缩小和安全、走出大门的无敌（STN-R80，取代 ARC-R355“只需要一个”）。
+        /// 下面带 n 的都是“第 n 间指挥室”（这张表里的序号）。
+        /// </summary>
+        public int[] CommandRooms = new int[0];
+        int[] commandOfRoom = new int[0];   // FortRooms 里的第 k 间是第几间指挥室；不是指挥室是 -1
         CommandRoomRules commandRules;
 
-        /// <summary>有指挥室而且它还在（没被打成废墟）：进得去、能在里面复活。</summary>
-        public bool CommandRoomOpen { get { return CommandBuilding >= 0 && FortBuildingAlive(CommandBuilding); } }
+        public bool HasCommandRoom { get { return CommandRooms.Length > 0; } }
+        public FacilityRoom CommandRoomOf(int n) { return FortRooms[CommandRooms[n]]; }
+        public int CommandBuildingOf(int n) { return FortRooms[CommandRooms[n]].Building; }
+        /// <summary>第 n 间指挥室还在（没被打成废墟）：进得去、能在里面复活。</summary>
+        public bool CommandAlive(int n) { return FortBuildingAlive(CommandBuildingOf(n)); }
+        /// <summary>还有任何一间指挥室在（STN-R80：问“指挥室还在不在”的地方都是问这一句）。</summary>
+        public bool CommandRoomOpen { get { for (int n = 0; n < CommandRooms.Length; n++) if (CommandAlive(n)) return true; return false; } }
+        /// <summary>FortRooms 里的第 fortRoom 间是第几间指挥室；不是指挥室（或 -1）是 -1。</summary>
+        public int CommandIndex(int fortRoom) { return (uint)fortRoom < (uint)commandOfRoom.Length ? commandOfRoom[fortRoom] : -1; }
+        /// <summary>第 b 栋建筑是不是一间指挥室。</summary>
+        public bool IsCommandBuilding(int b) { for (int n = 0; n < CommandRooms.Length; n++) if (CommandBuildingOf(n) == b) return true; return false; }
+        /// <summary>复活在哪一间：想要的那一间还在就是它；不在（或没选过，传 0）退到还在的序号最小的一间；一间都不在是 -1（STN-R80）。</summary>
+        public int CommandToSpawn(int wanted)
+        {
+            if ((uint)wanted < (uint)CommandRooms.Length && CommandAlive(wanted)) return wanted;
+            for (int n = 0; n < CommandRooms.Length; n++) if (CommandAlive(n)) return n;
+            return -1;
+        }
         public float CommandScale { get { return commandRules.Scale; } }
         public float CommandSafeSec { get { return SafeZonesEnded ? 0f : commandRules.SafeSec; } }   // 决战以后走出指挥室不再给无敌（EndSafeZones）
 
-        /// <summary>指挥室自己的坐标里的一点（x 朝大门、z 朝左右）换成地面坐标。</summary>
-        public Vec2 CommandPoint(float lx, float lz) { return FortRooms[CommandRoom].Point(lx, lz); }
+        /// <summary>第 n 间指挥室自己的坐标里的一点（x 朝大门、z 朝左右）换成地面坐标；复活点、储物箱。</summary>
+        public Vec2 CommandPoint(int n, float lx, float lz) { return CommandRoomOf(n).Point(lx, lz); }
+        public Vec2 CommandRespawn(int n) { return CommandPoint(n, commandRules.RespawnX, commandRules.RespawnZ); }
+        public Vec2 CommandBox(int n) { return CommandPoint(n, commandRules.BoxX, commandRules.BoxZ); }
 
         void ClearFortRooms()
         {
             FortRooms = new FacilityRoom[0]; FortRoomOfPart = new int[0];
-            CommandRoom = -1; CommandBuilding = -1; CommandPart = -1; CommandShell = new Sim.Solid[0];
+            CommandRooms = new int[0]; commandOfRoom = new int[0];
         }
 
         /// <summary>堡垒定型以后（AdoptFort）：给每座功能设施造出它的壳，找到指挥室、定下它室内几处的位置。服务器与客户端同一段，结果逐位相同。</summary>
         void PlaceFortRooms(CommandRoomRules c)
         {
             commandRules = c; ClearFortRooms();
-            var rooms = new System.Collections.Generic.List<FacilityRoom>();
+            var rooms = new System.Collections.Generic.List<FacilityRoom>(); var commands = new System.Collections.Generic.List<int>();
             FortRoomOfPart = new int[Fort.Solids.Items.Length];
             for (int i = 0; i < Fort.Solids.Items.Length; i++)
             {
@@ -116,7 +137,7 @@ namespace StarStaker.Sim
                 if (part.Class != PartClass.Facility) continue;
                 FortRoomOfPart[i] = rooms.Count;
                 rooms.Add(MakeRoom(i, c));
-                if (part.Kind == FacilityKind.Command && CommandRoom < 0 && !FortBuildingIsNative(Fort.UnitOfSolid[i])) { CommandRoom = rooms.Count - 1; CommandPart = i; CommandBuilding = Fort.UnitOfSolid[i]; }   // 土著的指挥室不给玩家用（TPL-R55）
+                if (part.Kind == FacilityKind.Command && !FortBuildingIsNative(Fort.UnitOfSolid[i])) commands.Add(rooms.Count - 1);   // 土著的指挥室不给玩家用（TPL-R55）
             }
             FortRooms = rooms.ToArray();
             foreach (var room in FortRooms)
@@ -125,11 +146,9 @@ namespace StarStaker.Sim
                 foreach (var f in Fort.Furniture) if (f.Part == room.Part) own.Add(Furnishings.Prop(f));
                 room.Props = own.Count > 0 ? own.ToArray() : Facilities.Of(room.Kind).Props;
             }
-            if (CommandRoom < 0) return;
-            var cr = FortRooms[CommandRoom];
-            CommandShell = cr.Shell; CommandDoor = cr.Door; CommandDoorOut = cr.DoorOut;
-            CommandRespawn = cr.Point(c.RespawnX, c.RespawnZ);
-            CommandBox = cr.Point(c.BoxX, c.BoxZ);
+            CommandRooms = commands.ToArray();
+            commandOfRoom = new int[FortRooms.Length];
+            for (int k = 0; k < commandOfRoom.Length; k++) commandOfRoom[k] = commands.IndexOf(k);
         }
 
         /// <summary>
@@ -204,9 +223,10 @@ namespace StarStaker.Sim
             return -1;
         }
 
-        /// <summary>这一点在不在指挥室里面（墙里面的净空；门洞不算）。指挥室被毁以后没有“里面”。</summary>
+        /// <summary>这一点在第几间指挥室里面（墙里面的净空；门洞不算）；不在是 -1。被毁的那一间没有“里面”。</summary>
+        public int CommandAt(int room, Vec2 p, float y) { return CommandIndex(FortRoomAt(room, p, y)); }
         public bool InCommandRoom(int room, Vec2 p) { return InCommandRoom(room, p, FieldHeight(p.X, p.Z)); }
-        public bool InCommandRoom(int room, Vec2 p, float y) { return CommandRoom >= 0 && FortRoomAt(room, p, y) == CommandRoom; }
+        public bool InCommandRoom(int room, Vec2 p, float y) { return CommandAt(room, p, y) >= 0; }
 
         /// <summary>半径 r 的身体站在 p 会不会碰到哪一间设施占的那块地（不许进的单位用它挡在外面，ARC-R354）。</summary>
         public bool FortRoomKeepsOut(int room, Vec2 p, float r) { return FortRoomKeepsOut(room, p, r, FieldHeight(p.X, p.Z)); }
@@ -234,8 +254,14 @@ namespace StarStaker.Sim
         /// </summary>
         public bool NearCommandRoom(int room, Vec2 p, float y)
         {
-            if (CommandPart < 0 || room != MainRoom || !FortRooms[CommandRoom].Level(y)) return false;
-            return InCommandRoom(room, p, y) || Vec2.DistSq(p, CommandDoor) <= commandRules.SafeRadius * commandRules.SafeRadius;
+            if (room != MainRoom) return false;
+            for (int n = 0; n < CommandRooms.Length; n++)
+            {
+                var cr = CommandRoomOf(n);
+                if (!cr.Level(y)) continue;
+                if (FortRoomAt(room, p, y) == CommandRooms[n] || Vec2.DistSq(p, cr.Door) <= commandRules.SafeRadius * commandRules.SafeRadius) return true;
+            }
+            return false;
         }
     }
 
@@ -271,12 +297,14 @@ namespace StarStaker.Sim
         {
             var c = Rules.Pve.Fort.Command;
             int q = SlotOf[i], n = SlotEntity.Length;
-            if (n <= 1) return Terrain.CommandRespawn;
+            int want = SpawnChoiceOf(q);   // 自己选的那一间（SubmitSpawnChoice，STN-R80）；没选过是序号最小的
+            Vec2 at = Terrain.CommandRespawn(Terrain.CommandToSpawn(want < 0 ? 0 : want));
+            if (n <= 1) return at;
             double a = 6.283185307179586 * q / n;
-            return Terrain.CommandRespawn + new Vec2((float)Math.Cos(a), (float)Math.Sin(a)) * c.RespawnSpread;
+            return at + new Vec2((float)Math.Cos(a), (float)Math.Sin(a)) * c.RespawnSpread;
         }
 
         /// <summary>玩家 i 是不是在指挥室里复活的那一方（有指挥室的堡垒的守方）。</summary>
-        bool UsesCommandRoom(int i) { return Terrain.CommandBuilding >= 0 && E[i].Kind == EntityKind.Player && E[i].Faction == Rules.Pve.Defenders; }
+        bool UsesCommandRoom(int i) { return Terrain.HasCommandRoom && E[i].Kind == EntityKind.Player && E[i].Faction == Rules.Pve.Defenders; }
     }
 }

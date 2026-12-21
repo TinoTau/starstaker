@@ -33,17 +33,18 @@ namespace StarStaker.Sim
         }
 
         /// <summary>
-        /// 把背包里的一件装备扔在脚下（EQP-60：“道具和装备都允许直接扔在地上，和暗黑系列一样”）。item 是装备清单里的序号。
-        /// 背包里没有、正穿在身上的那一件是唯一的一件、地上放满了：不扔。
+        /// 把背包里的一件装备扔在脚下（EQP-60：“道具和装备都允许直接扔在地上，和暗黑系列一样”）。item 是装备表里的序号。
+        /// 能扔的只有背包里带着的（TPL-R150、R151：仓库里的不在身边，要先在储物箱跟前拿进背包）。背包里没有、正穿在身上的那一件是唯一的一件、地上放满了：不扔。
         /// </summary>
         void DiscardGear(int entity, int item)
         {
             if (Bag == null || (uint)entity >= (uint)Count || (uint)item >= (uint)Rules.Equip.Catalogue.Length) return;
             int q = SlotOf[entity];
             if (q < 0 || !E[entity].Deployed || !E[entity].Alive) return;
-            if (Bag[q][item] + Pack[q][item] - (Wearing(q, item) ? 1 : 0) <= 0) return;
+            if (Pack[q][item] <= 0 || Spare(q, item) <= 0) return;
+            if (DiscardTrialPiece(q, item)) return;   // 试验箱领的临时装备：扔就是没了，不落到地上（TPL-R165）
             if (PickupCount == Pickups.Length) { Emit(MatchEventType.LootRefused, entity, Pickup.Gear, E[entity].M.Pos, (int)LootRefusal.GroundFull); return; } // 地上放满了：不扔，告诉他
-            if (Pack[q][item] > 0) Pack[q][item]--; else Bag[q][item]--; // 先扔这一局捡到的那一件（腾出背包的格子）
+            Pack[q][item]--;
             BagSerial[q]++;
             Pickups[PickupCount++] = new Pickup { Room = E[entity].M.Room, Pos = E[entity].M.Pos, Dim = Pickup.Gear, Item = (ushort)item, Count = 1, DieTick = int.MaxValue, HolderPlus1 = (byte)(q + 1) };
             Emit(MatchEventType.LootDropped, entity, Pickup.Gear, E[entity].M.Pos, item);
@@ -69,13 +70,133 @@ namespace StarStaker.Sim
             Emit(MatchEventType.LootDropped, entity, Pickup.MaterialBase + material, E[entity].M.Pos, material);
         }
 
-        /// <summary>这名玩家现在身上穿着清单里的第 item 件吗。</summary>
+        /// <summary>仓库里这一件没穿在身上的有几件（身上穿着的那一件算在仓库这边）。拿进背包、拆、卖都看这个数。试验箱领的临时装备不在仓库里（在背包里，Simulation.TrialKit.cs）。</summary>
+        int BagSpare(int q, int item) { return Bag[q][item] - (Wearing(q, item) ? 1 : 0); }
+
+        /// <summary>这件装备除了身上穿着的那一件还剩几件（仓库加背包）。</summary>
+        int Spare(int q, int item) { return Bag[q][item] + Pack[q][item] - (Wearing(q, item) ? 1 : 0); }
+
+        /// <summary>
+        /// 在储物箱跟前把一件装备从仓库拿进背包（toPack），或者从背包放回仓库（TPL-R150、R151）。只有能存取仓库的地方（CanStoreHere：能换装的地方，空间站里只认储物箱）才行；
+        /// 拿进背包占一格，背包满了拿不了；身上穿着的那一件不能拿（先换下来）。
+        /// </summary>
+        void MoveGear(int entity, int item, bool toPack)
+        {
+            if (Bag == null || (uint)entity >= (uint)Count || (uint)item >= (uint)Rules.Equip.Catalogue.Length) return;
+            int q = SlotOf[entity];
+            if (q < 0 || !E[entity].Deployed || !E[entity].Alive || !CanStoreHere(entity)) return;
+            if (toPack)
+            {
+                if (BagSpare(q, item) <= 0) return;   // 身上穿着的那一件算在仓库这边
+                if (PackUsed(q) >= Rules.Equip.PackSlots) { RefusePickup(q, entity, Pickup.Gear); return; }
+                Bag[q][item]--; Pack[q][item]++;
+            }
+            else
+            {
+                if (Pack[q][item] - TrialTemp(q, item) <= 0) return;   // 试验箱领的临时装备不许放进仓库（TPL-R165）
+                Pack[q][item]--; Bag[q][item]++;
+            }
+            BagSerial[q]++;
+        }
+
+        /// <summary>没有交自己那份装备的席位：仓库里是清单上的每件各 StartBagCount 件（测试、代打、自动对局）。</summary>
+        void StockDefault(int q)
+        {
+            Bag[q].Clear(); Pack[q].Clear();
+            for (int k = 0; k < Rules.Equip.ListCount; k++) Bag[q][k] = Rules.Equip.StartBagCount;   // 只是清单上的：别人带进这一局的不算
+        }
+
+        /// <summary>
+        /// 这名玩家进场时的仓库：owned 是他有的每一件装备的文本（有几件写几遍；清单之外的随手加进这一局的装备表）；null 是没交——清单上的每件各一件。
+        /// 背包清空（上一个用这个席位的人带着的不留给他）。身上穿的要另外穿（Wear），穿着的而仓库里没有的由 GrantWorn 补上。
+        /// </summary>
+        public void SetOwned(int player, System.Collections.Generic.IEnumerable<string> owned)
+        {
+            int q = SlotOf[player];
+            if (Bag == null || q < 0) throw new InvalidOperationException("SetOwned needs a player in a match with the growth line on");
+            StockDefault(q);
+            if (owned != null) { Bag[q].Clear(); foreach (string text in owned) Bag[q][Rules.Equip.AddItem(text)]++; }
+            BagSerial[q]++;
+        }
+
+        /// <summary>这一局里刚回收的装备表序号（SweepGearTable）：宿主读走、清空——这些序号的定义它要重新发（ArenaHost.TrackGear）。</summary>
+        public readonly System.Collections.Generic.List<int> GearReleased = new System.Collections.Generic.List<int>();
+
+        /// <summary>
+        /// 空间站：装备表里清单之外、已经没有人在用的条目回收掉（EquipRules.ReleaseItem）。在用的：在场的人仓库或背包里有，或者地上躺着。
+        /// 离了站的人席位上剩下的不算（下一个用这个席位的人进场时整份换掉，SetOwned），顺手清掉。只在空间站做：对局打完房间就关，用不着。
+        /// </summary>
+        void SweepGearTable()
+        {
+            var e = Rules.Equip; int list = e.ListCount;
+            if (Bag == null || e.Catalogue.Length == list) return;
+            var used = new bool[e.Catalogue.Length];
+            for (int q = 0; q < SlotEntity.Length; q++)
+            {
+                if (!E[SlotEntity[q]].Deployed) { Bag[q].Clear(); Pack[q].Clear(); continue; }
+                for (int k = list; k < used.Length; k++) if (Bag[q][k] + Pack[q][k] > 0) used[k] = true;
+            }
+            for (int k = 0; k < PickupCount; k++) if (Pickups[k].Dim == Pickup.Gear) used[Pickups[k].Item] = true;
+            for (int k = list; k < used.Length; k++) if (!used[k] && e.Catalogue[k] != null) { e.ReleaseItem(k); GearReleased.Add(k); }
+        }
+
+        /// <summary>他人在场的时候装备库里多了一件（在空间站里造出来的、测试入口发的）：放进他的仓库。</summary>
+        public void GiveGear(int player, string itemText)
+        {
+            int q = SlotOf[player];
+            if (Bag == null || q < 0) return;
+            Bag[q][Rules.Equip.AddItem(itemText)]++; BagSerial[q]++;
+        }
+
+        /// <summary>他人在场的时候装备库里要少一件（拆了、卖了）：从他的仓库里拿掉。仓库里没有多余的（只有身上穿着的那一件、或者带在背包里）就不拿，返回 false。</summary>
+        public bool TakeGear(int player, string itemText)
+        {
+            int q = SlotOf[player], item = Rules.Equip.CatalogueIndex(itemText);
+            if (Bag == null || q < 0 || item < 0 || BagSpare(q, item) <= 0) return false;
+            Bag[q][item]--; BagSerial[q]++;
+            return true;
+        }
+
+        /// <summary>
+        /// 进场穿上存着的那一身以后，让身上的和他有的对上（审查 2026-12-20 X1：原来是“身上穿着、库里没有的补一件”，存档和装备库一对不上就多出一件）。
+        /// 身上穿着而他没有的：脱掉。主武器脱不得——换成他有的一把；一把都没有（第一次来）才发第一次来的那一把，返回发了的文本（服务器据此记进他的装备库）。
+        /// </summary>
+        public System.Collections.Generic.List<string> FitWornToOwned(int player)
+        {
+            var granted = new System.Collections.Generic.List<string>();
+            int q = SlotOf[player];
+            if (Bag == null || q < 0 || Worn[q] == null) return granted;
+            var lo = Loadout.Parse(Worn[q].ToString()); bool changed = false;
+            for (int s = 0; s < lo.Items.Length; s++)
+            {
+                if (lo.Items[s] == null || Owns(player, EquipRules.TextOf(lo.Items[s]))) continue;
+                lo.Items[s] = null; changed = true;
+            }
+            if (lo.Items[(int)Slot.Weapon] == null)
+            {
+                string weapon = null; changed = true;
+                for (int k = 0; k < Bag[q].Length && weapon == null; k++) if (Bag[q][k] > 0 && EquipRules.OneItem(Rules.Equip.Catalogue[k]).Slot == Slot.Weapon) weapon = Rules.Equip.Catalogue[k];
+                if (weapon == null)
+                {
+                    weapon = EquipRules.TextOf(Loadout.Parse(Rules.Equip.FirstLoadout).Items[(int)Slot.Weapon]);
+                    Bag[q][Rules.Equip.AddItem(weapon)]++; BagSerial[q]++; granted.Add(weapon);
+                }
+                lo.Items[(int)Slot.Weapon] = EquipRules.OneItem(weapon);
+            }
+            if (changed) Wear(player, lo);
+            return granted;
+        }
+
+        /// <summary>
+        /// 这名玩家现在身上穿着装备表里的第 item 件吗。穿着试验箱的临时装备时，被换下来、走出房间要穿回去的那一身（Simulation.TrialKit.cs）也算穿着：
+        /// 不然换下来的那一件能拆、能卖、能扔，走出房间它又回到身上（审查 2026-12-20 X1）。
+        /// </summary>
         bool Wearing(int q, int item)
         {
             if (Worn[q] == null) return false;
             string text = Rules.Equip.Catalogue[item];
             foreach (string worn in Worn[q].ItemTexts()) if (worn == text) return true;
-            return false;
+            return SetAsideForTrial(q, text);
         }
 
         /// <summary>这名玩家的背包里有没有这件装备（按装备的文本写法）。</summary>

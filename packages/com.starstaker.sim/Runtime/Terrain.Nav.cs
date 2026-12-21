@@ -60,10 +60,6 @@ namespace StarStaker.Sim
         }
 
         /// <summary>
-        /// 地面单位能不能从 a 沿直线走到 b（寻路格上的 DDA）：沿途经过的每一格都要能走。能就直接走，不能才用寻路场。
-        /// 平地上它与只看掩体的视线查询 Los(a, b) 是同一回事；有高度场时还要求沿途没有崖壁与深水（看得见不等于走得到）。
-        /// </summary>
-        /// <summary>
         /// 同上，但按身体的宽度查：中线之外，左右各偏 halfWidth 的两条平行线也都要走得通。
         /// 只查中线的话，贴着墙角的直线“走得通”，身体却被墙角挡住：单位朝目标直走、顶在墙角上一动不动（2026-12-11 双船自动对局里查出：决战中双方隔着 30 米互相看得见、各顶着一个墙角，打到时间到）。
         /// </summary>
@@ -77,6 +73,10 @@ namespace StarStaker.Sim
             return WalkClear(room, a + side, b + side) && WalkClear(room, a - side, b - side);
         }
 
+        /// <summary>
+        /// 地面单位能不能从 a 沿直线走到 b（寻路格上的 DDA）：沿途经过的每一格都要能走。能就直接走，不能才用寻路场。
+        /// 平地上它与只看掩体的视线查询 Los(a, b) 是同一回事；有高度场时还要求沿途没有崖壁与深水（看得见不等于走得到）。
+        /// </summary>
         public bool WalkClear(int room, Vec2 a, Vec2 b)
         {
             if (ShapeOf(room).Shell) return Los(room, a, b);

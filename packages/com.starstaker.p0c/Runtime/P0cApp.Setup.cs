@@ -38,19 +38,6 @@ namespace StarStaker.P0c
         }
 
 
-        public static string PlayerKey()   // 编辑器菜单“把内置载具存进我的载具”也用它（同一个身份）
-        {
-            string key = PlayerPrefs.GetString("starstaker_player", "");
-            if (key.Length == 0) { key = System.Guid.NewGuid().ToString("N"); PlayerPrefs.SetString("starstaker_player", key); PlayerPrefs.Save(); }
-            return key;
-        }
-
-        /// <summary>
-        /// 告诉服务器“我是谁”的那一段查询串（对局连接、上传关卡都用它；服务器那边是 IdentityOf）。它按这个存装备（EQP-69）、记关卡是谁传的（ARC-R186）。
-        /// 占位：还没有登录界面，用本机记住的一串随机标识；接上账号之后只改这里，换成 "token=" + 登录拿到的令牌（ARC-R186：“留好换成账号的接口”）
-        /// </summary>
-        static string IdentityQuery() { return "player=" + PlayerKey(); }
-
         /// <summary>服务器的网页地址（由对局地址换来：ws→http，去掉 /ws）。不是这种写法的地址返回 null。</summary>
         string HttpBase()
         {
@@ -63,14 +50,16 @@ namespace StarStaker.P0c
         /// <summary>连一个房间。innerPending：是内部关卡，先观战、播完闯入的镜头再进场。</summary>
         void ConnectTo(string query, bool innerPending)
         {
+            if (NeedAccount(() => ConnectTo(query, innerPending))) return;   // 先知道是谁：没登录就先起昵称（TPL-R176）
             core = new ClientCore();
             terrainSeen = -1;
             feed.Clear();
             ResetVehicleViews(); BuildReset(); ParkingReset(); pressFrame = -1; pressOnGui = pressLanded = false; guiPressAt = float.NegativeInfinity;   // 换一局：上一局留下的画面、建造、停车场、按键状态都作废
             lastQuery = query;
-            string target = url + query + (query.Length > 0 ? "&" : "?") + IdentityQuery();
+            zoneBackMode = zoneBackNext; zoneBackNext = -1;   // 这一局是不是从自己产区的游历里开的 PvE（离开时回游历，STN-R87）：只有 StartZonePve 刚说过的那一次连接算
+            string target = url + query;
             innerJoinPending = innerPending; CineStop();
-            sock.Connect(target);
+            sock.Connect(target, SessionToken);   // 我是谁：客户端的令牌放在请求头里；网页版浏览器自己带 cookie（P0cApp.Account.cs）
             phase = Phase.Connecting;
             status = "connecting " + target;
             helloSent = false;
@@ -83,7 +72,8 @@ namespace StarStaker.P0c
         {
             float dtf = Time.unscaledDeltaTime;
             clockMs += dtf * 1000.0;
-            if (InSpace) return;   // 在宇宙里、行星轨道上：每帧和画面都是星系场景的（P0cApp.Space.cs）
+            if (InLeisure) return;   // 休闲街里：每帧和画面都是它自己的（P0cApp.StationRooms.cs）
+            if (SpaceFrameOnly()) return;   // 宇宙、行星轨道上也是（P0cApp.Space.cs）；只有飞去好友产区时后台在连，往下收消息（P0cApp.SpaceArrive.cs）
             TransitStep();   // 进出建筑的通道（ARC-R215）：连接中也要走，镜头在这里摆
             if (phase == Phase.Menu || phase == Phase.Lost) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; DrawIdle(); return; }
             if (phase == Phase.Editor) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; EditorUpdate(); return; }
@@ -146,6 +136,7 @@ namespace StarStaker.P0c
                 prevY = currY = core.Predicted.Y;
             }
             if (phase != Phase.Playing) return;
+            if (SpaceHoldOrLand()) return;   // 连好了但人还在宇宙的画面里：等落地（P0cApp.SpaceArrive.cs）
 
             if (core.Terrain != null && core.TerrainVersionSeen != terrainSeen)
             {

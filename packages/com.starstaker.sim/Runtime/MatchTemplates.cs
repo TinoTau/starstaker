@@ -19,10 +19,6 @@ namespace StarStaker.Sim
         }
         /// <summary>主动 PvE：玩家守堡垒，土著来攻（土著那一方不占阵营表，是野怪）。</summary>
         static MatchTemplate PveOnZone(string name) { var t = OnZone(name, ContestKind.Pve, SideWho.Players, SideRole.Defend); t.Growth = GrowthKind.On; return t; }
-        /// <summary>
-        /// 产区 PvP（TPL-R10 至 R12、R78；第九十一节）：地主一方守、拥有堡垒（读地主存的那一座和损伤，和守自己的产区一样走调参）；别的玩家一方乘运输船落在进攻方落点（WLD-52、57）。
-        /// 没有土著；仓库、当场建造、渗透都关（TPL-R34、R12）；20 分钟进决战（TPL-R11）；双方各 100 台机器人、10 个运兵舱（第九十六节）。
-        /// </summary>
         /// <summary>产区 PvP 的机器人（临时的、造出来的、强化的同一个身板）血量是基础数值的几倍（占位；TPL-R106“血量应该都增加，让机器人死的慢一点”，原来是 0.5）。</summary>
         public const float PvpRobotShield = 1.5f;
         // 产区 PvP 里机器人出手的伤害倍率（V0.27.6 第一百三十六节，调平衡量出来的）：打人和别的单位减半（一舱 10 台围住一个熟练档的人撑 6 到 10 秒）；
@@ -30,6 +26,21 @@ namespace StarStaker.Sim
         public const float PvpRobotVsUnit = 0.5f, PvpRobotVsBuilding = 0.1f;
         // 造出来的机器人（没强化的、强化的）护盾的底子是临时机器人的这么多倍；出手的基础伤害三种一样（TPL-R118、R119）。强化的另有词条和肉鸽维度
         public const float PvpForgedRobotShield = 1.5f;
+        /// <summary>
+        /// PvP 机器人的身板和出手倍率（产区 PvP、双船、空间站试验区的那 3 台用同一处，TPL-R148“3个PVP临时机器人”）：
+        /// 血量加厚，死得慢一点（TPL-R106）；打人和别的单位减半、打建筑一成；每种玩家的主武器一个单位（TPL-R101、R105：临时的、造出来的、强化的都拿主武器，伤害跟着武器）。
+        /// </summary>
+        static void PvpRobotUnits(MatchRuleSet r)
+        {
+            foreach (int robot in new[] { UnitRobotMelee, UnitRobotRanged }) r.Units[robot].MaxShield *= PvpRobotShield;
+            r.Pve.RobotVsUnitMul = PvpRobotVsUnit; r.Pve.RobotVsBuildingMul = PvpRobotVsBuilding;
+            RobotForge.AddWeaponUnits(r);
+        }
+
+        /// <summary>
+        /// 产区 PvP（TPL-R10 至 R12、R78；第九十一节）：地主一方守、拥有堡垒（读地主存的那一座和损伤，和守自己的产区一样走调参）；别的玩家一方乘运输船落在进攻方落点（WLD-52、57）。
+        /// 没有土著；仓库、当场建造、渗透都关（TPL-R34、R12）；20 分钟进决战（TPL-R11）；双方各 100 台机器人、10 个运兵舱（第九十六节）。
+        /// </summary>
         static MatchTemplate PvpOnZone(string name)
         {
             var t = OnZone(name, ContestKind.Pvp, SideWho.Players, SideRole.Defend);
@@ -93,14 +104,12 @@ namespace StarStaker.Sim
             // 运兵舱里投下来的是临时机器人：没有强化，所以也没有随机 3 级的肉鸽维度（TPL-R89、R93；只有带强化的机器人有，Simulation.EnhanceRobot）
             // 临时机器人不必威胁单个玩家（TPL-R89）：按“精英怪物标准”定的血和伤害在这里打折（占位，第一百零五节；以后回来调平衡）。
             // 强化机器人做出来以后在这个底子上靠 15 点词条和 3 级肉鸽变强。这一局没有土著，爪和弹只有机器人在用
-            foreach (int robot in new[] { UnitRobotMelee, UnitRobotRanged }) r.Units[robot].MaxShield *= PvpRobotShield;   // 机器人都拿玩家的主武器（TPL-R105），伤害跟着武器；血量加厚，死得慢一点（TPL-R106）
-            r.Pve.RobotVsUnitMul = PvpRobotVsUnit; r.Pve.RobotVsBuildingMul = PvpRobotVsBuilding;
+            PvpRobotUnits(r);
             r.Pve.ForgedRobotShield = PvpForgedRobotShield;
-            RobotForge.AddWeaponUnits(r);          // 强化机器人拿玩家的主武器（TPL-R101）：每种主武器一个单位，身板是上面打过折的那个底子；临时的、造出来的、强化的都拿主武器（TPL-R105），上面爪和弹的折扣在这一局里没人用了
             r.Units[UnitShip].MaxShield = 8000f;   // 船的血量：先用双船的数（占位，第四步按自动对局的数据调）
         }
         /// <summary>游历：没有对抗，都是访客，坐运输船来，建筑的入口是安保测试。</summary>
-        static MatchTemplate VisitOnZone(string name) { var t = OnZone(name, ContestKind.None, SideWho.Visitors, SideRole.Visit); t.Infiltration = InfiltrationMode.SecurityTest; t.ArriveByShip = true; t.ShowsZoneKeeps = true; return t; }
+        static MatchTemplate VisitOnZone(string name) { var t = OnZone(name, ContestKind.None, SideWho.Visitors, SideRole.Visit); t.Growth = GrowthKind.NoDrops; /* 有背包和装备界面（TPL-R171 背包键常驻；Unity 查看 r545：游历产区里没有背包键），不掉素材，和空间站一样 */ t.Infiltration = InfiltrationMode.SecurityTest; t.ArriveByShip = true; t.ShowsZoneKeeps = true; t.Detail = r => r.Pve.Build.Swap = true; /* 地主落了蓝图，场地当场换（STN-R71） */ return t; }
         /// <summary>八角笼那一套回合的弯曲场地（壳中斗、迷你星球、圆筒）。</summary>
         static MatchTemplate Curved(string name, GroundKind ground, float size, float safeRadius) { return new MatchTemplate { Name = name, Ground = ground, Size = size, SafeRadius = safeRadius, Contest = ContestKind.Pvp, Win = WinKind.CageRounds, OpenJoin = true }; }
         /// <summary>内部世界的一张关卡：一队 4 人，没有输赢。</summary>

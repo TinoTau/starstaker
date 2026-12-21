@@ -127,7 +127,7 @@ namespace StarStaker.P0c
             if (label == null) { label = new GUIStyle(GUI.skin.label) { fontSize = 14, richText = true }; if (TextFont != null) label.font = TextFont; }
             GUI.Box(new Rect(8f, 8f, 560f, 132f), "");
             float y = 12f;
-            string modeName = mode == Mode.Space ? L("flying", "飞行中") : mode == Mode.Low ? L("low altitude", "低空") : mode == Mode.Orbit ? L("in orbit", "在轨道上") : mode == Mode.Warp ? L("SUBSPACE", "亚空间") : L("crossing the wilderness", "飞越荒野");
+            string modeName = mode == Mode.Space ? L("flying", "飞行中") : mode == Mode.Low ? L("low altitude", "低空") : mode == Mode.Orbit ? L("in orbit", "在轨道上") : mode == Mode.Cruise ? L("cruising", "亚光速航行") : mode == Mode.Warp ? L("SUBSPACE", "亚空间") : L("crossing the wilderness", "飞越荒野");
             Line(ref y, L("<b>SOLAR SYSTEM</b>   ", "<b>太阳系</b>   ") + modeName + L("   time speed ([ ]): x", "   时间流速（[ ]）：x") + TimeScales[timeIdx].ToString("0") + L("   M: star map   T: fast travel", "   M：星图   T：快速旅行"));
             if (mode == Mode.Space)
             {
@@ -158,7 +158,7 @@ namespace StarStaker.P0c
                 else Line(ref y, L("aim the crosshair at a zone", "把准星对准一个产区"));
                 Line(ref y, L("zone colours: green plain, sand desert, brown canyon, blue archipelago, grey ruins", "产区的颜色：绿 平原，沙黄 沙漠，棕 峡谷，蓝 群岛，灰 遗迹"));
             }
-            else Line(ref y, mode == Mode.Warp ? L("in subspace nothing can be hit on the way", "亚空间里不会撞到沿途的星球") : L("the flight over the wilderness stands in for loading", "飞越荒野的这一段就是加载"));
+            else Line(ref y, mode == Mode.Cruise ? CruiseLine() : mode == Mode.Warp ? L("in subspace nothing can be hit on the way", "亚空间里不会撞到沿途的星球") : L("the flight over the wilderness stands in for loading", "飞越荒野的这一段就是加载"));
 
             if (mode == Mode.Orbit) OrbitMarks(w, h);
             if (mode == Mode.Low) LowButtons(w, h);

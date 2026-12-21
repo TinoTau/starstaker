@@ -1,7 +1,7 @@
 // 装备、背包与仓库的界面（V0.27.2，EQP-27；用户 2026-12-10：“装备和背包界面参考暗黑破坏神系列，仓库界面参考怪物猎人”）。
 // 布局：左边是角色身上的七个槽位加副武器（暗黑的人形装备栏），中间是背包的格子（暗黑的背包），右边是仓库（怪物猎人的道具箱：按类别分页的格子）。
 // 画风是粘土风的浅色面板，沿用信息界面（HudPve）的那一套；图标还没有，格子里先写字。
-// 操作：I 键（触屏右上的 GEAR 按钮）开关。点仓库里的一件：换到身上对应的槽位；点身上的一件：脱下。改动先记在“打算穿成的样子”里，
+// 操作：背包键开关（键盘 C、手柄 +、屏幕右侧的背包键，TPL-R171）。点仓库里的一件：换到身上对应的槽位；点身上的一件：脱下。改动先记在“打算穿成的样子”里，
 //       按 APPLY 一次发给服务器——换装只能在堡垒里、共享 60 秒冷却（GDD-05-R008），所以是攒好了一次换。
 // 这个界面只读写 ClientCore 里的装备数据（Inventory、Worn、Growth），规则判断全部用模拟核心里的同一份（EquipRules.Check、Totals、SetPieces）。
 using System;
@@ -19,7 +19,9 @@ namespace StarStaker.P0c
         Loadout pending;                 // 打算穿成的样子
         int pendingSeq = -1;             // 它是按第几次装备回执建的
         int gearTab = (int)GearSlot.Weapon, gearPage;
-        string[] invSource; Item[] invItems;   // 仓库清单解析出来的每一件（清单变了才重新解析）
+        string[] invSource; Item[] invItems;   // 仓库里的每一件：宿主发来的清单（仓库加背包）扣掉背包里带着的（STN-R59：背包里的、临时装备都不在仓库里）
+        string[] invFrom;                      // invSource 是从哪一份清单算出来的（变了才重算）
+        int packSel = -1;                      // 背包里选中的那一件（core.PackGear 的序号）：下面的按钮对它（TPL-R170：不靠右键、快捷键）
         readonly byte[] gearBuf = new byte[4096];
 
         static readonly string[] SlotTitlesEn = { "helmet", "necklace", "armor", "gloves", "legs", "shoes", "weapon" };
@@ -97,20 +99,67 @@ namespace StarStaker.P0c
 
         void SyncGear()
         {
-            if (invSource != core.Inventory)
+            if (invFrom != core.Inventory)
             {
-                invSource = core.Inventory;
+                invFrom = core.Inventory; packSel = -1;
+                var stored = new List<string>(core.Inventory);
+                foreach (string carried in core.PackGear) stored.Remove(carried);
+                invSource = stored.ToArray();
                 invItems = new Item[invSource.Length];
                 for (int k = 0; k < invSource.Length; k++) invItems[k] = OnlyItem(invSource[k]);
             }
             if (pending == null || pendingSeq != core.GearSeq)
             {
                 pendingSeq = core.GearSeq;
-                pending = core.Worn.Length > 0 ? Loadout.Parse(core.Worn) : new Loadout { Secondary = core.Growth.Own ? core.Growth.SecKind : -1 };
+                pending = WornNow();
             }
         }
 
+        /// <summary>此刻能不能存取仓库（拿进背包、放回仓库）：能换装的地方；空间站里只在储物箱跟前（制作台跟前只管造和穿，TPL-R158；和模拟的 CanStoreHere 一个意思）。</summary>
+        bool CanStoreGear { get { int near = InStation ? StationNear : -1; return core.Growth.CanSwitch && (!InStation || (near >= 0 && StationProps.All[near].Use == StationUse.Storage)); } }
+
+        /// <summary>
+        /// 仓库里能拿去拆、拿去卖的那些（invSource 的序号）：身上穿着的不算（背包里带着的本来就不在 invSource 里；服务器也不收，GearApi 的 TakeLive）；
+        /// 同样的有两件、穿着一件，只扣掉一件。装备制作台的拆解页、拍卖行的拍卖页都用这一份。
+        /// </summary>
+        List<int> SpareGear()
+        {
+            SyncGear();
+            var worn = new List<string>(WornNow().ItemTexts());
+            var spare = new List<int>();
+            for (int k = 0; k < invSource.Length; k++) if (!worn.Remove(invSource[k])) spare.Add(k);
+            return spare;
+        }
+
+        /// <summary>背包里的这一件（文本）是不是试验箱领的临时装备。</summary>
+        bool IsTempGear(string item) { for (int k = 0; k < core.PackGear.Length && k < core.PackTemp.Length; k++) if (core.PackTemp[k] && core.PackGear[k] == item) return true; return false; }
+        /// <summary>这一身里有没有临时装备。</summary>
+        bool HoldsTemp(Loadout lo) { foreach (string item in lo.ItemTexts()) if (IsTempGear(item)) return true; return false; }
+        static readonly Color TempGearTint = new Color(0.86f, 0.72f, 0.98f);   // 临时装备的格子：紫色（占位；以后换成不一样的图标，TPL-R166）
+
+        /// <summary>此刻身上穿的这一身（一份新的，改它不动别的）；还没穿过是空的一身、带着现在的副武器。</summary>
+        Loadout WornNow() { return core.Worn.Length > 0 ? Loadout.Parse(core.Worn) : new Loadout { Secondary = core.Growth.Own ? core.Growth.SecKind : -1 }; }
+
         /// <summary>一个可以点的格子：浅色面板、两行字。返回这一帧有没有被点；hover 返回鼠标是不是在上面。</summary>
+        /// <summary>背包里的这一件（it，文本 item）是不是“打算穿成的样子”里它那个部位穿着的。</summary>
+        bool PackOn(Item it, string item) { var on = pending.Items[(int)it.Slot]; return on != null && EquipRules.TextOf(on) == item; }
+
+        /// <summary>
+        /// 背包格子下面一排按钮，对选中的那一件（TPL-R170：必要的操作都有按钮，手机、手柄也能用）：
+        /// 穿上／脱下（能换装的地方；改的是“打算穿成的样子”，再按“换上”才算）、放回仓库（储物箱跟前；临时装备不行，STN-R59）、扔掉（临时的直接没了，别的扔在脚下）。
+        /// </summary>
+        void PackButtons(Rect bag, GrowthView g)
+        {
+            if (packSel < 0) { GUI.Label(new Rect(bag.x + 14f, bag.y + 456f, 222f, 26f), T("click an item to pick it", "点背包里的一件选中它"), ink); return; }
+            string item = core.PackGear[packSel]; var it = OnlyItem(item);
+            bool temp = packSel < core.PackTemp.Length && core.PackTemp[packSel], on = PackOn(it, item);
+            if (g.CanSwitch && SmallButton(new Rect(bag.x + 14f, bag.y + 456f, 70f, 26f), on ? T("take off", "脱下") : T("put on", "穿上"))) pending.Items[(int)it.Slot] = on ? null : it;
+            if (CanStoreGear && !temp && !on && SmallButton(new Rect(bag.x + 88f, bag.y + 456f, 78f, 26f), T("to the box", "放回仓库"))) { int nb = core.WriteMoveGear(gearBuf, item, false); sock.Send(gearBuf, nb); packSel = -1; }
+            if (!on && SmallButton(new Rect(bag.x + 170f, bag.y + 456f, 70f, 26f), temp ? T("throw away", "扔掉") : T("drop", "扔在地上"))) { int nb = core.WriteDropGear(gearBuf, item); sock.Send(gearBuf, nb); packSel = -1; }
+        }
+
+        bool SmallButton(Rect r, string text) { Panel(r, Color.white); GUI.Label(r, text, inkCentre); return GUI.Button(r, GUIContent.none, GUIStyle.none); }
+
         bool Cell(Rect r, string top, string bottom, Color tint, out bool hover)
         {
             hover = r.Contains(Event.current.mousePosition);
@@ -193,7 +242,7 @@ namespace StarStaker.P0c
                 GUI.Label(new Rect(body.x + 16f, ay, 100f, 18f), AttrTitle(a), ink);
                 Fill(new Rect(body.x + 118f, ay + 4f, 130f, 10f), ClayGrey);
                 Fill(new Rect(body.x + 118f, ay + 4f, 130f * Mathf.Clamp01(total[a] / (float)rules.Equip.AttrMax), 10f), total[a] > rules.Equip.AttrMax ? ClayRed : ClayGreen);
-                GUI.Label(new Rect(body.x + 254f, ay, 36f, 18f), total[a].ToString(), inkBold);
+                GUI.Label(new Rect(body.x + 250f, ay, 46f, 18f), total[a] + "/" + rules.Equip.AttrMax, inkBold);   // 写成 11/10：超过上限的照写，超出的不起作用（TPL-R166）
                 ay += 19f;
             }
             // 套装件数与生效的效果
@@ -207,16 +256,16 @@ namespace StarStaker.P0c
             GUI.Label(new Rect(body.x + 16f, ay + 22f, 270f, 36f), effects.Length > 0 ? effects : T("no set effect", "没有生效的套装效果"), ink);
 
             // 应用：合不合规、能不能在这里换、冷却
-            string problem = rules.Equip.Check(pending, rules.Growth);
+            string problem = rules.Equip.Check(pending, rules.Growth, HoldsTemp(pending));   // 带着试验箱临时装备的一身：单项属性合计可以超上限（TPL-R166）
             string text = pending.ToString();
             bool changed = text != core.Worn && !(core.Worn.Length == 0 && text == "sec:" + (g.SecKind < 0 ? "none" : SetKeys[g.SecKind]));
             bool canApply = problem == null && changed && g.CanSwitch && g.SwitchTicks == 0;
-            string button = problem != null ? T("not allowed", "不合规") : !changed ? T("nothing to change", "没有改动") : !g.CanSwitch ? (InStation ? T("only at the storage box", "只能在储物箱旁换") : T("only inside the fortress", "只能在堡垒里换")) : g.SwitchTicks > 0 ? T("wait ", "冷却 ") + Mathf.CeilToInt(g.SwitchTicks / (float)hz) + T(" s", " 秒") : T("APPLY", "换上");
+            string button = problem != null ? T("not allowed", "不合规") : !changed ? T("nothing to change", "没有改动") : !g.CanSwitch ? (InStation ? T("only at the storage box or a forge bench", "只能在储物箱或制作台旁换") : T("only inside the fortress", "只能在堡垒里换")) : g.SwitchTicks > 0 ? T("wait ", "冷却 ") + Mathf.CeilToInt(g.SwitchTicks / (float)hz) + T(" s", " 秒") : T("APPLY", "换上");
             var ar = new Rect(body.x + 16f, body.y + 478f, 268f, 34f);
             Panel(ar, canApply ? new Color(0.75f, 0.95f, 0.78f) : new Color(0.85f, 0.85f, 0.85f));
             GUI.Label(ar, button, inkCentre);
             if (GUI.Button(ar, GUIContent.none, GUIStyle.none) && canApply) { int n = core.WriteWear(gearBuf, text); sock.Send(gearBuf, n); }
-            string note = problem != null ? problem : core.GearResult != WearResult.Ok ? core.GearReason : "";
+            string note = problem != null ? problem : core.GearResult != WearResult.Ok ? ServerSays(core.GearReason) : "";
             if (note.Length > 0)
             {
                 var keep = ink.normal.textColor; ink.normal.textColor = ClayRed; bool wrap = ink.wordWrap; ink.wordWrap = true;
@@ -253,13 +302,13 @@ namespace StarStaker.P0c
                     Cell(r, "x" + g.Materials[k], T("mat", "材料"), Color.Lerp(Color.white, P0cApp.LootColor(rules.MaterialRarity[k]), 0.45f), out hover);
                     if (hover) detail = T("material: ", "材料：") + rules.Materials[k] + " x" + g.Materials[k] + T(" (right-click to drop the pile)", "（右键整堆扔在地上）");
                 }
-            // 这一局捡到的装备：每件占一格；它们也列在右边的清单里可以穿。右键：扔在脚下
+            // 背包里带着的装备（捡到的、在储物箱跟前从仓库拿出来的、试验箱领的临时装备；TPL-R150、R151、STN-R59）：每件占一格，不列在右边的仓库里。
+            // 点一下选中，下面的按钮穿上、放回仓库、扔掉（TPL-R170：手机、手柄也能用）；右键照旧直接扔在脚下
             for (int k = 0; k < core.PackGear.Length && cellIndex < 28; k++)
             {
-                int item = core.PackGear[k];
-                if (item >= rules.Equip.Catalogue.Length) continue;
+                string item = core.PackGear[k];
                 var r = bagCell(cellIndex++);
-                var it = OnlyItem(rules.Equip.Catalogue[item]);
+                var it = OnlyItem(item);
                 string top, bottom;
                 ItemLabel(rules, it, out top, out bottom);
                 if (Event.current.type == EventType.MouseDown && Event.current.button == 1 && r.Contains(Event.current.mousePosition))
@@ -267,17 +316,21 @@ namespace StarStaker.P0c
                     int nb = core.WriteDropGear(gearBuf, item); sock.Send(gearBuf, nb);
                     Event.current.Use();
                 }
-                Cell(r, top, bottom, Color.Lerp(Color.white, P0cApp.LootColor(rules.Equip.GearRarity(item)), 0.45f), out hover);
-                if (hover) detail = ItemDetail(rules, it) + T("   (picked up this match; right-click to drop)", "   （本局捡到；右键扔在地上）");
+                bool temp = k < core.PackTemp.Length && core.PackTemp[k];   // 试验箱领的临时装备：格子颜色不一样、第二行写“临时”，说明里写清楚（TPL-R166）
+                Color tint = packSel == k ? ClayAmber : PackOn(it, item) ? new Color(0.75f, 0.95f, 0.78f) : temp ? TempGearTint : Color.Lerp(Color.white, P0cApp.LootColor(EquipRules.RarityOf(item)), 0.45f);
+                if (Cell(r, top, temp ? T("temp", "临时") : bottom, tint, out hover)) packSel = packSel == k ? -1 : k;
+                if (hover) detail = (temp ? T("TEMPORARY gear from the trial box: ", "临时装备（试验箱领的，在背包里，走出装备制造中心就没了，放不进仓库）：") : T("carried: ", "背包里带着：")) + ItemDetail(rules, it) + T("   (click to pick it, then use the buttons below)", "   （点一下选中，再用下面的按钮）");
             }
+            if (packSel >= core.PackGear.Length) packSel = -1;
+            PackButtons(bag, g);
             for (; cellIndex < 28; cellIndex++) Panel(bagCell(cellIndex), new Color(0.9f, 0.9f, 0.9f)); // 空格子：以后的可使用道具放这里
-            GUI.Label(new Rect(bag.x + 14f, bag.y + 456f, 222f, 60f), (core.PackSlots > 0 ? T("used ", "已用 ") + core.PackUsed + " / " + core.PackSlots + T(" slots\n", " 格\n") : "") + T("Full: nothing more can be picked up.", "满了就捡不起来。右键扔在地上。"), ink);
+            GUI.Label(new Rect(bag.x + 14f, bag.y + 486f, 222f, 40f), (core.PackSlots > 0 ? T("used ", "已用 ") + core.PackUsed + " / " + core.PackSlots + T(" slots\n", " 格\n") : "") + T("Full: nothing more can be picked up.", "满了就捡不起来。右键扔在地上。"), ink);
 
             // ---------------- 右：仓库（怪物猎人式的道具箱：类别页签 + 分页的格子）----------------
             var box = new Rect(x0 + 570f, y0, 410f, 530f);
             Panel(box);
             GUI.Label(new Rect(box.x + 14f, box.y + 8f, 200f, 24f), T("ITEM BOX", "仓库"), inkBig);
-            GUI.Label(new Rect(box.x + 200f, box.y + 12f, 200f, 20f), InStation ? (g.CanSwitch ? T("at the storage box", "在储物箱旁") : T("change gear at the storage box in the public hall", "到公共大厅的储物箱旁才能换装备")) : g.CanSwitch ? T("in the fortress", "在堡垒里") : T("not activated out here: equip inside the fortress", "野外未充能激活：回堡垒才能装备"), ink);
+            GUI.Label(new Rect(box.x + 200f, box.y + 12f, 200f, 20f), InStation ? (g.CanSwitch ? T("gear can be changed here", "这里能换装备") : T("change gear at a storage box, a forge bench or the trial box", "到储物箱、制作台或试验箱旁才能换装备")) : g.CanSwitch ? T("in the fortress", "在堡垒里") : T("not activated out here: equip inside the fortress", "野外未充能激活：回堡垒才能装备"), ink);
             int[] tabs = { (int)GearSlot.Weapon, (int)GearSlot.Helmet, (int)GearSlot.Necklace, (int)GearSlot.Armor, (int)GearSlot.Gloves, (int)GearSlot.Legs, (int)GearSlot.Shoes };
             for (int t = 0; t < tabs.Length; t++)
             {
@@ -292,7 +345,7 @@ namespace StarStaker.P0c
             int pages = Mathf.Max(1, (shown.Count + perPage - 1) / perPage);
             gearPage = Mathf.Clamp(gearPage, 0, pages - 1);
             var wornNow = pending.Items[gearTab];
-            string wornText = wornNow != null ? OneItemText(wornNow) : "";
+            string wornText = wornNow != null ? EquipRules.TextOf(wornNow) : "";
             for (int i = 0; i < perPage; i++)
             {
                 var r = new Rect(box.x + 12f + (i % cols) * 77.5f, box.y + 74f + (i / cols) * 58f, 74f, 54f);
@@ -302,15 +355,14 @@ namespace StarStaker.P0c
                 string top, bottom;
                 ItemLabel(rules, it, out top, out bottom);
                 bool on = invSource[shown[n]] == wornText;
-                // 右键：把这一件扔在脚下（EQP-60，像暗黑那样直接丢在地上；触屏的操作以后统一设置）。穿着的那一件要先脱下
+                // 右键：把这一件从仓库拿进背包（TPL-R150、R151：仓库里的不在身边，带出去送人要先拿进背包、占一格；只在储物箱跟前。触屏的操作以后统一设置）。穿着的那一件要先脱下
                 if (Event.current.type == EventType.MouseDown && Event.current.button == 1 && r.Contains(Event.current.mousePosition))
                 {
-                    int drop = rules.Equip.CatalogueIndex(invSource[shown[n]]);
-                    if (drop >= 0 && !on) { int nb = core.WriteDropGear(gearBuf, drop); sock.Send(gearBuf, nb); }
+                    if (!on && CanStoreGear) { int nb = core.WriteMoveGear(gearBuf, invSource[shown[n]], true); sock.Send(gearBuf, nb); }
                     Event.current.Use();
                 }
                 if (Cell(r, top, bottom, on ? new Color(0.75f, 0.95f, 0.78f) : Color.white, out hover)) pending.Items[gearTab] = on ? null : it; // 点一下穿上（已经穿着的再点是脱下）
-                if (hover) detail = ItemDetail(rules, it) + (on ? T("   (on you)", "   （已穿上）") : T("   (click to put on; right-click to drop it on the ground)", "   （点一下穿上；右键扔在地上）"));
+                if (hover) detail = ItemDetail(rules, it) + (on ? T("   (on you)", "   （已穿上）") : (CanStoreGear ? T("   (click to put on; right-click to take it into the pack)", "   （点一下穿上；右键拿进背包）") : g.CanSwitch ? T("   (click to put on; the storage box is where gear goes into the pack)", "   （点一下穿上；拿进背包要到储物箱）") : InStation ? T("   (go to the storage box to put it on or take it along)", "   （到储物箱跟前才能穿上、拿进背包）") : T("   (go back to the fortress to put it on or take it along)", "   （回堡垒里才能穿上、拿进背包）")));
             }
             var pr = new Rect(box.x + 12f, box.y + 428f, 60f, 26f); var nr = new Rect(box.x + 338f, box.y + 428f, 60f, 26f);
             Panel(pr); GUI.Label(pr, "<", inkCentre); if (GUI.Button(pr, GUIContent.none, GUIStyle.none)) gearPage--;
@@ -320,20 +372,12 @@ namespace StarStaker.P0c
             // 底部一条：鼠标指着的那一件的说明
             var dr = new Rect(x0, y0 + 538f, 980f, 30f);
             Panel(dr);
-            GUI.Label(new Rect(dr.x + 12f, dr.y + 5f, dr.width - 24f, 20f), detail.Length > 0 ? detail : T("I closes this.  Click an item in the box to put it on, click a slot to take it off, then APPLY (inside the fortress only). Right-click drops an item on the ground.", "按 I 关闭。点仓库里的一件穿上，点身上的一件脱下，然后按“换上”（要在堡垒里）。右键把东西扔在地上，别人可以捡。"), ink);
-        }
-
-        /// <summary>一件装备单独的文本（与仓库清单里的写法相同）。</summary>
-        static string OneItemText(Item it)
-        {
-            var lo = new Loadout();
-            lo.Items[(int)it.Slot] = it;
-            return lo.ItemTexts()[0];
+            GUI.Label(new Rect(dr.x + 12f, dr.y + 5f, dr.width - 24f, 20f), detail.Length > 0 ? detail : T("C closes this.  Click an item in the box to put it on, click a slot to take it off, then APPLY (where gear can be changed). Right-click an item in the box to take it into the pack; click an item in the pack, then use the buttons under it.", "按 C 关闭。点仓库里的穿上、点身上的脱下，再按“换上”。储物箱旁右键仓库里的拿进背包；点背包里的选中再用下面的按钮。"), ink);
         }
 
         // ---- 触屏：副武器按钮与装备按钮（屏幕坐标，原点左下）----
         Rect SecondaryRect { get { float s = Screen.height * 0.16f; return new Rect(Screen.width - s * 3.75f, s * 0.35f, s, s); } }
-        Rect GearRect { get { float s = Screen.height * 0.10f; return new Rect(Screen.width - s * 1.3f, Screen.height - s * 3.2f, s, s); } }
+        Rect GearRect { get { float s = Screen.height * 0.10f; return new Rect(Screen.width - s * 1.3f, Screen.height * 0.5f - s * 0.5f, s, s); } }   // 背包键：贴在屏幕右侧正中（TPL-R171；避开右上角点不到的那一块，TPL-R142）
         Rect FlaskRect { get { float s = Screen.height * 0.13f; return new Rect(Screen.width - s * 4.6f, s * 1.9f, s, s); } }
         int secondaryTouch = -1; bool secondarySeen;
     }

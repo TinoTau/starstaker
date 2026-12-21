@@ -83,7 +83,7 @@ namespace StarStaker.Sim
         public static bool EntranceOpenFor(MatchRuleSet rules, Terrain t, int b, bool alive, BuildingDown down)
         {
             var mode = rules.Infiltration.Mode; var u = t.Fort.Units[b];
-            if (mode == InfiltrationMode.None || !alive || (down & BuildingDown.Destroyed) != 0) return false;
+            if (mode == InfiltrationMode.None || !alive || (down & (BuildingDown.Destroyed | BuildingDown.Constructing)) != 0) return false;   // 还在建的进不去：没建成不算数（STN-R72）
             if (u.InnerLevel == null && !rules.Infiltration.InstantForTest) return false;   // 没挂内部关卡进不去；测试开关“直接渗透成功”不用关卡
             if (mode == InfiltrationMode.Infiltrate && (down & BuildingDown.Infiltrated) != 0) return false;
             if (rules.Pve.HasNativeFort && !t.FortBuildingIsNative(b)) return false;   // 有土著堡垒的占领局：只有土著的建筑能渗透（第六十五节第四步）

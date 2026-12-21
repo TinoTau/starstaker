@@ -52,7 +52,7 @@ namespace StarStaker.P0c
         /// <summary>去一个有主人的产区。slot：哪一号（在轨道上挑的，可能是别人的——只能游历）；None 是自己选中的那一个（homeSlot，没选过就是最早得到的）。</summary>
         void FlyToZone(ZoneId slot, string modeKey)
         {
-            zoneWant = slot; pvpAbandoned = false; pvpAfterMsg = ""; pvpShowdownAt = -1f;
+            zoneWant = slot; pvpAbandoned = false; pvpAfterMsg = "";
             LeaveStationQuietly();
             BeginTravel(modeKey == "pvp" ? (pvpSide == "def" ? T("transport ship: back to your zone... into the command room: attackers are coming", "运输船：赶回产区……传送进指挥室：进攻方要来了")
                     : T("transport ship: through subspace... landing on the attackers' ground outside the fortress", "运输船：穿过亚空间……降落在堡垒外的进攻方落点"))
@@ -65,7 +65,7 @@ namespace StarStaker.P0c
         }
 
         bool travelJoining;   // 去产区：取产区数据的那一小段（取完了开始连，或者没取到回到出错的提示）
-        System.Collections.IEnumerator FlyJoin() { travelJoining = true; yield return JoinMyZone(); travelJoining = false; }
+        System.Collections.IEnumerator FlyJoin() { travelJoining = true; yield return JoinMyZone(); travelJoining = false; zoneBackNext = -1; }   // 没连上（joinMsg）：别让下一次不相干的连接以为是从游历开的 PvE
 
         /// <summary>这一局是坐运输船来的（游历产区）：船停在 Terrain.ShipLanding，走回船边或港口才能走（STN-R35）。</summary>
         /// <summary>占领无主产区时站在运输船旁（船边按 G 把背包里的素材都投进去，TPL-R20）。</summary>
@@ -73,12 +73,19 @@ namespace StarStaker.P0c
         // 占领无主产区的那一局（Pve.Ship）：船是场上一个打得着的单位，照单位画（有血条），不画停着的那艘、也没有上船的菜单
         bool CameByShip { get { return core.Rules != null && core.Rules.ArriveByShip && !core.Rules.Pve.Ship && core.Terrain != null && core.Terrain.ShipLandingKind != ShipLandingKind.None; } }
         /// <summary>自己的那艘船停在哪（STN-R51：各有各的船，只看得到自己的）：低空飞行时自己挑了落点就按挑的，否则是产区自动定的那一处。和服务器用的是同一个函数。</summary>
-        ShipSpot MyShip { get { return core.Terrain.SpotFor(new Vec2(landAt.x, landAt.y), landAt.x >= 0f); } }
+        ShipSpot MyShip
+        {
+            get
+            {
+                if (landNear && landAt.x >= 0f) { Vec2 near = core.Terrain.NearestLanding(new Vec2(landAt.x, landAt.y), StarStaker.Sim.Terrain.TestLandingReach); landAt = new Vector2(near.X, near.Z); landNear = false; }   // 测试开关：到了产区、有了场地才算得出来，算一次
+                return core.Terrain.SpotFor(new Vec2(landAt.x, landAt.y), landAt.x >= 0f);
+            }
+        }
         bool AtZoneShip { get { return CameByShip && core.Entity >= 0 && core.Alive && MyShip.Near(core.Predicted.Pos); } }
         bool AtZonePort { get { return CameByShip && core.Entity >= 0 && core.Alive && core.Terrain.AtPort(core.Predicted.Room, core.Predicted.Pos, core.Predicted.Y); } }
 
         /// <summary>人在自己产区的指挥室里、没站在储物箱和传送门跟前：可以在这里开一局主动 PvE（STN-R37）。</summary>
-        bool CanStartPveHere { get { return CameByShip && pveZone && zone != null && zone.Mine && InCommandRoom && CommandHint() == null; } }
+        bool CanStartPveHere { get { return CameByShip && pveZone && zone != null && zone.Mine && InCommandRoom && CommandHint() == null; } }   // 每一间指挥室都能开菜单（STN-R79）；第一间里站在储物箱、传送门跟前时 G 是用它们
 
         /// <summary>每帧：画停在落点的运输船（占位方块，和机库里的一样）。</summary>
         void RenderZoneShip()
@@ -94,13 +101,19 @@ namespace StarStaker.P0c
 
         /// <summary>
         /// 产区里的交互键 G：站在运输船边、或在港口里——坐船回空间站（STN-R35、R38）；
-        /// 在指挥室里——打开“开启主动 PvE 对局”的选择面板（STN-R37、R39），面板开着时 1 至 5 选文明等级、Z X C 选代打队友、回车开始、G 或 Esc 关上。
+        /// 在指挥室里——打开选择面板（STN-R37、R39）：开启主动 PvE 对局，或者管理这个产区（STN-R67.2），面板开着时 1 至 5 选文明等级、Z X C 选代打队友、回车开始、G 或 Esc 关上。
         /// </summary>
-        void ZoneShipKeys(UnityEngine.InputSystem.Keyboard kb)
+        void ZoneShipKeys(UnityEngine.InputSystem.Keyboard kb, bool interact)
         {
+            if (zoneDeskHere)   // 管理这个产区的面板（P0cApp.ZoneDesk.cs）：走出指挥室、再按 G、Esc 都关
+            {
+                if (!CanStartPveHere || interact || EscPressed(kb)) { zoneDeskHere = false; DeskClosed(); }
+                return;
+            }
             if (zonePveOpen)
             {
-                if (!CanStartPveHere || kb.gKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame) { zonePveOpen = false; return; }
+                if (!CanStartPveHere || interact || EscPressed(kb)) { zonePveOpen = false; return; }
+                if (kb == null) return;   // 触屏：面板里的选项点按钮
                 if (kb.digit1Key.wasPressedThisFrame) pveCiv = 1; else if (kb.digit2Key.wasPressedThisFrame) pveCiv = 2; else if (kb.digit3Key.wasPressedThisFrame) pveCiv = 3;
                 else if (kb.digit4Key.wasPressedThisFrame) pveCiv = 4; else if (kb.digit5Key.wasPressedThisFrame) pveCiv = 5;
                 if (kb.zKey.wasPressedThisFrame) pveMates = 0; else if (kb.xKey.wasPressedThisFrame) pveMates = 1; else if (kb.cKey.wasPressedThisFrame) pveMates = 3;
@@ -110,22 +123,37 @@ namespace StarStaker.P0c
             if (zoneShipOpen)
             {
                 // 在运输船里（STN-R40）：1 低空、2 进入行星轨道、3 快速回到空间站；G 或 Esc 下船
-                if (!(AtZoneShip || AtZonePort) || kb.gKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame) { zoneShipOpen = false; return; }
+                if (!(AtZoneShip || AtZonePort) || interact || EscPressed(kb)) { zoneShipOpen = false; return; }
+                if (kb == null) return;   // 触屏：面板里的选项点按钮
                 if (kb.digit1Key.wasPressedThisFrame && landedSlot.Valid) { zoneShipOpen = false; SpaceFromZone(true); return; }
                 if (kb.digit2Key.wasPressedThisFrame) { zoneShipOpen = false; SpaceFromZone(); return; }
                 if (kb.digit3Key.wasPressedThisFrame) { zoneShipOpen = false; LeaveMatch(); }
                 if (kb.digit4Key.wasPressedThisFrame && CanClaimHere) { zoneShipOpen = false; StartCoroutine(ClaimZone()); }
                 return;
             }
-            if (!kb.gKey.wasPressedThisFrame) return;
+            if (!interact) return;
             if (AtZoneShip || AtZonePort) zoneShipOpen = true;   // 按 G 是进入运输船，再选去哪（STN-R40）
             else if (CanStartPveHere) zonePveOpen = true;
+        }
+
+        /// <summary>从自己产区的游历里开的 PvE：离开时回到哪一种玩法（游历的那个 ModeKeys 序号；-1 不是这样开的）。zoneBackNext 是下一次连接要带上的。</summary>
+        int zoneBackMode = -1, zoneBackNext = -1;
+
+        /// <summary>离开从产区游历里开的 PvE（STN-R87）：断开，照原来进游历的那条路回同一个产区（船停在原来的落点）。</summary>
+        void BackToZoneVisit()
+        {
+            int back = zoneBackMode; zoneBackMode = -1;
+            SaveStats(); NetClose(); phase = Phase.Menu; status = "";
+            BeginTravel(T("back to your zone", "回到自己的产区游历"));
+            mode = back; pveCase = 0; playingLevel = null; joinMsg = "";
+            StartCoroutine(FlyJoin());
         }
 
         /// <summary>从自己产区的指挥室开一局主动 PvE（按面板里选的文明等级、代打队友）：断开游历，照“我的产区开 PvE”那条路连。</summary>
         void StartZonePve()
         {
             zonePveOpen = false;
+            zoneBackNext = mode;   // 打完、点 leave：回到这个产区的游历（STN-R87“从自己产区开的 PvE 离开是回产区进行游历”）
             SaveStats(); NetClose(); phase = Phase.Menu; status = "";
             BeginTravel(T("command room: starting a PvE match in your zone", "指挥室：在自己的产区开启主动 PvE 对局"));
             mode = System.Array.IndexOf(ModeKeys, "pve"); pveZone = true; pveCase = 0; playingLevel = null; joinMsg = "";
@@ -137,9 +165,12 @@ namespace StarStaker.P0c
         {
             if (!CameByShip) return;
             ClayStyles();
+            if (groundPlacer != null) { GroundPlaceHud(w, h); return; }
+            FriendBuildHud(w, h);   // 在好友的产区里：“帮好友建造”（STN-R72.1）
+            if (zoneDeskHere && CanStartPveHere) { if (ZoneDeskGui(w, h)) zoneDeskHere = false; return; }
             if (zonePveOpen && CanStartPveHere)
             {
-                var box = new Rect(w * 0.5f - 230f, h * 0.5f - 120f, 460f, 240f);
+                var box = new Rect(w * 0.5f - 230f, h * 0.5f - 120f, 460f, 288f);
                 Panel(box);
                 GUI.Label(new Rect(box.x, box.y + 8f, box.width, 24f), T("start a PvE match in your zone", "在自己的产区开启主动 PvE 对局"), inkCentre);
                 GUI.Label(new Rect(box.x + 20f, box.y + 40f, 200f, 22f), T("civilisation level (keys 1-5)", "文明等级（按 1 至 5）"), ink);
@@ -151,6 +182,8 @@ namespace StarStaker.P0c
                     if (GUI.Toggle(new Rect(box.x + 20f + k * 140f, box.y + 128f, 136f, 30f), pveMates == counts[k], (pveMates == counts[k] ? "● " : "") + names[k], GUI.skin.button) && pveMates != counts[k]) pveMates = counts[k];
                 if (GUI.Button(new Rect(box.x + 20f, box.y + 180f, 270f, 40f), T("START (Enter)", "开始（回车）"))) StartZonePve();
                 if (GUI.Button(new Rect(box.x + 300f, box.y + 180f, 140f, 40f), T("cancel (G / Esc)", "取消（G 或 Esc）"))) zonePveOpen = false;
+                // 管理当前这个产区（STN-R67.2“在产区指挥室里只能管理当前产区”）
+                if (GUI.Button(new Rect(box.x + 20f, box.y + 230f, 420f, 40f), T("MANAGE THIS ZONE (repair, power, build)", "管理这个产区（维修、供电、建造）"))) OpenZoneDeskHere();
                 return;
             }
             if (zoneShipOpen && (AtZoneShip || AtZonePort))
@@ -180,9 +213,9 @@ namespace StarStaker.P0c
                 : mine == ShipLandingKind.Wild ? T(" (the zone is built up: parked in the swamp at its edge)", "（产区建满了：停在边上的沼泽森林里）") : "";
             string tip = AtZoneShip ? T("G: board the transport ship", "G：进入运输船") + where
                 : AtZonePort ? T("port: G boards the transport ship", "港口：G 进入运输船")
-                : CanStartPveHere ? T("G: start a PvE match here (choose the settings)", "G：在这里开启主动 PvE 对局（先选设置）") : null;
+                : CanStartPveHere ? T("G: command room menu (start a PvE match, manage this zone)", "G：指挥室菜单（开启主动 PvE 对局、管理这个产区）") : null;
             if (tip == null) return;
-            var r = new Rect(w * 0.5f - 260f, h - 190f, 520f, 30f);
+            var r = TipRect(520f, h);
             Panel(r); GUI.Label(r, tip, inkCentre);
         }
     }

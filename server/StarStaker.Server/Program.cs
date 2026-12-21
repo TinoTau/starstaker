@@ -6,7 +6,7 @@
 //   /p0c-result   客户端上传测量结果（POST），存到 results/
 //   /account/register、/account/login   注册、登录（POST，JSON：name、password）；登录返回令牌（V0.27.0）
 //   /telemetry    客户端上报对局之外的活动（POST，带令牌；记录种类见 StarStaker.Telemetry/Schema.cs）
-//   /levels       玩家关卡（ARC-R186）：POST 上传（查询串带身份 player= 或 token=，正文是 LevelUpload.Pack 的写法；核对通关录像后才收）；
+//   /levels       玩家关卡（ARC-R186）：POST 上传（要登录，正文是 LevelUpload.Pack 的写法；核对通关录像后才收）；
 //                 GET 列出全部（纯文本，一关一行，制表符隔开：编号、横版 side 或箱庭 box、是不是自己传的 mine 或 -、名字、
 //                 游玩次数、通关次数、点赞数、单人最快用时秒数（没有为 -）——ARC-R192、R195）
 //   /vehicles     玩家的载具（ARC-R249）：POST 存一辆（带身份，正文是蓝图文本；验证不过不收），回“ok 编号”；GET 自己存过的（编号、名字）；
@@ -17,7 +17,7 @@
 //                 多退少补，素材从仓库扣；回新的产区（ZoneState）。PvE、产区闲逛、渗透测试的房间用 zone=mine 进自己的产区
 //   /exchange     全服共用的交易所（ARC-R339、R340）：GET 现在挂着的单（一行一笔：order 编号 素材 份数 单价 mine|other）；POST /exchange/sell?material=&count=&price= 挂单卖（素材从仓库进挂单）；
 //                 POST /exchange/buy?material=&count= 从最低价的开始买；POST /exchange/cancel?id= 撤单；POST /exchange/test-data 测试用：加一些货币、放几笔不同价钱的挂单（ARC-R342）
-//   /zone/repair  POST 用仓库里的素材修自己的堡垒，不够的用货币去交易所买（ARC-R330、R339）；/zone/autorepair?on=1|0 结算后自动修；/zone/test-materials 测试用：每种素材加一批（ARC-R331）
+//   /zone/repair  POST 用仓库里的素材修自己的堡垒，不够的用货币去交易所买（ARC-R330、R339）；/zone/autorepair?on=1|0 结算后自动修；/zone/power?plan= 供电计划（哪几栋关着、断电的先后，STN-R67 第 3 步）；/zone/test-materials 测试用：每种素材加一批（ARC-R331）；/zone/rename?name= 给自己的产区起名字（STN-R70；空的是不起名）
 //   /vehicles/编号、/forts/编号  DELETE 删掉自己存的一份；同一个人同一个名字再存，新的换掉旧的（ARC-R337）
 //   /levels/编号  GET 这一关的蓝图文本（客户端按它造出同一份规则集，再用 /ws?mode=level&level=编号 进房间）；
 //                 DELETE 删关（只有上传者，带身份；ARC-R194）
@@ -104,9 +104,18 @@ static partial class Program
         host.VehicleSource = id => vehicles != null ? vehicles.Blueprint(id) : null;   // 对局里造载具（ARC-R250）：玩家存过的载具从这里取
         // 对局里当场建造（TPL-R15、R21、R24）：只能用自己存的堡垒；进场时把自己的仓库带进对局
         host.FortSource = (who, id) => forts != null ? forts.BlueprintOf(id, who) : null;
+        // 面对面交易（STN-R72.4）：素材和钱两个人的在同一笔里动；被对方屏蔽的人发不了
+        host.TradeCommit = (a, giveA, b, giveB) => estates == null ? "this server keeps no warehouses" : estates.Trade(a, giveA.Materials, giveA.Coins, b, giveB.Materials, giveB.Coins);
+        host.TradeBlocked = (from, to) => accounts != null && accounts.Blocks(to, from);
+        // 蓝图试验场的拼装台（STN-R61、R86）：每人每种一份草稿存服务器（载具存在载具的库里）；旁观时好友优先
+        host.DraftLoad = (who, kind) => kind == AssemblyKind.Vehicle && vehicles != null ? vehicles.Draft(who) : null;
+        host.DraftSave = (who, kind, text) => { if (kind == AssemblyKind.Vehicle && vehicles != null) vehicles.SetDraft(who, text, DateTime.UtcNow); };
+        host.AreFriends = (a, b) => accounts != null && accounts.AreFriends(a, b);
+        host.FieldCarPay = (who, cost) => estates == null ? "this server keeps no warehouses" : estates.TakeMaterials(who, cost, rules.Materials);   // 游历里随地拼的车变成车时一次扣（STN-R93.2）
         // 进局时冻结仓库（TPL-R59）：押在别的对局里的带不进来（这一局能花的只有投进船里的）
         host.WarehouseSource = who => estates == null ? null : estates.HoldWarehouse(who, host) ?? new int[rules.Materials.Length];
         host.WarehouseRelease = who => WarehouseLocks.Release(who, host);
+        host.WarehouseHold = who => WarehouseLocks.Hold(who, host);
         return host;
     }
 
@@ -221,7 +230,7 @@ static partial class Program
             {
                 if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
                 Room room; string who; Vec2 land; bool lands;
-                try { who = IdentityOf(ctx.Request.Query); lands = LandingPick(ctx.Request.Query, out land); lock (gate) room = RoomFor(ctx.Request.Query); }
+                try { who = IdentityOf(ctx); lands = LandingPick(ctx.Request.Query, out land); bool near = LandingNear(ctx.Request.Query); lock (gate) { room = RoomFor(ctx.Request.Query, who); if (near) land = room.Host.Sim.Terrain.NearestLanding(land, Terrain.TestLandingReach); } }
                 catch (Exception e) when (e is ArgumentException || e is FormatException || e is InvalidOperationException)
                 {
                     Console.WriteLine("room refused (" + ctx.Request.QueryString + "): " + e.Message);
@@ -260,39 +269,11 @@ static partial class Program
                 await ctx.Response.WriteAsync(json);
                 return;
             }
-            if ((path == "/account/register" || path == "/account/login") && ctx.Request.Method == "POST")
-            {
-                ctx.Response.ContentType = "application/json";
-                string source = ctx.Connection.RemoteIpAddress != null ? ctx.Connection.RemoteIpAddress.ToString() : "?";
-                if (!accounts.Allow(source, DateTime.UtcNow)) { ctx.Response.StatusCode = 429; await ctx.Response.WriteAsync("{\"error\":\"too many attempts, wait a minute\"}"); return; }
-                System.Text.Json.JsonDocument doc = await ReadJson(ctx, 4096);
-                if (doc == null) return;
-                using (doc)
-                {
-                    System.Text.Json.JsonElement n, pw;
-                    string name = doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object && doc.RootElement.TryGetProperty("name", out n) && n.ValueKind == System.Text.Json.JsonValueKind.String ? n.GetString() : null;
-                    string password = doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object && doc.RootElement.TryGetProperty("password", out pw) && pw.ValueKind == System.Text.Json.JsonValueKind.String ? pw.GetString() : null;
-                    if (path == "/account/register")
-                    {
-                        long id;
-                        string bad = accounts.Register(name, password, out id);
-                        if (bad != null) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync("{\"error\":" + System.Text.Json.JsonSerializer.Serialize(bad) + "}"); return; }
-                        await ctx.Response.WriteAsync("{\"account\":" + id + "}");
-                    }
-                    else
-                    {
-                        string token = accounts.Login(name, password, DateTime.UtcNow);
-                        if (token == null) { ctx.Response.StatusCode = 401; await ctx.Response.WriteAsync("{\"error\":\"wrong account name or password\"}"); return; }
-                        await ctx.Response.WriteAsync("{\"token\":\"" + token + "\"}");
-                    }
-                }
-                return;
-            }
             if (path == "/telemetry" && ctx.Request.Method == "POST")
             {
                 ctx.Response.ContentType = "application/json";
-                string auth = ctx.Request.Headers["Authorization"].ToString();
-                long account = accounts.AccountOf(auth.StartsWith("Bearer ", StringComparison.Ordinal) ? auth.Substring(7) : null, DateTime.UtcNow);
+                string token = TokenOf(ctx); AccountInfo me = token != null ? accounts.Lookup(token, DateTime.UtcNow) : null;   // AccountApi.cs
+                long account = me != null ? me.Id : 0;
                 if (account == 0) { ctx.Response.StatusCode = 401; await ctx.Response.WriteAsync("{\"error\":\"log in first\"}"); return; }
                 System.Text.Json.JsonDocument doc = await ReadJson(ctx, 16384);
                 if (doc == null) return;

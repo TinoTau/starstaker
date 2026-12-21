@@ -117,6 +117,8 @@ namespace StarStaker.Sim
         public float RepairPriceScale = 1f;      // R325 按零件价钱的比例修：修回 x 成花价钱的 x 成 × 这个倍数（占位 1）
         /// <summary>开局时每栋的耐久（R324 打坏多少留多少）：逗号分隔，按建筑编号，0 到 1；空的是全满。服务器按产区存着的填（ZoneRepair.PerBuilding）。</summary>
         public string StartHealth = "";
+        /// <summary>产区的供电计划（STN-R67 第 3 步：哪几栋关着、断电的先后；写法见 ZonePower.cs）。空的是没有计划：和以前逐项相同。服务器按产区存着的填。</summary>
+        public string PowerPlan = "";
         /// <summary>
         /// 土著的那几块零件（TPL-R55：进攻占领有土著堡垒的无主产区）：布局里排在最前面的这么多块是土著堡垒的，玩家当场建的接在后面。
         /// 用到这几块零件的建筑归土著（Terrain.FortBuildingIsNative）；0 是整座都归守方玩家（别的对局都是 0）。
@@ -363,7 +365,7 @@ namespace StarStaker.Sim
         public float TripSec = 4f, TripGrow = 1.5f;   // 占位：腿被打倒一次倒地几秒；之后这条腿的门槛乘这么多（ARC-R473）
         public float PartScale = 1f;          // 部位破坏、断裂要累计的量再乘这么多（平时是 1；测试情况里调小，几刀就破，好看护甲掉落与断尾）
         public float GripSpeed = 8f;          // 占位：首领身上的方块一下动得比这快（米每秒），站在上面的带不住、留在原地（ARC-R517）；平常走路每秒 3 米、转身每秒 90 度带得住
-        public float GroundedWithin = 0.4f;
-        public float StrikeFromHeight = 4f;   // 占位：招式打不打得到，看从首领身体这么高的地方到目标之间有没有东西挡着（外墙 6 米高，挡得住）   // 占位：脚离地面不超过这么多算“踩在地上”（踩踏的震波只打这样的；跳起来躲得开）
+        public float GroundedWithin = 0.4f;   // 占位：脚离地面不超过这么多算“踩在地上”（踩踏的震波只打这样的；跳起来躲得开）
+        public float StrikeFromHeight = 4f;   // 占位：招式打不打得到，看从首领身体这么高的地方到目标之间有没有东西挡着（外墙 6 米高，挡得住）
     }
 }

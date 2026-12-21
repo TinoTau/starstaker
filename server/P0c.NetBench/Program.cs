@@ -14,6 +14,7 @@ using System.Diagnostics;
 
 static class Program
 {
+    static string cookie;
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
@@ -29,6 +30,8 @@ static class Program
             else if (a == "--lagcomp") { lagComp = float.Parse(v, CultureInfo.InvariantCulture); i++; }
             else if (a == "--datagram") datagram = true;
             else if (a == "--connect") { connect = v; i++; }
+            else if (a == "--cookie") { cookie = v; i++; }
+            else if (a == "--zone-file") { var zs = ZoneState.Parse(File.ReadAllText(v)); Forts.RegisterZone(zs.Layout, ZoneState.Rules(zs.Landform, zs.Seed), true); i++; }   // 和 --connect 一起游历一个产区：先把 GET /zone 拿到的那一份登记上（真客户端进房间前做的事）                // 和 --connect 一起：带上登录的 cookie（名字=值），进要登录的房间（游历自己的产区等）
             else if (a == "--rtc") rtc = true;
             else if (a == "--tier") { tierArg = int.Parse(v) - 1; i++; }
             else if (a == "--nolead") lead = false;
@@ -97,6 +100,7 @@ static class Program
         var core = bot.Core;
         using (var ws = new ClientWebSocket())
         {
+            if (cookie != null) ws.Options.SetRequestHeader("Cookie", cookie);
             await ws.ConnectAsync(new Uri(url), CancellationToken.None);
             var clock = Stopwatch.StartNew();
             var gate = new object();
@@ -170,6 +174,11 @@ static class Program
             + "  |  snapshot gap p95 " + NetMetrics.Pct(m.SnapGapMs, 0.95).ToString("F0") + "  max " + NetMetrics.Pct(m.SnapGapMs, 1.0).ToString("F0")
             + "  |  frozen " + (m.RenderSamples > 0 ? 100.0 * m.RenderStarved / m.RenderSamples : 0).ToString("F2") + "%");
         Console.WriteLine("shots " + m.Shots + "  agree " + m.ShotAgree + "  client-only " + m.ShotClientOnly + "  server-only " + m.ShotServerOnly + "  |  kills " + m.Kills + "  deaths " + m.Deaths);
+        if (core.BuildPaceSeq > 0 || core.FortLayoutSeq > 0)
+        {
+            int building = 0; foreach (int l in core.BuildLeft) if (l > 0) building++;
+            Console.WriteLine("fortress layouts received " + core.FortLayoutSeq + "  |  build progress messages " + core.BuildPaceSeq + "  |  buildings under construction at the end " + building + " of " + (core.Terrain != null ? core.Terrain.FortBuildings : 0));
+        }
         if (core.Rejected != 0) Console.WriteLine("REJECTED by the server: " + core.RejectText);
         bool ok = recvError == null && core.Rejected == 0 && core.Welcomed && m.Snapshots > seconds * 20 && core.Entity >= 0 && (!rtc || dcIn > seconds * 15);
         Console.WriteLine(ok ? "RESULT: OK" : "RESULT: FAIL");

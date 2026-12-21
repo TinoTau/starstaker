@@ -155,6 +155,8 @@ namespace StarStaker.Sim.Net
                     break;
                 }
                 case Proto.CBuild: ReceiveBuild(s, ref r, nowMs); break;
+                case Proto.CTrade: ReceiveTrade(s, ref r, nowMs); break;
+                case Proto.CAssembly: ReceiveAssembly(s, ref r, nowMs); break;
                 case Proto.CBuildVehicle:
                 {
                     // 对局里造载具（ARC-R250）：按编号向宿主要蓝图（服务器存的，VehicleSource），加成这一局的一个单位（新的就把蓝图发给所有人），再让模拟去造
@@ -164,16 +166,7 @@ namespace StarStaker.Sim.Net
                     string text = VehicleSource != null ? VehicleSource(id) : null;
                     int unit = -1;
                     // 能造的人才往这一局里加单位、发给所有人；一局里蓝图的种数也有上限（代码审查 2026-12-14 A3）
-                    if (text != null && Sim.MayBuildVehicles(s.Entity))
-                    {
-                        var bp = Blueprint.Parse(text);
-                        string cid = bp.ContentId(); int designs = 0; bool known = false;
-                        foreach (var u in Rules.Units) if (u.Vehicle != null && u.Form == 0) { designs++; if (u.Vehicle.ContentId() == cid) known = true; }
-                        if (!known && designs >= Rules.Vehicles.MaxDesigns) { Sim.SubmitBuildVehicle(s.Entity, -1); break; }
-                        int before = Rules.Units.Length;
-                        unit = Rules.AddVehicleUnit(bp);
-                        if (unit >= before) for (int k = 0; k < sessionList.Count; k++) SendVehicleDef(sessionList[k], unit, nowMs);
-                    }
+                    if (text != null && Sim.MayBuildVehicles(s.Entity)) unit = VehicleUnitFor(Blueprint.Parse(text), nowMs);   // 种数到上限是 -1（ArenaHost.Assembly.cs）
                     Sim.SubmitBuildVehicle(s.Entity, unit);   // 没有这辆（unit -1）也交给模拟：它发“造不了”的事件
                     break;
                 }
@@ -194,9 +187,12 @@ namespace StarStaker.Sim.Net
                     var result = Sim.TryWear(s.Entity, lo, out why);
                     if (result == WearResult.Ok)
                     {
-                        // 换成了：这一身就是他存着的那一身，下一次对局直接用（EQP-69）
-                        s.Saved = Sim.Worn[Sim.SlotOf[s.Entity]]; s.Unit = Sim.E[s.Entity].Unit;
-                        if (LoadoutChanged != null) LoadoutChanged(s.Id, s.Saved.ToString());
+                        // 换成了：这一身就是他存着的那一身，下一次对局直接用（EQP-69）。身上有试验箱领的临时装备时不存：那不是他的（TPL-R156）
+                        if (!Sim.WearsTrialGear(s.Entity))
+                        {
+                            s.Saved = Sim.Worn[Sim.SlotOf[s.Entity]]; s.Unit = Sim.E[s.Entity].Unit;
+                            if (LoadoutChanged != null) LoadoutChanged(s.Id, s.Saved.ToString());
+                        }
                     }
                     SendGear(s, result, why, false, nowMs);
                     break;
@@ -231,15 +227,25 @@ namespace StarStaker.Sim.Net
                     if (s.Entity >= 0) Sim.SubmitColumnChoice(s.Entity, choice);   // 算不算数由模拟判（没在等他选就不理）
                     break;
                 }
-                case Proto.CDropGear:
+                case Proto.CBag:
                 {
-                    int what = r.U8(), item = r.U16();
+                    int what = r.U8();
+                    if (what > 3) throw new ProtocolException("bag message names kind " + what + "; allowed 0 (drop gear), 1 (drop material), 2 (take into the pack), 3 (put back in the storage)");
+                    if (what == 1)
+                    {
+                        int material = r.U16();
+                        r.Done();
+                        if (s.Entity < 0 || !Sim.GrowthOn) return;
+                        if (material >= Sim.Rules.Materials.Length) throw new ProtocolException("drop message names material " + material + "; there are " + Sim.Rules.Materials.Length);
+                        Sim.SubmitDropMaterial(s.Entity, material);
+                        break;
+                    }
+                    string gear = r.Str();
                     r.Done();
-                    if (what > 1) throw new ProtocolException("drop message names kind " + what + "; allowed 0 (gear) or 1 (material)");
                     if (s.Entity < 0 || !Sim.GrowthOn) return;
-                    int limit = what == 0 ? Sim.Rules.Equip.Catalogue.Length : Sim.Rules.Materials.Length;
-                    if (item >= limit) throw new ProtocolException("drop message names " + (what == 0 ? "item " : "material ") + item + "; there are " + limit);
-                    if (what == 0) Sim.SubmitDropGear(s.Entity, item); else Sim.SubmitDropMaterial(s.Entity, item);
+                    int item = Sim.Rules.Equip.CatalogueIndex(gear);   // 不在这一局的装备表里：他没有这一件，不理（有没有、扔不扔得了由模拟判）
+                    if (item < 0) return;
+                    if (what == 0) Sim.SubmitDropGear(s.Entity, item); else Sim.SubmitMoveGear(s.Entity, item, what == 2);
                     break;
                 }
                 case Proto.CUseElement:

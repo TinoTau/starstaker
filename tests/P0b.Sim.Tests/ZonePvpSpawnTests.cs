@@ -92,11 +92,13 @@ namespace StarStaker.Sim.Tests
             Assert.Empty(s.Terrain.SafeRings); Assert.True(s.Terrain.SafeZonesEnded);
             Assert.Equal(0, s.E[a].M.SafeLeft); Assert.Equal(0, s.E[d].M.SafeLeft);
             Assert.Equal(0f, s.Terrain.CommandSafeSec);
+            Assert.InRange(s.ShowdownTicksLeft, 8 * r.TickHz, 10 * r.TickHz);   // 决战还剩多少（进决战一秒多了）（下发给客户端的那个数）
             // 还差一点到点：没结束；到点：守方赢（两边都还活着）
             for (int k = 0; k < 8 * r.TickHz; k++) s.Step();
-            Assert.False(s.Ended);
+            Assert.False(s.Ended); Assert.InRange(s.ShowdownTicksLeft, 1, 2 * r.TickHz);
             for (int k = 0; k < 3 * r.TickHz; k++) s.Step();
             Assert.True(s.Ended); Assert.Equal(PvePhase.Won, s.Phase); Assert.Equal(r.Pve.Defenders, s.Winner);
+            Assert.Equal(WinReason.TimeUp, s.WonBy); Assert.Equal(0, s.ShowdownTicksLeft);
             Assert.True(s.E[a].Alive && s.E[d].Alive);
         }
     }

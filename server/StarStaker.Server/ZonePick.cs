@@ -21,9 +21,11 @@ static partial class Program
         public ZoneId Slot = ZoneId.None;
         /// <summary>选堡垒的那一条调参（放在所有调参的最后）、别的调参（损伤、带进去的素材）。</summary>
         public string FortSet; public List<string> Sets = new List<string>();
+        /// <summary>有主人的产区里还在建的（STN-R72.2）：立着的那一座、每块零件的耐久、每块零件还要多少秒建成（都建好了是 null）。游历的房间一开就按它摆成在建的。</summary>
+        public ZoneState Building;
     }
 
-    static ZonePick PickZone(IQueryCollection q, MatchEntry entry)
+    static ZonePick PickZone(IQueryCollection q, MatchEntry entry, string who)
     {
         var zp = new ZonePick();
         bool pve = entry.ZonePve && entry.Key == "pve", visit = entry.Key == "visit", pvp = entry.Key == "pvp";
@@ -33,7 +35,7 @@ static partial class Program
         {
             if (!entry.ZoneSwappable) throw new ArgumentException("fort= goes with mode=pve, visit or infiltration");   // 产区闲逛（安保测试）、渗透测试也能用玩家的堡垒：进它挂的内部关卡
             string id = q["fort"].ToString();
-            string text = forts.Usable(id, IdentityOf(q));   // 自己存的（不合规的开不了局：下面登记时报缺什么）或别人分享的（TPL-R53）
+            string text = forts.Usable(id, who);   // 自己存的（不合规的开不了局：下面登记时报缺什么）或别人分享的（TPL-R53）
             if (text == null) throw new ArgumentException("there is no saved fortress '" + id + "'");
             zp.FortSet = "Pve.Fort.Layout=" + Forts.Register(Blueprint.Parse(text), MatchRuleSet.Create("pve-zone"));
         }
@@ -44,8 +46,7 @@ static partial class Program
         {
             if (!entry.ZoneSwappable) throw new ArgumentException("zone= goes with mode=pve, visit or infiltration");
             if (zp.FortSet != null || zp.Landform != null) throw new ArgumentException("zone= brings its own fortress and landform: leave out fort= and landform=");
-            string who = IdentityOf(q);
-            if (who == null) throw new ArgumentException("zone= needs who you are: player=... or token=...");
+            if (who == null) throw new ArgumentException("zone= needs who you are: log in first");
             // 哪一号：写“星球名:编号”；mine 是这个人最早得到的那一个
             if (q["zone"].ToString() == "mine")
             {
@@ -69,12 +70,18 @@ static partial class Program
                 var per = ZoneRepair.PerBuilding(z.Layout, z.Health);
                 if (per != null) zp.Sets.Add("Pve.Fort.StartHealth=" + ZoneRepair.ListText(per));
             }
+            // 地主的供电计划带进对局（STN-R67 第 3 步）：哪几栋关着、断电的先后。游历里不供电，不带
+            if ((pve || pvp) && z.Layout.Parts.Length > 0 && !string.IsNullOrEmpty(z.Power)) zp.Sets.Add("Pve.Fort.PowerPlan=" + z.Power);
+            // 游历、守自己产区的 PvE：还在建的照存着的进度接着建（没人在场的时候时间也照走）。产区 PvP 开打时在建的按建成算（PvP 没有仓库、不能建造，TPL-R34）
+            if ((visit || pve) && z.Building) zp.Building = z;
             // PvE：仓库带进对局是每个人进场时带自己的（ArenaHost.BringWarehouse，TPL-R34、R35），不再按产区另带一份维修素材
             if (pve)
             {
                 // 一局打完回大厅再开下一局：房间的规则集是开房时按产区定的（损伤、带进去的素材），自动再开一局会用过时的（Claude 先定）。
                 // 空地产区也一样（审查 D4：原来只在有堡垒时关掉，空地产区 20 秒后再开一局，不摆回留下的机器人和车，打完把它们冲掉）
                 zp.Sets.Add("Pve.RematchAfterSec=0");
+                // 守自己产区的主动 PvE 里也能当场建造（STN-R72“在pve对局中，多个玩家可以快速建造外墙和功能设施”）：占领局现成的那一套——一栋一栋、各花各的仓库（TPL-R21）
+                zp.Sets.Add("Pve.Build.Enabled=true");
             }
             // 里面还没建堡垒的产区（ARC-R320）：没有堡垒地打，时间到算失败（ARC-R322）；游历就是一片空地
             if (visit && z.Layout.Parts.Length == 0) zp.Sets.Add("Infiltration.Mode=None");   // 空地：没有建筑，也就没有入口可进（和没有主人的空地一样，Battlefield.ZoneStep）

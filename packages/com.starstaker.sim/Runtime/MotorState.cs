@@ -10,7 +10,11 @@ namespace StarStaker.Sim
         public byte Warps;             // 被传送装置送走过几次（0..WarpMask，到头从 0 再数）：只有服务器改。客户端校正时据此认出“是服务器把我送走的”，不算预测错了
         public const int WarpMask = 31; // 线上占 5 位（和几个开关挤在一个字节里）
         public Vec2 Pos, Vel;
-        public float Facing;
+        public float Facing;           // 朝哪：人是瞄准的方向；蓝图搭的载具是车头（STN-R96.1“车头会转”，Motor.Drive.cs）
+        public float Speed;            // 蓝图搭的载具的车速（米每秒，正是往前、负是倒车）；人用不到，一直是 0
+        public Lay Lay;                // 蓝图搭的载具的倒向（STN-R96 车会翻，VehicleLay.cs）；人一直是 Upright
+        public byte FlipLeft;          // 正在翻倒：还剩几个 tick（这期间开不了，炮照样打）
+        public byte UpDir, UpTaps, UpStick;   // 变形以后翻倒了按方向键爬起来（STN-R102.3）：按的哪个方向、按了几下、上一步摇杆在哪个方向（255 为没推）
         public int DodgeCd, InvulnLeft, DashLeft, AttackCd, SafeLeft;
         public int StallLeft, LungeCd; // 出手后的停顿；突进冷却
         public Vec2 DashDir;
@@ -63,7 +67,7 @@ namespace StarStaker.Sim
             float errY = a.Y - b.Y;
             posErr = (float)Math.Sqrt(shape.Delta(a.Pos, b.Pos).LenSq + errY * errY);
             return posErr <= posEps
-                && a.Vel.X == b.Vel.X && a.Vel.Z == b.Vel.Z && a.Facing == b.Facing
+                && a.Vel.X == b.Vel.X && a.Vel.Z == b.Vel.Z && a.Facing == b.Facing && a.Speed == b.Speed && a.Lay == b.Lay && a.FlipLeft == b.FlipLeft && a.UpDir == b.UpDir && a.UpTaps == b.UpTaps && a.UpStick == b.UpStick
                 && a.DodgeCd == b.DodgeCd && a.InvulnLeft == b.InvulnLeft && a.DashLeft == b.DashLeft && a.AttackCd == b.AttackCd && a.SafeLeft == b.SafeLeft
                 && a.StallLeft == b.StallLeft && a.LungeCd == b.LungeCd
                 && a.DashDir.X == b.DashDir.X && a.DashDir.Z == b.DashDir.Z && a.DashSpeed == b.DashSpeed
@@ -93,6 +97,7 @@ namespace StarStaker.Sim
         public int Finisher;   // 这一击是终结技：消耗了几层势能
         public float Charge01; // 这次重击的蓄力程度 0..1
         public bool Flipped; // 本 tick 越过了壳体的轴心
+        public bool Tipped;  // 本 tick 车翻了（坡太陡、台阶太高，STN-R96.2）：模拟扣车的耐久（Motor.Tip.cs）
         public float Fell;   // 本 tick 落地时的坠落高度（米）；0 为没有落地
         public bool FlaskHeal; // 这一 tick 血瓶回上血了（前摇走完）
         public bool Spin;      // 这次重击是大风车（蓄够了）；否则蓄力武器的重击是一记横挥

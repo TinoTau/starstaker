@@ -17,24 +17,11 @@ static class Surround
 
     public static int Run(string[] args)
     {
-        string profile = "all", outDir = null; int robots = 10, matches = 5, seed = 1, enhanced = 0, kits = 0; double maxSeconds = 90;
-        var sets = new List<string> { "Pve.Fort.WeaponsFire=false", "Pve.HurricaneEverySec=100000" };
-        for (int i = 1; i + 1 < args.Length; i += 2)
-        {
-            string v = args[i + 1];
-            if (args[i] == "--profile") profile = v;
-            else if (args[i] == "--robots") robots = int.Parse(v);
-            else if (args[i] == "--enhanced") enhanced = int.Parse(v);
-            else if (args[i] == "--forged") forged = int.Parse(v);
-            else if (args[i] == "--approach") approach = float.Parse(v, CultureInfo.InvariantCulture);
-            else if (args[i] == "--kits") kits = int.Parse(v);
-            else if (args[i] == "--matches") matches = int.Parse(v);
-            else if (args[i] == "--seed") seed = int.Parse(v);
-            else if (args[i] == "--max-seconds") maxSeconds = double.Parse(v, CultureInfo.InvariantCulture);
-            else if (args[i] == "--set") sets.Add(v);
-            else if (args[i] == "--out") outDir = v;
-            else throw new ArgumentException("unknown option " + args[i]);
-        }
+        var o = new Options(args, 1, "--profile", "--robots", "--enhanced", "--forged", "--approach", "--kits", "--matches", "--seed", "--max-seconds", "--set", "--out");
+        string profile = o.Text("--profile", "all"), outDir = o.Text("--out", null);
+        int robots = o.Int("--robots", 10), matches = o.Int("--matches", 5), seed = o.Int("--seed", 1), enhanced = o.Int("--enhanced", 0), kits = o.Int("--kits", 0); double maxSeconds = o.Number("--max-seconds", 90);
+        forged = o.Int("--forged", 0); approach = (float)o.Number("--approach", 0);
+        var sets = new List<string> { "Pve.Fort.WeaponsFire=false", "Pve.HurricaneEverySec=100000" }; sets.AddRange(o.All("--set"));
         var profiles = profile == "all" ? OpponentProfiles.All : new[] { OpponentProfiles.Find(profile) };
         var csv = new StringBuilder("profile,weapon,robots,seed,result,seconds,player_shield_pct,robots_killed\n");
         Console.WriteLine("one player surrounded by " + robots + " pod robots (" + enhanced + " of them enhanced, " + kits + " repair kit each) | " + matches + " runs each | " + string.Join(" ", sets));
@@ -55,13 +42,7 @@ static class Surround
                 }
                 Console.WriteLine(string.Format("{0,-9} {1,-9} {2,2} / {3,-2}      {4,5:F1} s   {5,5}                     {6,4:F1} / {7}", p.Name, weapon, wins, matches, sec / matches, wins > 0 ? (left / wins).ToString("F0") + "%" : "-", killed / matches, robots));
             }
-        if (outDir != null)
-        {
-            Directory.CreateDirectory(outDir);
-            string path = Path.Combine(outDir, "p1p_surround_" + robots + "_e" + enhanced + "k" + kits + "_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss") + ".csv");
-            File.WriteAllText(path, csv.ToString());
-            Console.WriteLine("saved: " + path);
-        }
+        Csv.Save(outDir, "p1p_surround_" + robots + "_e" + enhanced + "k" + kits + "_", csv.ToString());
         return 0;
     }
 

@@ -24,7 +24,7 @@ namespace StarStaker.Sim.Tests
         public void EightSeatsFourPerSideAndNoBalanceEnforced() // ARE-02
         {
             var s = Arena();
-            Assert.Equal(0, s.AliveCount());
+            Assert.Equal(StationLayout.TrialDummies, s.AliveCount());   // 站里还没有人：活着的只有试验区的那 6 个对手
             for (int k = 0; k < 4; k++) Assert.True(Cage.Join(s, Cage.Red, 0) >= 0); // 四人全进红方，蓝方为空：允许不对称
             int fifth = s.JoinPlayer(StationLayout.Visitors, 0);
             Assert.False(s.EnterCage(fifth, Cage.Red));                               // 红方满了：进不去，还是访客

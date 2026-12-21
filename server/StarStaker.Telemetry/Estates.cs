@@ -15,7 +15,7 @@ namespace StarStaker.Telemetry
         /// <summary>Health：每块零件存着的耐久，逗号分隔（ARC-R324；空的是全满）。AutoRepair：结算后自动从仓库修（ARC-R330）。</summary>
         /// <summary>RepairOwed：局内维修按比例扣、还不满一份的零头（ARC-R333 每秒扣一部分），按素材序号；攒满一份就从 Materials 里扣。</summary>
         /// <summary>Coins：这名玩家的货币（钱包，ARC-R339；存在 wallets 表里，读产区时一起读出来、写时一起写回去）。</summary>
-        public sealed class Estate { public string Player, Landform, Layout, Health = ""; public ZoneId Slot = ZoneId.None; public int Seed; public int[] Materials; public bool AutoRepair; public float[] RepairOwed; public long Coins; }
+        public sealed class Estate { public string Player, Landform, Layout, Health = "", Name = "", BuiltAt = "", Power = ""; /* BuiltAt：每块零件什么时候建成（STN-R72.2；空的是都建好了） */ public ZoneId Slot = ZoneId.None; public int Seed; public int[] Materials; public bool AutoRepair; public float[] RepairOwed; public long Coins; }
 
         readonly SqliteConnection db;
         readonly object gate = new object();
@@ -45,6 +45,10 @@ namespace StarStaker.Telemetry
             CreateExchange();
             CreateColony();
             CreateRobots();
+            CreateFormations();
+            CreateGear();
+            CreatePieceMarket();   // 在机器人、装备两张表之后：它要把老的挂单搬过来
+            CreateGearFavorites();
         }
 
         /// <summary>
@@ -126,7 +130,7 @@ namespace StarStaker.Telemetry
             lock (gate) return WarehouseLocks.Hold(player, match) ? (int[])Read(player, default(ZoneId)).Materials.Clone() : null;
         }
 
-        static void Fill(Estate z, ColonyZone c) { z.Slot = c.Slot; z.Landform = c.Landform; z.Seed = c.Seed; z.Layout = c.Layout; z.Health = c.Health; z.AutoRepair = c.AutoRepair; }
+        static void Fill(Estate z, ColonyZone c) { z.Slot = c.Slot; z.Landform = c.Landform; z.Seed = c.Seed; z.Layout = c.Layout; z.Health = c.Health; z.AutoRepair = c.AutoRepair; z.Name = c.Name; z.BuiltAt = c.BuiltAt; z.Power = c.Power; }
 
         /// <summary>
         /// 这个人眼里的这一号产区（看别人的产区、去游历时用，TPL-R37）：内容是这一号存着的，仓库和钱包是这个人的；不管这一号是不是他的。没有主人返回 null。
@@ -152,8 +156,8 @@ namespace StarStaker.Telemetry
             if (z.Slot.Valid)
                 using (var c = db.CreateCommand())
                 {
-                    c.CommandText = "UPDATE colony_zones SET layout = $y, health = $h, autorepair = $a WHERE planet = $p AND number = $n AND owner = $o";
-                    c.Parameters.AddWithValue("$y", z.Layout); c.Parameters.AddWithValue("$h", z.Health ?? ""); c.Parameters.AddWithValue("$a", z.AutoRepair ? 1 : 0);
+                    c.CommandText = "UPDATE colony_zones SET layout = $y, health = $h, autorepair = $a, name = $m, built_at = $b, power = $w WHERE planet = $p AND number = $n AND owner = $o";
+                    c.Parameters.AddWithValue("$y", z.Layout); c.Parameters.AddWithValue("$h", z.Health ?? ""); c.Parameters.AddWithValue("$a", z.AutoRepair ? 1 : 0); c.Parameters.AddWithValue("$m", z.Name ?? ""); c.Parameters.AddWithValue("$b", z.BuiltAt ?? ""); c.Parameters.AddWithValue("$w", z.Power ?? "");
                     c.Parameters.AddWithValue("$p", z.Slot.PlanetName); c.Parameters.AddWithValue("$n", z.Slot.Number); c.Parameters.AddWithValue("$o", z.Player);
                     if (c.ExecuteNonQuery() == 0) throw new InvalidOperationException("zone " + z.Slot + " is no longer " + z.Player + "'s");
                 }
@@ -177,10 +181,6 @@ namespace StarStaker.Telemetry
         }
 
         /// <summary>
-        /// 落地（ARC-R317、R318 多退少补）：仓库按 pay 扣（负的是退回），够扣就换上新的堡垒、返回 null；不够就什么都不变，返回每种还差多少（其余为 0）。
-        /// expectLayout：算价钱时用的那一座；这期间产区里的堡垒被换过了（同一个人在别处又落了一次）就报错，不按过时的价钱扣。
-        /// </summary>
-        /// <summary>
         /// 读、改、写一气呵成（同一把锁）：维修、切换自动维修、结算这些要按存着的样子算的都走这里。change 返回 false 就不写。slot：他的哪一个产区（不给是最早的那一个）。
         /// </summary>
         public Estate Change(string player, Func<Estate, bool> change, ZoneId slot = default(ZoneId))
@@ -198,33 +198,79 @@ namespace StarStaker.Telemetry
             });
         }
 
+        /// <summary>
+        /// 落地（ARC-R317、R318 多退少补）：仓库按 pay 扣（负的是退回），够扣就换上新的堡垒、返回 null；不够就什么都不变，返回每种还差多少（其余为 0）。
+        /// expectLayout：算价钱时用的那一座；这期间产区里的堡垒被换过了（同一个人在别处又落了一次）就报错，不按过时的价钱扣。
+        /// </summary>
         /// <param name="newHealth">落完以后每块零件的耐久（ARC-R324，逗号分隔；空的是全满）。</param>
-        public int[] Spend(string player, int[] pay, string expectLayout, string newLayout, string newHealth = "", ZoneId slot = default(ZoneId))
+        /// <param name="newBuiltAt">落完以后每块零件什么时候建成（STN-R72.2，BuildPace.BuiltAtText；空的是都建好了）。</param>
+        /// <param name="payer">谁付素材：null 是地主自己；地主的好友在这个产区里加建时是那名好友——从好友自己的仓库扣，落下的归地主（STN-R72.1“花自己的仓库，建的归地主”）。</param>
+        public int[] Spend(string player, int[] pay, string expectLayout, string newLayout, string newHealth = "", ZoneId slot = default(ZoneId), string newBuiltAt = "", string payer = null)
         {
             CheckKey(player);
             if (pay.Length != materialCount) throw new ArgumentException("a price comes as " + materialCount + " counts, got " + pay.Length);
             return Atomic(() =>
             {
-                WarehouseLocks.CheckFree(player);   // 局外修建从仓库扣：仓库押在对局里时不行（TPL-R59）
+                if (payer == player) payer = null;
+                if (payer != null) CheckKey(payer);
+                WarehouseLocks.CheckFree(payer ?? player);   // 局外修建从仓库扣：仓库押在对局里时不行（TPL-R59）
                 var z = Read(player, slot);
                 if (!z.Slot.Valid) throw new InvalidOperationException("player " + player + " has no zone");
                 if (z.Layout != expectLayout) throw new InvalidOperationException("the fortress in this zone changed while the price was worked out; try again");
+                var purse = payer == null ? z : Read(payer, default(ZoneId));   // 付素材的那一份家当
                 var shortBy = new int[materialCount]; bool enough = true;
-                for (int k = 0; k < pay.Length; k++) if (z.Materials[k] < pay[k]) { shortBy[k] = pay[k] - z.Materials[k]; enough = false; }
+                for (int k = 0; k < pay.Length; k++) if (purse.Materials[k] < pay[k]) { shortBy[k] = pay[k] - purse.Materials[k]; enough = false; }
                 if (!enough) return shortBy;
-                for (int k = 0; k < pay.Length; k++) z.Materials[k] -= pay[k];
-                z.Layout = newLayout; z.Health = newHealth ?? "";
+                for (int k = 0; k < pay.Length; k++) purse.Materials[k] -= pay[k];
+                z.Layout = newLayout; z.Health = newHealth ?? ""; z.BuiltAt = newBuiltAt ?? "";
                 Write(z);
+                if (payer != null) Write(purse);
                 return (int[])null;
             });
         }
 
-        /// <summary>存着的一行读成模拟里用的样子（地貌、蓝图、每块零件的耐久都解析好）。</summary>
-        public static ZoneState State(Estate z)
+        /// <summary>
+        /// 面对面交易（STN-R72.4“不抽税”）：a 给 b 素材 giveA、钱 coinsA，b 给 a 素材 giveB、钱 coinsB——两个人的仓库和钱包在同一笔里动，不会只成一半。
+        /// 成了返回 null；谁的什么不够、谁的仓库押在对局里（TPL-R59），返回原因，什么都不变。
+        /// </summary>
+        public string Trade(string a, int[] giveA, long coinsA, string b, int[] giveB, long coinsB)
+        {
+            CheckKey(a); CheckKey(b);
+            if (a == b) throw new ArgumentException("a trade needs two different players");
+            if (giveA.Length != materialCount || giveB.Length != materialCount) throw new ArgumentException("a trade lists " + materialCount + " materials for each side");
+            if (coinsA < 0 || coinsB < 0) throw new ArgumentException("a trade cannot move a negative amount of coins");
+            foreach (int v in giveA) if (v < 0) throw new ArgumentException("a trade cannot move a negative amount of a material");
+            foreach (int v in giveB) if (v < 0) throw new ArgumentException("a trade cannot move a negative amount of a material");
+            return Atomic(() =>
+            {
+                try { WarehouseLocks.CheckFree(a); WarehouseLocks.CheckFree(b); }
+                catch (InvalidOperationException e) { return e.Message; }
+                var za = Read(a, default(ZoneId)); var zb = Read(b, default(ZoneId));
+                for (int m = 0; m < materialCount; m++)
+                {
+                    if (za.Materials[m] < giveA[m]) return "one side offers " + giveA[m] + " " + materialNames[m] + " but has " + za.Materials[m];
+                    if (zb.Materials[m] < giveB[m]) return "one side offers " + giveB[m] + " " + materialNames[m] + " but has " + zb.Materials[m];
+                }
+                if (za.Coins < coinsA) return "one side offers " + coinsA + " coins but has " + za.Coins;
+                if (zb.Coins < coinsB) return "one side offers " + coinsB + " coins but has " + zb.Coins;
+                for (int m = 0; m < materialCount; m++) { za.Materials[m] += giveB[m] - giveA[m]; zb.Materials[m] += giveA[m] - giveB[m]; }
+                za.Coins += coinsB - coinsA; zb.Coins += coinsA - coinsB;
+                Write(za); Write(zb);
+                return (string)null;
+            });
+        }
+
+        /// <summary>
+        /// 存着的一行读成模拟里用的样子（地貌、蓝图、每块零件的耐久都解析好）。now：现在是从 1970 年起的第几秒（EstateStore.UnixNow；不给就看系统的钟）——
+        /// 在建的零件按它算成“还要多少秒”（STN-R72.2）。
+        /// </summary>
+        public static ZoneState State(Estate z, long now = -1)
         {
             var layout = Blueprint.Parse(z.Layout);
+            if (now < 0) now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             return new ZoneState { Slot = z.Slot, Landform = (Landform)Enum.Parse(typeof(Landform), z.Landform, true), Seed = z.Seed, Materials = z.Materials, Layout = layout,
-                Health = ZoneRepair.ParseHealth(z.Health, layout.Parts.Length), AutoRepair = z.AutoRepair, RepairOwed = z.RepairOwed, Coins = z.Coins };
+                Health = ZoneRepair.ParseHealth(z.Health, layout.Parts.Length), AutoRepair = z.AutoRepair, RepairOwed = z.RepairOwed, Coins = z.Coins, Name = z.Name ?? "", Power = z.Power ?? "",
+                BuildLeft = BuildPace.LeftSeconds(BuildPace.ParseBuiltAt(z.BuiltAt, layout.Parts.Length), now) };
         }
 
         /// <summary>
@@ -292,12 +338,22 @@ namespace StarStaker.Telemetry
                     return true;
                 }
                 if (landlord == null) return false;
+                foreach (string item in settled.LandlordGear) AddGear(landlord, item);   // 守方胜时地上没捡的装备：进地主的装备库（EQP-65）
                 Change(landlord, z =>
                 {
                     for (int m = 0; m < z.Materials.Length; m++) z.Materials[m] += settled.Landlord[m];
                     z.Coins += settled.LandlordCoins;
-                    if (layoutAtStart != null && z.Layout == layoutAtStart && settled.BuildingHealth.Length > 0)
+                    if (layoutAtStart != null && z.Layout == layoutAtStart && settled.BuiltPartHealth != null)
+                    {
+                        // 守自己产区的对局里当场建的（STN-R72；先定第 5 条：打完留在产区上、归地主，不论谁付的素材）：产区换成打完时立着的那一座，
+                        // 每块零件带着打完时的损伤；还在建的按建成算（TPL-R41）
+                        z.Layout = settled.BuiltLayout ?? EmptyLayout; z.Health = settled.BuiltLayout == null ? "" : HealthText(settled.BuiltPartHealth); z.BuiltAt = "";
+                    }
+                    else if (layoutAtStart != null && z.Layout == layoutAtStart && settled.BuildingHealth.Length > 0)
+                    {
                         z.Health = HealthText(ZoneRepair.PerPart(Blueprint.Parse(z.Layout), settled.BuildingHealth));
+                        z.BuiltAt = "";   // 对局开打时在建的按建成算，打完也是建成的
+                    }
                     if (z.AutoRepair) Repair(z);
                     // 留在产区上的机器人和载具（5f-3）：在自己产区开的 PvE（layoutAtStart 不是 null），不论输赢都换成这一局打完时的（TPL-R41）
                     if (layoutAtStart != null && z.Slot.Valid) WriteKept(z.Slot, settled.Kept);

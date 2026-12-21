@@ -35,13 +35,14 @@ namespace StarStaker.P0c
             return T("zone event", "地貌事件");
         }
 
-        string Name(int id) { return id == core.Entity ? "you" : ("#" + id); }
+        string Name(int id) { return id == core.Entity ? T("you", "你") : core.NameOf(id) ?? ("#" + id); }   // 登录的玩家用昵称（TPL-R177）
         /// <summary>离开这一局：联网的存一下战绩、断开、回大厅；试玩的回到编辑器。右上角的 leave 和通关后的“离开关卡”都是它。</summary>
         /// 从堡垒外面闯进来的（outerQuery 不为空）：连回外面那一局，回到入口处（ARC-R212）。
         void LeaveMatch()
         {
             CineStop(); bool test = localMatch != null;
             if (!test && outerQuery != null) { string back = outerQuery; outerQuery = null; StartTransit(false); NetClose(); ConnectTo(back, false); return; }   // 回外面：也走通道（ARC-R215）
+            if (!test && zoneBackMode >= 0) { BackToZoneVisit(); return; }   // 从自己产区的游历里开的 PvE：回那个产区接着游历（STN-R87）
             bool toStation = !test && !driveBack;   // 联网打完一局：回空间站（STN-R30）；试玩的回它来的地方，从载具编辑器去试开的回编辑器
             if (!test) SaveStats(); NetClose(); phase = test ? localBack : driveBack ? Phase.Editor : Phase.Menu; status = ""; driveBack = false;
             if (toStation)
@@ -155,27 +156,43 @@ namespace StarStaker.P0c
         /// <summary>自己此刻在指挥室里（ARC-R370、R371）：人变小，镜头拉近，屋顶不画；屋外照样看得见。</summary>
         /// <summary>自己在哪一间设施的室内（Terrain.FortRooms 里的编号）；不在是 -1。指挥室是其中一间（InCommandRoom）。</summary>
         int IndoorRoom { get { return core.Entity >= 0 && core.Alive && core.Terrain != null ? core.Terrain.FortRoomAt(core.Predicted.Room, core.Predicted.Pos, core.Predicted.Y) : -1; } }
-        bool InCommandRoom { get { return core.Entity >= 0 && core.Alive && core.Terrain != null && core.Terrain.InCommandRoom(core.Predicted.Room, core.Predicted.Pos, core.Predicted.Y); } }
+        /// <summary>自己在第几间指挥室里（Terrain.CommandRooms 里的序号；加建出来的每一间都算，全功能，STN-R80）；不在是 -1。</summary>
+        int CommandHere { get { return core.Entity >= 0 && core.Alive && core.Terrain != null ? core.Terrain.CommandAt(core.Predicted.Room, core.Predicted.Pos, core.Predicted.Y) : -1; } }
+        bool InCommandRoom { get { return CommandHere >= 0; } }
+
+        /// <summary>第 room 间指挥室里能用的传送门（位掩码）：服务器发来的是“绑的车在场、至少一间能用”的那几扇（Simulation.PortalMask）；这一间自己断电了就一扇都不能用（Simulation.PortalWorks 同一句）。</summary>
+        int PortalsIn(int room)
+        {
+            if (!core.Pve.Seen) return 0;
+            int b = core.Terrain.CommandBuildingOf(room); var down = core.Pve.FortDown;
+            return down != null && b < down.Length && (down[b] & BuildingDown.Unpowered) != 0 ? 0 : core.Pve.Portals;
+        }
 
         /// <summary>指挥室还在时，画它里面的东西（复活点、储物箱、门槛）。</summary>
         void RenderCommandInside()
         {
             var t = core.Terrain;
             view.DrawFacilityProps(t, t.CommandScale);   // 各设施室内摆的样子（ARC-R382）
-            if (!t.CommandRoomOpen) return;
-            view.DrawCommandInside(t, core.Rules.Pve.Fort.Command, t.Fort.LiftGroups > 0 ? t.StandHeight(StarStaker.Sim.Terrain.MainRoom, t.CommandRespawn.X, t.CommandRespawn.Z) : GroundY(t.CommandRespawn.X, t.CommandRespawn.Z),   // 指挥室浮在空中时画在它的地板上（ARC-R398）
-                Simulation.VehicleSlotCount(core.Rules), core.Pve.Seen ? core.Pve.Portals : 0);
+            for (int n = 0; n < t.CommandRooms.Length; n++)   // 每一间还在的指挥室里各有一套（STN-R80）
+            {
+                if (!t.CommandAlive(n)) continue;
+                Vec2 at = t.CommandRespawn(n);
+                view.DrawCommandInside(t, core.Rules.Pve.Fort.Command, n, t.Fort.LiftGroups > 0 ? t.StandHeight(StarStaker.Sim.Terrain.MainRoom, at.X, at.Z) : GroundY(at.X, at.Z),   // 指挥室浮在空中时画在它的地板上（ARC-R398）
+                    Simulation.VehicleSlotCount(core.Rules), PortalsIn(n));
+            }
         }
 
         /// <summary>在指挥室里站在储物箱旁、传送门上时的提示（交互键 G，ARC-R375）；别处是 null。与模拟里 AtCommandBox、PortalUnder 同一个判断。</summary>
         string CommandHint()
         {
             var t = core.Terrain; var c = core.Rules.Pve.Fort.Command; Vec2 me = core.Predicted.Pos;
-            if (Vec2.DistSq(me, t.CommandBox) <= c.BoxReach * c.BoxReach) return T("storage box: G stores the materials you carry, I changes gear", "储物箱：G 把背包里的素材存进去，I 换装");
+            int room = CommandHere;
+            if (room < 0) return null;
+            if (Vec2.DistSq(me, t.CommandBox(room)) <= c.BoxReach * c.BoxReach) return T("storage box: G stores the materials you carry, C changes gear", "储物箱：G 把背包里的素材存进去，C 换装");
             int n = Simulation.VehicleSlotCount(core.Rules);
             for (int k = 0; k < n; k++)
-                if (Vec2.DistSq(me, t.CommandPortal(k, n)) <= c.PortalReach * c.PortalReach)
-                    return core.Pve.Seen && (core.Pve.Portals & (1 << k)) != 0 ? T("portal " + (k + 1) + ": G takes you to that vehicle", "传送门 " + (k + 1) + "：G 传送到那辆载具旁")
+                if (Vec2.DistSq(me, t.CommandPortal(room, k, n)) <= c.PortalReach * c.PortalReach)
+                    return (PortalsIn(room) & (1 << k)) != 0 ? T("portal " + (k + 1) + ": G takes you to that vehicle", "传送门 " + (k + 1) + "：G 传送到那辆载具旁")
                         : T("portal " + (k + 1) + ": no vehicle bound (or no power)", "传送门 " + (k + 1) + "：还没有绑载具（或者没电）");
             return null;
         }
@@ -187,7 +204,7 @@ namespace StarStaker.P0c
             return t != null && t.FortRooms.Length > 0 && kind == EntityKind.Player && faction == core.Rules.Pve.Defenders && t.FortRoomAt(room, pos, y) >= 0 ? t.CommandScale : 1f;
         }
 
-        float[] visitHealth;
+        float[] visitHealth, visitBuild; BuildingDown[] visitDown;
         Baked visitRigOf; VehicleRig visitRig; readonly VehicleRig.PoseBuffer visitPose = new VehicleRig.PoseBuffer();
         /// <summary>闲逛时的堡垒（ARC-R216）：没有对局的快照，每栋都是满耐久、没有停摆。</summary>
         void RenderVisitFort()
@@ -195,14 +212,21 @@ namespace StarStaker.P0c
             var t = core.Terrain;
             // 游历里没有战斗，每栋的耐久就是开局的（STN-R43：上一局打成废墟、还没修的，游历时画成废墟）
             if (visitHealth == null || visitHealth.Length != t.Fort.Units.Length) visitHealth = new float[t.Fort.Units.Length];
-            for (int k = 0; k < visitHealth.Length; k++) visitHealth[k] = t.FortStartHealth != null ? t.FortStartHealth[k] : 1f;
+            if (visitDown == null || visitDown.Length != visitHealth.Length) { visitDown = new BuildingDown[visitHealth.Length]; visitBuild = new float[visitHealth.Length]; }
+            for (int k = 0; k < visitHealth.Length; k++)
+            {
+                visitHealth[k] = t.FortStartHealth != null ? t.FortStartHealth[k] : 1f;
+                // 地主落下的还在建的（STN-R72.2）：画成在建的样子，入口不画（没建成不算数）
+                float done = BuildDone01(k);
+                visitDown[k] = done >= 0f ? BuildingDown.Constructing : BuildingDown.None; visitBuild[k] = done >= 0f ? done : 1f;
+            }
             view.InsideRoom = CloseView ? -1 : IndoorRoom;
             // 闲逛时堡垒上的机关自己来回动（ARC-R389）：只是画面，按 tick 摆，看同一个产区的人看到的一样
             if (visitRigOf != t.Fort) { visitRigOf = t.Fort; visitRig = FortMechanisms.Rig(t.Fort); }
-            view.DrawFort(t, visitHealth, null, FortMechanisms.Pose(visitRig, core.RenderTick(clockMs), core.Rules, visitPose));
+            view.DrawFort(t, visitHealth, null, FortMechanisms.Pose(visitRig, core.RenderTick(clockMs), core.Rules, visitPose), null, null, visitDown, visitBuild);
             view.DrawLightColumns(t, core.Rules.Pve.Fort.ColumnRadius);   // 升降光柱在地上的图案；闲逛时浮空的外墙的入口也在这里（ARC-R411、R419）
             RenderCommandInside();
-            RenderEntrances(visitHealth, null);
+            RenderEntrances(visitHealth, visitDown);
         }
 
         /// <summary>入口的倒计时（ARC-R210）：站在入口旁边的人头上一个饼图（占位：一圈点，走过的亮）。</summary>

@@ -31,6 +31,9 @@ namespace StarStaker.Sim.Net
                 }
                 case Proto.SFortLayout: ReadFortLayout(ref r); break;
                 case Proto.SBuild: ReadBuild(ref r); break;
+                case Proto.SBuildPace: ReadBuildPace(ref r); break;
+                case Proto.STrade: ReadTrade(ref r); break;
+                case Proto.SAssembly: ReadAssembly(ref r); break;
                 case Proto.SFunds: ReadFunds(ref r); break;
                 case Proto.SGarage: ReadGarage(ref r); break;
                 case Proto.SVehicleDef:
@@ -41,6 +44,29 @@ namespace StarStaker.Sim.Net
                     if (Rules == null) throw new ProtocolException("a vehicle arrived before the welcome");
                     int got = Rules.AddVehicleUnit(Blueprint.Parse(text));
                     if (got != unit) throw new ProtocolException("server added vehicle unit " + unit + ", this client made it unit " + got);
+                    break;
+                }
+                case Proto.SNames:
+                {
+                    Names.Clear();
+                    int n = r.U8();
+                    for (int k = 0; k < n; k++) { int e = r.U16(); Names[e] = r.Str(); }
+                    r.Done();
+                    break;
+                }
+                case Proto.SNotice:
+                {
+                    byte kind = (byte)r.U8(); string about = r.Str();
+                    r.Done();
+                    Notices.Add(new System.Collections.Generic.KeyValuePair<byte, string>(kind, about));
+                    break;
+                }
+                case Proto.SGearDef:
+                {
+                    int item = r.U16(); string text = r.Str();
+                    r.Done();
+                    EquipRules.OneItem(text);   // 不是一件装备的文本：报错，不留着
+                    gearDefs[item] = text;
                     break;
                 }
                 case Proto.SBag:
@@ -109,6 +135,7 @@ namespace StarStaker.Sim.Net
         {
             int version = r.U8();
             if (version != Proto.Version) throw new ProtocolException("welcome is protocol " + version + ", this client speaks " + Proto.Version);
+            gearDefs.Clear();   // 新的一局：装备表从清单重新开始
             epoch = r.U8();
             int ent = r.U16(); int fac = r.U8();
             ServerTick = (int)r.U32();

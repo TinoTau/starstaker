@@ -6,7 +6,10 @@ using System.Collections.Generic;
 namespace StarStaker.Sim
 {
     /// <summary>一笔挂单：谁挂的、哪种素材（MatchRuleSet.Materials 的序号）、还剩几份、每份多少钱。Id 越小挂得越早。</summary>
-    public struct MarketOrder { public long Id; public string Seller; public int Material, Count; public long Price; }
+    public struct MarketOrder { public long Id; public string Seller; public int Material, Count; public long Price;
+        /// <summary>还剩几小时到期（Market.ListingHours；存档那一层填，0 是到期了）。</summary>
+        public int HoursLeft;
+    }
 
     /// <summary>从哪一笔挂单（Id）买走几份。</summary>
     public struct MarketFill { public long Order; public string Seller; public int Count; public long Price; }
@@ -15,6 +18,8 @@ namespace StarStaker.Sim
     {
         /// <summary>成交抽税的百分比（ARC-R339）：从卖家的所得里扣，买家按挂单价付（ARC-R340 按魔兽世界的做法）。</summary>
         public const int TaxPercent = 15;
+        /// <summary>挂单挂多久（TPL-R145“需要时限48小时”）：到时候没卖掉的退回卖家——素材回仓库，机器人回制造箱。</summary>
+        public const int ListingHours = 48;
         /// <summary>一笔挂单的份数、单价的上限（占位）。</summary>
         public const int MaxCount = 9999; public const long MaxPrice = 1000000;
 

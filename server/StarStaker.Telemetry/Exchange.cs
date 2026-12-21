@@ -1,7 +1,8 @@
 // 交易所（ARC-R339、R340，用户 2026-12-14）：全服共用一个，玩家挂单卖素材换货币、用货币买素材，成交抽税 15%（从卖家所得里扣），买的时候从最低价的开始买。
 // 挂单和钱包与地主仓库存在同一个库里、用同一把锁、同一个事务：卖的时候素材从仓库进挂单、买的时候素材进仓库钱出钱包，中间不会只做一半。
 // 哪几笔成交、各多少、卖家到手多少由模拟里的 Market 算（Market.Fill、Market.Proceeds），这里只管存取。
-// 没做（魔兽世界有、等用户定）：挂单押金、挂单时限与到期退回、邮箱。
+// 挂单挂 Market.ListingHours 小时（TPL-R145“需要时限48小时”）：到时候没卖掉的退回卖家（ExpireListings，素材、机器人、装备一起收）。
+// 没做（魔兽世界有、用户确认先不做）：挂单押金、邮箱。
 using System;
 using System.Collections.Generic;
 using Microsoft.Data.Sqlite;
@@ -83,7 +84,7 @@ namespace StarStaker.Telemetry
         /// <summary>现在挂着的单（material 为负是全部），按素材、价钱、先后排。</summary>
         public List<MarketOrder> Book(int material = -1)
         {
-            lock (gate) return material >= 0 ? Orders("material = $v", material) : Orders(null, null);
+            return Atomic(() => { ExpireListings(); return material >= 0 ? Orders("material = $v", material) : Orders(null, null); });
         }
 
         /// <summary>挂单里合条件的那些（where 里用 $v 代一个值；null 是全部），按素材、价钱、先后排。只按条件查，不把整本读出来再挑。</summary>
@@ -92,12 +93,36 @@ namespace StarStaker.Telemetry
             var book = new List<MarketOrder>();
             using (var c = db.CreateCommand())
             {
-                c.CommandText = "SELECT id, seller, material, count, price FROM orders" + (where != null ? " WHERE " + where : "") + " ORDER BY material, price, id";
+                c.CommandText = "SELECT id, seller, material, count, price, listed FROM orders" + (where != null ? " WHERE " + where : "") + " ORDER BY material, price, id";
                 if (where != null) c.Parameters.AddWithValue("$v", value);
                 using (var r = c.ExecuteReader())
-                    while (r.Read()) book.Add(new MarketOrder { Id = r.GetInt64(0), Seller = r.GetString(1), Material = r.GetInt32(2), Count = r.GetInt32(3), Price = r.GetInt64(4) });
+                    while (r.Read()) book.Add(new MarketOrder { Id = r.GetInt64(0), Seller = r.GetString(1), Material = r.GetInt32(2), Count = r.GetInt32(3), Price = r.GetInt64(4), HoursLeft = HoursLeft(r.GetString(5)) });
             }
             return book;
+        }
+
+        /// <summary>现在这一刻，写成存进库里的那种字（挂单的 listed）。</summary>
+        string NowText() { return Clock().ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture); }
+        /// <summary>挂单还剩几小时到期（往上取整；到期的是 0）。</summary>
+        int HoursLeft(string listed)
+        {
+            var at = DateTime.Parse(listed, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind);
+            double left = (at.AddHours(Market.ListingHours) - Clock().ToUniversalTime()).TotalHours;
+            return left <= 0 ? 0 : (int)Math.Ceiling(left);
+        }
+
+        /// <summary>
+        /// 到期的挂单退回卖家（TPL-R145）：素材回仓库，机器人回到名下。看清单、买、卖之前都先收一遍，所以到期的挂单买不到、也不会一直占着名额。调用的人在事务里。
+        /// </summary>
+        void ExpireListings()
+        {
+            string cutoff = Clock().ToUniversalTime().AddHours(-Market.ListingHours).ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+            foreach (var o in Orders("listed <= $v", cutoff))
+            {
+                var z = Read(o.Seller, ZoneId.None); z.Materials[o.Material] += o.Count; Write(z);
+                using (var c = db.CreateCommand()) { c.CommandText = "DELETE FROM orders WHERE id = $i"; c.Parameters.AddWithValue("$i", o.Id); c.ExecuteNonQuery(); }
+            }
+            ExpirePieceListings(cutoff);   // 机器人、装备（PieceMarket.cs）
         }
 
         long InsertOrder(string seller, int material, int count, long price)
@@ -109,7 +134,7 @@ namespace StarStaker.Telemetry
             {
                 c.CommandText = "INSERT INTO orders (seller, material, count, price, listed) VALUES ($s, $m, $n, $p, $t); SELECT last_insert_rowid()";
                 c.Parameters.AddWithValue("$s", seller); c.Parameters.AddWithValue("$m", material); c.Parameters.AddWithValue("$n", count); c.Parameters.AddWithValue("$p", price);
-                c.Parameters.AddWithValue("$t", DateTime.UtcNow.ToString("o"));
+                c.Parameters.AddWithValue("$t", NowText());
                 return (long)c.ExecuteScalar();
             }
         }
@@ -121,6 +146,7 @@ namespace StarStaker.Telemetry
             return Atomic(() =>
             {
                 WarehouseLocks.CheckFree(player);   // 仓库押在对局里时不能卖（TPL-R59）；和进局押仓库在同一把锁里（HoldWarehouse）
+                ExpireListings();
                 var z = Read(player, ZoneId.None);
                 if (Orders("seller = $v", player).Count >= MaxOrdersEach) throw new InvalidOperationException("you already have " + MaxOrdersEach + " orders up; cancel one first");
                 long id = InsertOrder(player, material, count, price);   // 先查数对不对
@@ -172,6 +198,7 @@ namespace StarStaker.Telemetry
         int BuyFor(Estate z, int material, int want)
         {
             var book = Orders("material = $v", material);
+            book.RemoveAll(o => o.HoursLeft == 0);   // 到期了、还没来得及退回的不卖（这里不退：调用的人手里拿着读出来的仓库，退回要在读之前，见 Buy、Sell、Book）
             long cost;
             var fills = Market.Fill(book, z.Player, material, want, z.Coins, out cost);
             int got = 0;
@@ -195,6 +222,7 @@ namespace StarStaker.Telemetry
             long spent = 0;
             int got = Atomic(() =>
             {
+                ExpireListings();
                 var z = Read(player, ZoneId.None);
                 long before = z.Coins;
                 int n = BuyFor(z, material, want);

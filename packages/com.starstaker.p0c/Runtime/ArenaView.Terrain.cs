@@ -326,6 +326,11 @@ namespace StarStaker.P0c
                 v.Add(Vector3.up * 0.5f); v.Add(p0 + Vector3.up * 0.5f); v.Add(p1 + Vector3.up * 0.5f);
                 n.Add(Vector3.up); n.Add(Vector3.up); n.Add(Vector3.up);
                 idx.Add(b); idx.Add(b + 2); idx.Add(b + 1); idx.Add(b); idx.Add(b + 1); idx.Add(b + 2);
+                // 底盖（轮子横过来画，两头都看得见，Unity 查看 r574）
+                b = v.Count;
+                v.Add(Vector3.down * 0.5f); v.Add(p0 + Vector3.down * 0.5f); v.Add(p1 + Vector3.down * 0.5f);
+                n.Add(Vector3.down); n.Add(Vector3.down); n.Add(Vector3.down);
+                idx.Add(b); idx.Add(b + 2); idx.Add(b + 1); idx.Add(b); idx.Add(b + 1); idx.Add(b + 2);
             }
             return ToMesh(null, v, n, idx);
         }

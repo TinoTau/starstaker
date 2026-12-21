@@ -125,12 +125,12 @@ namespace StarStaker.P0c
         }
 
         /// <summary>画一辆有人开着的车：零件按机构此刻的位置、移动组件动起来、火箭风扇的样子（自己的、别人的同一段，ARC-R289）。</summary>
-        void DrawDriven(int id, int unit, Vector3 pos, float facing, int faction, float shield01, bool dash, Vector3 dashDir, bool rocketUp, bool noPower)
+        void DrawDriven(int id, int unit, Vector3 pos, float facing, int faction, float shield01, bool dash, Vector3 dashDir, bool rocketUp, bool noPower, Lay lay)
         {
             var bp = PosedVehicle(id, unit, !noPower);
             Vector3 moved;
             float travel = Roll(id, pos, out moved);
-            view.DrawVehicle(pos, facing, bp, faction, shield01, Working(unit), travel, (float)(clockMs * 0.001));
+            view.DrawVehicle(pos, facing, bp, faction, shield01, Working(unit), travel, (float)(clockMs * 0.001), LayTilt(id, unit, lay));   // 翻倒的车整辆转过去画（STN-R96，P0cApp.Lay.cs）
             DrawVehicleFx(bp, pos, facing, dash, dash && dashDir.sqrMagnitude < 0.01f ? moved : dashDir, rocketUp, noPower);
         }
 

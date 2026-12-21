@@ -36,6 +36,21 @@ namespace StarStaker.Sim
         public byte LvRange, LvSpeed, LvTrack; // 放出时主人这把副武器的三个等级
     }
 
+    /// <summary>按装备表里的序号数件数。装备表在对局里会变长（EquipRules.AddItem），它跟着长：没记过的序号是 0 件。</summary>
+    public sealed class GearCount
+    {
+        int[] n = new int[0];
+        public int Length { get { return n.Length; } }
+        /// <summary>一共几件。</summary>
+        public int Total { get; private set; }
+        public int this[int item]
+        {
+            get { return item < n.Length ? n[item] : 0; }
+            set { if (item >= n.Length) Array.Resize(ref n, item + 1); Total += value - n[item]; n[item] = value; }
+        }
+        public void Clear() { n = new int[0]; Total = 0; }
+    }
+
     /// <summary>
     /// 地上的一件东西：肉鸽元素、血瓶的充能、素材、装备（EQP-60、PVE-128：道具和装备都能直接扔在地上，怪物素材也是掉在地上的实物）。走到跟前就捡起来。
     /// </summary>
@@ -147,20 +162,20 @@ namespace StarStaker.Sim
         /// <summary>地上放满了、连同种的堆都没有时丢掉的素材份数（不悄悄吞掉：数据收集读它）。</summary>
         public int MaterialsLost;
         /// <summary>
-        /// 每名玩家（席位）的装备，按装备清单（Rules.Equip.Catalogue）里的序号各有几件，穿在身上的也算在内。Bag 是带进对局的（仓库做出来之前是测试清单里每件各一件），
-        /// Pack 是这一局在地上捡到的、放在背包里的（占背包的格子，EQP-65）。BagSerial 每变一次加 1（服务器据此重发）。
+        /// 每名玩家（席位）的装备，按装备表（Rules.Equip.Catalogue）里的序号各有几件。Bag 是他的仓库（TPL-R150、R151：进对局只带身上穿的那一身，别的留在仓库里——
+        /// 只有站在储物箱跟前才换得上、拿得出来；身上穿的也算在里面）；Pack 是背包里带着的（占背包的格子，EQP-65）：在地上捡到的，和在储物箱跟前从仓库拿出来的。
+        /// 在野外能扔的只有背包里的。BagSerial 每变一次加 1（服务器据此重发）。
         /// </summary>
-        public int[][] Bag, Pack; public int[] BagSerial;
+        public GearCount[] Bag, Pack; public int[] BagSerial;
         /// <summary>对局结束、守方胜时，地上没捡的素材与装备直接送进地主的仓库（EQP-65）：这里是送去了多少。仓库本身和堡垒一起做。</summary>
-        public int[] LandlordMaterials, LandlordGear;
+        public int[] LandlordMaterials; public GearCount LandlordGear;
         /// <summary>对局结束、守方没赢时，地上没捡的素材份数与装备件数：都消失了（EQP-65）。</summary>
         public int LootVanished;
 
         /// <summary>这名玩家的背包用了几格（EQP-67）：这一局捡到的每件装备一格，每种素材每 MaterialStack（99）份一格，带着的每个肉鸽元素一格。</summary>
         public int PackUsed(int q)
         {
-            int n = 0, stack = Rules.Equip.MaterialStack;
-            for (int k = 0; k < Pack[q].Length; k++) n += Pack[q][k];
+            int n = Pack[q].Total, stack = Rules.Equip.MaterialStack;
             for (int k = 0; k < MaterialsOf[q].Length; k++) n += (MaterialsOf[q][k] + stack - 1) / stack;
             for (int d = 0; d < Rog.Dims; d++) if (Carry[q][d]) n++;
             return n;
@@ -204,15 +219,13 @@ namespace StarStaker.Sim
             Objects = new FieldObject[g.MaxObjects];
             Pickups = new Pickup[g.MaxPickups];
             MaterialsOf = new int[slots][]; StoredOf = new int[slots][]; CoinsOf = new int[slots]; LandlordCoins = 0; CoinsVanished = 0;
-            Bag = new int[slots][]; Pack = new int[slots][]; BagSerial = new int[slots]; packFullTick = new int[slots];
-            LandlordMaterials = new int[Rules.Materials.Length]; LandlordGear = new int[Rules.Equip.Catalogue.Length];
+            Bag = new GearCount[slots]; Pack = new GearCount[slots]; BagSerial = new int[slots]; packFullTick = new int[slots];
+            LandlordMaterials = new int[Rules.Materials.Length]; LandlordGear = new GearCount();
             for (int q = 0; q < slots; q++)
             {
                 MaterialsOf[q] = new int[Rules.Materials.Length]; StoredOf[q] = new int[Rules.Materials.Length];
-                Pack[q] = new int[Rules.Equip.Catalogue.Length];
-                // 仓库与制造做出来之前：每人的背包里清单上的每件各有这么多（EQP-27 的测试清单）
-                Bag[q] = new int[Rules.Equip.Catalogue.Length];
-                for (int k = 0; k < Bag[q].Length; k++) Bag[q][k] = Rules.Equip.StartBagCount;
+                Pack[q] = new GearCount(); Bag[q] = new GearCount();
+                StockDefault(q);
             }
             markUntil = new int[Count];
             InitStatus();

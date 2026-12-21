@@ -24,7 +24,7 @@ namespace StarStaker.Sim.Tests
             Assert.NotNull(e); Assert.True(e.Room);
             Assert.Equal("pvp-squad", e.RuleSetFor(null, null, ZoneId.None));
             Assert.True(e.ShipPvp); Assert.False(e.ZoneSwappable); Assert.False(e.ZonePve);
-            Assert.Equal(129, Proto.Version);
+            Assert.Equal(145, Proto.Version);   // v145 车翻了以后：爬起来的按键、快照里的倒向（STN-R96.3、R102.3）； v144 车会翻：运动状态多了倒向、翻倒计时（STN-R96）； v143 车头会转：运动状态多了车速（STN-R96.1）； v142 游历里随时随地拼载具（STN-R93）； v141 蓝图试验场的拼装台 CAssembly、SAssembly（STN-R61、R86）； v140 产区的供电计划带进对局（STN-R67 第 3 步）； v139 几间指挥室、选复活在哪一间（STN-R80）； v138 面对面交易 CTrade、STrade（STN-R72.4）； v137 在建的进度 SBuildPace（STN-R72.2）； v136 游历里也会收到 SFortLayout（STN-R71）；v135 好友的提示（SNotice）；v134 在场玩家的昵称（SNames）；v133：对局状态段多了怎么分出胜负、决战还剩几个 tick（审查 2026-12-20）
         }
 
         // 真人坐 0 方，两边各补到 2 人；谁也不出机器人（没有运兵舱，放信标也投不下来）；进场每人 15 个升级道具，客户端看得到、花得掉；

@@ -37,6 +37,25 @@ namespace StarStaker.Sim
         /// 最长的一边不超过 SmallSize 的贴地飞，离地 HoverHeight；再长每多一米升高 HoverRisePerMeter（最长 16 米的离地约 18.6 米）。
         /// </summary>
         public float HoverHeight = 0.6f, HoverRisePerMeter = 1.5f;
+        /// <summary>
+        /// 车头会转（STN-R96.1“先做车头会转”、STN-R100 确认的数值，都是占位）：下标按 VehicleKind，只有四种移动组件有数。
+        /// TurnDegPerSec 最快每秒转多少度；Accel 加速（米每秒²）；Coast 松手（或反着推）时减速多快；TurnInPlace 车速为 0 时能不能原地转（轮子不能，像汽车）。
+        /// 轮子的转向随车速变：车速到最高车速的 WheelFullTurnAt 倍时转得最快，越慢转得越慢，停着转不动。倒车最高是前进的 ReverseMul 倍。
+        /// </summary>
+        public float[] TurnDegPerSec = { 0f, 0f, 90f, 120f, 100f, 140f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
+        public float[] Accel = { 0f, 0f, 6f, 8f, 4f, 5f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
+        public float[] Coast = { 0f, 0f, 8f, 12f, 10f, 3f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
+        public bool[] TurnInPlace = { false, false, false, true, true, true, false, false, false, false, false, false, false, false, false };
+        public float WheelFullTurnAt = 0.5f, ReverseMul = 0.5f;
+        /// <summary>
+        /// 车会翻（STN-R96、R103、R104，都是占位）：翻倒那一下几秒（FlipSec，这期间开不了）、掉最大耐久的几成（FlipDamage）；
+        /// 冲击：挨的那一下的硬直秒数（重击、爆炸的冲击，CMB-16）× ImpactPerStaggerSec ÷ 车重（吨），大过那个方向的倾翻余量就往被推的那边倒；
+        /// 撞车：两辆敌对的车碰上时迎面的相对车速（米每秒）× 对方车重 × RamPerSpeed ÷ 自己车重，同样比倾翻余量；相对车速不到 RamMinSpeed 不算撞。
+        /// 坡度按车头坐标的四个方向各量 TipProbe 米远的高差。
+        /// </summary>
+        /// <summary>变形以后翻倒了：同一个方向按几下方向键爬起来一次（STN-R102.3，占位）；推一把：车旁多远以内（米，从车身外沿算）、推多久（秒）推动一次（STN-R96 细节设计、STN-R99.2）。</summary>
+        public int GetUpTaps = 3; public float PushReach = 2f, PushSec = 1f;
+        public float FlipSec = 0.6f, FlipDamage = 0.05f, ImpactPerStaggerSec = 8f, RamPerSpeed = 0.3f, RamMinSpeed = 3f, TipProbe = 1f;
         /// <summary>运动机构多快（ARC-R270 变形靠机构自己动过去）：转动关节每秒转多少度、伸缩每秒伸多少米（占位）。</summary>
         public float HingeDegPerSec = 90f, SliderPerSec = 1f;
         /// <summary>
@@ -133,6 +152,7 @@ namespace StarStaker.Sim
         public float Radius, Height;        // 对地形的简化底盘外形（ARC-R34）：一个竖直的圆柱，半径是外包范围的长边的一半，高是外包范围的高
         public Vec3 Seat;                   // 驾驶座的位置（相对原点）
         public float MaxShield;
+        public VehicleLay[] Lays;          // 六种倒向下的支撑范围、重心、倾翻余量（按 Lay 的先后，STN-R96；VehicleLay.cs）
         public float Power;                 // 开着时耗多少电（ARC-R274）：每件零件按种类加起来（两种形态零件一样，所以一样多）
         public readonly List<string> Problems = new List<string>();
         public bool Valid { get { return Problems.Count == 0; } }
@@ -172,6 +192,7 @@ namespace StarStaker.Sim
                 if (p.Vehicle == VehicleKind.Seat) { seats++; v.Seat = p.Pos; }
             }
             v.Baked = Bake.Run(bp, new Vec3(0f, 0f, 0f));
+            v.Lays = VehicleLays.Of(bp, r);   // 六种倒向各一份（STN-R96，VehicleLay.cs）
             if (v.Baked.Units.Length != 1 && !moved) v.Problems.Add("the parts are not all attached to each other (" + v.Baked.Units.Length + " separate pieces)");
             if (seats == 0) v.Problems.Add("needs a driver seat");
             else if (seats > 1) v.Problems.Add("one driver seat only (" + seats + ")");
@@ -232,9 +253,10 @@ namespace StarStaker.Sim
             v.Load = cap > 0f ? Math.Min(1f, v.Mass / cap) : 1f;
             v.Speed = r.Speed[m] * (1f - r.LoadSlowdown * v.Load);
             v.Hover = v.Move == VehicleKind.Hover;
-            v.MaxSlope = r.MaxSlope[m]; v.StepHeight = r.StepHeight[m]; v.HoverHeight = v.Hover ? r.HoverHeight + r.HoverRisePerMeter * Math.Max(0f, v.Length - r.SmallSize) : 0f;
+            v.MaxSlope = r.MaxSlope[m]; v.StepHeight = r.StepHeight[m]; v.HoverHeight = v.Hover ? v.HoverHeightFor(r) : 0f;
             v.MaxShield = Math.Max(1f, (float)Math.Round(v.Mass * r.ShieldPerTon));
             foreach (var p in bp.Parts) v.Power += r.Power[(int)p.Vehicle];
+            VehicleLays.Drive(v, r);   // 翻了以后各倒向能不能开、怎么开（STN-R96.3）
             return v;
         }
 
@@ -261,15 +283,24 @@ namespace StarStaker.Sim
             return u;
         }
 
+        /// <summary>对地形的走法（BLD-08 由零件算出来的坡度、水、台阶、浮空）：车本来的那一份；翻倒以后各倒向的那一份也用 MobilityOf（VehicleLays.Drive）。</summary>
+        public Terrain.Mobility Mobility() { return MobilityOf(Hover, MaxSlope, Hover ? HoverHeight : StepHeight, Height); }
+        public static Terrain.Mobility MobilityOf(bool hover, float maxSlope, float step, float height)
+        {
+            return hover ? new Terrain.Mobility { MaxSlope = HoverSlope, DeepWater = HoverSlope, StepUp = step, BodyHeight = height, Hover = true, Rounded = true }
+                         : new Terrain.Mobility { MaxSlope = maxSlope, DeepWater = 0f, StepUp = step, BodyHeight = height, Rounded = true };
+        }
+        /// <summary>浮空的离地多高（ARC-R244：越长越高）。</summary>
+        public float HoverHeightFor(VehicleRules r) { return r.HoverHeight + r.HoverRisePerMeter * Math.Max(0f, Length - r.SmallSize); }
+
         UnitDef FormUnit(Blueprint shown)
         {
             return new UnitDef
             {
                 Name = "vehicle:" + Blueprint.Name, MaxShield = MaxShield, Speed = Speed, Radius = Radius, Height = Height,
                 SightRange = 40f, AggroRange = 40f, Weapon = MatchRuleSet.WeaponBolter, Brain = UnitBrain.Inert,
-                Drivable = true, Vehicle = shown, Posed = Blueprint, Power = Power, RocketCount = Count(Blueprint, VehicleKind.Rocket), VehicleSize = Size, OwnMobility = true, HoverHeight = HoverHeight,
-                Mobility = Hover ? new Terrain.Mobility { MaxSlope = HoverSlope, DeepWater = HoverSlope, StepUp = HoverHeight, BodyHeight = Height, Hover = true, Rounded = true }
-                                 : new Terrain.Mobility { MaxSlope = MaxSlope, DeepWater = 0f, StepUp = StepHeight, BodyHeight = Height, Rounded = true },
+                Drivable = true, Vehicle = shown, Gait = Move, Lays = Lays, Mass = Mass, Posed = Blueprint, Power = Power, RocketCount = Count(Blueprint, VehicleKind.Rocket), VehicleSize = Size, OwnMobility = true, HoverHeight = HoverHeight,
+                Mobility = Mobility(),
             };
         }
 

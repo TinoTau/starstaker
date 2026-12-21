@@ -77,7 +77,6 @@ namespace StarStaker.Sim
             return k >= 0 && room == MainRoom && FortRooms[k].OnDeck(p, y, ZoneFort.PortDeckHeight + 0.5f);   // 斜坡脚比台面低一整个台面的高度
         }
 
-        /// <summary>整艘船停在 p 放不放得下：在地图里面、不在水里、不压着堡垒的任何零件和天然障碍、不在设施屋占的地上（下船的那一步也要空着）。</summary>
         /// <summary>
         /// 某一个玩家的船停在哪（STN-R51：两个玩家落在同一个产区还在同一场游历里，各有各的船，只看得到自己的）。
         /// 没挑落点（picked 为 false）、挑的是港口的台面、或者挑的地方落不了：照这个产区自动定的那一处（港口、堡垒外空地、沼泽森林）；
@@ -100,6 +99,25 @@ namespace StarStaker.Sim
             return ShipFits(p) ? ShipLandingKind.OpenGround : ShipLandingKind.None;
         }
 
+        /// <summary>
+        /// 测试开关用（start-land.txt，STN-R79）：p 落不了整艘船时，在它周围由近到远找最近的一处放得下的空地（每圈 2 米、16 个方向，最远 reach 米）；找不到还是 p。
+        /// 玩家自己挑落点不走这里（STN-R50：挑的地方落不了就照自动的）。服务器（带 --test-data、地址里有 landnear=1）和编辑器里的客户端各算一遍，同一个函数。
+        /// </summary>
+        public Vec2 NearestLanding(Vec2 p, float reach)
+        {
+            if (LandingAt(p) == ShipLandingKind.OpenGround) return p;
+            for (float d = 2f; d <= reach; d += 2f)
+                for (int k = 0; k < 16; k++)
+                {
+                    double a = 6.283185307179586 * k / 16;
+                    var q = new Vec2(p.X + (float)Math.Cos(a) * d, p.Z + (float)Math.Sin(a) * d);
+                    if (ShipFits(q)) return q;
+                }
+            return p;
+        }
+        public const float TestLandingReach = 80f;
+
+        /// <summary>整艘船停在 p 放不放得下：在地图里面、不在水里、不压着堡垒的任何零件和天然障碍、不在设施屋占的地上（下船的那一步也要空着）。</summary>
         bool ShipFits(Vec2 p)
         {
             float r = ZoneFort.ShipHalfLong, margin = r + 2f;
@@ -200,11 +218,16 @@ namespace StarStaker.Sim
                     foreach (var at in SquadSpawns[f]) rings.Add(new SafeRing { At = at, Radius = p.PvpSpawnSafeRadius, Faction = f, Ruin = -1 });
                 }
                 // 有堡垒的一方（产区 PvP 的守方）：指挥室，或它的废墟；蓝图里没有指挥室的在堡垒中心
-                if (!p.HasShip(p.Defenders) && CommandBuilding >= 0)
+                if (!p.HasShip(p.Defenders) && HasCommandRoom)
                 {
-                    var u = Fort.Units[CommandBuilding];
-                    SquadSpawns[p.Defenders] = new[] { u.Centre };
-                    rings.Add(new SafeRing { At = u.Centre, HalfX = (u.Max.X - u.Min.X) * 0.5f, HalfZ = (u.Max.Z - u.Min.Z) * 0.5f, Faction = p.Defenders, Ruin = CommandBuilding });
+                    // 每一间指挥室一个（STN-R80）：序号和 CommandRooms 对得上——守方选复活在哪一间、和全打掉以后选在哪一间的废墟上是同一个序号
+                    SquadSpawns[p.Defenders] = new Vec2[CommandRooms.Length];
+                    for (int n = 0; n < CommandRooms.Length; n++)
+                    {
+                        int b = CommandBuildingOf(n); var u = Fort.Units[b];
+                        SquadSpawns[p.Defenders][n] = u.Centre;
+                        rings.Add(new SafeRing { At = u.Centre, HalfX = (u.Max.X - u.Min.X) * 0.5f, HalfZ = (u.Max.Z - u.Min.Z) * 0.5f, Faction = p.Defenders, Ruin = b });
+                    }
                 }
                 else if (!p.HasShip(p.Defenders))
                 {

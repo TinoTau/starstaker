@@ -179,8 +179,8 @@ namespace StarStaker.Sim
                 for (int c = 0; c <= reached && c < course.Checkpoints.Length; c++) if (AtMark(player, course.Checkpoints[c], rr)) return true;
                 return false;
             }
-            if (Rules.StationCage) return CageBystander(player) && StationProps.Near(at, StationUse.Storage);   // 空间站：在笼子外面、站在公共大厅的储物箱跟前才能换；笼子里不能换（ARE-12、STN-R25）
-            if (Rules.Pve.Active && Terrain.CommandPart >= 0) return AtCommandBox(player);   // 有指挥室的堡垒：站在储物箱旁才能换（EQP-31、EQP-58“后期会改成在指挥室切换”，ARC-R353）
+            if (Rules.StationCage) return CageBystander(player) && StationProps.NearGearSpot(at);   // 空间站：在笼子外面、站在公共大厅的储物箱跟前才能换，装备制造中心的三张台子跟前也算（TPL-R147）；笼子里不能换（ARE-12、STN-R25）
+            if (Rules.Pve.Active && Terrain.HasCommandRoom) return AtCommandBox(player);   // 有指挥室的堡垒：站在储物箱旁才能换（EQP-31、EQP-58“后期会改成在指挥室切换”，ARC-R353）
             if (Rules.Pve.Active)
             {
                 Vec2 c = Terrain.FortCentre; float h = Terrain.FortHalf;   // 内置的、编辑器里的那一座就是 HalfSize；产区里落的那一座是它的外包范围（ARC-R316）
@@ -188,6 +188,9 @@ namespace StarStaker.Sim
             }
             return PlayerMotor.InsideOwnSafeZone(E[player].M.Room, at, E[player].M.Y, Rules.Zones, E[player].Faction, Terrain);
         }
+
+        /// <summary>这名玩家此刻能不能存取仓库（把装备拿进背包、放回仓库）：能换装的地方；空间站里只认储物箱——制作台跟前只管造和穿（TPL-R158“存取只在储物箱”）。</summary>
+        public bool CanStoreHere(int player) { return CanSwitchHere(player) && (!Rules.StationCage || StationProps.Near(E[player].M.Pos, StationUse.Storage)); }
 
         /// <summary>
         /// 对局里的换装（玩家的操作走这里）：主武器、副武器、防具、项链都只能在堡垒或安全区里换（R008.1；后期改成在指挥室里换。EQP-68：带出堡垒的武器和防具“未充能激活”，在野外只能放在背包里、扔在地上给别人，“必须回堡垒才能装备”），PvP 里主副武器与全部装备共享 60 秒冷却（R008.2），
@@ -200,10 +203,10 @@ namespace StarStaker.Sim
             int q = player >= 0 && player < SlotOf.Length ? SlotOf[player] : -1;
             if (RogMain == null || q < 0) { why = "not in a match with equipment"; return WearResult.NotInMatch; }
             if (IsDriving(player)) { why = "leave the vehicle before changing equipment"; return WearResult.NotInFort; }
-            if (!CanSwitchHere(player)) { why = Rules.StationCage ? "equipment can only be changed at the storage box in the public hall, outside the cage" : Rules.Inner.Enabled ? "equipment can only be changed at the start or at a checkpoint you have reached" : "equipment can only be changed inside your fortress"; return WearResult.NotInFort; }
+            if (!CanSwitchHere(player)) { why = Rules.StationCage ? "equipment can only be changed at the storage box in the public hall (outside the cage) or at a bench in the gear forge" : Rules.Inner.Enabled ? "equipment can only be changed at the start or at a checkpoint you have reached" : "equipment can only be changed inside your fortress"; return WearResult.NotInFort; }
             if (Tick < SwitchReadyTick[q]) { why = "equipment was changed a moment ago; wait " + ((SwitchReadyTick[q] - Tick + Rules.TickHz - 1) / Rules.TickHz) + " s"; return WearResult.Cooldown; }
             if (lo.Items[(int)Slot.Weapon] == null) { why = "you need a main weapon: pick one before taking this one off"; return WearResult.Invalid; } // 手上的主武器就是武器格里的那一件实物（EQP-69）
-            why = Rules.Equip.Check(lo, Rules.Growth);
+            why = CheckWorn(player, lo);
             if (why != null) return WearResult.Invalid;
             why = "";
             Wear(player, lo);
@@ -220,13 +223,13 @@ namespace StarStaker.Sim
         {
             int q = SlotOf[player];
             if (RogMain == null || q < 0) throw new InvalidOperationException("Wear needs a player in a match with the growth line on");
-            string problem = Rules.Equip.Check(lo, Rules.Growth);
+            string problem = CheckWorn(player, lo);
             if (problem != null) throw new ArgumentException("this loadout is not allowed: " + problem);
             // 内部世界：数值用标准值（ARC-R62、IW-010）——词条、武器自带的肉鸽等级、交叉特性都不带进来；带进来的是主武器的种类、副武器和套装效果（ARC-R104）
             bool standard = Rules.Equip.StandardValues;
             int[] total = standard ? new int[Attr.All] : Rules.Equip.Totals(lo);
-            for (int a = 0; a < Attr.Count; a++) Attrs[q][a] = (byte)total[a];
-            E[player].M.Flight = (byte)total[Attr.Flight];
+            for (int a = 0; a < Attr.Count; a++) Attrs[q][a] = (byte)Rules.Equip.Capped(total[a]);   // 超过上限的按上限算（带着试验箱临时装备的一身可以超，TPL-R166）
+            E[player].M.Flight = (byte)Rules.Equip.Capped(total[Attr.Flight]);
             var weapon = lo.Items[(int)Slot.Weapon];
             if (weapon != null)
             {
@@ -256,6 +259,7 @@ namespace StarStaker.Sim
             }
             E[player].Shield = MaxShieldOf(player);
             Worn[q] = lo;
+            NoteOwnWorn(player);   // 试验箱：身上没有临时装备时，记下这是自己的那一身（Simulation.TrialKit.cs）
         }
     }
 }

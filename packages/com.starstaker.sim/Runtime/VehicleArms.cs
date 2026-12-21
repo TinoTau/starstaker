@@ -66,11 +66,22 @@ namespace StarStaker.Sim
         /// </summary>
         void ArmAt(int i, BlueprintPart p, out Vec2 pos, out float y)
         {
-            y = E[i].M.Y + p.Pos.Y;
+            Vec3 at = TurnedPart(i, p.Pos);   // 翻倒的车：零件跟着车一起转了，炮口跟着走（STN-R96.3“翻倒的车照样能开火”）
+            y = E[i].M.Y + at.Y;
             if (Terrain.ShapeOf(E[i].M.Room).Shell) { pos = E[i].M.Pos; return; }
             float c = (float)Math.Cos(E[i].M.Facing), s = (float)Math.Sin(E[i].M.Facing);
-            pos = E[i].M.Pos + new Vec2(p.Pos.X * c - p.Pos.Z * s, p.Pos.X * s + p.Pos.Z * c);
+            pos = E[i].M.Pos + new Vec2(at.X * c - at.Z * s, at.X * s + at.Z * c);
         }
+
+        /// <summary>车身坐标里的一点，按这辆车此刻的倒向转到车头坐标里（正着的原样；翻倒的转过去、再抬到贴地那一面上）。方向用 TurnedDir。</summary>
+        Vec3 TurnedPart(int i, Vec3 v)
+        {
+            var lay = PlayerMotor.LayNow(Rules.Units[E[i].Unit], E[i].M);
+            if (lay == null || E[i].M.Lay == Lay.Upright) return v;
+            Vec3 t = VehicleLays.Turn(E[i].M.Lay, v);
+            return new Vec3(t.X, t.Y + lay.Lift, t.Z);
+        }
+        Vec3 TurnedDir(int i, Vec3 v) { return Rules.Units[E[i].Unit].Lays != null ? VehicleLays.Turn(E[i].M.Lay, v) : v; }
 
         /// <summary>开着车的玩家 i（位置 q）这一步的攻击组件：锯齿碰到就扣；铁笼落地；按着攻击键时轮到的那一件开火。</summary>
         void StepArms(int i, int q)
@@ -306,7 +317,7 @@ namespace StarStaker.Sim
             {
                 var p = bp.Parts[k];
                 if (p.Vehicle != VehicleKind.Fan) continue;
-                var a = VehicleSpec.Facing(p);
+                var a = TurnedDir(i, VehicleSpec.Facing(p));   // 翻倒的车：风扇跟着转了
                 Vec2 dir = new Vec2(a.X * fc - a.Z * fs, a.X * fs + a.Z * fc);
                 if (dir.LenSq < 0.01f) continue;   // 朝上、朝下吹的不推水平方向
                 dir = dir.Normalized;

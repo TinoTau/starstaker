@@ -82,7 +82,8 @@ namespace StarStaker.Sim.Tests
             run(r.TickHz, new Vec2(0f, 0f), 0);
             Assert.Equal(legs, s.E[p].Unit);
             Assert.Equal(shield, s.E[p].Shield);
-            float x0 = s.E[p].M.Pos.X; run(r.TickHz, new Vec2(1f, 0f), 0);
+            run(r.TickHz, new Vec2(0f, 1f), 0);                                    // 先加速到最高车速（STN-R96.1：前后是油门，车速慢慢上去）
+            float x0 = s.E[p].M.Pos.X; run(r.TickHz, new Vec2(0f, 1f), 0);
             Assert.InRange(s.E[p].M.Pos.X - x0, r.Units[legs].Speed * 0.85f, r.Units[legs].Speed * 1.05f);   // 按步足的速度走
             // 再按一下，变回轮子
             run(1, new Vec2(0f, 0f), InputCmd.Transform); run(r.TickHz * 2, new Vec2(0f, 0f), 0);

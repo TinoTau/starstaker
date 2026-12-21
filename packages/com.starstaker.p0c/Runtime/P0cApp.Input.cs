@@ -18,15 +18,30 @@ namespace StarStaker.P0c
         {
             inMove = new Vec2(0, 0); inButtons = 0; inMoveY = 0f; inAutoPitch = true; inPitch = 0f;
             UpdateFrames();
-            if (cine != null) return;   // 播镜头的时候人不动（撤离的那一段还在房间里：发的是不动的输入）
+            FriendNotices();   // 好友的提示进消息栏（P0cApp.Friends.cs）
+            if (cine != null || Arriving) return;   // 播镜头（含落地的镜头）的时候人不动（撤离的那一段还在房间里：发的是不动的输入）
             var kb = Keyboard.current;
             var mouse = Mouse.current;
             var ts = Touchscreen.current;
             if (mouse != null) TrackPress(mouse);
+            if (accountPanel) { if (EscPressed(kb)) accountPanel = false; return; }
+            if (friendsPanel) { if (EscPressed(kb)) friendsPanel = false; return; }   // 好友面板一样：开着人不动，Esc 关   // 账号面板开着人不动（按住 W 也不走，Unity 查看 r537），Esc 关
+            if ((podsOpen || deskNaming) && GUIUtility.keyboardControl != 0) return;   // 正在打编队的名字、产区的名字：键盘不当作操作（人不动、G 不关面板）
             if (parkingOpen) PrepareThumbs();   // 停车场菜单的模型图：每帧在这里备好（不靠键盘那一段：手机上没有键盘）
             // 交互键 G、或点屏幕上的“投入”按钮（P0cApp.Hud.cs）：在指挥室里，站在储物箱旁是存素材，站在传送门上是传送；占领时站在船边是把素材投进船（ARC-R375、TPL-R20）
             ZonePvpSend();   // 产区 PvP：屏幕上“投运兵舱”“从车间出兵”的按钮
             if (depositTap) { depositTap = false; if ((InCommandRoom || AtClaimShip) && core.Entity >= 0) { int gn = core.WriteInteract(sendBuf); NetSend(sendBuf, gn); } }
+            // 交互键（键盘的 G、触屏的功能键是同一下，P0cApp.Interact.cs）：不放在下面键盘那一段里——手机上没有键盘
+            {
+                bool interact = InteractPressed(kb);
+                if (interact && Assembling && !InStation) { AssemblyToggle(); interact = false; }   // 游历里拼着：交互键是不拼了（STN-R93）
+                if (!Assembling && FieldAssemblyShown && Pad != null && Pad.selectButton.wasPressedThisFrame) AssemblyToggle();   // 手柄的小键（View）：开始拼
+                bool parkingKey = ParkingKeys(kb, interact);   // 产区的停车场：车位旁开菜单（TPL-R44）；这一下归停车场
+                if (!parkingKey && interact && (InCommandRoom || AtClaimShip)) depositTap = true;   // 指挥室里站在储物箱旁是存素材，站在传送门上是传送（ARC-R375）
+                if (InStation) StationKeys(kb, interact);   // 空间站：走到功能物件跟前用交互键（P0cApp.Station.cs）
+                if (CameByShip && !parkingKey) ZoneShipKeys(kb, interact);   // 产区里：船边按 G 回空间站，指挥室里按 G 开 PvE（STN-R35、R37）
+                if (BagPressed(kb)) gearOpen = !gearOpen;   // 背包键：键盘 C、手柄 +（TPL-R171；装备、背包与仓库，GearUi.cs）
+            }
             if (kb != null)
             {
                 float x = (kb.dKey.isPressed ? 1 : 0) - (kb.aKey.isPressed ? 1 : 0);
@@ -37,11 +52,6 @@ namespace StarStaker.P0c
                 if (kb.spaceKey.wasPressedThisFrame) jumpLatch = true;
                 if (kb.eKey.wasPressedThisFrame) flyDir = 1;
                 if (kb.bKey.wasPressedThisFrame && core.Rules != null && core.Rules.Pve.Active && core.Entity >= 0) { int bn = core.WriteBeacon(sendBuf, core.Predicted.Pos); NetSend(sendBuf, bn); } // PvE：把信标放到自己脚下
-                // 交互键 G（ARC-R375）：在指挥室里，站在储物箱旁是存素材，站在传送门上是传送
-                bool parkingKey = ParkingKeys(kb);   // 产区的停车场：车位旁按 G 开菜单（TPL-R44）；这一下 G 归停车场
-                if (!parkingKey && kb.gKey.wasPressedThisFrame && (InCommandRoom || AtClaimShip)) depositTap = true;
-                if (InStation) StationKeys(kb);
-                if (CameByShip && !parkingKey) ZoneShipKeys(kb);   // 产区里：船边按 G 回空间站，指挥室里按 G 开 PvE（STN-R35、R37）   // 空间站：走到功能物件跟前按 G；去向面板开着时按 1 至 4 选（V0.27.5）
                 if (kb.qKey.wasPressedThisFrame) flyDir = -1;
                 // 降落途中按空格：恢复飞行，重新升回飞行高度，而不是继续降到落地（ARN-41）。在地面上按空格同样直接起飞
                 if (kb.spaceKey.wasPressedThisFrame && core.Predicted.Flight >= MatchRuleSet.MaxFlight) flyDir = 1;
@@ -55,12 +65,14 @@ namespace StarStaker.P0c
                 if (capped) jumpLatch = false;
                 else if (canFly && kb.spaceKey.isPressed) inButtons |= InputCmd.Jump;
                 if ((kb.tKey.isPressed || transformTap) && Driving) inButtons |= InputCmd.Transform;   // 开着车：T（或驾驶室里的按钮）让全车的运动机构开、关一次（变形，ARC-R270）
+                // 人在车外、旁边有翻倒的车：按住 G（或屏幕上的“推一把”）就是推（变形键那一位，STN-R96.3、R99.2；Simulation.StepPush）
+                if (!Driving && (pushHeld || (kb.gKey.isPressed && LyingCarBeside() >= 0))) inButtons |= InputCmd.Transform;
+                pushHeld = false;
                 transformTap = false;
                 // 局内成长：F 用副武器（朝瞄准方向）；1、2、3 把带着的范围、速度、追踪元素用在主武器上，4、5、6 用在副武器上
                 if (core.Rules != null && core.Rules.Growth.Enabled && core.Entity >= 0)
                 {
                     if (kb.fKey.isPressed) inButtons |= InputCmd.Secondary;
-                    if (kb.iKey.wasPressedThisFrame) gearOpen = !gearOpen; // 装备、背包与仓库（GearUi.cs）
                     if (kb.rKey.isPressed) inButtons |= InputCmd.Flask;      // 血瓶（EQP-33）
                     int use = kb.digit1Key.wasPressedThisFrame ? 0 : kb.digit2Key.wasPressedThisFrame ? 1 : kb.digit3Key.wasPressedThisFrame ? 2
                             : kb.digit4Key.wasPressedThisFrame ? 3 : kb.digit5Key.wasPressedThisFrame ? 4 : kb.digit6Key.wasPressedThisFrame ? 5 : -1;
@@ -79,15 +91,17 @@ namespace StarStaker.P0c
             // 指挥机器人（PVE-113）：指挥模式里鼠标、触摸归指挥用，不出手
             bool commanding = ReadCommandInput(kb, mouse, ts);
             bool close = CloseView && mouse != null && kb != null;
-            bool choosing = ColumnAsksMe();   // 站在光柱图案里等着点图示（ARC-R425、R427）：放开鼠标让他点，这时不出手
-            bool wantLock = close && !showScore && !choosing && !ZonePvpOver && !stationLeaveOpen && !worksOpen && !boxOpen && !podsOpen && !(InStation && gearOpen) && !zonePveOpen && !zoneShipOpen && !parkingOpen && !buildPanel && !BuildBusy;   // 建造的面板、放置和拆除时也放开鼠标：按钮点得到（审查 S8）   // 空间站里开着去向面板、换装备的界面：放开鼠标
+            if (mouse != null) { float wheel = mouse.scroll.ReadValue().y; if (wheel != 0f) TopPullWheel(Mathf.Sign(wheel)); }   // 游历时滚轮拉远、拉近俯视镜头（P0cApp.Render.cs）
+            bool choosing = ColumnAsksMe() || (!core.Alive && SpawnPickShown);   // 站在光柱图案里等着点图示（ARC-R425、R427）：放开鼠标让他点，这时不出手
+            bool wantLock = close && !showScore && !choosing && !ZonePvpOver && !stationLeaveOpen && !StationUiOpen && !(InStation && gearOpen) && !zonePveOpen && !zoneDeskHere && !zoneShipOpen && !parkingOpen && !buildPanel && !BuildBusy;   // 放开鼠标的时候：建造的面板、放置和拆除（按钮点得到，审查 S8）；空间站里开着去向面板、功能物件的面板、换装备的界面
             Cursor.lockState = wantLock ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = !wantLock;
             if (close)
             {
                 // 鼠标转视线：左右绕镜头的“上”转，上下绕镜头的“右”转；俯仰限制在正负 80 度
                 Vector2 md = mouse.delta.ReadValue();
-                if (wantLock)
+                if (CarLook(md, wantLock)) { }   // 开着蓝图搭的载具：视线跟着车头，座位上摇头看（STN-R99.1，P0cApp.DriveView.cs）
+                else if (wantLock)
                 {
                     lookW = Quaternion.AngleAxis(md.x * LookSens, camUpW) * lookW;
                     Vector3 rt = Vector3.Cross(camUpW, lookW);
@@ -105,14 +119,15 @@ namespace StarStaker.P0c
                 bool hover = core.Predicted.Hover;
                 // 飞行中只有“前进”沿着视线走：抬头前进就上升，低头前进就下降（俯冲，ARN-20）。后退和左右平移保持当前高度，平行于地面
                 bool along = hover && mz > 0f;
-                inMove = right * mx + fwd * (along ? mz * Mathf.Sqrt(Mathf.Max(0f, 1f - ll.y * ll.y)) : mz);
+                // 开着蓝图搭的载具：前后、左右是油门和方向（相对车头，STN-R96.1），不跟着视线转
+                if (!AsmDriving) inMove = right * mx + fwd * (along ? mz * Mathf.Sqrt(Mathf.Max(0f, 1f - ll.y * ll.y)) : mz);
                 float camVert = mz > 0f ? mz * ll.y : 0f;
                 // 刚越过中心时服务器会把升降输入反向，直到松开（按住 E 就一路飞到对面）；视线的朝上分量已经随坐标系翻过来了，所以先抵消掉
                 if (core.Predicted.FlipInvert) camVert = -camVert;
                 inMoveY = Mathf.Clamp((kb.eKey.isPressed ? 1 : 0) - (kb.qKey.isPressed ? 1 : 0) + camVert, -1f, 1f);
                 flyDir = 0;
             }
-            else if (core.Entity >= 0 && core.OwnShape.Shell && lookInit)
+            else if (core.Entity >= 0 && core.OwnShape.Shell && lookInit && !AsmDriving)
             {
                 // 俯视：WASD 相对屏幕方向；屏幕朝上的方向贴着地面、随移动连续地转，换到脚下的坐标系里交给模拟
                 Vector3 mw = Quaternion.LookRotation(northW, lastUpW) * new Vector3(inMove.X, 0, inMove.Z);
@@ -203,21 +218,25 @@ namespace StarStaker.P0c
                 }
                 bool arcWeapon = core.Rules.Weapons[core.Rules.UnitDefAt(core.Unit).Weapon].ArcGravity > 0f;
                 // 装备界面开着的时候，鼠标是在点界面，不出手
-                if (MouseFires(mouse) && !gearOpen && !commanding && !choosing && !BuildBusy && !buildPanel) inButtons |= InputCmd.Light;   // 正在放建筑、正在拆、开着兑换面板：左键是放下、拆掉、点界面
-                if (mouse.rightButton.isPressed && !arcWeapon && !gearOpen && !commanding && !choosing && !BuildBusy && !buildPanel) inButtons |= InputCmd.Heavy; // 榴弹炮没有重击
+                if (MouseFires(mouse) && !gearOpen && !commanding && !choosing && !BuildBusy && !buildPanel && !StationUiOpen) inButtons |= InputCmd.Light;   // 正在放建筑、正在拆、开着兑换面板：左键是放下、拆掉、点界面
+                if (mouse.rightButton.isPressed && !arcWeapon && !gearOpen && !commanding && !choosing && !BuildBusy && !buildPanel && !StationUiOpen) inButtons |= InputCmd.Heavy; // 榴弹炮没有重击
 #if UNITY_EDITOR
                 // 测试键（只在编辑器里有）：J 等于按住左键，K 等于按住右键。远程操作电脑做测试时按不住鼠标右键，蓄力重击只能这样测
                 if (kb != null && kb.jKey.isPressed && !gearOpen && !commanding) inButtons |= InputCmd.Light;
-                // 测试键 G：等于同时按住 D 和空格（往右边走边跳）。远程操作一次只能按住一个键，横版关卡里不这样过不了缺口
-                if (kb != null && kb.gKey.isPressed && !gearOpen && !commanding && !InStation) { inMove = new Vec2(1f, 0f); inButtons |= InputCmd.Jump; }
+                // 测试键 N：等于同时按住 D 和空格（往右边走边跳）。远程操作一次只能按住一个键，横版关卡里不这样过不了缺口。
+                // 原来是 G，和交互键撞了：在产区、停车场按住 G 人会往右跑（STN-R61“蓝图编辑器的测试按键需要改掉”）
+                if (kb != null && kb.nKey.isPressed && !gearOpen && !commanding) { inMove = new Vec2(1f, 0f); inButtons |= InputCmd.Jump; }
                 if (kb != null && kb.kKey.isPressed && !arcWeapon && !gearOpen && !commanding) inButtons |= InputCmd.Heavy;
 #endif
             }
             if (touchUi && ts != null && !commanding) ReadTouch(ts);
+            // 屏幕上的“下车”（P0cApp.AssemblyGui.cs）：等于按住后退再跳（ARC-R95；Unity 查看 r573：远程操作同时按不住两个键，触屏也没有），按住 0.2 秒
+            if (Time.unscaledTime < exitCarUntil && AsmDriving) { inMove = new Vec2(0f, -1f); inButtons |= InputCmd.Jump; }
             // 触屏没有鼠标：虚影放在自己面前（瞄准摇杆指的方向），照《王国之泪》调用蓝图的办法（TPL-R30）
             if (touchUi && core.Entity >= 0) { aimGroundOk = true; aimGround = new Vec2(core.Predicted.Pos.X + Mathf.Cos(inAim) * BuildAhead, core.Predicted.Pos.Z + Mathf.Sin(inAim) * BuildAhead); }
             else if (mouse == null || core.Entity < 0) aimGroundOk = false;
             BuildKeys(kb, mouse);
+            GroundPlaceKeys();   // 在产区里对着地面摆蓝图（P0cApp.ZonePlace.cs）
         }
 
         Rect DodgeRect { get { float s = Screen.height * 0.16f; return new Rect(Screen.width - s * 1.25f, s * 0.35f, s, s); } }  // 屏幕坐标（原点左下）
@@ -236,9 +255,11 @@ namespace StarStaker.P0c
                 if (began)
                 {
                     if (OnBuildBar(p)) { uiTouch = id; continue; }   // 按在上方那排建造按钮上：这一下是点按钮，不当作摇杆
-                    if (StationIcon.Length > 0 && InteractRect.Contains(p)) { StationInteract(); continue; }   // 空间站：功能键等于 G（TPL-R136）
+                    if (InteractKeyShown && InteractRect.Contains(p)) { interactTap = true; continue; }   // 功能键等于 G（TPL-R136；P0cApp.Interact.cs）
                     if (DodgeRect.Contains(p)) { dodgeLatch = true; continue; }
                     if (GearRect.Contains(p)) { gearOpen = !gearOpen; continue; }
+                    if (AccountKeyShown && AccountRect.Contains(p)) { accountPanel = !accountPanel; continue; }
+                    if (FriendsKeyShown && FriendsRect.Contains(p)) { friendsPanel = !friendsPanel; frRefreshAt = 0f; continue; }
                     if (SecondaryRect.Contains(p)) { secondaryTouch = id; continue; }
                     if (FlaskRect.Contains(p)) { inButtons |= InputCmd.Flask; continue; }
                     if (gearOpen) continue; // 装备界面开着：这一下是在点界面，不当作摇杆

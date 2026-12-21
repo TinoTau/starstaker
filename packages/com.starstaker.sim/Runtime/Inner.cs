@@ -160,6 +160,8 @@ namespace StarStaker.Sim
             ResetArms(q, E[car].Unit);
             E[i].Shield = E[car].Shield;
             E[i].M.Room = E[car].M.Room; E[i].M.Pos = E[car].M.Pos; E[i].M.Y = E[car].M.Y; E[i].M.PeakY = E[i].M.Y; E[i].M.VelY = 0f;
+            E[i].M.Facing = E[car].M.Facing; E[i].M.Speed = 0f;   // 坐进去时车头朝着车停着的方向，从停着开起（STN-R96.1 车头会转）
+            E[i].M.Lay = E[car].M.Lay; E[i].M.FlipLeft = 0;      // 翻倒着的车坐进去还是倒着（STN-R96.3：贴地的有移动组件照样能开）
             E[car].Alive = false; E[car].Deployed = false;
             if (VehicleSlotCount(Rules) > 0) CarEntered(i, car);   // 产区的停车场：记下地主最后开的是哪一台（ZoneGarage.cs）
         }
@@ -177,7 +179,8 @@ namespace StarStaker.Sim
             E[i].FormTo = 0;
             if (Rules.Units[form].Drivable) E[car].Unit = (short)form;
             Driving[q] = -1; carExitTick[q] = Tick; DropArms(q);
-            ChangeUnit(i, drivingOwnUnit[q]);
+            Lay lay = E[i].M.Lay;
+            ChangeUnit(i, drivingOwnUnit[q]); E[i].M.Speed = 0f; E[i].M.Lay = Lay.Upright; E[i].M.FlipLeft = 0;   // 人没有车速、倒向
             E[i].Shield = drivingOwnShield[q];
             // 在半空中下车（浮空车飞得高，ARC-R243），或者车在半空中坏了：开降落伞（ARC-R245，用户 2026-12-13 18:55：“给降落伞”）
             if (E[i].M.Y - Terrain.Ground(E[i].M.Room, E[i].M.Pos.X, E[i].M.Pos.Z, Rules.Units[E[i].Unit].Radius, E[i].M.Y) > Rules.ChuteFromHeight) { E[i].M.Chute = true; E[i].M.PeakY = E[i].M.Y; }
@@ -185,6 +188,7 @@ namespace StarStaker.Sim
             E[car].Alive = true; E[car].Deployed = true; E[car].Shield = left;
             E[car].M.Room = E[i].M.Room; E[car].M.Pos = E[i].M.Pos; E[car].M.Y = E[i].M.Y; E[car].M.PeakY = E[i].M.Y; E[car].M.Vel = new Vec2(0f, 0f); E[car].M.VelY = 0f;
             E[car].M.Facing = E[i].M.Facing;   // 车头朝着下车时开的方向
+            E[car].M.Lay = lay;                // 翻倒着下车：车照样倒着（等人推一把，STN-R96.3）
             E[i].M.VelY = Rules.JumpSpeed;
         }
 
@@ -247,6 +251,7 @@ namespace StarStaker.Sim
                     }
                     continue;
                 }
+                StepPush(i, q);   // 下车推一把翻倒的车（STN-R96.3、R99.2，Simulation.Tip.cs）
                 if (Tick - carExitTick[q] < Ticks(inner.CarReenterSec)) continue;
                 // 在车旁起跳：坐进去（ARC-R241，用户 2026-12-13 18:45：“人在车旁跳起就默认要驾驶，不管车多高，都有一个一跃而起从顶部入舱的动画动作”）。
                 // 起跳就是这一步按着跳跃、正往上升、脚还贴着地面附近；入舱的那一跃是客户端的动画，模拟里当场就换成车

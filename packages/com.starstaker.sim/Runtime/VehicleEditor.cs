@@ -14,7 +14,7 @@ namespace StarStaker.Sim
 
     public sealed partial class VehicleEditor
     {
-        public const float RotateStep = 45f, FineStep = 5f;   // 转一下 45 度；细调一下 5 度（ARC-R228 的“三轴可转”；细调的角度是占位）
+        public const float RotateStep = 45f, FineStep = 5f;   // 转一下 45 度；细调一下 5 度（ARC-R228 的“三轴可转”、ARC-R412“45 度一档用于快速改变角度，再按 5 度逐步微调”）
         public const float Snap = 0.25f;                       // 贴到表面上时，沿着表面的位置吸到这么大的格子上（占位）
 
         public static readonly VehiclePiece[] Catalogue =
@@ -206,8 +206,7 @@ namespace StarStaker.Sim
         public void Rotate(int i, int axis, bool fine, bool back)
         {
             var p = Parts[i];
-            float step = (fine ? FineStep : RotateStep) * (back ? -1f : 1f);
-            if (axis == 0) p.Yaw = Angles.WrapDeg(p.Yaw + step); else if (axis == 1) p.Pitch = Angles.WrapDeg(p.Pitch + step); else p.Roll = Angles.WrapDeg(p.Roll + step);
+            Turn(ref p.Yaw, ref p.Pitch, ref p.Roll, axis, fine, back);
             Parts[i] = p;
         }
 

@@ -198,10 +198,20 @@ namespace StarStaker.Sim.Tests
             int item = r.Equip.CatalogueIndex(text);
             Assert.True(item >= 0); Assert.Equal(-1, r.Equip.CatalogueIndex("weapon:sword:9-9-9"));
             Assert.Equal(1, s.Bag[q][item]); Assert.True(s.Owns(p, text));
+            { Vec2 box = s.Terrain.HasCommandRoom ? s.Terrain.CommandBox(0) : s.Terrain.FortCentre; Put(s, p, box.X, box.Z); }   // 站到能换装的地方（储物箱旁，或没有指挥室的堡垒里）
             Put(s, other, s.E[p].M.Pos.X + 20f, s.E[p].M.Pos.Z);
             int serial = s.BagSerial[q];
+            // 仓库里的不在身边（TPL-R150、R151）：直接扔，扔不掉；在堡垒里（能换装的地方）拿进背包、占一格，再扔
             s.SubmitDropGear(p, item); s.Step();
-            Assert.Equal(0, s.Bag[q][item]); Assert.False(s.Owns(p, text)); Assert.True(s.BagSerial[q] > serial);
+            Assert.Equal(1, s.Bag[q][item]); Assert.Equal(0, s.PickupCount); Assert.Equal(serial, s.BagSerial[q]);
+            Assert.True(s.CanSwitchHere(p));
+            s.SubmitMoveGear(p, item, true); s.Step();
+            Assert.Equal(0, s.Bag[q][item]); Assert.Equal(1, s.Pack[q][item]); Assert.Equal(1, s.PackUsed(q)); Assert.True(s.Owns(p, text));
+            s.SubmitMoveGear(p, item, false); s.Step();                // 放回仓库：格子空出来
+            Assert.Equal(1, s.Bag[q][item]); Assert.Equal(0, s.PackUsed(q));
+            s.SubmitMoveGear(p, item, true); s.Step();
+            s.SubmitDropGear(p, item); s.Step();
+            Assert.Equal(0, s.Bag[q][item]); Assert.Equal(0, s.Pack[q][item]); Assert.False(s.Owns(p, text)); Assert.True(s.BagSerial[q] > serial);
             int at = -1;
             for (int k = 0; k < s.PickupCount; k++) if (s.Pickups[k].Dim == Pickup.Gear) at = k;
             Assert.True(at >= 0); Assert.Equal(item, s.Pickups[at].Item);

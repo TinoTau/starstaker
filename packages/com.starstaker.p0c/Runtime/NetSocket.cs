@@ -22,7 +22,8 @@ namespace StarStaker.P0c
         [DllImport("__Internal")] static extern int P0cWs_Recv(byte[] buf, int max);
         [DllImport("__Internal")] static extern void P0cWs_Close();
 
-        public void Connect(string url) { P0cWs_Connect(url); }
+        /// <summary>网页版：浏览器的 WebSocket 加不了请求头，bearer 不用——同一个站点的 cookie 浏览器自己带（登录，TPL-R174）。</summary>
+        public void Connect(string url, string bearer = null) { P0cWs_Connect(url); }
         public State Status { get { return (State)P0cWs_State(); } }
         public void Send(byte[] data, int len) { P0cWs_Send(data, len); }
         public int Receive(byte[] buf) { int n = P0cWs_Recv(buf, buf.Length); if (n < 0) throw new ProtocolException("server message does not fit the " + buf.Length + "-byte receive buffer"); return n; }
@@ -65,7 +66,8 @@ namespace StarStaker.P0c
         volatile int state = 3;
         volatile int generation;
 
-        public void Connect(string url)
+        /// <summary>连上 url。bearer：登录的令牌（有的话放在请求头里，不写在地址里——地址会进服务器日志）。</summary>
+        public void Connect(string url, string bearer = null)
         {
             Close();
             int gen = ++generation;
@@ -74,6 +76,7 @@ namespace StarStaker.P0c
             state = 0;
             cts = new CancellationTokenSource();
             ws = new ClientWebSocket();
+            if (!string.IsNullOrEmpty(bearer)) ws.Options.SetRequestHeader("Authorization", "Bearer " + bearer);
             var token = cts.Token; var sock = ws;
             Task.Run(async () =>
             {

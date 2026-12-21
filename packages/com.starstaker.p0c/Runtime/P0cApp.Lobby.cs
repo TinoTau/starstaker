@@ -42,7 +42,7 @@ namespace StarStaker.P0c
             {
                 string post = (WebEnv.Https ? "https://" : "http://") + WebEnv.Host + "/p0c-result";
                 StartCoroutine(Post(post, json));
-                lastSaved = "stats sent to server";
+                lastSaved = "stats sent to server"; lastSavedUntil = Time.unscaledTime + SavedShowSec;
             }
             else
             {
@@ -51,12 +51,12 @@ namespace StarStaker.P0c
                     string dir = System.IO.Path.Combine(Application.persistentDataPath, "p0c");
                     System.IO.Directory.CreateDirectory(dir);
                     System.IO.File.WriteAllText(System.IO.Path.Combine(dir, name), json);
-                    lastSaved = "saved " + System.IO.Path.Combine(dir, name);
+                    lastSaved = "saved " + System.IO.Path.Combine(dir, name); lastSavedUntil = Time.unscaledTime + SavedShowSec;
                     // 同时发给服务器，结果集中在仓库的 results/ 下
                     string http = HttpBase();
                     if (http != null) StartCoroutine(Post(http + "/p0c-result", json));
                 }
-                catch (Exception e) { lastSaved = "save failed: " + e.Message; }
+                catch (Exception e) { lastSaved = "save failed: " + e.Message; lastSavedUntil = Time.unscaledTime + SavedShowSec; }
             }
         }
 
@@ -121,7 +121,7 @@ namespace StarStaker.P0c
         System.Collections.IEnumerator LoadFortList()
         {
             pveFortMsg = "loading...";
-            return Http("GET", "/forts?" + IdentityQuery(),
+            return Http("GET", "/forts?",
                 text => { pveForts = Rows(text, 2); pveFortMsg = pveForts.Count == 0 ? "none yet: build one in the editor (fortress mode)" : ""; },
                 why => pveFortMsg = "list failed: " + why);
         }
@@ -131,7 +131,7 @@ namespace StarStaker.P0c
         {
             pveFortMsg = "fetching the fortress...";
             bool ready = false;
-            yield return Http("GET", "/forts/" + id + "?" + IdentityQuery(),
+            yield return Http("GET", "/forts/" + id + "?",
                 text =>
                 {
                     try { Forts.Register(Blueprint.Parse(text), MatchRuleSet.Create("pve-zone")); ready = true; }
@@ -152,7 +152,7 @@ namespace StarStaker.P0c
 
         System.Collections.IEnumerator DeleteLevel(string id)
         {
-            yield return Http("DELETE", "/levels/" + id + "?" + IdentityQuery(), _ => levelMsg = "deleted", why => levelMsg = "not deleted: " + why);
+            yield return Http("DELETE", "/levels/" + id + "?", _ => levelMsg = "deleted", why => levelMsg = "not deleted: " + why);
             if (levelPick == id) levelPick = null;
             yield return LoadLevelList();
         }
@@ -160,13 +160,13 @@ namespace StarStaker.P0c
         /// <summary>点赞（ARC-R16a、R192）：通关过这一关才能点，一人一次；结果写进左上角的消息。</summary>
         System.Collections.IEnumerator LikeLevel(string id)
         {
-            return Http("POST", "/levels/" + id + "/like?" + IdentityQuery(), _ => { Feed(T("liked", "已点赞")); likedLevel = id; }, why => Feed(T("not liked: ", "没点上：") + why));
+            return Http("POST", "/levels/" + id + "/like?", _ => { Feed(T("liked", "已点赞")); likedLevel = id; }, why => Feed(T("not liked: ", "没点上：") + why));
         }
 
         System.Collections.IEnumerator LoadLevelList()
         {
             levelMsg = "loading...";
-            return Http("GET", "/levels?" + IdentityQuery(),
+            return Http("GET", "/levels?",
                 text =>
                 {
                     levelRows = Rows(text, 1);
@@ -203,7 +203,7 @@ namespace StarStaker.P0c
         /// <summary>把关卡和通关录像传上服务器（ARC-R186）。结果交给 done。</summary>
         System.Collections.IEnumerator UploadLevel(string body, Action<string> done)
         {
-            return Http("POST", "/levels?" + IdentityQuery(), said => done("uploaded: anyone can now pick it under 'player level (co-op)' (" + said + ")"), why => done("not uploaded: " + why), body);
+            return Http("POST", "/levels?", said => done("uploaded: anyone can now pick it under 'player level (co-op)' (" + said + ")"), why => done("not uploaded: " + why), body);
         }
 
         void OnDestroy() { TraceClose(); NetClose(); ParkingReset(); }

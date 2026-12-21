@@ -79,7 +79,7 @@ namespace StarStaker.Sim
             {
                 sb.Append("part ").Append(KindWord(p)).Append(' ').Append(p.Group.ToString(CultureInfo.InvariantCulture));
                 foreach (float v in new[] { p.Pos.X, p.Pos.Y, p.Pos.Z, p.Half.X, p.Half.Y, p.Half.Z, p.Yaw, p.Pitch, p.Roll }) sb.Append(' ').Append(FloatText.Of(v));
-                if (IsMechanism(p) || (p.Class == PartClass.Vehicle && p.Vehicle == VehicleKind.Hover && p.Travel != 0f)) sb.Append(' ').Append(FloatText.Of(p.Travel));   // 浮空组件定了高度的也多这一个数（ARC-R436；没定的写法不变）   // 运动机构多一个数：开着时转、伸多少（别的零件的写法不变）
+                if (IsMechanism(p) || (p.Class == PartClass.Vehicle && p.Vehicle == VehicleKind.Hover && p.Travel != 0f)) sb.Append(' ').Append(FloatText.Of(p.Travel));   // 运动机构、定了高度的浮空组件多一个数：开着时转、伸多少，浮空的高度（ARC-R436；别的零件的写法不变）
                 sb.Append('\n');
             }
             foreach (var b in Inner)

@@ -58,6 +58,9 @@ namespace StarStaker.Sim
                     }
                     break;
             }
+            if (TrialFirst >= 0 && f == StationLayout.Visitors && StationLayout.InTrial(E[i].M.Pos)) return FindFree(room, StationLayout.TrialExit, 1.5f);   // 在试验区里倒下的：在试验区外面紧挨着的地方起来
+            Vec2 picked;   // 空间站：进站时指定了出现在哪一间（StationLayout.EntryOf；ArenaHost.SetArrival）
+            if (Rules.StationCage && f == StationLayout.Visitors && arrivePick.TryGetValue(i, out picked)) return FindFree(room, picked, Rules.SpawnSpread);
             return FindFree(room, Rules.Factions[f].Spawn, Rules.SpawnSpread);   // 这一方的出生点附近
         }
 

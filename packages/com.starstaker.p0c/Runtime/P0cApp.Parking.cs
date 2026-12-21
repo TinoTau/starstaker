@@ -31,14 +31,14 @@ namespace StarStaker.P0c
         }
 
         /// <summary>按键：车位旁按 G 开菜单；开着时 G 或 Esc 关上（选车只点模型图）。返回 true 表示这一下 G 归停车场（别的交互不再接）。</summary>
-        bool ParkingKeys(UnityEngine.InputSystem.Keyboard kb)
+        bool ParkingKeys(UnityEngine.InputSystem.Keyboard kb, bool interact)
         {
             if (parkingOpen)
             {
-                if (!AtParking || kb.gKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame) { parkingOpen = false; return true; }
+                if (!AtParking || interact || EscPressed(kb)) { parkingOpen = false; return true; }
                 return true;
             }
-            if (!kb.gKey.wasPressedThisFrame || !AtParking) return false;
+            if (!interact || !AtParking) return false;
             parkingOpen = true;
             return true;
         }

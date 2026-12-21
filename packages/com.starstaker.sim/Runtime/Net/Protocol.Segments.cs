@@ -100,7 +100,7 @@ namespace StarStaker.Sim.Net
             var rules = sim.Rules;
             int f = rules.Pve.Pvp && viewerFaction == rules.Pve.Attackers ? viewerFaction : rules.Pve.Defenders, robots = 0;   // 产区 PvP 的进攻方看自己这一方的机器人和运兵舱（r447 写死成守方的：进攻方看到的是对面的数）
             if (rules.Factions[f].HasPods) for (int i = sim.Pods[f].First; i < sim.Pods[f].First + rules.Pods.TotalUnits; i++) if (sim.E[i].Alive) robots++;   // 没有机器人的一方（产区 PvP 现在还没有）是 0
-            w.U8((int)sim.Phase); w.U16(sim.MatchTicksLeft); w.U16(sim.MonstersAlive); w.U16(Math.Min(65535, sim.NativeKills));
+            w.U8((int)sim.Phase); w.U8((int)sim.WonBy); w.U16(sim.MatchTicksLeft); w.U16(sim.ShowdownTicksLeft); w.U16(sim.MonstersAlive); w.U16(Math.Min(65535, sim.NativeKills));
             w.U8(Math.Min(255, sim.ElitesSpawned)); w.U8(Math.Min(255, sim.AnimalsCaptured)); w.U8(robots); w.U8(sim.Rules.Pve.Pvp ? Math.Min(sim.Pods[f].Charges, (sim.Pods[f].Remaining + rules.Pods.PodSize - 1) / rules.Pods.PodSize) : sim.Pods[f].Waiting);   // 产区 PvP 没有车间持续生产：这一格是还能投几次运兵舱——充能次数和没投的舱数里小的那个（100 台投完了，充能还在攒，但投不出去；r456 在 Unity 里看到“可投 5”却一直被拒）
             w.U8(sim.Terrain.FortBuildings);   // 外墙有几栋由围墙的蓝图决定，不是固定的八个
             for (int k = 0; k < sim.Terrain.FortBuildings; k++) { w.U8(Math.Min(255, (int)Math.Ceiling(255f * sim.E[sim.FortBuildingEntity(k)].Shield / sim.FortBuildingFull(k))));   // 封顶 255：满耐久时浮点误差会算出 255.00002，向上取整成 256、写成一个字节就成了 0（七栋时出过）
@@ -224,15 +224,18 @@ namespace StarStaker.Sim.Net
             // v43：自己还剩几个肉鸽升级道具；战术小队的目标（每方的船、占旗的累计、离决战还有多久）
             w.U8(vq >= 0 && sim.UpgradeItems != null ? Math.Min(255, sim.UpgradeItems[vq]) : 0);
             // 这一格：0 没有，2 产区 PvP 的复活点（1 原来是老的战术小队那一段，r503 删了）（v127：己方几个固定复活点在哪、自己选的是第几个，255 是自动；TPL-R80）
-            bool zonePvp = rules.Pve.Pvp;
-            w.U8(zonePvp ? 2 : 0);
-            if (zonePvp)
+            // v139：守方的堡垒里有不止一间指挥室时（STN-R80 选复活在哪一间），不是产区 PvP 也发这一格——点是各间指挥室的复活点，序号是第几间
+            bool zonePvp = rules.Pve.Pvp, rooms = !zonePvp && vf == rules.Pve.Defenders && sim.Terrain.CommandRooms.Length > 1;
+            w.U8(zonePvp || rooms ? 2 : 0);
+            if (zonePvp || rooms)
             {
-                var own = vf >= 0 && vf < sim.SquadSpawns.Length ? sim.SquadSpawns[vf] : null;
-                w.U8(own != null ? own.Length : 0);
-                if (own != null) { for (int k = 0; k < own.Length; k++) { w.U16(QPos(own[k].X, rules.ArenaSize)); w.U16(QPos(own[k].Z, rules.ArenaSize)); } int mine = sim.SpawnChoiceOf(vq); w.U8(mine >= 0 ? mine : Simulation.AutoSpawn); }
+                var own = zonePvp && vf >= 0 && vf < sim.SquadSpawns.Length ? sim.SquadSpawns[vf] : null;
+                int count = rooms ? sim.Terrain.CommandRooms.Length : own != null ? own.Length : 0;
+                w.U8(count);
+                for (int k = 0; k < count; k++) { Vec2 at = rooms ? sim.Terrain.CommandRespawn(k) : own[k]; w.U16(QPos(at.X, rules.ArenaSize)); w.U16(QPos(at.Z, rules.ArenaSize)); }
+                if (count > 0) { int mine = sim.SpawnChoiceOf(vq); w.U8(mine >= 0 ? mine : Simulation.AutoSpawn); }
                 // v129 小队的旗（Pve.PvpFlag）：几方（没有旗是 0）、每方累计占了几秒、此刻谁在占（255 没人）。旗在哪是场地定的（Terrain.FlagSpot），不用发
-                int flagSides = rules.Pve.PvpFlag ? sim.FlagHeldTicks.Length : 0;
+                int flagSides = zonePvp && rules.Pve.PvpFlag ? sim.FlagHeldTicks.Length : 0;
                 w.U8(flagSides);
                 for (int f = 0; f < flagSides; f++) w.U16(Math.Min(65535, sim.FlagHeldTicks[f] / rules.TickHz));
                 if (flagSides > 0) w.U8(sim.FlagHolder >= 0 ? sim.FlagHolder : 255);
@@ -292,6 +295,7 @@ namespace StarStaker.Sim.Net
             v.UpgradeItems = r.U8();
             int tail = r.U8();
             if (tail != 0 && tail != 2) throw new FormatException("growth segment tail " + tail);
+            if (tail == 0) v.SpawnPoints = null;
             if (tail == 2)
             {
                 int pn = r.U8();
@@ -319,7 +323,7 @@ namespace StarStaker.Sim.Net
             v.Grows = grows;
             for (int k = 0; k < grows; k++) { v.GrowId[k] = r.U16(); v.Grow01[k] = r.U8() / 255f; v.GrowHits[k] = r.U8(); v.GrowNeed[k] = r.U8(); }
             if (r.U8() == 0) return false;
-            v.Phase = (PvePhase)r.U8(); v.TicksLeft = r.U16(); v.Monsters = r.U16(); v.Kills = r.U16();
+            v.Phase = (PvePhase)r.U8(); v.WonBy = (WinReason)r.U8(); v.TicksLeft = r.U16(); v.ShowdownTicksLeft = r.U16(); v.Monsters = r.U16(); v.Kills = r.U16();
             v.Elites = r.U8(); v.Captured = r.U8(); v.Robots = r.U8(); v.PodWaiting = r.U8();
             int walls = r.U8();
             if (v.FortBuilding01 == null || v.FortBuilding01.Length != walls) { v.FortBuilding01 = new float[walls]; v.FortDown = new BuildingDown[walls]; v.FortArmDeploy01 = new float[walls]; }

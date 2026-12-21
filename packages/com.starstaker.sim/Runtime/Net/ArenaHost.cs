@@ -23,9 +23,17 @@ namespace StarStaker.Sim.Net
         public int Id;
         public IOutbox Out;
         public int Entity = -1;      // -1：观战或尚未入场
+        // 面对面交易（ArenaHost.Trade.cs）：窗口开着的对方、我发起了在等回答的人、向我发起的人（都是连接编号，-1 没有）；我放进窗口的；我确认了没有
+        public int TradeWith = -1, TradeAsk = -1, TradeAskedBy = -1; public TradeOffer TradeGive = new TradeOffer(); public bool TradeOk;
+        // 拼装台（ArenaHost.Assembly.cs）：正在拼的那一份（第一次拼时从服务器取）、在不在拼、在看谁拼（连接编号，-1 没有）、问过的好友关系（按对方身份）
+        public AssemblyDraft Draft; public bool Assembling; public int Watching = -1; public AssemblySpot AsmAt; public readonly System.Collections.Generic.Dictionary<string, bool> FriendOf = new System.Collections.Generic.Dictionary<string, bool>();
+        public bool TrialWorn;       // 上一个 tick 身上穿着试验箱领的临时装备（ArenaHost.Gear.cs 的 TrackTrialKit：从穿着变成没穿着，就把现在这一身发给他）
         public int Faction = -1;
         public bool Hello;
+        public string Nickname;      // 他的昵称（服务器按登录给的，SetSessionName；头顶显示，TPL-R177）；没有登录的（代打、测试）是 null。和握手里客户端自报的 Name 不是一回事
         public Loadout Saved;        // 这名玩家存着的那一身装备（上一次对局结束时身上的；第一次来是 Equip.FirstLoadout）：进场就穿上。Unit 是它的主武器
+        /// <summary>这名玩家有的每一件装备的文本（服务器在入场前交进来，SetOwnedGear；跟着他扔、捡随时改）；null 是没交：仓库里是整张测试清单（测试、自动对局）。</summary>
+        public System.Collections.Generic.List<string> Owned;
         public string Name = "";
         public int Unit;
         /// <summary>这条连接是谁（服务器按登录或访客标识给的，SetSessionKey）；没有为 null。人进了建筑的内部世界、断开外面这条连接时，按它把身体停放着（ARC-R203）。</summary>
@@ -142,6 +150,7 @@ namespace StarStaker.Sim.Net
             var p = Rules.Params;
             p.Seed++;
             Rules = MatchRuleSet.Create(Rules.Name, p);
+            gearAnnounced.Clear();   // 新的规则集：装备表回到了清单原样，进场的人再各自加
             StartSimulation();
             Rematches++;
             for (int i = 0; i < sessionList.Count; i++)
@@ -208,7 +217,7 @@ namespace StarStaker.Sim.Net
                 // 各人背包里的在他退出时已经带走了（ARC-R364，LeaveMatch）
                 if (anyone) AddSpent(carried);   // 早走的人建造花的也在这时结（没人在场就不结，ARC-R332）
                 int kept;
-                if (anyone) PveSettled(new PveSettlement { DefendersWon = Sim.Phase == PvePhase.Won, Carried = carried, LandlordCoins = Sim.LandlordCoins, Landlord = (int[])Sim.LandlordMaterials.Clone(), BuildingHealth = Sim.FortBuildingHealth(),
+                if (anyone) PveSettled(new PveSettlement { DefendersWon = Sim.Phase == PvePhase.Won, Carried = carried, LandlordGear = LandlordGearTexts(), LandlordCoins = Sim.LandlordCoins, Landlord = (int[])Sim.LandlordMaterials.Clone(), BuildingHealth = Sim.FortBuildingHealth(),
                     BuiltLayout = Rules.Pve.Build.Enabled && Sim.FortLayout != null ? Sim.FortLayout.ToText() : null, BuiltPartHealth = Rules.Pve.Build.Enabled ? Sim.FortPartHealth() : null,
                     Kept = new ZoneKeeps { Robots = UnitNames(Sim.KeptRobotUnits()), Vehicles = VehicleTexts(Sim.KeptVehicleUnits(out kept)), Shown = kept, ShownByLandlord = Sim.ShownByLandlord,
                         RobotShown = Sim.ShowcaseUnit >= 0 ? Rules.Units[Sim.ShowcaseUnit].Name : null },
@@ -303,6 +312,7 @@ namespace StarStaker.Sim.Net
 
         /// <summary>这条连接是谁（服务器在连接建立后给）。</summary>
         public void SetSessionKey(int id, string key) { var s = GetSession(id); if (s != null) s.Key = key; }
+        public void SetSessionName(int id, string name) { var s = GetSession(id); if (s != null) s.Nickname = name; }
         /// <summary>这条连接的玩家坐船来时自己挑的落点（入场前给）。</summary>
         public void SetArrival(int id, Vec2 at) { var s = GetSession(id); if (s != null) { s.Arrive = at; s.Arrives = true; } }
         /// <summary>停放着的身体有几个（房间里没有连接、但有人在内部世界里时，房间不能关）。</summary>
@@ -392,6 +402,8 @@ namespace StarStaker.Sim.Net
     {
         /// <summary>守方赢了（打死了首领；没有堡垒的那种 PvE 也是打死首领算赢，ARC-R322）。占领无主产区的那一局看它（STN-R51）。</summary>
         public bool DefendersWon;
+        /// <summary>守方胜时地上没捡的装备（EQP-65：直接送进地主的仓库）：每件一段文本。</summary>
+        public string[] LandlordGear = new string[0];
         /// <summary>每人带出对局的东西：结束时还在场的、带着身份的玩家，身体停在内部世界里的也算（ARC-R314、R319）。</summary>
         public List<PveCarry> Carried = new List<PveCarry>();
         /// <summary>地上没捡的钱里按没捡的素材同一条规矩送给地主的（ARC-R345）。</summary>

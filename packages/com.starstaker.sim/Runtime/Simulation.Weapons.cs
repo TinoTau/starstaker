@@ -120,6 +120,7 @@ namespace StarStaker.Sim
         void Stagger(int source, int target, float baseSec)
         {
             if (!E[target].Alive) return;
+            TipByImpact(source, target, baseSec);   // 开着车的：冲击大过倾翻余量就翻（STN-R96.2，Simulation.Tip.cs）
             if (Tick < E[target].StaggerImmuneUntil || E[target].M.StaggerLeft > 0 || E[target].M.PendStagger > 0)
             {
                 EmitStagger(source, target, 0f);

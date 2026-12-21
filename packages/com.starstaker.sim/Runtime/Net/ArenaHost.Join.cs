@@ -29,13 +29,17 @@ namespace StarStaker.Sim.Net
             if (e < 0) { var w = new W(buf); w.U8(Proto.SFull); SendTo(s, w.N, 0); return; }
             s.Entity = e; s.Faction = Sim.E[e].Faction; s.Epoch++; s.LastInSeq = 0;
             if (PlayerEntered != null) PlayerEntered(s.Id);
-            if (Sim.GrowthOn) Sim.Wear(e, s.Saved); // 进场就穿上存着的那一身（没有成长线的规则集里只用得上它的主武器：Unit）
+            if (!Sim.GrowthOn) return;
+            Sim.SetOwned(e, s.Owned);   // 他的仓库（没交的是整张测试清单）
+            Sim.Wear(e, s.Saved);       // 进场就穿上存着的那一身（没有成长线的规则集里只用得上它的主武器：Unit）
+            if (s.Owned == null) return;   // 没交自己那份的（测试、代打）：仓库里是整张清单，没有“他有没有”这回事
+            foreach (string text in Sim.FitWornToOwned(e)) GearMoved(s, text, 1);
+            var worn = Sim.Worn[Sim.SlotOf[e]];
+            if (worn.ToString() == s.Saved.ToString()) return;
+            s.Saved = worn; s.Unit = Sim.E[e].Unit;   // 存着的那一身里有他已经没有的：照脱掉以后的存
+            if (LoadoutChanged != null) LoadoutChanged(s.Id, worn.ToString());
         }
 
-        /// <summary>
-        /// 握手的回复：u8 协议版本、u8 入场序号、u16 自己的实体（NoEntity 为观战）、u8 阵营（255 为无）、u32 服务器 tick、
-        /// u16 实体总数（客户端按它分配）、规则集的身份（Proto.WriteRuleSet）。随后发地形。
-        /// </summary>
         /// <summary>
         /// 装备的回执，走可靠通道：换装的结果与原因、此刻穿着的整身装备（没穿过为空）；withInventory 时带上仓库清单（入场时发一次）。
         /// </summary>
@@ -55,18 +59,14 @@ namespace StarStaker.Sim.Net
         void WriteBag(ref W w, Session s)
         {
             int q = Sim.SlotOf[s.Entity];
-            int[] bag = Sim.Bag[q], pack = Sim.Pack[q];
+            GearCount bag = Sim.Bag[q], pack = Sim.Pack[q];
             string[] catalogue = Sim.Rules.Equip.Catalogue;
-            int n = 0;
-            for (int k = 0; k < bag.Length; k++) n += bag[k] + pack[k];
-            w.U16(n);
-            for (int k = 0; k < bag.Length; k++) for (int c = 0; c < bag[k] + pack[k]; c++) w.Str(catalogue[k]);
-            // v40：背包用了几格、一共几格；这一局捡到、放在背包里的装备（清单里的序号，有几件写几遍）
+            w.U16(bag.Total + pack.Total);
+            for (int k = 0; k < catalogue.Length; k++) for (int c = 0; c < bag[k] + pack[k]; c++) w.Str(catalogue[k]);
+            // 背包用了几格、一共几格；背包里带着的装备（v130：按文本，有几件写几遍。它们也在上面那一串里；v132：每一件后面一个字节，1 是试验箱领的临时装备）
             w.U8(Sim.PackUsed(q)); w.U8(Sim.Rules.Equip.PackSlots);
-            int held = 0;
-            for (int k = 0; k < pack.Length; k++) held += pack[k];
-            w.U8(held);
-            for (int k = 0; k < pack.Length; k++) for (int c = 0; c < pack[k]; c++) w.U16(k);
+            w.U8(pack.Total);
+            for (int k = 0; k < pack.Length; k++) for (int c = 0; c < pack[k]; c++) { w.Str(catalogue[k]); w.U8(c < Sim.TrialTemp(q, k) ? 1 : 0); }
         }
 
         /// <summary>背包变了（扔了一件、捡了一件）：把新的背包发给他，走可靠通道。</summary>
@@ -81,6 +81,10 @@ namespace StarStaker.Sim.Net
             SendTo(s, w.N, nowMs);
         }
 
+        /// <summary>
+        /// 握手的回复：u8 协议版本、u8 入场序号、u16 自己的实体（NoEntity 为观战）、u8 阵营（255 为无）、u32 服务器 tick、
+        /// u16 实体总数（客户端按它分配）、规则集的身份（Proto.WriteRuleSet）。随后发地形。
+        /// </summary>
         void SendWelcome(Session s, double nowMs)
         {
             var w = new W(buf);
@@ -92,8 +96,10 @@ namespace StarStaker.Sim.Net
             Proto.WriteRuleSet(ref w, Rules);
             SendTo(s, w.N, nowMs);
             SendTerrain(s, nowMs);
-            for (int u = baseUnits; u < Rules.Units.Length; u++) if (Rules.Units[u].Form == 0) SendVehicleDef(s, u, nowMs);   // 全开那一种形态由客户端跟着加   // 这一局里已经造过的载具单位（中途进来的人也要有，ARC-R250）
-            if (Sim.FortLayout != null) SendFortLayout(s, nowMs, FortLayoutBytes());   // 这一局里已经当场建了东西（中途进来的人也要有，TPL-R15）
+            for (int u = baseUnits; u < Rules.Units.Length; u++) if (Rules.Units[u].Form == 0) SendVehicleDef(s, u, nowMs);   // 这一局里已经造过的载具单位（中途进来的人也要有，ARC-R250）；全开那一种形态由客户端跟着加
+            if (Rules.Pve.Build.Enabled ? Sim.FortLayout != null : fortSwapped) { SendFortLayout(s, nowMs, FortLayoutBytes()); SendBuildPace(nowMs, s); }   // 这一局里已经当场建了东西（中途进来的人也要有，TPL-R15）
+            SendGearDefs(s, nowMs);   // 此刻地上有的清单之外的装备（中途进来的人也要认得）
+            SendNames(s, nowMs);      // 在场玩家的昵称
             SendGear(s, WearResult.Ok, "", true, nowMs); // 入场的玩家：仓库清单与此刻穿着的装备
         }
 
@@ -177,6 +183,12 @@ namespace StarStaker.Sim.Net
             long t2 = Stopwatch.GetTimestamp();
             tickEvents.Clear();
             Sim.Step();
+            TrackGear(nowMs);
+            TrackTrialKit(nowMs);
+            SendBuildPace(nowMs);   // 在建的进度变了快慢（STN-R72）
+            StepTrades(nowMs);      // 面对面交易：走远了、对方不在了就关掉
+            StepAssembly(nowMs);    // 拼装台：拼着的人走开了就不拼了；蓝图试验场里的人挑一个看
+            SendNamesIfChanged(nowMs); SendNotices(nowMs);   // 在场的人或昵称变了：整张昵称表重发（ArenaHost.Names.cs）
             CheckLandlordDrove();
             long t3 = Stopwatch.GetTimestamp();
 

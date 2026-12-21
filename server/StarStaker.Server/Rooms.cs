@@ -32,6 +32,8 @@ static partial class Program
         public string Landlord;
         /// <summary>zone= 的 PvE 房间开局时产区里那一座的蓝图文本：结算时对得上才存损伤（ARC-R324）。</summary>
         public string ZoneLayout;
+        /// <summary>在建的进度存回产区存到了第几次变化（Simulation.BuildPaceSeq；SaveBuildPace）。</summary>
+        public int PaceSaved;
         /// <summary>这个房间是在哪一号有主人的产区里开的（zone= 开的房间；TPL-R37）。别的房间是 None。</summary>
         public ZoneId ZoneSlot = ZoneId.None;
         /// <summary>占领无主产区的那一局（mode=claim，STN-R51）：占的是第几号、谁登记的。别的房间是 -1、null。</summary>
@@ -45,26 +47,6 @@ static partial class Program
     const int MaxRooms = 8;
     static string gameVersion = "", recordGroup = "default";
 
-    /// <summary>
-    /// 这条连接是谁（存装备用的键）：带着登录令牌的是账号；否则是客户端自己记住的访客标识（占位：登录接进对局握手之后去掉）；都没有返回 null（不存，每次都是第一次来的那一身）。
-    /// 令牌无效、访客标识不合用时抛 ArgumentException：不悄悄当成没带。
-    /// </summary>
-    static string IdentityOf(IQueryCollection q)
-    {
-        if (q.ContainsKey("token"))
-        {
-            long account = accounts.AccountOf(q["token"].ToString(), DateTime.UtcNow);
-            if (account == 0) throw new ArgumentException("the login token is not valid or has expired: log in again");
-            return "account:" + account;
-        }
-        if (q.ContainsKey("player"))
-        {
-            string key = q["player"].ToString();
-            if (!LoadoutStore.GuestKeyOk(key)) throw new ArgumentException("player must be 8 to 64 letters, digits or hyphens");
-            return "guest:" + key;
-        }
-        return null;
-    }
 
     static Room AddRoom(string key, ArenaHost h)
     {
@@ -72,6 +54,13 @@ static partial class Program
         h.Tap = room.Recorder;
         // 玩家在堡垒里换装成功：把这一身按玩家存起来，下一次对局（PvE、PvP 都是）直接用（EQP-69）
         h.LoadoutChanged = (id, text) => { string who; if (room.Players.TryGetValue(id, out who)) loadouts.Save(who, text); };
+        // 对局里扔了、捡了一件装备，或者进场时身上穿着而装备库里没有的（第一次来的那把剑）：当场记进他的装备库（TPL-R150）
+        h.GearChanged = (id, text, delta) =>
+        {
+            string who;
+            if (!room.Players.TryGetValue(id, out who)) return;
+            if (delta > 0) estates.AddGear(who, text); else estates.RemoveGear(who, text);
+        };
         // PvE 对局结束：背包进各自的仓库，地上的、损伤、局内修花的记进产区主人那里（EstateStore.Settle）
         // 占领的那一局（HookClaim 记下 ClaimSlot、ClaimBy）：同一笔结算里，赢了这一号归他（EstateStore.Settle）
         h.PveSettled = settled =>
@@ -86,7 +75,9 @@ static partial class Program
         return room;
     }
 
-    /// <summary>按查询串找到或创建房间。没有查询串：命令行的那一个。选项不对时抛 ArgumentException。调用方持有 gate。</summary>
+    /// <summary>开房间、连进来时地址里认的选项；别的名字报错（多半是打错了）。</summary>
+    static readonly HashSet<string> RoomOptions = new HashSet<string> { "mode", "landform", "civ", "bots", "party", "set", "level", "vehicle", "fort", "zone", "planet", "number", "land", "landnear", "room", "side", "foe", "ally", "humans", "robots", "kits" };
+
     /// <summary>
     /// land=x,z：坐船来的玩家自己挑的落点（产区里的坐标，STN-R50）。它是这名玩家自己的事，不是房间的事（STN-R51：落点不同的两个人还在同一场游历里）。
     /// 没给返回 false。
@@ -94,6 +85,15 @@ static partial class Program
     static bool LandingPick(IQueryCollection q, out Vec2 at)
     {
         at = default(Vec2);
+        // room=房间：进空间站时直接出现在那一间（StationRoomKind 的名字，如 Leisure；TPL-R141：从编辑器、内部关卡、休闲街回来，回到出去的那一间）
+        if (q.ContainsKey("room"))
+        {
+            if (q["mode"].ToString() != "station") throw new ArgumentException("room= goes with mode=station");
+            StationRoomKind kind;
+            if (!Enum.TryParse(q["room"].ToString(), out kind) || !Enum.IsDefined(typeof(StationRoomKind), kind)) throw new ArgumentException("room= takes one of " + string.Join(", ", Enum.GetNames(typeof(StationRoomKind))));
+            at = StationLayout.EntryOf(kind);
+            return true;
+        }
         if (!q.ContainsKey("land")) return false;
         string mode = q["mode"].ToString();
         if (mode != "colony" && mode != "visit") throw new ArgumentException("land= goes with mode=colony or visit");
@@ -105,6 +105,15 @@ static partial class Program
         return true;
     }
 
+    /// <summary>landnear=1（测试开关 start-land.txt 用，只在带 --test-data 启动时认）：land= 那一点落不了整艘船时，改落在它周围最近的一处空地（Terrain.NearestLanding）。</summary>
+    static bool LandingNear(IQueryCollection q)
+    {
+        if (!q.ContainsKey("landnear")) return false;
+        NeedTestData();
+        if (!q.ContainsKey("land")) throw new ArgumentException("landnear= goes with land=");
+        return q["landnear"].ToString() == "1";
+    }
+
     /// <summary>mode=colony、mode=claim 的 planet= 和 number=：哪颗星球的第几号产区（1 到 60；TPL-R06，见 ColonyWorld）。</summary>
     static ZoneId ColonyZoneOf(IQueryCollection q)
     {
@@ -114,17 +123,16 @@ static partial class Program
         return ColonyWorld.Of(q["planet"].ToString(), number);
     }
 
-    static Room RoomFor(IQueryCollection q)
+    /// <summary>按查询串找到或创建房间。没有查询串：命令行的那一个。选项不对时抛 ArgumentException。调用方持有 gate。</summary>
+    static Room RoomFor(IQueryCollection q, string who)
     {
-        // player、token 说的是“谁”，不是“哪个房间”（见 IdentityOf）
-        int roomOptions = 0;
-        foreach (string k in q.Keys) if (k != "player" && k != "token") roomOptions++;   // 身份只说是谁；玩家关卡的 level= 跟着 mode=level
-        if (roomOptions == 0) return rooms[0];
+        // 地址里只说“哪个房间”；“谁”在请求头或 cookie 里（IdentityOf，AccountApi.cs；传进来的 who）。玩家关卡的 level= 跟着 mode=level
+        if (q.Count == 0) return rooms[0];
         if (!roomsEnabled) throw new ArgumentException("this server was started without --rooms; connect to /ws without a query");
         string mode = q["mode"].ToString();
         var entry = MatchEntries.Find(mode);   // 入口 → 模版（MatchEntries、MatchTemplates）
         if (entry == null || !entry.Room) throw new ArgumentException("mode must be one of " + MatchEntries.RoomKeys + ", got '" + mode + "'");
-        if (mode == "fortinner") return FortInnerRoom(q);
+        if (mode == "fortinner") return FortInnerRoom(q, who);
         // 玩家传上来的关卡（ARC-R186）：按编号取出蓝图、登记成规则集（与客户端同一个 SolidLevels.Register），开一个合作闯关的房间
         string levelRules = null;
         if (mode == "level")
@@ -146,14 +154,14 @@ static partial class Program
             yardVehicle = Vehicles.Register(Blueprint.Parse(text), MatchRuleSet.Create("vehicle-yard").Vehicles);
         }
         // 四 产区数据：这一局用哪块地、上面立着什么（ZonePick.cs：自己的产区、自己存的一座堡垒、内置的那一座；星球上的产区和测试场景由模版自己带）
-        var zp = PickZone(q, entry);
+        var zp = PickZone(q, entry, who);
         string landform = zp.Landform, landlord = zp.Landlord, zoneLayout = zp.Layout, fortSet = zp.FortSet; int zoneSeed = zp.Seed; var zoneSets = zp.Sets;
         int civ = q.ContainsKey("civ") ? int.Parse(q["civ"].ToString(), CultureInfo.InvariantCulture) : -1;
         // 占领无主产区的那一局（STN-R51、R52）：只有登记通过的人开得起来；文明等级是星球定的，不由玩家选
         if (mode == "claim")
         {
             if (q.ContainsKey("civ")) throw new ArgumentException("mode=claim takes no civ=: the planet's civilisation level is fixed");
-            CheckClaim(ColonyZoneOf(q), IdentityOf(q));
+            CheckClaim(ColonyZoneOf(q), who);
             civ = ColonyWorld.CivLevelOf(ColonyZoneOf(q));
         }
         // 有主人的产区存着自己的地貌、种子和堡垒（TPL-R37）：不按编号现算，走 zone=
@@ -185,7 +193,7 @@ static partial class Program
         if (entry.ZonePve && landlord == null) sets.Add("Pve.HasLandlord=false");
         sets.AddRange(zoneSets);
         if (fortSet != null) sets.Add(fortSet);   // 放在最后：调参文件、set= 里的 Layout 都让给房间选的这一座
-        foreach (string k in q.Keys) if (k != "mode" && k != "landform" && k != "civ" && k != "bots" && k != "party" && k != "set" && k != "player" && k != "token" && k != "level" && k != "vehicle" && k != "fort" && k != "zone" && k != "planet" && k != "number" && k != "land" && k != "side" && k != "foe" && k != "ally" && k != "humans" && k != "robots" && k != "kits") throw new ArgumentException("unknown room option '" + k + "'");
+        foreach (string k in q.Keys) if (!RoomOptions.Contains(k)) throw new ArgumentException("unknown room option '" + k + "'");
         string key = mode + "|" + (levelRules != null ? MatchRuleSet.InnerLevelPrefix + levelRules : yardVehicle != null ? MatchRuleSet.VehicleYardPrefix + yardVehicle : (mode == "colony" || mode == "claim" ? mode + ColonyZoneOf(q) : zp.Slot.Valid ? zp.Slot.ToString() : "")) + "|" + landform + "|" + zoneSeed + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets) + (shipPvp ? "|" + pvpSide + "|" + pvpFoe.Name + "|" + pvpAlly.Name + "|" + pvpHumans : "");
         // 正在打 PvE、PvP 的产区不能游历（WLD-68；TPL-R43 第 4 条“正在对局的产区是无法游历的”；审查 D3）
         if (mode == "visit" && zp.Slot.Valid)
@@ -207,10 +215,13 @@ static partial class Program
         if (shipPvp)
         {
             h.PvpHumanSide = pvpSide == "att" ? h.Rules.Pve.Attackers : h.Rules.Pve.Defenders; h.PvpFoe = pvpFoe; h.PvpAlly = pvpAlly; h.PvpHumans = pvpHumans;   // 双船：真人坐 0 方
-            string rosterOwner = PvpRosters(h, q, pvpFoe, zoneSeed);   // 双方带进来的机器人（RobotsApi.cs）
-            if (zonePvp) HookPvpSettle(h, zp.Slot, zoneLayout, pvpSide == "att" ? IdentityOf(q) : null, rosterOwner);
+            string rosterOwner = PvpRosters(h, q, who, pvpFoe, zoneSeed);   // 双方带进来的机器人（RobotsApi.cs）
+            if (zonePvp) HookPvpSettle(h, zp.Slot, zoneLayout, pvpSide == "att" ? who : null, rosterOwner);
             else HookDualShipSettle(h, rosterOwner);   // 双船、小队：没有产区
         }
+        // 还在建的照存着的进度接着建（STN-R72.2）：游历里换成在建的场地；守自己产区的 PvE 里建筑是实体，带着进度进对局
+        if (zp.Building != null && mode == "visit") h.SwapZoneFort(zp.Building.Layout, zp.Building.Health, Now, BuildPace.LeftTicks(zp.Building.BuildLeft, h.Rules.TickHz));
+        else if (zp.Building != null) h.Sim.ResumeConstruction(BuildPace.LeftTicks(zp.Building.BuildLeft, h.Rules.TickHz));
         h.LandlordKey = landlord;   // 停车场记“地主最后开过的那一台”（TPL-R44）
         room.Landlord = landlord; room.ZoneLayout = mode == "pve" ? zoneLayout : null; room.ZoneSlot = zp.Slot;
         // 这一号产区上留着的：PvE 开局时机器人在车间旁边（对局之外收着，TPL-R49）；对局、游历都是车收在停车场、车位上停一台、展示位上站模特（TPL-R37、R41、R43、R44、R50）
@@ -220,10 +231,15 @@ static partial class Program
             foreach (string why in h.PlaceKept(kept)) Console.WriteLine("zone " + zp.Slot + ": left out of the match: " + why);
             // 游历没有结算：地主在游历里坐进哪一台留下来的车，车位上下次就停哪一台（TPL-R44，第五十五节 Claude 先定第 2 条“对局或游历里”）。
             // 一坐进去就存（ArenaHost.LandlordDroveKept 给的是存着的第几台），不等房间关掉（代码审查 12-17 第三节）
-            if (mode == "visit") { var slot = zp.Slot; h.LandlordDroveKept = k => estates.SetShown(slot, k); }
+            if (mode == "visit")
+            {
+                var slot = zp.Slot; h.LandlordDroveKept = k => estates.SetShown(slot, k);
+                // 游历里随地拼出来的车（STN-R93、R94.1）：一变成车就存进这个产区的停车场（在别人产区拼的归地主），不等房间关掉
+                int max = h.Rules.Vehicles.BuildSlots; h.FieldCarKept = text => estates.KeepVehicle(slot, text, max);
+            }
         }
         if (mode == "level") HookLevelStats(room, q["level"].ToString());
-        if (mode == "claim") HookClaim(room, ColonyZoneOf(q), IdentityOf(q));
+        if (mode == "claim") HookClaim(room, ColonyZoneOf(q), who);
         return room;
     }
 
@@ -253,11 +269,10 @@ static partial class Program
     /// 按他停放在哪一局、哪一栋找到要开的关卡：同一局同一栋的人进同一个房间（合作，ARC-R195）。
     /// 外墙挂的必须是横版、功能设施挂的必须是箱庭（ARC-R14）；关卡是内置的名字或玩家上传的编号。
     /// </summary>
-    static Room FortInnerRoom(IQueryCollection q)
+    static Room FortInnerRoom(IQueryCollection q, string who)
     {
-        string who = IdentityOf(q);
-        if (who == null) throw new ArgumentException("entering a building needs who you are: player=... or token=...");
-        foreach (string k in q.Keys) if (k != "mode" && k != "bots" && k != "player" && k != "token") throw new ArgumentException("unknown option '" + k + "' for mode=fortinner");
+        if (who == null) throw new ArgumentException("entering a building needs who you are: log in first");
+        foreach (string k in q.Keys) if (k != "mode" && k != "bots") throw new ArgumentException("unknown option '" + k + "' for mode=fortinner");
         Room outer = null; int b = -1;
         foreach (var r in rooms) { int bb = r.Host.ParkedBuilding(who); if (bb >= 0) { outer = r; b = bb; break; } }
         if (outer == null) throw new ArgumentException("you are not inside any building: stand at a building's entrance for " + MatchRuleSet.Create("pve-infiltration-test").Infiltration.EnterSec + " s first");

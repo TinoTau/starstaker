@@ -18,6 +18,15 @@ namespace StarStaker.Sim.Net
         /// 时机：没打完就走、这一局也没有等着打完再扣的账；打完结算以后；房间关掉时（ReleaseWarehouses）。
         /// </summary>
         public Action<string> WarehouseRelease;
+        /// <summary>只押住这个人的仓库、不带进对局（坐船来打的 PvP 带了自己机器人的队长，TPL-R59）：押上了返回 true，押在别的对局里返回 false。</summary>
+        public Func<string, bool> WarehouseHold;
+
+        /// <summary>押住 who 的仓库到这一局打完（ReleaseWarehouses 放开）。没接服务器的（测试、自动对局）总是成。</summary>
+        public bool HoldWarehouse(string who)
+        {
+            if (WarehouseHold != null && !WarehouseHold(who)) return false;
+            holding.Add(who); return true;
+        }
         readonly HashSet<string> holding = new HashSet<string>();
         /// <summary>没打完就走的人这一局建造净花掉的、修堡垒花掉的（按身份，一人一份 PveCarry 的 Spent、Repair）：打完时一起结；都走了没打完就不结（ARC-R332）。</summary>
         readonly Dictionary<string, PveCarry> leftEarly = new Dictionary<string, PveCarry>();
@@ -117,13 +126,28 @@ namespace StarStaker.Sim.Net
             SendTo(s, w.N, nowMs);
         }
 
+        /// <summary>
+        /// 地主在局外把这个产区的那一座换了（STN-R71）：这一局的场地当场换（压着的人挤开，Simulation.SwapFortLayout），新的一座发给在场的每个人。
+        /// 这一局不让换（不是游历）返回 false，什么都不做。
+        /// </summary>
+        public bool SwapZoneFort(Blueprint layout, float[] partHealth, double nowMs, int[] partLeft = null)
+        {
+            if (!Rules.Pve.Build.Swap || Sim.Ended) return false;
+            Sim.SwapFortLayout(layout, partHealth, partLeft);
+            fortSwapped = true;
+            byte[] all = FortLayoutBytes();
+            for (int k = 0; k < sessionList.Count; k++) if (sessionList[k].Hello) SendFortLayout(sessionList[k], nowMs, all);
+            return true;
+        }
+        bool fortSwapped;   // 这一局里地主换过那一座：之后进来的人也要收到新的（没换过的游历不发，场地就是开局的那一座）
+
         /// <summary>产区里此刻的那一座：每栋的血、蓝图文字（SendFortLayout 发的内容）。</summary>
         byte[] FortLayoutBytes() { return Encoding.UTF8.GetBytes(Sim.FortHealthText() + "\n" + (Sim.FortLayout == null ? "" : Sim.FortLayout.ToText())); }
 
         /// <summary>产区里此刻的那一座（当场建造的对局才发；all 是 FortLayoutBytes），走可靠通道；大的分几片。</summary>
         void SendFortLayout(Session s, double nowMs, byte[] all)
         {
-            if (!Rules.Pve.Build.Enabled) return;
+            if (!Rules.Pve.Build.Live) return;
             for (int at = 0; ; )
             {
                 int n = Math.Min(Proto.LayoutChunk, all.Length - at);
@@ -134,6 +158,28 @@ namespace StarStaker.Sim.Net
                 if (at >= all.Length) break;
             }
         }
+
+        /// <summary>
+        /// 在建的进度变了快慢（开始建、有人站定或走开、建成、换了一座；Simulation.BuildPaceSeq）：把每栋在建的还要多少步、旁边站定几个人发给在场的每个人（only：只发给刚进来的这一个）。
+        /// 平时不发——客户端照同一条式子（BuildPace.Done01）自己往前推。
+        /// </summary>
+        void SendBuildPace(double nowMs, Session only = null)
+        {
+            if (!Rules.Pve.Build.Live) return;
+            if (only == null) { if (Sim.BuildPaceSeq == paceSent) return; paceSent = Sim.BuildPaceSeq; }
+            var w = new W(buf);
+            w.U8(Proto.SBuildPace); int countAt = w.N; w.U8(0); int n = 0;
+            for (int b = 0; b < Sim.Terrain.FortBuildings && n < 255; b++)
+            {
+                int left = Sim.BuildingBuildLeft(b);
+                if (left <= 0) continue;
+                w.U8(b); w.U16(Math.Min(65535, left)); w.U8(Math.Min(255, Sim.BuildHelpers(b))); n++;
+            }
+            w.PatchU8(countAt, n);
+            if (only != null) SendTo(only, w.N, nowMs);
+            else for (int k = 0; k < sessionList.Count; k++) if (sessionList[k].Hello) SendTo(sessionList[k], w.N, nowMs);
+        }
+        int paceSent;
 
         /// <summary>停车场里收着的车、展示位上的模特变了：发给他（菜单里列的就是这些，TPL-R44；模特 TPL-R50）。</summary>
         void SendGarageIfChanged(Session s, double nowMs)

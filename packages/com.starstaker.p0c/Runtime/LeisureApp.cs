@@ -1,7 +1,7 @@
 // P1j 休闲街：六个娱乐场所的小游戏与工作人员（NPC-51 至 NPC-60）。产区里的娱乐设施和空间站的休闲场所用的是同一套（NPC-58）。
 // 单机。成绩存在本机，工作人员按成绩称呼玩家（NPC-60）。台词与称号是 Claude 按授权设计的提案（NPC-59），可随意改。
 // 时间限制、概率、门槛等数值全是占位，不是规则。
-// 街上：WASD 移动，鼠标转视角（点一下画面锁定，Esc 松开）；走到场所门口按 E 进去；在场所里按 Q 离开。
+// 操作（STN-R61）：方向加三个功能键“确定”“返回”“视角”，键盘、手柄、触屏、鼠标都能玩（LeisureApp.Pad.cs）；街上按住鼠标右键转视角。
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -84,6 +84,17 @@ namespace StarStaker.P0c
         // 街上的居民
         readonly List<Walker> walkers = new List<Walker>();
 
+        // ---- 由游戏挂起来时（Hosted；P0cApp.StationRooms.cs）：用游戏的镜头，出去时把镜头和环境光还原，街上多一个“回空间站”的按钮
+        public bool Hosted; public Action OnLeave; public Camera UseCamera;
+        CameraClearFlags keepFlags; Color keepBack, keepAmbient; float keepFov, keepNear, keepFar;
+        void OnDestroy()
+        {
+            if (!Hosted || cam == null) return;
+            cam.clearFlags = keepFlags; cam.backgroundColor = keepBack; cam.fieldOfView = keepFov; cam.nearClipPlane = keepNear; cam.farClipPlane = keepFar;
+            RenderSettings.ambientLight = keepAmbient;
+            Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+        }
+
         Camera cam; Mesh cube; Material baseMat;
         readonly Dictionary<int, Material> mats = new Dictionary<int, Material>();
         GUIStyle label, big, bubble; Font font;
@@ -112,8 +123,9 @@ namespace StarStaker.P0c
         void Start()
         {
             Application.targetFrameRate = 60;
-            cam = Camera.main;
+            cam = UseCamera != null ? UseCamera : Camera.main;
             if (cam == null) { var go = new GameObject("Camera"); cam = go.AddComponent<Camera>(); go.tag = "MainCamera"; }
+            keepFlags = cam.clearFlags; keepBack = cam.backgroundColor; keepFov = cam.fieldOfView; keepNear = cam.nearClipPlane; keepFar = cam.farClipPlane; keepAmbient = RenderSettings.ambientLight;
             cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.55f, 0.68f, 0.80f);
             cam.fieldOfView = 50f; cam.nearClipPlane = 0.3f; cam.farClipPlane = 500f;
             if (FindAnyObjectByType<Light>() == null)

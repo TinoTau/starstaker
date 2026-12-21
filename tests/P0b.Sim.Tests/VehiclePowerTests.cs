@@ -33,7 +33,7 @@ namespace StarStaker.Sim.Tests
             for (int b = 0; b < g.S.FortDown.Length; b++) Assert.True(g.S.FortBuildingWorking(b));   // 建筑照常工作
             int t = VehicleArmsTests.Target(g.S, at.X + 9f, at.Z);
             float x0 = g.S.E[g.P].M.Pos.X;
-            g.Run(g.R.TickHz * 2, new Vec2(1f, 0f), InputCmd.Light);
+            g.Run(g.R.TickHz * 2, new Vec2(0f, 1f), InputCmd.Light);
             Assert.InRange(g.S.E[g.P].M.Pos.X - x0, -0.01f, 0.01f);                  // 开不动
             Assert.Empty(g.L.Of(MatchEventType.VehicleFire));                       // 不开火
             g.Run(1, InputCmd.Transform); g.Run(g.R.TickHz * 2, 0);
@@ -43,8 +43,9 @@ namespace StarStaker.Sim.Tests
             g.R.Pve.Fort.EnergyOutput = 100f + unit.Power;
             g.Run(2, 0);
             Assert.False(g.S.E[g.P].M.NoPower);
+            g.Run(g.R.TickHz, new Vec2(0f, 1f), 0);                                  // 先加速（STN-R96.1：前后是油门）
             x0 = g.S.E[g.P].M.Pos.X;
-            g.Run(g.R.TickHz, new Vec2(1f, 0f), InputCmd.Light);
+            g.Run(g.R.TickHz, new Vec2(0f, 1f), InputCmd.Light);
             Assert.True(g.S.E[g.P].M.Pos.X - x0 > unit.Speed * 0.5f);
             Assert.NotEmpty(g.L.Of(MatchEventType.VehicleFire));
             // 下车：车不再耗电
@@ -100,7 +101,7 @@ namespace StarStaker.Sim.Tests
             s.E[p].M.Pos = s.E[car].M.Pos + new Vec2(-2.5f, 0f); s.E[p].M.Y = s.E[car].M.Y; s.E[p].M.VelY = 0f;
             run(5, new Vec2(0f, 0f), 0); run(1, new Vec2(0f, 0f), InputCmd.Jump); run(10, new Vec2(0f, 0f), 0);
             Assert.True(s.IsDriving(p));
-            float x0 = s.E[p].M.Pos.X; run(r.TickHz, new Vec2(1f, 0f), 0);
+            float x0 = s.E[p].M.Pos.X; run(r.TickHz, new Vec2(0f, 1f), 0);   // 前后是油门（STN-R96.1）
             Assert.False(s.E[p].M.NoPower);
             Assert.True(s.E[p].M.Pos.X - x0 > 1f);
         }

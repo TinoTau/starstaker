@@ -86,7 +86,7 @@ namespace StarStaker.Sim.Tests
             // ARC-R353（用户 2026-12-14）“储物箱：换装改到指挥室”：在堡垒里但不在储物箱旁，也不行；站到指挥室的储物箱旁才行
             Put(s, p, inside.X, inside.Z);
             Assert.False(s.CanSwitchHere(p));
-            Put(s, p, s.Terrain.CommandBox.X, s.Terrain.CommandBox.Z);
+            Put(s, p, s.Terrain.CommandBox(0).X, s.Terrain.CommandBox(0).Z);
             Assert.True(s.CanSwitchHere(p));
             Assert.Equal(WearResult.Invalid, s.TryWear(p, Loadout.Parse("helmet:A:speed5:-;weapon:rifle:1-0-0"), out why)); Assert.Contains("1 to 4", why);
             Assert.Equal(WearResult.Invalid, s.TryWear(p, Loadout.Parse("helmet:A:speed2+shield3:-;sec:mine"), out why)); Assert.Contains("need a main weapon", why); // 武器格不能空着（EQP-69）
@@ -249,7 +249,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(110, pipe.Core.Inventory.Length); Assert.Equal("weapon:rifle:1-0-0;sec:mine", pipe.Core.Worn); Assert.Equal(1, pipe.Core.GearSeq);
             Func<string, WearResult> wear = text => { host.Receive(id, buf, pipe.Core.WriteWear(buf, text), 0); return pipe.Core.GearResult; };
             // 站到指挥室的储物箱旁（ARC-R353）：可以换。仓库里没有的装备不行
-            Put(host.Sim, me, host.Sim.Terrain.CommandBox.X, host.Sim.Terrain.CommandBox.Z);
+            Put(host.Sim, me, host.Sim.Terrain.CommandBox(0).X, host.Sim.Terrain.CommandBox(0).Z);
             Assert.Equal(WearResult.NotOwned, wear("helmet:A:speed4+shield1:-;sec:mine")); Assert.Contains("do not own", pipe.Core.GearReason);
             Assert.Equal(WearResult.Invalid, wear("hat:A:speed5:-"));
             const string set = "helmet:A:speed2+shield3:mine-A;necklace:set:mine-B;armor:A:shield4+regen1:mine-A;weapon:sword:0-1-0;sec:mine";
@@ -275,7 +275,14 @@ namespace StarStaker.Sim.Tests
             int had = pipe.Core.Inventory.Length, bagSeq = pipe.Core.BagSeq;
             const string loose = "gloves:B:regen4:-";
             int thrown = rules.Equip.CatalogueIndex(loose);
-            host.Receive(id, buf, pipe.Core.WriteDropGear(buf, thrown), 0);
+            // 仓库里的不在身边（TPL-R150、R151）：直接扔，扔不掉；在储物箱跟前拿进背包（占一格），再扔
+            host.Receive(id, buf, pipe.Core.WriteDropGear(buf, loose), 0);
+            host.Tick(10.5 * 1000.0 / rules.TickHz);
+            Assert.Equal(0, host.Sim.PickupCount); Assert.Empty(pipe.Core.PackGear);
+            host.Receive(id, buf, pipe.Core.WriteMoveGear(buf, loose, true), 0);
+            host.Tick(10.7 * 1000.0 / rules.TickHz);
+            Assert.Equal(new[] { loose }, pipe.Core.PackGear); Assert.Equal(1, pipe.Core.PackUsed); Assert.Equal(had, pipe.Core.Inventory.Length);
+            host.Receive(id, buf, pipe.Core.WriteDropGear(buf, loose), 0);
             for (int k = 11; k <= 20; k++) host.Tick(k * 1000.0 / rules.TickHz);
             Assert.Equal(had - 1, pipe.Core.Inventory.Length); Assert.True(pipe.Core.BagSeq > bagSeq);
             Assert.DoesNotContain(loose, pipe.Core.Inventory);
@@ -293,7 +300,7 @@ namespace StarStaker.Sim.Tests
             host.Sim.Pickups[host.Sim.PickupCount++] = new Pickup { Room = here, Pos = new Vec2(feet.X + 0.5f, feet.Z), Dim = Pickup.Gear, Item = (ushort)other, Count = 1, DieTick = int.MaxValue };
             host.Sim.Pickups[host.Sim.PickupCount++] = new Pickup { Room = here, Pos = new Vec2(feet.X + 0.5f, feet.Z), Dim = (byte)(Pickup.MaterialBase + MatchRuleSet.MatCore), Count = 4, DieTick = int.MaxValue };
             for (int k = 21; k <= 30; k++) host.Tick(k * 1000.0 / rules.TickHz);
-            Assert.Equal(2, pipe.Core.PackUsed); Assert.Equal(new[] { other }, pipe.Core.PackGear);
+            Assert.Equal(2, pipe.Core.PackUsed); Assert.Equal(new[] { "legs:C:flight3:-" }, pipe.Core.PackGear);
             Assert.Equal(4, pipe.Core.Growth.Materials[MatchRuleSet.MatCore]);
             host.Receive(id, buf, pipe.Core.WriteDropMaterial(buf, MatchRuleSet.MatCore), 0);
             for (int k = 31; k <= 40; k++) host.Tick(k * 1000.0 / rules.TickHz);

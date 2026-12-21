@@ -9,9 +9,7 @@ namespace StarStaker.P0c
 {
     public sealed partial class P0cApp
     {
-        bool boxOpen;   // 制造箱的面板开着
-
-        void ToggleRobotBox() { boxOpen = !boxOpen; worksMsg = ""; worksPick = null; if (boxOpen) WorksAsk("GET", "/robots", "", null); }
+        void BoxOpened() { worksMsg = ""; worksPick = null; WorksAsk("GET", "/robots", "", null); }   // 制造箱的面板刚打开
 
         void RobotBoxPanel(float w, float h)
         {
@@ -20,7 +18,7 @@ namespace StarStaker.P0c
             GUILayout.BeginArea(new Rect(box.x + 16f, box.y + 12f, box.width - 32f, box.height - 24f));
             GUILayout.BeginHorizontal();
             GUILayout.Label(T("ROBOT BOX (", "制造箱（") + worksRobots.Count + T(" robots)", " 台机器人）"), inkBig);
-            if (GUILayout.Button(T("close", "关上"), GUILayout.Width(80f), GUILayout.Height(32))) boxOpen = false;
+            if (GUILayout.Button(T("close", "关上"), GUILayout.Width(80f), GUILayout.Height(32))) CloseStationPanel();
             GUILayout.EndHorizontal();
             RobotBoxView(box.width - 32f);
             if (worksMsg.Length > 0) GUILayout.Label(worksMsg, inkBold);

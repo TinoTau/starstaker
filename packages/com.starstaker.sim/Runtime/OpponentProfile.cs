@@ -52,15 +52,15 @@ namespace StarStaker.Sim
             new OpponentProfile { Name = "raider", NameZh = "偷家", Main = new[] { 0, 6, 0 }, Sec = 5, Weapon = MatchRuleSet.UnitGrenade, Secondary = Smoke, SetPieces = 4, SetSide = 1, ObjectiveOnly = true },
         };
 
-        /// <summary>按名字找一档；没有这个名字报错（列出有哪些）。</summary>
-        /// <summary>这一档的代打带进产区 PvP 的机器人名单：EnhancedRobots 台强化机器人，近战远程轮流，强化、肉鸽维度、主武器照 RobotForge 随机（同一个种子同一份）。</summary>
+        /// <summary>这一档的代打带进产区 PvP 的机器人名单：EnhancedRobots 台强化机器人，强化、肉鸽维度、主武器（身板跟着武器）照 RobotForge 随机（同一个种子同一份）。</summary>
         public static ForgedRobot[] Roster(OpponentProfile p, int seed)
         {
             var rng = new Rng(seed ^ 0x52535452); var list = new ForgedRobot[p.EnhancedRobots];
-            for (int k = 0; k < list.Length; k++) { list[k] = new ForgedRobot { Id = -1 - k, Kind = RobotForge.Kinds[k % RobotForge.Kinds.Length], Kits = p.RobotKits }; RobotForge.RollEnhance(list[k], rng); }
+            for (int k = 0; k < list.Length; k++) { list[k] = new ForgedRobot { Id = -1 - k, Kits = p.RobotKits }; RobotForge.RollEnhance(list[k], rng); }
             return list;
         }
 
+        /// <summary>按名字找一档；没有这个名字报错（列出有哪些）。</summary>
         public static OpponentProfile Find(string name)
         {
             foreach (var p in All) if (p.Name == name) return p;
@@ -97,7 +97,7 @@ namespace StarStaker.Sim
 
         /// <summary>
         /// 定下这名玩家（这个席位）的肉鸽起始等级：主武器三项各几级、副武器三项都是几级（对手档案用；原来只有整局一个数 Growth.StartMainLevel、StartSecLevel）。
-        /// 和整局的那个数、武器自带的等级取大的；已经升得比它高的不降。席位换了人要重新定。
+        /// 和整局的那个数、武器自带的等级取大的；已经升得比它高的不降。这个人走了席位上的就清掉（ForgetSeatLevels）。
         /// </summary>
         public void SetSeatLevels(int player, int[] main, int sec)
         {
@@ -114,6 +114,9 @@ namespace StarStaker.Sim
                 RogMain[q][d] = Math.Max(RogMain[q][d], (byte)main[d]); RogSec[q][d] = Math.Max(RogSec[q][d], (byte)sec);
             }
         }
+
+        /// <summary>这个席位换人了：它的起始等级回到没定过（0）。</summary>
+        void ForgetSeatLevels(int q) { if (seatMain == null) return; Array.Clear(seatMain[q], 0, Rog.Dims); seatSec[q] = 0; }
 
         /// <summary>这个席位主武器第 d 项的起始等级：整局的（Growth.Start…）和这个席位自己的，取大的。穿装备时（Wear）和武器自带的等级再取大的。</summary>
         int SeatStartMain(int q, int d)

@@ -33,6 +33,41 @@ static partial class Program
         return p.Who;
     }
 
+    // POST 回的都是一个词，客户端按它说话；办不成抛 InvalidOperationException（回 409 加那个词）
+    static readonly Dictionary<string, Post> colonyPosts = new Dictionary<string, Post>
+    {
+        // 登记占领（STN-R51）：ok 登记通过；yours 已经是你的；owned 有主人；claiming 别人正在占领。
+        // 立着土著堡垒的也能登记：那一局玩家是进攻方（TPL-R03、R04、R55；V0.27.6 第六十五节第五步放开）
+        { "/colony/claim", (who, q) =>
+            {
+                var slot = ColonyZoneOf(q);
+                if (ColonyWorld.IsPlaceholder(slot)) throw new InvalidOperationException("owned");
+                string owner = estates.ColonyOwner(slot);
+                if (owner != null) throw new InvalidOperationException(owner == who ? "yours" : "owned");
+                lock (gate)
+                {
+                    string by = ClaimerOf(slot);
+                    if (by != null && by != who) throw new InvalidOperationException("claiming");
+                    pendingClaims[slot] = new PendingClaim { Who = who, AtMs = Environment.TickCount64 };
+                }
+                Console.WriteLine("colony: " + who + " registered to claim zone " + slot);
+                return "ok";
+            } },
+        // 打赢产区 PvP、接管以后放弃（旧档 D-W10）：只有刚接管的队长、在 PvpAbandonSec 秒以内。abandoned 放弃了；late 过了时限或者不是你刚接管的
+        { "/colony/pvp-abandon", (who, q) =>
+            {
+                var slot = ColonyZoneOf(q);
+                PvpTake t;
+                if (!pvpTaken.TryGetValue(slot, out t) || t.Who != who || Environment.TickCount64 - t.AtMs > PvpAbandonSec * 1000L) throw new InvalidOperationException("late");
+                pvpTaken.TryRemove(slot, out t);
+                if (!estates.Abandon(slot, who)) throw new InvalidOperationException("late");
+                Console.WriteLine("pvp: " + who + " gave up zone " + slot + ": it has no owner now");
+                return "abandoned";
+            } },
+        // 测试用（--test-data；TPL-R87“生成一个其他玩家的产区就行了”）：给一个假想的别的玩家一块产区、立上内置的那一座堡垒，产区 PvP 拿它当进攻的对象。已经有了就不再生成；回的是“星球:编号”
+        { "/colony/test-rival", (who, q) => { NeedTestData(); return TestRivalZone().ToString(); } },
+    };
+
     static async Task ColonyApi(HttpContext ctx, string path)
     {
         ctx.Response.ContentType = "text/plain; charset=utf-8";
@@ -48,8 +83,7 @@ static partial class Program
             {
                 sb.Append("zone ").Append(z.Planet).Append(' ').Append(z.Number).Append(z.Owner == who ? " mine\n" : " other\n");
                 // 封闭阶段（WLD-106）：多一行 closed 星球 编号 还有几小时（向上取整），客户端在面板上标出来
-                var until = estates.ClosedUntil(ColonyWorld.Of(z.Planet, z.Number));
-                if (until > estates.Clock()) sb.Append("closed ").Append(z.Planet).Append(' ').Append(z.Number).Append(' ').Append((int)Math.Ceiling((until - estates.Clock()).TotalHours)).Append('\n');
+                if (z.ClosedUntil > estates.Clock()) sb.Append("closed ").Append(z.Planet).Append(' ').Append(z.Number).Append(' ').Append((int)Math.Ceiling((z.ClosedUntil - estates.Clock()).TotalHours)).Append('\n');
             }
             lock (gate)
                 foreach (var z in ColonyWorld.All())
@@ -68,46 +102,7 @@ static partial class Program
             await ctx.Response.WriteAsync(OutlinesOf(planet));
             return;
         }
-        if (path == "/colony/claim" && method == "POST")
-        {
-            var slot = ColonyZoneOf(ctx.Request.Query);
-            // 回的是一个词，客户端按它说话：ok 登记通过；yours 已经是你的；owned 有主人；claiming 别人正在占领。
-            // 立着土著堡垒的也能登记：那一局玩家是进攻方（TPL-R03、R04、R55；V0.27.6 第六十五节第五步放开）
-            if (ColonyWorld.IsPlaceholder(slot)) { await Say(ctx, 409, "owned"); return; }
-            string owner = estates.ColonyOwner(slot);
-            if (owner != null) { await Say(ctx, 409, owner == who ? "yours" : "owned"); return; }
-            lock (gate)
-            {
-                string by = ClaimerOf(slot);
-                if (by != null && by != who) { ctx.Response.StatusCode = 409; }
-                else pendingClaims[slot] = new PendingClaim { Who = who, AtMs = Environment.TickCount64 };
-            }
-            if (ctx.Response.StatusCode == 409) { await ctx.Response.WriteAsync("claiming"); return; }
-            Console.WriteLine("colony: " + who + " registered to claim zone " + slot);
-            await ctx.Response.WriteAsync("ok");
-            return;
-        }
-        if (path == "/colony/pvp-abandon" && method == "POST")
-        {
-            // 打赢产区 PvP、接管以后放弃（旧档 D-W10）：只有刚接管的队长、在 PvpAbandonSec 秒以内。回的是一个词：abandoned 放弃了；late 过了时限或者不是你刚接管的
-            var slot = ColonyZoneOf(ctx.Request.Query);
-            PvpTake t;
-            if (!pvpTaken.TryGetValue(slot, out t) || t.Who != who || Environment.TickCount64 - t.AtMs > PvpAbandonSec * 1000L) { await Say(ctx, 409, "late"); return; }
-            pvpTaken.TryRemove(slot, out t);
-            if (!estates.Abandon(slot, who)) { await Say(ctx, 409, "late"); return; }
-            Console.WriteLine("pvp: " + who + " gave up zone " + slot + ": it has no owner now");
-            await ctx.Response.WriteAsync("abandoned");
-            return;
-        }
-        if (path == "/colony/test-rival" && method == "POST")
-        {
-            // 测试用（--test-data；TPL-R87“生成一个其他玩家的产区就行了”）：给一个假想的别的玩家一块产区、立上内置的那一座堡垒，产区 PvP 拿它当进攻的对象。
-            // 已经有了就不再生成；回的是“星球:编号”
-            NeedTestData();
-            await ctx.Response.WriteAsync(TestRivalZone().ToString());
-            return;
-        }
-        await Say(ctx, 405, "GET /colony, GET /colony/outlines?planet=, POST /colony/claim?planet=&number=, or POST /colony/pvp-abandon?planet=&number=");
+        await Posts(ctx, path, who, colonyPosts, "GET /colony, GET /colony/outlines?planet=");
     }
 
     // ---- 产区 PvP 的结算（V0.27.6 第一百零九节；TPL-R12 确认第 3 条“先只记输赢和产权归谁”）----
@@ -125,10 +120,11 @@ static partial class Program
     {
         h.PveSettled = settled =>
         {
-            SettlePvpRoster(h, rosterOwner);   // 先结机器人：用掉的修理包、退出本局的（RobotsApi.cs）
+            SettlePvpRoster(h, rosterOwner);   // 先结机器人：用掉的修理包、退出本局的（RobotsApi.cs）；队长押着的仓库放开
             if (!slot.Valid) { Console.WriteLine("pvp: built-in fortress: " + (settled.DefendersWon ? "the defenders held" : "the attackers won") + " (nothing to save)"); return; }
             bool take = !settled.DefendersWon && captain != null;
-            string old = estates.SettlePvp(slot, layoutAtStart, settled.BuildingHealth, take ? captain : null, take ? DismantleValue(estates.Kept(slot)) : null);
+            // 换主人时还给原主人的素材：留在产区上的机器人和载具拆掉全还（TPL-R96），加上建筑价值的 80%（TakeoverRefund，TPL-R145）
+            string old = estates.SettlePvp(slot, layoutAtStart, settled.BuildingHealth, take ? captain : null, take ? TakeoverBack(estates.Kept(slot), layoutAtStart) : null);
             if (take && old != null) pvpTaken[slot] = new PvpTake { Who = captain, AtMs = Environment.TickCount64 };
             Console.WriteLine("pvp: zone " + slot + ": " + (settled.DefendersWon ? "the defenders held; " + old + " keeps it" : take ? "the attackers won; " + captain + " takes it from " + old : "the attackers (bots) won; " + old + " keeps it") + "; damage saved");
         };
@@ -147,6 +143,18 @@ static partial class Program
         };
     }
 
+    /// <summary>产区换主人时一共还给原主人多少素材：拆掉的机器人和载具（DismantleValue）加上建筑价值的 80%（PartCost.TakeoverRefund）。蓝图读不了的那一份不算。</summary>
+    static int[] TakeoverBack(ZoneKeeps kept, string layout)
+    {
+        int[] back = DismantleValue(kept);
+        if (string.IsNullOrEmpty(layout)) return back;
+        int[] built;
+        try { built = PartCost.TakeoverRefund(Blueprint.Parse(layout), MatchRuleSet.Create("pve-zone")); }
+        catch (Exception e) when (ArenaHost.Unreadable(e)) { Console.WriteLine("pvp: the fortress of the zone that changed hands cannot be read (" + e.Message + "): nothing refunded for its buildings"); return back; }
+        for (int m = 0; m < back.Length; m++) back[m] += built[m];
+        return back;
+    }
+
     /// <summary>
     /// 留在产区上的机器人和载具拆掉值多少素材（按素材的序号；TPL-R96：产区换主人时拆掉、素材还给原主人）：和造它们时收的是同一张价目
     /// （Simulation.RobotCost、MatchRuleSet.VehicleCost，主动 PvE 的规则）。读不了的蓝图不算。
@@ -160,7 +168,8 @@ static partial class Program
         foreach (string text in kept.Vehicles)
         {
             int[] cost;
-            try { cost = rules.VehicleCost(Blueprint.Parse(text)); } catch (Exception) { continue; }
+            try { cost = rules.VehicleCost(Blueprint.Parse(text)); }
+            catch (Exception e) when (ArenaHost.Unreadable(e)) { Console.WriteLine("pvp: a vehicle kept on the zone cannot be read (" + e.Message + "): nothing refunded for it"); continue; }
             for (int m = 0; m < sum.Length; m++) sum[m] += cost[m];
         }
         return sum;
@@ -195,7 +204,7 @@ static partial class Program
     /// <summary>mode=claim 的房间：只有登记通过的那个人开得起来。调用的人拿着 gate。</summary>
     static void CheckClaim(ZoneId slot, string who)
     {
-        if (who == null) throw new ArgumentException("mode=claim needs who you are: player=... or token=...");
+        if (who == null) throw new ArgumentException("mode=claim needs who you are: log in first");
         string by = ClaimerOf(slot);
         if (by != who) throw new ArgumentException(by == null ? "register with the station first (POST /colony/claim): zone " + slot + " is not registered to you" : "zone " + slot + " is being claimed by another player");
     }

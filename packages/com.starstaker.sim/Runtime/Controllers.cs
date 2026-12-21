@@ -100,11 +100,7 @@ namespace StarStaker.Sim
         {
             Entity me;
             if (!v.TryGet(entity, out me)) return;
-            if (!me.Alive)
-            {
-                // 倒下的时候选下一次的出生点（SQD-11）：挑敌方玩家最少的那个，不往被堵的地方出生
-                return;
-            }
+            if (!me.Alive) return;
             var def = v.Rules.Units[me.Unit];
             var w = v.Rules.Weapons[def.Weapon];
             int room = me.M.Room; var shape = v.Terrain.ShapeOf(room); // 自己所在房间的形状（ARC-R155）
@@ -315,6 +311,8 @@ namespace StarStaker.Sim
             if (indoors < 0 && v.WayDownFromAirFort(entity, out wayDown)) { Vec2 d = wayDown - me.M.Pos; move = d.LenSq > 0.04f ? d.Normalized : new Vec2(0f, 0f); lunge = 0f; vert = 0f; buttons = (byte)(buttons & ~(InputCmd.Jump | InputCmd.Dodge)); }
             // 首领读条变身时停手（ARC-R501）：代打队友打断不了读条，由真人决定要不要打断
             if (v.Growing(target)) { buttons = (byte)(buttons & ~(InputCmd.Light | InputCmd.Heavy | InputCmd.Secondary)); lunge = 0f; }
+            // 开着蓝图搭的载具（STN-R96.1 车头会转）：想往哪走换成油门和方向，和玩家的摇杆进同一个“车走一步”（PlayerMotor.Drive）
+            if (def.Vehicle != null && !(v.Terrain.Course != null && v.Terrain.Course.Side)) move = PlayerMotor.DriveToward(me.M, def, v.Rules, move);
             var cmd = InputCmd.From(move, aim, buttons, lunge);
             if (ownPitch) cmd = cmd.WithVertical(0f, pitch, false);
             else if (vert != 0f) cmd = cmd.WithVertical(vert, 0f, true);

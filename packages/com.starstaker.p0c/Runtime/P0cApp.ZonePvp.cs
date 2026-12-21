@@ -28,9 +28,16 @@ namespace StarStaker.P0c
         bool PvpHasPods { get { int f = core.Faction >= 0 ? core.Faction : 0; return core.Rules != null && f < core.Rules.Factions.Length && core.Rules.Factions[f].HasPods; } }
         /// <summary>我这一方守着堡垒（产区 PvP 的守方）：看得到堡垒建筑那一条、能让机器人从车间走出来。双船里没有这样的一方。</summary>
         bool PvpHoldsFort { get { return PvpDefending && !core.Rules.Pve.ShipEachSide; } }
+        /// <summary>已经进了决战（不能复活、运兵舱作废）：开打了、开局的 20 分钟走完了。</summary>
+        bool PvpShowdown { get { return ZonePvpMatch && core.Pve.Phase == PvePhase.Swarm && core.Pve.TicksLeft <= 0; } }
+        /// <summary>坐船来打的 PvP 里自己这一方、对方（产区 PvP 是守方、进攻方，双船、小队是 0 方、1 方；还没入场按 0 方算）。</summary>
+        int PvpMySide { get { return core.Faction >= 0 ? core.Faction : core.Rules.Pve.Defenders; } }
+        int PvpTheirSide { get { var p = core.Rules.Pve; return PvpMySide == p.Attackers ? p.Defenders : p.Attackers; } }
+        /// <summary>连接地址里这三种玩法共有的一段：对手档案、每方几个人；带运兵舱的（产区 PvP、双船）再带编组。</summary>
+        string PvpFoeQuery(bool robots) { return "&foe=" + OpponentProfiles.All[pvpFoe].Name + "&party=" + pvpParty + (robots ? PvpRosterQuery() : ""); }
 
         /// <summary>连接地址里产区 PvP 的那一段（RoomQuery）。</summary>
-        string ZonePvpQuery() { return "&zone=" + zone.Slot + "&side=" + pvpSide + "&foe=" + OpponentProfiles.All[pvpFoe].Name + "&party=" + pvpParty + PvpRosterQuery() + (pvpTestNear ? "&set=Pve.PvpTestLandingDist=25" : ""); }
+        string ZonePvpQuery() { return "&zone=" + zone.Slot + "&side=" + pvpSide + PvpFoeQuery(true) + (pvpTestNear ? "&set=Pve.PvpTestLandingDist=25" : ""); }
 
         /// <summary>运输船去向面板里产区 PvP 的那一块。</summary>
         void ZonePvpMenu()
@@ -54,7 +61,7 @@ namespace StarStaker.P0c
                 if (GUILayout.Button(T("ATTACK zone ", "我攻：打别人的产区 ") + slot, GUILayout.Height(34))) { pvpSide = "att"; FlyToZone(slot, "pvp"); }
             }
             if (open == 0 && GUILayout.Button(T("make another player's zone to attack (test)", "生成一个别的玩家的产区来打（测试用）"), GUILayout.Height(34)))
-                StartCoroutine(Http("POST", "/colony/test-rival?" + IdentityQuery(), made => { pvpMsg = ""; pvpListAt = -100f; }, why => { pvpMsg = why; }));
+                StartCoroutine(Http("POST", "/colony/test-rival?", made => { pvpMsg = ""; pvpListAt = -100f; }, why => { pvpMsg = why; }));
             if (pvpMsg.Length > 0) GUILayout.Label(pvpMsg, small);
             GUILayout.Label(T("a zone with no outer wall standing cannot be fought over; the damage is saved; win an attack and the zone is yours", "外墙一段都不剩的产区开不了；打完损伤存进产区；我攻打赢了产区归你"), small);
         }
@@ -77,7 +84,7 @@ namespace StarStaker.P0c
 
         // ---- 双船（第一百四十八节；TPL-R124“双船按产区来，只是排除堡垒建筑的条件……属性只显示数据，包括玩家表现”）----
         /// <summary>连接地址里双船的那一段（RoomQuery）：没有产区、没有攻守。</summary>
-        string DualShipQuery() { return "&foe=" + OpponentProfiles.All[pvpFoe].Name + "&party=" + pvpParty + PvpRosterQuery(); }
+        string DualShipQuery() { return PvpFoeQuery(true); }
 
         /// <summary>玩法表里选了双船时的那一块：说明、对手档案、每方几个人、编组运兵舱。</summary>
         void DualShipMenu()
@@ -94,7 +101,7 @@ namespace StarStaker.P0c
 
         // ---- 战术小队（第一百五十五节；TPL-R131“参照双船和归档内容，但需要把肉鸽和套装效果都加上”）----
         /// <summary>连接地址里小队的那一段：对手档案、每方几个人（没有机器人，不带名单）。</summary>
-        string SquadQuery() { return "&foe=" + OpponentProfiles.All[pvpFoe].Name + "&party=" + pvpParty; }
+        string SquadQuery() { return PvpFoeQuery(false); }
 
         /// <summary>玩法表里选了战术小队时的那一块。</summary>
         void SquadMenu()
@@ -136,8 +143,6 @@ namespace StarStaker.P0c
         }
 
         /// <summary>双船里“我这一方”“对方”（观战的按 0 方看）。</summary>
-        int DualMine { get { return core.Faction >= 0 ? core.Faction : core.Rules.Pve.Defenders; } }
-        int DualFoe { get { var p = core.Rules.Pve; return DualMine == p.Attackers ? p.Defenders : p.Attackers; } }
 
         /// <summary>双船左上角那几行：地貌、决战、两艘船的血。</summary>
         void DualShipRows(ref float y, int leftSec)
@@ -145,25 +150,14 @@ namespace StarStaker.P0c
             var rules = core.Rules; var pv = core.Pve;
             Row(24f, ref y, 220f, SquadMatch ? T("squad", "战术小队") : T("dual ship", "双船"), rules.Landform.ToString());
             Row(24f, ref y, 220f, T("showdown", "决战"), pv.Phase == PvePhase.None ? T("waiting", "等人到齐") : leftSec > 0 ? T("in ", "还有 ") + Clock(leftSec) : T("NOW ", "不能复活 ") + Clock(PvpShowdownLeft()) + T(" left, then a draw", " 后平局"));
-            Row(24f, ref y, 220f, T("our ship", "我们的船"), Mathf.CeilToInt(PvpShip01(DualMine) * 100f) + "%");
-            Row(24f, ref y, 220f, T("their ship", "对方的船"), Mathf.CeilToInt(PvpShip01(DualFoe) * 100f) + "%");
+            Row(24f, ref y, 220f, T("our ship", "我们的船"), Mathf.CeilToInt(PvpShip01(PvpMySide) * 100f) + "%");
+            Row(24f, ref y, 220f, T("their ship", "对方的船"), Mathf.CeilToInt(PvpShip01(PvpTheirSide) * 100f) + "%");
             // 小队：第五行是旗（双船的第五行是机器人，在 PveHud 里）——我方、对方各累计占了多久，占满多少算赢；此刻谁在占写在后面
             if (SquadMatch)
             {
                 var g = core.Growth; int need = Mathf.RoundToInt(rules.Squad.FlagHoldSec);
-                Row(24f, ref y, 220f, T("flag", "占旗"), Clock(FlagSec(DualMine)) + " / " + Clock(FlagSec(DualFoe)) + T("  of ", "  满 ") + Clock(need) + (g.FlagHolder == DualMine ? T(" (ours)", " 我方在占") : g.FlagHolder == DualFoe ? T(" (theirs)", " 对方在占") : ""));
+                Row(24f, ref y, 220f, T("flag", "占旗"), Clock(FlagSec(PvpMySide)) + " / " + Clock(FlagSec(PvpTheirSide)) + T("  of ", "  满 ") + Clock(need) + (g.FlagHolder == PvpMySide ? T(" (ours)", " 我方在占") : g.FlagHolder == PvpTheirSide ? T(" (theirs)", " 对方在占") : ""));
             }
-        }
-
-        /// <summary>双船打完那一行字：赢、输还是平局，怎么分出来的。</summary>
-        string DualShipResult()
-        {
-            if (core.Pve.Phase == PvePhase.Draw) return T("DRAW: the showdown ran out (or both sides fell together)", "平局：决战到时没分出胜负（或双方同时全灭）");
-            bool won = (core.Pve.Phase == PvePhase.Won) == (DualMine == core.Rules.Pve.Defenders);   // 这一套里“守方赢”就是 0 方赢
-            bool ship = PvpShip01(won ? DualFoe : DualMine) <= 0f;
-            bool flag = SquadMatch && !ship && FlagSec(won ? DualMine : DualFoe) >= Mathf.RoundToInt(core.Rules.Squad.FlagHoldSec);   // 小队：船都在、赢的一方占满了旗
-            return won ? T("VICTORY: ", "胜利：") + (ship ? T("their ship was destroyed", "对方的运输船被打掉了") : flag ? T("we held the flag long enough", "我们占旗占满了") : T("they were wiped out in the showdown", "决战里对方被全灭"))
-                : T("DEFEAT: ", "失败：") + (ship ? T("our ship was destroyed", "我们的运输船被打掉了") : flag ? T("they held the flag long enough", "对方占旗占满了") : T("we were wiped out in the showdown", "决战里我们被全灭"));
         }
 
         /// <summary>
@@ -173,17 +167,17 @@ namespace StarStaker.P0c
         void DualShipAfter(float w, float h)
         {
             float top = h * ResultTop;
-            GUI.Label(new Rect(w * 0.5f - 290f, top + 66f, 580f, 22f), T("our ship ", "我们的船 ") + Mathf.CeilToInt(PvpShip01(DualMine) * 100f) + T("%    their ship ", "%    对方的船 ") + Mathf.CeilToInt(PvpShip01(DualFoe) * 100f) + "%"
-                + (SquadMatch ? T("    flag ", "    占旗 ") + Clock(FlagSec(DualMine)) + " / " + Clock(FlagSec(DualFoe)) : ""), inkCentre);
+            GUI.Label(new Rect(w * 0.5f - 290f, top + 66f, 580f, 22f), T("our ship ", "我们的船 ") + Mathf.CeilToInt(PvpShip01(PvpMySide) * 100f) + T("%    their ship ", "%    对方的船 ") + Mathf.CeilToInt(PvpShip01(PvpTheirSide) * 100f) + "%"
+                + (SquadMatch ? T("    flag ", "    占旗 ") + Clock(FlagSec(PvpMySide)) + " / " + Clock(FlagSec(PvpTheirSide)) : ""), inkCentre);
             GUI.Label(new Rect(w * 0.5f - 290f, top + 90f, 580f, 22f), SquadMatch ? T("no zone is at stake: nothing is saved", "没有产区之争：什么都不存")
                 : T("no zone is at stake: nothing is saved but your robots' repair kits and repairs", "没有产区之争：除了机器人用掉的修理包和要修的，什么都不存"), inkCentre);
             var rows = new System.Collections.Generic.List<string>();
-            foreach (int f in new[] { DualMine, DualFoe })
+            foreach (int f in new[] { PvpMySide, PvpTheirSide })
                 for (int id = 0; id < core.EntityCount; id++)
                 {
                     RemoteEntity e;
                     if (!core.GetRemote(id, clockMs, out e) || e.Kind != EntityKind.Player || e.Faction != f) continue;
-                    rows.Add((f == DualMine ? T("ours   ", "我方   ") : T("theirs ", "对方   ")) + (id == core.Entity ? T("you", "你") : "#" + id).PadRight(5) + core.Rules.UnitDefAt(e.Unit).Name.PadRight(12)
+                    rows.Add((f == PvpMySide ? T("ours   ", "我方   ") : T("theirs ", "对方   ")) + (id == core.Entity ? T("you", "你") : "#" + id).PadRight(5) + core.Rules.UnitDefAt(e.Unit).Name.PadRight(12)
                         + T("  kills ", "  击毁 ") + e.Kills.ToString().PadLeft(3) + T("   downs ", "   倒下 ") + e.Deaths.ToString().PadLeft(3));
                 }
             Panel(new Rect(w * 0.5f - 300f, top + 128f, 600f, 34f + rows.Count * 20f));
@@ -203,13 +197,8 @@ namespace StarStaker.P0c
             Row(24f, ref y, 220f, PvpDefending ? T("their ship", "对方的船") : T("our ship", "我们的船"), Mathf.CeilToInt(PvpShip01(rules.Pve.Attackers) * 100f) + "%");
         }
 
-        float pvpShowdownAt = -1f;   // 这一局第一次看到“决战开始了”的时刻（本机的钟；服务器不单独下发决战还剩多久）
-        /// <summary>决战还剩几秒（到点守方赢，TPL-R99）：从本机第一次看到决战开始算起，是个大概的数。</summary>
-        int PvpShowdownLeft()
-        {
-            if (pvpShowdownAt < 0f) pvpShowdownAt = Time.realtimeSinceStartup;
-            return Mathf.Max(0, Mathf.CeilToInt(core.Rules.Pve.PvpShowdownSec - (Time.realtimeSinceStartup - pvpShowdownAt)));
-        }
+        /// <summary>决战还剩几秒（服务器下发的，到点守方赢、双船平局，TPL-R99、R125）。</summary>
+        int PvpShowdownLeft() { return Mathf.CeilToInt(core.Pve.ShowdownTicksLeft / (float)core.Rules.TickHz); }
 
         /// <summary>守方的外墙：还立着几段、一共几段（胜负只看它，TPL-R12）。</summary>
         void PvpWalls(out int standing, out int total)
@@ -231,14 +220,22 @@ namespace StarStaker.P0c
             return 0f;
         }
 
-        /// <summary>打完那一行字：我这一方赢了没有、怎么分出来的。</summary>
+        /// <summary>打完那一行字：我这一方赢了没有、怎么分出来的（模拟定的 WonBy，随对局状态段下发；客户端不再按船血、旗、外墙自己猜）。</summary>
         string ZonePvpResult()
         {
-            if (DualShipMatch) return DualShipResult();
-            bool defendersWon = core.Pve.Phase == PvePhase.Won, mine = defendersWon == PvpDefending;
-            int standing, total; PvpWalls(out standing, out total);
-            string how = defendersWon ? (PvpShip01(core.Rules.Pve.Attackers) <= 0f ? T("the attackers' ship was destroyed", "进攻方的运输船被打掉了") : T("the attackers were wiped out or ran out of time in the showdown", "决战里进攻方被全灭，或者到点没拿下"))
-                : (standing == 0 ? T("every outer wall is down", "外墙全部被毁") : T("the defenders were wiped out in the showdown", "决战里守方被全灭"));
+            var pv = core.Pve;
+            if (pv.Phase == PvePhase.Draw) return T("DRAW: the showdown ran out (or both sides fell together)", "平局：决战到时没分出胜负（或双方同时全灭）");
+            bool mine = (pv.Phase == PvePhase.Won) == (PvpMySide == core.Rules.Pve.Defenders);   // 这一套里“守方赢”就是守方（双船是 0 方）赢
+            string how;
+            switch (pv.WonBy)
+            {
+                case WinReason.ShipDestroyed: how = mine ? T("their ship was destroyed", "对方的运输船被打掉了") : T("our ship was destroyed", "我们的运输船被打掉了"); break;
+                case WinReason.FlagHeld: how = mine ? T("we held the flag long enough", "我们占旗占满了") : T("they held the flag long enough", "对方占旗占满了"); break;
+                case WinReason.WallsDown: how = T("every outer wall is down", "外墙全部被毁"); break;
+                case WinReason.TimeUp: how = T("the showdown ran out of time: the defenders hold", "决战到时：守方守住了"); break;
+                case WinReason.LastStanding: how = mine ? T("they were wiped out in the showdown", "决战里对方被全灭") : T("we were wiped out in the showdown", "决战里我们被全灭"); break;
+                default: how = ""; break;
+            }
             return (mine ? T("VICTORY: ", "胜利：") : T("DEFEAT: ", "失败：")) + how;
         }
 
@@ -264,7 +261,7 @@ namespace StarStaker.P0c
             if (pvpAbandoned) { GUI.Label(r, T("you gave the zone up: it has no owner now", "你放弃了接管：这块产区现在没有主人"), inkCentre); return; }
             GUI.Label(r, T("zone ", "产区 ") + zone.Slot + T(" is yours now, damage and all", " 现在归你了（连同打出来的损伤）") + (pvpAfterMsg.Length > 0 ? "  " + pvpAfterMsg : ""), inkCentre);
             if (GUI.Button(new Rect(w * 0.5f - 150f, h * ResultTop + 92f, 300f, 30f), T("give it up (the zone becomes unowned)", "放弃接管（产区变成无主）")))
-                StartCoroutine(Http("POST", "/colony/pvp-abandon?" + IdentityQuery() + "&planet=" + zone.Slot.PlanetName + "&number=" + zone.Slot.Number,
+                StartCoroutine(Http("POST", "/colony/pvp-abandon?" + "&planet=" + zone.Slot.PlanetName + "&number=" + zone.Slot.Number,
                     ok => { pvpAbandoned = true; pvpListAt = -100f; }, why => { pvpAfterMsg = T("(too late to give it up)", "（过了时限，放弃不了）"); }));
         }
 
@@ -272,40 +269,13 @@ namespace StarStaker.P0c
         void ZonePvpButtons(float w, float h)
         {
             var pv = core.Pve;
-            ZonePvpSpawnPick(w, h);
+            SpawnPick(w, h);
             SquadItemButtons();
-            if (!ZonePvpMatch || !PvpHasPods || core.Entity < 0 || pv.Phase != PvePhase.Swarm || pv.TicksLeft <= 0) return;   // 小队没有运兵舱：没有投舱的按钮
+            if (!ZonePvpMatch || !PvpHasPods || core.Entity < 0 || pv.Phase != PvePhase.Swarm || PvpShowdown) return;   // 小队没有运兵舱：没有投舱的按钮
             // 两个按钮的下沿在 h-342：不压按键提示框上面那行“拖框、双击：选机器人”（h-322；r453 在 Unity 里看到压住了）
             string left = T("  (charges ", "（还能投 ") + pv.PodWaiting + T(")", " 次）");
             if (GUI.Button(new Rect(w - 276f, h - 420f, 264f, 36f), T("drop a pod here (B)", "把运兵舱投到我脚下（B）") + left)) podHereTap = true;
             if (PvpHoldsFort && GUI.Button(new Rect(w - 276f, h - 378f, 264f, 36f), T("robots walk out of the workshop", "机器人从车间走出来") + left)) podWorkshopTap = true;
-        }
-
-        /// <summary>
-        /// 选复活点（TPL-R80“给几个固定的复活点，避免被堵”）：己方有不止一个复活点时（进攻方船边三个），一排按钮“自动、1、2、3”；
-        /// 活着时小小一排在左上面板下面，倒下等复活时放大到屏幕中间。和战术小队选出生点同一条消息（CSpawn）；“自动”是去附近对方最少的那个。
-        /// </summary>
-        void ZonePvpSpawnPick(float w, float h)
-        {
-            var g = core.Growth;
-            if (!ZonePvpMatch || core.Entity < 0 || !g.Seen || g.SpawnPoints == null || g.SpawnPoints.Length < 2) return;
-            var pv = core.Pve;
-            if (pv.Phase != PvePhase.Swarm || pv.TicksLeft <= 0) return;   // 决战以后不能复活
-            bool dead = !core.Alive; int n = g.SpawnPoints.Length + 1;
-            float bw = dead ? 110f : 58f, bh = dead ? 36f : 24f, sx = dead ? w * 0.5f - bw * n * 0.5f : 12f, sy = dead ? h * 0.5f + 30f : 142f;
-            if (dead) GUI.Label(new Rect(w * 0.5f - 220f, sy - 24f, 440f, 20f), T("choose where to respawn", "选复活点（被堵了就换一个）"), inkCentre);
-            for (int k = 0; k < n; k++)
-            {
-                int point = k == 0 ? -1 : k - 1;
-                var r = new Rect(sx + k * bw, sy, bw - 4f, bh);
-                Panel(r, point == g.SpawnChoice ? new Color(0.75f, 0.95f, 0.78f) : Color.white);
-                GUI.Label(r, k == 0 ? T("auto", "自动") : (dead ? T("point ", "复活点 ") : "") + k, inkCentre);
-                if (Event.current.type == EventType.MouseDown && Event.current.button == 0 && r.Contains(Event.current.mousePosition))
-                {
-                    int nb = core.WriteSpawnChoice(gearBuf, point < 0 ? Simulation.AutoSpawn : point); NetSend(gearBuf, nb);
-                    Event.current.Use();
-                }
-            }
         }
 
         /// <summary>运兵舱没投出来是为什么（服务器回的原因，Simulation.Refused*）：一种原因一句话——原来不分原因只有一句，按了 B 没反应时看不出是哪一种（r495 在 Unity 里碰到两次）。</summary>

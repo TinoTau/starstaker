@@ -172,7 +172,7 @@ namespace StarStaker.Sim.Tests
         {
             var s = Match(out int d, out int a);
             var r = s.Rules; var t = s.Terrain; float radius = r.Units[Rifle].Radius;
-            int command = t.CommandBuilding; Assert.True(command >= 0);
+            Assert.True(t.HasCommandRoom); int command = t.CommandBuildingOf(0);
             var u = t.Fort.Units[command]; Vec2 mid = u.Centre;
             Assert.Single(s.SquadSpawns[Def]); Assert.Equal(mid.X, s.SquadSpawns[Def][0].X); Assert.Equal(mid.Z, s.SquadSpawns[Def][0].Z);
             // 指挥室还在：倒下以后在屋里复活
@@ -202,13 +202,46 @@ namespace StarStaker.Sim.Tests
             Assert.True(s.E[d].M.SafeLeft > 0, "the ruins of the command room are not a safe zone");
         }
 
+        // 守方的堡垒里有两间指挥室（STN-R80）：每一间一个复活点、一块“成了废墟才有”的安全区，序号和指挥室对得上；还有一间在就在屋里复活，
+        // 全打掉以后在废墟上复活——自己选的那一间的废墟（被打掉的在产区 PvP 里也选得上）
+        [Fact]
+        public void WithTwoCommandRoomsDefendersUseTheOneLeftAndThenTheRuinsTheyChose()
+        {
+            var s = Match(out int d, out int a, "Pve.Fort.Layout=" + PveMatchTests.TwoCommandRoomFort());
+            var r = s.Rules; var t = s.Terrain;
+            Assert.Equal(2, t.CommandRooms.Length); Assert.Equal(2, s.SquadSpawns[Def].Length);
+            Vec2[] mid = { t.Fort.Units[t.CommandBuildingOf(0)].Centre, t.Fort.Units[t.CommandBuildingOf(1)].Centre };
+            for (int n = 0; n < 2; n++) { Assert.Equal(mid[n].X, s.SquadSpawns[Def][n].X); Assert.Equal(mid[n].Z, s.SquadSpawns[Def][n].Z); }
+            Assert.False(PlayerMotor.InsideOwnSafeZone(Terrain.MainRoom, mid[0] + new Vec2(0f, 30f), r.Zones, Def, t));
+            // 打掉第 0 间：它的废墟成了守方的安全区，第 1 间那块地还不是；守方倒下在第 1 间屋里复活
+            Destroy(s, t.CommandBuildingOf(0)); s.Step();
+            Assert.True(t.CommandRoomOpen); Assert.True(s.MatchRunning);
+            Assert.True(t.SafeRingOn(Array.FindIndex(t.SafeRings, x => x.Ruin == t.CommandBuildingOf(0))));
+            Assert.False(t.SafeRingOn(Array.FindIndex(t.SafeRings, x => x.Ruin == t.CommandBuildingOf(1))));
+            Kill(s, d); Run(s, r.RespawnSec + 0.5f);
+            Assert.True(s.E[d].Alive); Assert.Equal(1, s.CommandOf(d));
+            // 两间都没了：选第 1 间的废墟（被打掉的也选得上），就在那里复活、带无敌
+            Destroy(s, t.CommandBuildingOf(1)); s.Step();
+            Assert.False(t.CommandRoomOpen);
+            s.SubmitSpawnChoice(d, 1); s.Step();
+            Assert.Equal(1, s.SpawnChoiceOf(s.SlotOf[d]));
+            Put(s, a, t.ShipLanding.X, t.ShipLanding.Z + 8f);
+            Kill(s, d); Run(s, r.RespawnSec + 0.5f);
+            Assert.True(s.E[d].Alive); Assert.False(s.Sheltered(d));
+            Assert.True((s.E[d].M.Pos - mid[1]).Len < 6f, "the defender did not respawn on the ruins of the room they chose");
+            Assert.True(s.E[d].M.SafeLeft > 0);
+            s.SubmitSpawnChoice(d, 0); s.Step();
+            Kill(s, d); Run(s, r.RespawnSec + 0.5f);
+            Assert.True((s.E[d].M.Pos - mid[0]).Len < 6f);
+        }
+
         // 蓝图里没有指挥室的堡垒（测试用的）：守方在堡垒中心复活，那里一小圈是守方的安全区
         [Fact]
         public void AFortressWithoutACommandRoomGivesDefendersASafeZoneAtItsCentre()
         {
             var s = Match(out int d, out int a, "Pve.Fort.Layout=walls");
             var r = s.Rules; var t = s.Terrain;
-            Assert.True(t.CommandBuilding < 0);
+            Assert.False(t.HasCommandRoom);
             Assert.Single(s.SquadSpawns[Def]);
             Assert.True((s.SquadSpawns[Def][0] - t.FortCentre).Len < 0.01f);
             Assert.True(PlayerMotor.InsideOwnSafeZone(Terrain.MainRoom, t.FortCentre, r.Zones, Def, t));
@@ -252,6 +285,7 @@ namespace StarStaker.Sim.Tests
             Assert.True(s.MatchRunning);   // 这一步里还没判（等这一步打完，看船是不是也没了）
             s.Step();
             Assert.True(s.Ended); Assert.Equal(PvePhase.Lost, s.Phase); Assert.Equal(Att, s.Winner);
+            Assert.Equal(WinReason.WallsDown, s.WonBy);   // 怎么分出来的由模拟定、下发给客户端（审查 2026-12-20）
             for (int b = 0; b < n; b++) if (!s.Terrain.FortBuildingIsWall(b)) Assert.True(s.Terrain.FortBuildingAlive(b));
         }
 

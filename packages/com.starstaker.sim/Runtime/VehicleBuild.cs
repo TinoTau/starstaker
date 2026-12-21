@@ -33,10 +33,10 @@ namespace StarStaker.Sim
         }
 
         /// <summary>造这辆要花的素材，按 Materials 的序号（PvE；TPL-R32：每个零件收普通素材，份数是 ARC-R256 的占位数字，另加一根稀有素材做的操纵杆）。PvP 不花（ARC-R257）。客户端拿它显示价钱。</summary>
-        public int[] VehicleCost(Blueprint bp)
+        public int[] VehicleCost(Blueprint bp, bool always = false)
         {
             var cost = new int[Materials.Length];
-            if (!Pve.Warehouse) return cost;
+            if (!Pve.Warehouse && !always) return cost;   // always：游历里随地拼的车（STN-R93.2）——游历不带仓库进来，价钱照同一张表算、由服务器从仓库扣
             foreach (var p in bp.Parts)
             {
                 int material, count; PartCost.Of(p, this, out material, out count, true);   // 与堡垒零件同一张价目
@@ -91,6 +91,37 @@ namespace StarStaker.Sim
             ParkVehicle(slot, E[player].Faction, unit, at, Terrain.Fort.Units[shop].Centre, Tick + ticks);   // 车头背对车间（从车间开出去）
             CarBuilt(slot, SlotOf[player]);
             Emit(MatchEventType.VehicleBuilt, slot, unit, at, ticks);
+            return slot;
+        }
+
+        /// <summary>
+        /// 随地拼好的车（STN-R93：游历里随时随地拼，“拼上驾驶座就能开”；TPL-R15“使用几何体拼装的不需要等待”）能不能在 at 变成车：
+        /// 人在、这一局是游历、单位是车、那一点不被墙和建筑挡着、有空的载具位（满 16 台时最早的那台会被收掉，TPL-R47）。行返回 null。
+        /// 素材由宿主先叫服务器从他的仓库扣（STN-R93.2“拼好变成车时一次扣”；游历不带仓库进来），扣成了再 BuildVehicleHere。
+        /// </summary>
+        public string FieldCarProblem(int player, int unit, Vec2 at)
+        {
+            if ((uint)player >= (uint)Count || E[player].Kind != EntityKind.Player || !E[player].Alive || !E[player].Deployed || !AssemblyPad.Field(Rules) || VehicleSlotCount(Rules) == 0) return "you cannot make a vehicle here";
+            if ((uint)unit >= (uint)Rules.Units.Length || Rules.Units[unit].Vehicle == null) return "that is not a vehicle";
+            if (Driving != null && SlotOf[player] >= 0 && Driving[SlotOf[player]] >= 0) return "get out of the vehicle first";
+            if (Terrain.CircleBlocked(Terrain.MainRoom, at.X, at.Z, Rules.Units[unit].Radius)) return "there is not enough open ground here for this vehicle";
+            return null;
+        }
+
+        /// <summary>
+        /// 随地拼好的车变成真车（FieldCarProblem 先查过、素材已经扣了）：就在 at 摆一辆、马上坐得进去，人当场坐进去；记在这个产区的车上（16 台上限，满了收掉最早的那台）。返回车的实体。
+        /// </summary>
+        public int BuildVehicleHere(int player, int unit, Vec2 at, float facing)
+        {
+            if (FieldCarProblem(player, unit, at) != null) throw new InvalidOperationException("check FieldCarProblem first");
+            if (ZoneCarCount() >= Rules.Vehicles.BuildSlots) RemoveEarliestCar();
+            int slot = -1;
+            for (int k = 0; k < VehicleSlotCount(Rules) && slot < 0; k++) if (!CarInSlot(k)) slot = VehicleFirst + k;
+            if (slot < 0) throw new InvalidOperationException("no vehicle slot after making room");
+            ParkVehicle(slot, E[player].Faction, unit, at, new Vec2(at.X - (float)Math.Cos(facing), at.Z - (float)Math.Sin(facing)), Tick);   // 车头朝 facing，马上能坐
+            CarBuilt(slot, SlotOf[player]);
+            Emit(MatchEventType.VehicleBuilt, slot, unit, at, 0);
+            EnterCar(player, slot);   // 人当场坐进去（拼上驾驶座就能开）
             return slot;
         }
 

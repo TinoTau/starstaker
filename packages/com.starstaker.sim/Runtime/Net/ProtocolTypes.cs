@@ -27,7 +27,9 @@ namespace StarStaker.Sim.Net
     public struct PveView
     {
         public bool Seen;                 // 收到过至少一次
-        public PvePhase Phase; public int TicksLeft, Monsters, Kills, Elites, Captured, Robots, PodWaiting;
+        public PvePhase Phase; public WinReason WonBy;   // 打完时怎么分出来的（坐船来打的 PvP 才有；v133）
+        public int ShowdownTicksLeft;     // 决战还剩几个 tick（v133；没在决战是 0）
+        public int TicksLeft, Monsters, Kills, Elites, Captured, Robots, PodWaiting;
         public float[] FortBuilding01;          // 每栋建筑的耐久比例；0 为已毁
         public BuildingDown[] FortDown;         // 每栋建筑不工作的原因（被毁、断电、被渗透）
         public float[] FortArmDeploy01;         // 每栋上的攻击组件展开了几成（0 收着、1 展开完；ARC-R300）

@@ -184,6 +184,14 @@ namespace StarStaker.P0c
         /// <summary>这个圆筒是不是空间站（按尺寸认：一圈多长、多宽和 StationLayout 一样）。</summary>
         static bool IsStation(ArenaShape shape) { return shape.Shell && !shape.Sphere && shape.Circ == StationLayout.Circ && shape.Width == StationLayout.Width; }
 
+        /// <summary>全息影像里的一颗（指挥室的星图，P0cApp.StarMap.cs）：发光、半透明；flat 是贴着水平面的圆片（轨道上的点），否则是一个矮圆柱（从下面抬头看是圆的）。位置是“地面坐标 + 高度”。</summary>
+        public void DrawHolo(Vector3 chart, float diameter, Color c, float alpha, bool flat)
+        {
+            float keep = Alpha; Alpha = alpha;
+            Draw(flat ? disc : cyl, unlit, Matrix4x4.TRS(chart, Quaternion.identity, new Vector3(diameter, flat ? 1f : diameter * 0.6f, diameter)), c);
+            Alpha = keep;
+        }
+
         const float PropSlice = 2f;   // 沿圆环方向长的摆设切成这么宽的一片一片画：一整块平的放在弯的地面上两头会翘起来
 
         /// <summary>各房间先摆好的东西（StationProps.All）：照表一件一件画成方块；发亮的（屏幕、灯）用不受光的材质。</summary>

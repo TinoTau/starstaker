@@ -37,7 +37,7 @@ static partial class Program
                     {
                         var room = rooms[k];
                         // 一个房间算坏了不连累别的房间（代码审查 2026-12-14 A2；原来这条线程一抛异常，所有房间一起停）：记下来，关掉这一个
-                        try { room.Host.Tick(now); room.Recorder.AfterTick(); }
+                        try { room.Host.Tick(now); room.Recorder.AfterTick(); SaveBuildPace(room); }
                         catch (Exception e)
                         {
                             Console.WriteLine("room " + (room.Key.Length > 0 ? room.Key : "(default)") + " failed and " + (k == 0 ? "was restarted" : "was closed") + ": " + e);
@@ -85,6 +85,17 @@ static partial class Program
             {
                 room.Players[id] = who;
                 host.SetSessionKey(id, who);   // 进了建筑的内部世界、断开这条连接时，按它把身体停放着（ARC-R203）
+                var acct = accounts.InfoOf(who);
+                if (acct != null) host.SetSessionName(id, acct.Nickname);   // 头顶显示的昵称（TPL-R177）
+                // 他的装备库：进场时仓库里只有他自己的装备（TPL-R150）。里面有现在的规则下不合规的（规则改过）：说明原因，那一件这一次不带进来，库里不动
+                var owned = new System.Collections.Generic.List<string>();
+                foreach (string item in estates.GearOf(who))
+                {
+                    if (owned.Count >= EquipRules.OwnedMax) { Console.WriteLine("the equipment storage of " + who + " holds more than " + EquipRules.OwnedMax + " pieces: the rest stay in storage, not brought in"); break; }
+                    try { host.CheckItem(item); owned.Add(item); }
+                    catch (Exception e) when (e is ArgumentException || e is FormatException) { Console.WriteLine("owned item of " + who + " is no longer usable (" + e.Message + "): left in storage, not brought in"); }
+                }
+                host.SetOwnedGear(id, owned);
                 // 存着的那一身：进场就穿上。从没存过的是第一次来（宿主默认给一把单手剑）
                 string saved = loadouts.Load(who);
                 if (saved != null)
@@ -99,6 +110,7 @@ static partial class Program
             }
         }
         var cts = CancellationTokenSource.CreateLinkedTokenSource(room.Broken.Token);   // 房间算坏了也断开这条连接（ARC-R349）
+        if (who != null) lock (gate) TakeOver(who, cts, room, id);   // 一个账号同时只在一处进游戏：他别处的那条连接断开（AccountApi.cs）
         var sender = Task.Run(async () =>
         {
             try
@@ -151,6 +163,7 @@ static partial class Program
             lock (gate)
             {
                 host.Disconnect(id);
+                if (who != null) LetGo(who, cts);
                 // 从建筑的内部房间出来（ARC-R212）：告诉外面那一局，里面按过停止按钮没有；他连回外面时回到入口
                 if (room.Outer != null && who != null) room.Outer.Host.InnerDone(who, host.Sim.InnerClearedTick >= 0, Now);
                 // 所有人都退出了：这一栋的内部世界重置（ARC-R220）——下一个进来的人从头开始（机关、守卫、检查点、用时）

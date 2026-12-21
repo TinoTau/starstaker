@@ -88,10 +88,17 @@ namespace StarStaker.Sim.Net
             return w.N;
         }
 
-        /// <summary>把背包里的一件装备扔在脚下（EQP-60）：item 是装备清单里的序号（Rules.Equip.CatalogueIndex）。</summary>
-        public int WriteDropGear(byte[] dst, int item)
+        /// <summary>把背包里带着的一件装备扔在脚下（EQP-60）：itemText 是这件装备的文本。</summary>
+        public int WriteDropGear(byte[] dst, string itemText)
         {
-            var w = new W(dst); w.U8(Proto.CDropGear); w.U8(0); w.U16(item);
+            var w = new W(dst); w.U8(Proto.CBag); w.U8(0); w.Str(itemText);
+            return w.N;
+        }
+
+        /// <summary>在储物箱跟前把一件装备从仓库拿进背包（toPack），或者从背包放回仓库（TPL-R150、R151）。</summary>
+        public int WriteMoveGear(byte[] dst, string itemText, bool toPack)
+        {
+            var w = new W(dst); w.U8(Proto.CBag); w.U8(toPack ? 2 : 3); w.Str(itemText);
             return w.N;
         }
 
@@ -112,7 +119,7 @@ namespace StarStaker.Sim.Net
         /// <summary>把背包里的一种素材整堆扔在脚下。</summary>
         public int WriteDropMaterial(byte[] dst, int material)
         {
-            var w = new W(dst); w.U8(Proto.CDropGear); w.U8(1); w.U16(material);
+            var w = new W(dst); w.U8(Proto.CBag); w.U8(1); w.U16(material);
             return w.N;
         }
 
@@ -121,9 +128,9 @@ namespace StarStaker.Sim.Net
             int n = r.U16(); var items = new string[n];
             for (int k = 0; k < n; k++) items[k] = r.Str();
             PackUsed = r.U8(); PackSlots = r.U8();
-            var held = new int[r.U8()];
-            for (int k = 0; k < held.Length; k++) held[k] = r.U16();
-            Inventory = items; PackGear = held;
+            var held = new string[r.U8()]; var temp = new bool[held.Length];
+            for (int k = 0; k < held.Length; k++) { held[k] = r.Str(); temp[k] = r.U8() != 0; }
+            Inventory = items; PackGear = held; PackTemp = temp;
         }
 
         /// <summary>把带着的一个肉鸽元素扔在脚下给别人。</summary>

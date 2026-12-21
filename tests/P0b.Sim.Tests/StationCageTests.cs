@@ -9,6 +9,18 @@ namespace StarStaker.Sim.Tests
 {
     public class StationCageTests
     {
+        [Fact]
+        public void WalkingInFromTheSecondRingPassageDoesNotEnterTheCage()
+        {
+            // Unity 查看（r518）里子代理说“从休闲街的通道一出来就进了八角笼”：通道口到笼子的围栏之间是走道，一路都不算进了笼子；笼子的门只在沿圆环的两头
+            var c = StationLayout.Centre(0, 1);
+            float edge = c.Z + StationLayout.CageSize * 0.5f;
+            for (float x = c.X - StationLayout.DoorHalf; x <= c.X + StationLayout.DoorHalf; x += 1f)
+                for (float z = edge + 1.5f; z <= StationLayout.RingMin(1); z += 0.5f)
+                    Assert.False(StationLayout.InCageOrGate(new Vec2(x, z)), "(" + x + ", " + z + ") on the way in from the passage counts as inside the cage");
+            Assert.True(StationLayout.InCage(new Vec2(c.X, edge - 2f)));
+        }
+
         static uint seq = 1;
 
         static Simulation Open(int players, out int[] e)

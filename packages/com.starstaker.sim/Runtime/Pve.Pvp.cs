@@ -88,6 +88,9 @@ namespace StarStaker.Sim
         /// 胜负每一步判一次（StepPve 的末尾，判的是上一步打完以后的局面）。守方够条件的先判，所以同一步里双方都够条件是守方赢（TPL-R11 第 4 条）；
         /// 船被打掉在 PveDeath 里当场结束，比这里更早，同一步里外墙也全毁了仍是守方赢。
         /// </summary>
+        /// <summary>决战还剩几个 tick（到点算守方赢、双船平局，TPL-R99、R125）；还没进决战、不是坐船来打的 PvP 是 0。下发给客户端（不再各自拿本机的钟估）。</summary>
+        public int ShowdownTicksLeft { get { return Showdown && Rules.Pve.Pvp ? Math.Max(0, MatchTotalTicks + Ticks(Rules.Pve.PvpShowdownSec) - MatchTick) : 0; } }
+
         void PvpVerdict()
         {
             var p = Rules.Pve;
@@ -98,10 +101,10 @@ namespace StarStaker.Sim
             if (p.PvpFlag)
                 foreach (int f in new[] { p.Defenders, p.Attackers })
                     if (FlagHeldTicks[f] >= Ticks(Rules.Squad.FlagHoldSec)) { WonBy = WinReason.FlagHeld; EndMatch(f == p.Defenders ? PvePhase.Won : PvePhase.Lost); return; }
-            if (Showdown && MatchTick >= MatchTotalTicks + Ticks(p.PvpShowdownSec)) { EndMatch(tie); return; }
+            if (Showdown && ShowdownTicksLeft == 0) { WonBy = WinReason.TimeUp; EndMatch(tie); return; }
             bool attDown = Showdown && PlayersStanding(p.Attackers) == 0, defDown = Showdown && PlayersStanding(p.Defenders) == 0;
-            if (attDown) { if (!defDown || tie != PvePhase.Draw) WonBy = WinReason.LastStanding; EndMatch(defDown ? tie : PvePhase.Won); return; }   // 决战里进攻方先被全灭（或和守方同一步）
-            if (Terrain.HasFort && OuterWallsStanding == 0) { EndMatch(PvePhase.Lost); return; }      // 外墙全毁；没有堡垒的对局（双船，TPL-R124“排除堡垒建筑的条件”）不看这一条
+            if (attDown) { WonBy = WinReason.LastStanding; EndMatch(defDown ? tie : PvePhase.Won); return; }   // 决战里进攻方先被全灭（或和守方同一步）
+            if (Terrain.HasFort && OuterWallsStanding == 0) { WonBy = WinReason.WallsDown; EndMatch(PvePhase.Lost); return; }      // 外墙全毁；没有堡垒的对局（双船，TPL-R124“排除堡垒建筑的条件”）不看这一条
             if (defDown) { WonBy = WinReason.LastStanding; EndMatch(PvePhase.Lost); }                 // 决战里守方被全灭
         }
     }

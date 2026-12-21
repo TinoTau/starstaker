@@ -1,4 +1,5 @@
 // 编组运兵舱（V0.27.6 第一百一十九、一百五十八节；TPL-R104“从仓库里把堆叠好的机器人拖进运兵舱，一个运兵舱最多容纳10个机器人”）。
+// 一共存 10 套编队，记在服务器（TPL-R138；P0cApp.RobotForms.cs）；这里的 podSlots、pvpKitted 是正在用的那一套。
 // 入口是空间站机器人制造中心里那只空的运兵舱（TPL-R136 选乙、TPL-R137）：走到跟前用交互键 G 打开。运输船的面板里只写一行“放了几台”。
 // 上面是制造箱里一堆一堆的机器人（只有能用的），下面是 10 个运兵舱。把一堆拖到某个舱上，就从那一堆里拿机器人把这个舱填满（最多 10 台）；
 // 触屏或不方便拖的：先点一堆，再点一个舱。第 1 舱最先投。没放满的位置对局里由临时机器人补。修理包按舱装：一台一个（TPL-R102），装到仓库里的用完为止。
@@ -11,7 +12,7 @@ namespace StarStaker.P0c
     public sealed partial class P0cApp
     {
         const int PodCount = 10, PodSize = 10;
-        bool podsOpen;                                          // 编组的面板开着（在空的运兵舱跟前按了交互键）
+        bool podsOpen { get { return stationPanel == StationUse.PodBay; } }                                          // 编组的面板开着（在空的运兵舱跟前按了交互键）
         readonly long[] podSlots = new long[PodCount * PodSize];   // 每个位置放的是哪一台（0 是空位：临时机器人）；第 k 舱是第 k×10 到 k×10+9 个
         readonly List<long> pvpKitted = new List<long>();       // 装了修理包的那几台
         string podDrag, podPick; Vector2 podDragFrom;           // 正拖着的那一堆；点中的那一堆（点了再点舱）
@@ -28,21 +29,24 @@ namespace StarStaker.P0c
             return "&robots=" + string.Join(",", parts) + (pvpKitted.Count == 0 ? "" : "&kits=" + string.Join(",", pvpKitted));
         }
 
-        /// <summary>仓库的表更新以后：拆掉了的、要修的从舱里拿出来；修理包不超过仓库里有的。</summary>
+        /// <summary>仓库的表更新以后：正在用的那一套照服务器存着的来；拆掉了的、要修的从舱里拿出来；修理包不超过仓库里有的。</summary>
         void PodsAfterRead()
         {
+            if (podFormsRead) PodsLoad();
             for (int i = 0; i < podSlots.Length; i++) if (podSlots[i] != 0 && !worksRobots.Exists(r => r.Id == podSlots[i] && r.Usable)) podSlots[i] = 0;
             pvpKitted.RemoveAll(id => !InPods(id));
             if (pvpKitted.Count > worksKits) pvpKitted.RemoveRange(worksKits, pvpKitted.Count - worksKits);
         }
 
-        void TogglePods() { podsOpen = !podsOpen; podPick = null; podDrag = null; if (podsOpen) WorksAsk("GET", "/robots", "", null); }
+        void PodsOpened() { podPick = null; podDrag = null; WorksAsk("GET", "/robots", "", null); }
+        /// <summary>编组的面板刚关上（点“好了”、再按交互键、Esc、走开）：改过的存回服务器。</summary>
+        void PodsClosed() { podDrag = null; GUIUtility.keyboardControl = 0; PodsSave(); }
 
-        /// <summary>运输船面板里产区 PvP、双船那两块的一行：现在放了几台。编组不在这里（TPL-R136）。</summary>
+        /// <summary>运输船面板里产区 PvP、双船那两块：带哪一套编队。编组不在这里（TPL-R136），到机器人制造中心那只空的运兵舱旁。</summary>
         void PvpRosterMenu()
         {
-            GUILayout.Label(T("my robots in the pods: ", "运兵舱里放了自己的机器人：") + PodsLoaded + T("  with a repair kit: ", " 台，装了修理包：") + pvpKitted.Count
-                + T("  (load them at the empty drop pod in the robot works)", "（编组：到机器人制造中心那只空的运兵舱旁）"), small);
+            FormsPickRow();
+            GUILayout.Label(T("(load the pods in the robot works)", "（编组：到机器人制造中心的运兵舱旁）"), small);
         }
 
         /// <summary>从这一堆里拿没放进舱的机器人，把第 pod 舱的空位填上。</summary>
@@ -91,8 +95,9 @@ namespace StarStaker.P0c
             var ev = Event.current; float x0 = box.x + 14f, y = box.y + 10f, width = box.width - 28f;
             GUI.Label(new Rect(x0, y, 420f, 30f), T("LOAD THE PODS", "编组运兵舱"), inkBig);
             if (GUI.Button(new Rect(box.xMax - 250f, y, 130f, 30f), T("empty all", "全部清空"))) { System.Array.Clear(podSlots, 0, podSlots.Length); pvpKitted.Clear(); }
-            if (GUI.Button(new Rect(box.xMax - 110f, y, 96f, 30f), T("done", "好了"))) { podsOpen = false; podDrag = null; return; }
+            if (GUI.Button(new Rect(box.xMax - 110f, y, 96f, 30f), T("done", "好了"))) { CloseStationPanel(); return; }
             y += 34f;
+            y += FormsRow(x0, y, width);
             GUI.Label(new Rect(x0, y, width, 22f), T("drag a stack onto a pod (or tap a stack, then a pod). Pod 1 drops first. Repair kits you have: ", "把一堆拖到运兵舱上（或者先点一堆、再点舱）。第 1 舱最先投。手里的修理包：") + worksKits, ink);
             y += 26f;
             // 仓库里能用的各堆（数字是还没放进舱的）

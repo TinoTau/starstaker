@@ -6,7 +6,7 @@ using System;
 namespace StarStaker.Sim
 {
     /// <summary>对局是怎么分出胜负的（MatchEnd 事件的 B）。</summary>
-    public enum WinReason { None = 0, ShipDestroyed = 1, FlagHeld = 2, LastStanding = 3 }
+    public enum WinReason { None = 0, ShipDestroyed = 1, FlagHeld = 2, LastStanding = 3, WallsDown = 4, TimeUp = 5 }
 
     public sealed class SquadRules
     {
@@ -55,16 +55,18 @@ namespace StarStaker.Sim
 
         /// <summary>玩家选出生点（SQD-11）：下一次出生（入场、复活）时生效。不是自己一方有的序号就不理。</summary>
         /// 产区 PvP（TPL-R80“给几个固定的复活点”）：同一条指令；没选过、或选了 AutoSpawn 的人去附近对方玩家最少的那一个（FixedSpawn）。
+        /// 在指挥室里复活的一方（STN-R80“可以让玩家选择复活在哪一间”）：也是这一条指令，序号是第几间指挥室；只能选还在的那一间
+        /// （产区 PvP 里被打掉的也能选：全打掉以后在它的废墟上复活，TPL-R82）。没选过、选了 AutoSpawn 的是序号最小的那一间（CommandSpawn）。
         public void SubmitSpawnChoice(int entity, int point)
         {
             if ((uint)entity >= (uint)Count || E[entity].Kind != EntityKind.Player || SlotOf[entity] < 0) return;
             int f = E[entity].Faction;
-            if (Rules.Pve.Pvp)
-            {
-                if (SpawnChoice.Length != SlotEntity.Length) { SpawnChoice = new int[SlotEntity.Length]; for (int s = 0; s < SpawnChoice.Length; s++) SpawnChoice[s] = -1; }
-                if (point == AutoSpawn) { SpawnChoice[SlotOf[entity]] = -1; return; }
-            }
-            if ((uint)f >= (uint)SquadSpawns.Length || SquadSpawns[f] == null || (uint)point >= (uint)SquadSpawns[f].Length) return;
+            bool rooms = UsesCommandRoom(entity);
+            if (!rooms && ((uint)f >= (uint)SquadSpawns.Length || SquadSpawns[f] == null)) return;   // 这一方没有可选的复活点
+            if (SpawnChoice.Length != SlotEntity.Length) { SpawnChoice = new int[SlotEntity.Length]; for (int s = 0; s < SpawnChoice.Length; s++) SpawnChoice[s] = -1; }
+            if (point == AutoSpawn) { SpawnChoice[SlotOf[entity]] = -1; return; }
+            if (rooms) { if ((uint)point >= (uint)Terrain.CommandRooms.Length || (!Rules.Pve.Pvp && !Terrain.CommandAlive(point))) return; }
+            else if ((uint)point >= (uint)SquadSpawns[f].Length) return;
             SpawnChoice[SlotOf[entity]] = point;
         }
 

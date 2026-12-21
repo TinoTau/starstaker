@@ -37,9 +37,9 @@ namespace StarStaker.Sim.Tests
         }
 
         /// <summary>从屋里走出大门（到门外一步远）。</summary>
-        static void WalkOut(Simulation s, int e) { WalkTo(s, e, s.Terrain.CommandPoint(0f, 0f)); WalkTo(s, e, s.Terrain.CommandDoor); WalkTo(s, e, s.Terrain.CommandDoorOut); }
+        static void WalkOut(Simulation s, int e) { WalkTo(s, e, s.Terrain.CommandPoint(0, 0f, 0f)); WalkTo(s, e, s.Terrain.CommandRoomOf(0).Door); WalkTo(s, e, s.Terrain.CommandRoomOf(0).DoorOut); }
         /// <summary>从门外走进屋里（到复活点）。</summary>
-        static void WalkIn(Simulation s, int e) { WalkTo(s, e, s.Terrain.CommandDoorOut); WalkTo(s, e, s.Terrain.CommandDoor); WalkTo(s, e, s.Terrain.CommandPoint(0f, 0f)); }
+        static void WalkIn(Simulation s, int e) { WalkTo(s, e, s.Terrain.CommandRoomOf(0).DoorOut); WalkTo(s, e, s.Terrain.CommandRoomOf(0).Door); WalkTo(s, e, s.Terrain.CommandPoint(0, 0f, 0f)); }
 
         // ARC-R350、R351：“堡垒复活点是在指挥室里”“走出来才到外面”；ARC-R370：“帐篷一样敞开的大门……屋外的景色和单位仍然能从屋内看到”（同一个房间、同一套坐标）；
         // ARC-R371：“把视角拉近，人物变小”；ARC-R372：敌方的攻击“打不进来”；ARC-R354：“敌方玩家无法进入”
@@ -50,22 +50,22 @@ namespace StarStaker.Sim.Tests
             Log log; int p;
             var s = Indoors(r, out log, out p);
             var t = s.Terrain; var c = r.Pve.Fort.Command;
-            Assert.True(t.CommandRoomOpen); Assert.Equal(FacilityKind.Command, t.Fort.Units[t.CommandBuilding].Kind);
+            Assert.True(t.CommandRoomOpen); Assert.Equal(FacilityKind.Command, t.Fort.Units[t.CommandBuildingOf(0)].Kind);
             // 入场就在屋里：还是外面那个房间、站在地面上，位置在指挥室这栋建筑的外形里面
             Assert.Equal(Terrain.MainRoom, s.E[p].M.Room);
             Assert.True(t.InCommandRoom(Terrain.MainRoom, s.E[p].M.Pos)); Assert.True(s.Sheltered(p));
-            var u = t.Fort.Units[t.CommandBuilding];
+            var u = t.Fort.Units[t.CommandBuildingOf(0)];
             Assert.InRange(s.E[p].M.Pos.X, u.Min.X, u.Max.X); Assert.InRange(s.E[p].M.Pos.Z, u.Min.Z, u.Max.Z);
             Assert.Equal(t.FieldHeight(s.E[p].M.Pos.X, s.E[p].M.Pos.Z), s.E[p].M.Y, 3);
             Assert.Equal(0, s.E[p].M.SafeLeft);
             // 人变小：走得慢（速度乘 Scale）
-            WalkTo(s, p, t.CommandPoint(0f, 1.5f));
-            Vec2 a = s.E[p].M.Pos; Vec2 along = (t.CommandPoint(0f, -1.5f) - a).Normalized;
+            WalkTo(s, p, t.CommandPoint(0, 0f, 1.5f));
+            Vec2 a = s.E[p].M.Pos; Vec2 along = (t.CommandPoint(0, 0f, -1.5f) - a).Normalized;
             for (int k = 0; k < r.TickHz; k++) { s.SubmitInput(p, InputCmd.From(along, 0f, 0), seq++, 0, -1f); s.Step(); }
             float walked = (s.E[p].M.Pos - a).Len;
             Assert.InRange(walked, r.Units[Rifle].Speed * c.Scale * 0.8f, r.Units[Rifle].Speed * c.Scale * 1.05f);
             // 墙挡得住：朝背面的墙一直走，出不去
-            Vec2 back = t.CommandPoint(-10f, 0f);
+            Vec2 back = t.CommandPoint(0, -10f, 0f);
             for (int k = 0; k < 15 * r.TickHz; k++) { Vec2 d = back - s.E[p].M.Pos; s.SubmitInput(p, InputCmd.From(d.Normalized, 0f, 0), seq++, 0, -1f); s.Step(); }
             Assert.True(s.Sheltered(p));
             // 在屋里不能攻击、不能跳
@@ -74,12 +74,12 @@ namespace StarStaker.Sim.Tests
             Press(s, p, 0f, InputCmd.Jump, 3);
             Assert.Equal(t.FieldHeight(s.E[p].M.Pos.X, s.E[p].M.Pos.Z), s.E[p].M.Y, 3);
             // 门外的小怪：看不到他、打不到他，也走不进来（一直朝屋里走也进不来）
-            int g = Native(s, r.Pve.NativeGrunt, t.CommandDoorOut.X, t.CommandDoorOut.Z);
+            int g = Native(s, r.Pve.NativeGrunt, t.CommandRoomOf(0).DoorOut.X, t.CommandRoomOf(0).DoorOut.Z);
             float full = s.E[p].Shield;
-            WalkTo(s, p, t.CommandPoint(1.5f, 0f));   // 走到门里面一点，离小怪很近
+            WalkTo(s, p, t.CommandPoint(0, 1.5f, 0f));   // 走到门里面一点，离小怪很近
             for (int k = 0; k < 6 * r.TickHz; k++)
             {
-                s.E[g].M.Vel = (t.CommandRespawn - s.E[g].M.Pos).Normalized * r.Units[r.Pve.NativeGrunt].Speed;   // 朝屋里走
+                s.E[g].M.Vel = (t.CommandRespawn(0) - s.E[g].M.Pos).Normalized * r.Units[r.Pve.NativeGrunt].Speed;   // 朝屋里走
                 s.SubmitInput(p, InputCmd.From(new Vec2(0f, 0f), 0f, 0), seq++, 0, -1f); s.Step();
                 Assert.False(t.InCommandRoom(Terrain.MainRoom, s.E[g].M.Pos), "a native got into the command room");
             }
@@ -104,7 +104,7 @@ namespace StarStaker.Sim.Tests
             var doors = log.Of(MatchEventType.CommandRoomDoor);
             Assert.Single(doors); Assert.Equal(p, doors[0].A); Assert.Equal(0, doors[0].B);
             // 出来以后恢复原来的大小：走得和平常一样快
-            Vec2 a = s.E[p].M.Pos; Vec2 dir = (t.CommandDoorOut - t.CommandDoor).Normalized;
+            Vec2 a = s.E[p].M.Pos; Vec2 dir = (t.CommandRoomOf(0).DoorOut - t.CommandRoomOf(0).Door).Normalized;
             for (int k = 0; k < r.TickHz / 2; k++) { s.SubmitInput(p, InputCmd.From(dir, 0f, 0), seq++, 0, -1f); s.Step(); }
             Assert.InRange((s.E[p].M.Pos - a).Len, r.Units[Rifle].Speed * 0.5f * 0.8f, r.Units[Rifle].Speed * 0.5f * 1.05f);
             // 无敌期间：小怪打不动他（按攻击会解除无敌，TPL-R83：放到这条测试的最后看）
@@ -119,7 +119,7 @@ namespace StarStaker.Sim.Tests
             WalkOut(s, p);
             Assert.InRange(s.E[p].M.SafeLeft, 1, left - 1);
             // 离开指挥室附近：不再无敌，这时才打得出去，小怪也打得动他
-            Vec2 far = t.CommandDoor + dir * (c.SafeRadius + 1.5f);
+            Vec2 far = t.CommandRoomOf(0).Door + dir * (c.SafeRadius + 1.5f);
             WalkTo(s, p, far, () => s.E[p].M.SafeLeft == 0);
             Assert.Equal(0, s.E[p].M.SafeLeft);
             Press(s, p, 0f, InputCmd.Light, 5);
@@ -156,15 +156,15 @@ namespace StarStaker.Sim.Tests
             var s = Indoors(r, out log, out p);
             var t = s.Terrain;
             Assert.True(s.Sheltered(p));
-            float eye = t.FieldHeight(t.CommandRespawn.X, t.CommandRespawn.Z) + 1f;
+            float eye = t.FieldHeight(t.CommandRespawn(0).X, t.CommandRespawn(0).Z) + 1f;
             // 壳在：背面的墙挡着视线；从大门看得出去（屋里屋外是同一个地方，ARC-R370）
-            Assert.False(t.Los(Terrain.MainRoom, t.CommandPoint(0f, 0f), eye, t.CommandPoint(-8f, 0f), eye));
-            Assert.True(t.Los(Terrain.MainRoom, t.CommandPoint(0f, 0f), eye, t.CommandDoorOut, eye));
+            Assert.False(t.Los(Terrain.MainRoom, t.CommandPoint(0, 0f, 0f), eye, t.CommandPoint(0, -8f, 0f), eye));
+            Assert.True(t.Los(Terrain.MainRoom, t.CommandPoint(0, 0f, 0f), eye, t.CommandRoomOf(0).DoorOut, eye));
             // 指挥室被打成废墟：壳没了，屋里的人不再受保护
-            s.Damage(-1, -1, 0, s.FortBuildingEntity(t.CommandBuilding), W(s, MatchRuleSet.WeaponEnvironment), WallFull * 2f, 0, 0, -1);
+            s.Damage(-1, -1, 0, s.FortBuildingEntity(t.CommandBuildingOf(0)), W(s, MatchRuleSet.WeaponEnvironment), WallFull * 2f, 0, 0, -1);
             Stand(s, p, 0.2);
             Assert.False(t.CommandRoomOpen); Assert.False(s.Sheltered(p));
-            Assert.True(t.Los(Terrain.MainRoom, t.CommandPoint(0f, 0f), eye, t.CommandPoint(-8f, 0f), eye));
+            Assert.True(t.Los(Terrain.MainRoom, t.CommandPoint(0, 0f, 0f), eye, t.CommandPoint(0, -8f, 0f), eye));
             // 被打死：不能复活；对局没有因此结束（别的建筑还在）
             s.Damage(-1, -1, 0, p, W(s, MatchRuleSet.WeaponEnvironment), 1e6f, 0, 0, -1);
             Assert.False(s.E[p].Alive);
@@ -184,7 +184,7 @@ namespace StarStaker.Sim.Tests
             var s = Indoors(r, out log, out p);
             s.SetWarehouse(p, System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(1000, r.Materials.Length)));   // 修堡垒花的是他带进对局的仓库（TPL-R35）
             var t = s.Terrain;
-            int cmd = s.FortBuildingEntity(t.CommandBuilding);
+            int cmd = s.FortBuildingEntity(t.CommandBuildingOf(0));
             Stand(s, p, 2);
             Assert.True(s.Sheltered(p));
             Assert.Equal(0.5f, s.E[cmd].Shield / WallFull, 3);
@@ -203,7 +203,7 @@ namespace StarStaker.Sim.Tests
             r.Pve.Fort.Layout = "walls";
             Log log; int p;
             var s = Indoors(r, out log, out p);
-            Assert.Equal(-1, s.Terrain.CommandBuilding); Assert.False(s.Terrain.CommandRoomOpen); Assert.False(s.Sheltered(p));
+            Assert.False(s.Terrain.HasCommandRoom); Assert.False(s.Terrain.CommandRoomOpen); Assert.False(s.Sheltered(p));
             Assert.Equal(Terrain.MainRoom, s.E[p].M.Room);
             Assert.Equal(s.Terrain.FieldHeight(s.E[p].M.Pos.X, s.E[p].M.Pos.Z), s.E[p].M.Y, 3);
         }
@@ -220,14 +220,14 @@ namespace StarStaker.Sim.Tests
             Log log; int p;
             var s = Indoors(r, out log, out p);
             var t = s.Terrain;
-            Vec2 dir = (t.CommandDoorOut - t.CommandDoor).Normalized;
-            WalkTo(s, p, t.CommandPoint(1.5f, side));          // 屋里，正对着门边
+            Vec2 dir = (t.CommandRoomOf(0).DoorOut - t.CommandRoomOf(0).Door).Normalized;
+            WalkTo(s, p, t.CommandPoint(0, 1.5f, side));          // 屋里，正对着门边
             Assert.True(s.Sheltered(p));
             for (int k = 0; k < 3 * r.TickHz; k++) { s.SubmitInput(p, InputCmd.From(dir, 0f, 0), seq++, 0, -1f); s.Step(); }   // 一直朝门外的方向走
             Assert.False(s.Sheltered(p));
-            Assert.True(Vec2.Dot(s.E[p].M.Pos - t.CommandDoor, dir) > 2f, "still at the door: " + Vec2.Dot(s.E[p].M.Pos - t.CommandDoor, dir));
+            Assert.True(Vec2.Dot(s.E[p].M.Pos - t.CommandRoomOf(0).Door, dir) > 2f, "still at the door: " + Vec2.Dot(s.E[p].M.Pos - t.CommandRoomOf(0).Door, dir));
             // 再走回来：不用对正，贴着门的同一边直着往里走也进得去（到门口先变小）
-            Vec2 startOut = t.CommandDoor + dir * 3f + (t.CommandPoint(0f, side) - t.CommandPoint(0f, 0f));
+            Vec2 startOut = t.CommandRoomOf(0).Door + dir * 3f + (t.CommandPoint(0, 0f, side) - t.CommandPoint(0, 0f, 0f));
             WalkTo(s, p, startOut);
             for (int k = 0; k < 3 * r.TickHz && !s.Sheltered(p); k++) { s.SubmitInput(p, InputCmd.From(dir * -1f, 0f, 0), seq++, 0, -1f); s.Step(); }
             Assert.True(s.Sheltered(p));
@@ -250,7 +250,7 @@ namespace StarStaker.Sim.Tests
             s.E[p].M.SafeLeft = 0;          // 指挥室给的无敌先拿掉，下面看别的设施给不给
             for (int k = 0; k < t.FortRooms.Length; k++)
             {
-                if (k == t.CommandRoom) continue;
+                if (k == t.CommandRooms[0]) continue;
                 var room = t.FortRooms[k];
                 // 摆到这间屋的门外一步远，直着走进去
                 s.E[p].M.Pos = room.DoorOut; s.E[p].M.Vel = new Vec2(0f, 0f); s.E[p].M.Y = t.FieldHeight(room.DoorOut.X, room.DoorOut.Z); s.E[p].M.Warps++;

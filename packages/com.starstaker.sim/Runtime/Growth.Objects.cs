@@ -222,7 +222,7 @@ namespace StarStaker.Sim
                     }
                     if (Pickups[k].Dim == Pickup.Gear)
                     {
-                        if (PackUsed(q) >= Rules.Equip.PackSlots) { RefusePickup(q, p, Pickup.Gear); continue; }
+                        if (PackUsed(q) >= Rules.Equip.PackSlots || Bag[q].Total + Pack[q].Total >= EquipRules.OwnedMax) { RefusePickup(q, p, Pickup.Gear); continue; }   // 背包满了，或者装备库到了上限
                         Pack[q][Pickups[k].Item]++; BagSerial[q]++; gone = true;
                         Emit(MatchEventType.LootTaken, p, Pickup.Gear, Pickups[k].Pos, Pickups[k].Item);
                         break;

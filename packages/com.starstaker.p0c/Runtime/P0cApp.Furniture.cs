@@ -35,7 +35,7 @@ namespace StarStaker.P0c
         void FurnishButton(bool sel)
         {
             bool can = sel && ved.CanFurnish(vedSel) && !vedMechOn && !vedLiftOn && !vedHeightDrag;
-            if (furnOn && (!ved.Fortress || furnPart >= ved.Parts.Count || !ved.CanFurnish(furnPart))) FurnishToggle(false, -1);
+            if (furnOn && (furnPart >= ved.Parts.Count || !ved.CanFurnish(furnPart))) FurnishToggle(false, -1);
             GUI.enabled = can || furnOn;
             string label = furnOn ? "furnishing: done" : can ? "furnish inside (" + ved.FurnitureIn(vedSel) + " pieces)" : "furnish inside";
             if (GUILayout.Button(label)) FurnishToggle(!furnOn, vedSel);

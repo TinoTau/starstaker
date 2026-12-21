@@ -303,7 +303,7 @@ namespace StarStaker.P0c
             if (!CanCommand) return;
             if (!cmdMode)
             {
-                if (!touchUi && !SquadMatch) GUI.Label(new Rect(w - 184f, h - 322f, 170f, 20f), T("drag / dbl-click: robots", "拖框、双击：选机器人"), ink);   // 小队没有机器人：不提示
+                if (!touchUi && !SquadMatch) GUI.Label(new Rect(Mathf.Min(w - 184f, KeysLeft(w) - 172f), h - 322f, 170f, 20f), T("drag / dbl-click: robots", "拖框、双击：选机器人"), ink);   // 小队没有机器人：不提示。让开右边那一列功能键（Unity 查看 r564：被背包键、好友键压住）
                 DragBox(scale);
                 return;
             }

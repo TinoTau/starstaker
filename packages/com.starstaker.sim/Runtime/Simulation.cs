@@ -134,7 +134,7 @@ namespace StarStaker.Sim
         public int NavFieldBuilds; // 开局以来重算过多少张寻路场（压测与测试读）
 
         // 指令队列
-        enum CmdKind : byte { RobotOrder, DeployPod, UseElement, DropElement, DropGear, DropMaterial, BuildVehicle, Interact, ColumnChoice }
+        enum CmdKind : byte { RobotOrder, DeployPod, UseElement, DropElement, DropGear, DropMaterial, BuildVehicle, Interact, ColumnChoice, MoveGear }
         struct Cmd
         {
             public CmdKind Kind;
@@ -203,6 +203,7 @@ namespace StarStaker.Sim
             for (int f = 0; f < rules.Factions.Length; f++)
                 n += rules.Factions[f].Players + (rules.Factions[f].HasPods ? rules.Pods.TotalUnits : 0);
             if (rules.Pve.Active) n += PveEntityCount(rules);
+            if (rules.StationCage) { TrialFirst = n; n += StationLayout.TrialDummies; }   // 空间站试验区的 3 台机器人、3 只首领（Simulation.StationTrial.cs）
             VehicleFirst = n; n += VehicleSlotCount(rules);   // 对局里造的载具（ARC-R250）占的位置
             Count = n;
             E = new Entity[n];
@@ -270,6 +271,7 @@ namespace StarStaker.Sim
             }
 
             if (rules.Pve.Active) InitPve(idx);
+            if (TrialFirst >= 0) InitStationTrial();
             InitRobotEnhance();
             if (rules.Growth.Enabled) InitGrowth();
             if (rules.Inner.Enabled) InitInner();
@@ -381,7 +383,6 @@ namespace StarStaker.Sim
             return lv > 0 ? max * Rules.Equip.ShieldMul(lv) : max;
         }
 
-        /// <summary>把一份运动状态放到 pos 处的地面上（出生、复活、换地形、运兵舱落地都用它）。平地上高度就是 0。</summary>
         /// <summary>
         /// 点 p 离守卫 i 的岗位多远（平方）：站岗的守卫，岗位是一个点；巡逻的守卫（ARC-R122），岗位是它来回走的那一段路。
         /// 追踪距离、缓冲距离、被引力雷拉走的上限，量的都是这个距离。

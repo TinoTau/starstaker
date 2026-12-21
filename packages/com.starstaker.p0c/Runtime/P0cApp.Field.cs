@@ -57,7 +57,8 @@ namespace StarStaker.P0c
                 {
                     // 素材与装备：一道光柱，颜色与高度按稀有程度（PVE-128、EQP-60；颜色是占位，等美术定）。素材的一堆越多，底下的标记越大
                     int extra = g.PickupExtra[k];
-                    int rarity = dim == Pickup.Gear ? (extra < core.Rules.Equip.Catalogue.Length ? core.Rules.Equip.GearRarity(extra) : 0) : core.Rules.MaterialRarity[Mathf.Min(dim - Pickup.MaterialBase, core.Rules.MaterialRarity.Length - 1)];
+                    string gearText = dim == Pickup.Gear ? core.GearText(extra) : null;   // 别人自己造的装备：定义还没到的那一瞬间按最低的稀有度画
+                    int rarity = dim == Pickup.Gear ? (gearText != null ? EquipRules.RarityOf(gearText) : 0) : core.Rules.MaterialRarity[Mathf.Min(dim - Pickup.MaterialBase, core.Rules.MaterialRarity.Length - 1)];
                     Color c = LootColor(rarity);
                     Vector3 foot = new Vector3(p.X, GroundY(p.X, p.Z), p.Z);
                     view.DrawBeam(foot, foot + Vector3.up * (5f + 2.5f * rarity), c, dim == Pickup.Gear ? 0.35f : 0.2f);

@@ -71,7 +71,7 @@ namespace StarStaker.Sim.Net
         bool HeldToTheEnd(string key) { return key != null && (key == LandlordKey || key == ClaimerKey); }
 
         /// <summary>读不了的蓝图抛的那几种异常（存的时候的格式后来改了等）：留下来的车、当场建造取蓝图都按这一条接住，不让它关掉整个房间。</summary>
-        static bool Unreadable(Exception e) { return e is FormatException || e is ArgumentException || e is InvalidOperationException || e is OverflowException; }
+        public static bool Unreadable(Exception e) { return e is FormatException || e is ArgumentException || e is InvalidOperationException || e is OverflowException; }
 
         string[] UnitNames(int[] units) { var names = new string[units.Length]; for (int k = 0; k < units.Length; k++) names[k] = Rules.Units[units[k]].Name; return names; }
 

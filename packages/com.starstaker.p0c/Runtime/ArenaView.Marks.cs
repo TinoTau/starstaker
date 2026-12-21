@@ -40,7 +40,7 @@ namespace StarStaker.P0c
         /// </summary>
         /// <param name="arm01">每栋上的攻击组件展开了几成（ARC-R300）；null（闲逛、没有对局）当作收着。收着的画成沉进它下面的墙里（占位画法，没有展开的动画）。</param>
         /// <param name="posed">机关此刻摆成的样子（FortMechanisms.Pose，ARC-R389 闲逛时自己来回动）；null 是都收着。只是画面：被机关带着的零件画在摆到的地方，挡人的还是原处。</param>
-        public void DrawFort(StarStaker.Sim.Terrain t, float[] wall01, float[] arm01 = null, Blueprint posed = null, Matrix4x4[] tilt = null, Matrix4x4[] tumble = null, BuildingDown[] down = null)
+        public void DrawFort(StarStaker.Sim.Terrain t, float[] wall01, float[] arm01 = null, Blueprint posed = null, Matrix4x4[] tilt = null, Matrix4x4[] tumble = null, BuildingDown[] down = null, float[] build01 = null)
         {
             if (wall01 == null || t.Fort == null) return;
             var baked = t.Fort;
@@ -74,7 +74,7 @@ namespace StarStaker.P0c
                 Color whole = baked.Parts != null && i < baked.Parts.Length ? PartColor(baked.Parts[i]) : new Color(0.55f, 0.62f, 0.68f);
                 Color col = Color.Lerp(whole, new Color(0.70f, 0.28f, 0.22f), stage / 3f);
                 // 还在建（当场建造，TPL-R15；占位画法）：脚手架的黄色，建到多少就有多少变回它本来的颜色
-                if (down != null && w < down.Length && (down[w] & BuildingDown.Constructing) != 0) col = Color.Lerp(new Color(0.95f, 0.80f, 0.25f), whole, Mathf.Clamp01(wall01[w]) * 0.7f);
+                if (down != null && w < down.Length && (down[w] & BuildingDown.Constructing) != 0) col = Color.Lerp(new Color(0.95f, 0.80f, 0.25f), whole, Mathf.Clamp01(build01 != null && w < build01.Length ? build01[w] : wall01[w]) * 0.7f);   // build01：建到几成（游历里没有血可看，STN-R72.2）；不给就看血
                 float sink = 0f;
                 // 开着的门（ARC-R305）：沉进地里（占位画法，没有开门的动画）
                 if (baked.Parts != null && i < baked.Parts.Length && baked.Parts[i].Class == PartClass.Door)
@@ -158,19 +158,15 @@ namespace StarStaker.P0c
         }
 
         /// <summary>
-        /// 建筑的入口（ARC-R210，占位的方块，黏土美术以后做）：p 在墙脚、贴着墙面，outward 是朝外的方向。
-        /// 裂缝（WallPanel）：墙上一道竖着的黑缝；炸弹按钮（Blast）：一根矮柱子顶着一个红按钮；暗门（HiddenDoor）：墙上一块颜色稍浅的门板。
-        /// </summary>
-        /// <summary>
         /// 驾驶舱（ARC-R234、R238：开车时从驾驶舱朝外看，看得到窗框；先做一个所有载具共用的，不要仪表盘）。
-        /// 跟着镜头摆在镜头前面一米左右：下面一条台面，两边两根往里斜的窗柱，上面一根顶梁。造型、颜色都是占位（美术以后再说，R238）。
+        /// 摆在眼睛前面一米左右、朝车头：下面一条台面，两边两根往里斜的窗柱，上面一根顶梁。造型、颜色都是占位（美术以后再说，R238）。
         /// 宽度按画面的宽高比放，窗柱总在画面两边。
         /// </summary>
-        public void DrawCockpit(Camera cam)
+        public void DrawCockpit(Camera cam, Matrix4x4 eye)
         {
             if (cam == null || box == null) return;
             float halfH = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad), halfW = halfH * cam.aspect;   // 一米远处画面的一半高、一半宽
-            Matrix4x4 eye = cam.transform.localToWorldMatrix;
+            // eye：眼睛的位置、朝车头（STN-R99.1：窗框、窗外始终朝车头，摇头时窗框不跟着转；原来 ARC-R239 跟着镜头）
             Color frame = CockpitFrameCol, dash = CockpitDashCol;
             float keepAlpha = Alpha; Alpha = 1f;
             // 台面：盖住画面下面约五分之一，朝外微微往下斜
@@ -185,6 +181,10 @@ namespace StarStaker.P0c
 
         static readonly Color CockpitFrameCol = new Color(0.17f, 0.18f, 0.2f), CockpitDashCol = new Color(0.24f, 0.24f, 0.26f);   // 占位颜色
 
+        /// <summary>
+        /// 建筑的入口（ARC-R210，占位的方块，黏土美术以后做）：p 在墙脚、贴着墙面，outward 是朝外的方向。
+        /// 裂缝（WallPanel）：墙上一道竖着的黑缝；炸弹按钮（Blast）：一根矮柱子顶着一个红按钮；暗门（HiddenDoor）：墙上一块颜色稍浅的门板。
+        /// </summary>
         public void DrawEntrance(Vector3 p, Vector3 outward, InnerEntry kind)
         {
             float yaw = Mathf.Atan2(outward.x, outward.z) * Mathf.Rad2Deg;
@@ -213,17 +213,18 @@ namespace StarStaker.P0c
         /// 指挥室里面的东西（ARC-R361 固定布局，占位画法）：传送门、复活点、储物箱（大门的门槛每间设施都有，在 DrawFort 里画）。屋里的东西按人在屋里的大小画（ARC-R371：scale）。
         /// 墙和屋顶由 DrawFort 画（指挥室那一块画成它的壳）。
         /// </summary>
-        public void DrawCommandInside(StarStaker.Sim.Terrain t, CommandRoomRules c, float y, int portals, int portalMask)
+        public void DrawCommandInside(StarStaker.Sim.Terrain t, CommandRoomRules c, int room, float y, int portals, int portalMask)
         {
             // 传送门（ARC-R30）：能用的是亮紫色，没绑载具的是暗的
             for (int d = 0; d < portals; d++)
             {
-                Vec2 at = t.CommandPortal(d, portals); bool on = (portalMask & (1 << d)) != 0;
+                Vec2 at = t.CommandPortal(room, d, portals); bool on = (portalMask & (1 << d)) != 0;
                 DrawMarker(new Vector3(at.X, y, at.Z), on ? new Color(0.75f, 0.45f, 1f) : new Color(0.28f, 0.24f, 0.34f), c.PortalReach * (on ? 2f : 1.4f));
             }
-            DrawMarker(new Vector3(t.CommandRespawn.X, y, t.CommandRespawn.Z), new Color(0.45f, 0.75f, 1f, 1f) * 0.6f, c.RespawnSpread * 2f + 0.5f);   // 复活点
+            Vec2 respawn = t.CommandRespawn(room), chest = t.CommandBox(room);
+            DrawMarker(new Vector3(respawn.X, y, respawn.Z), new Color(0.45f, 0.75f, 1f, 1f) * 0.6f, c.RespawnSpread * 2f + 0.5f);   // 复活点
             float k = c.Scale;
-            Draw(box, lit, Trs(new Vector3(t.CommandBox.X, y + 0.5f * k, t.CommandBox.Z), 0, new Vector3(1.6f * k, 1f * k, 1f * k)), new Color(0.62f, 0.45f, 0.25f));   // 储物箱（第三步才有用）
+            Draw(box, lit, Trs(new Vector3(chest.X, y + 0.5f * k, chest.Z), 0, new Vector3(1.6f * k, 1f * k, 1f * k)), new Color(0.62f, 0.45f, 0.25f));   // 储物箱（第三步才有用）
         }
 
         /// <summary>
@@ -308,7 +309,7 @@ namespace StarStaker.P0c
         public void DrawBuildGhost(BlueprintPart part, bool ok, float grow = 1f)
         {
             float keep = Alpha; Alpha = 0.5f;
-            Draw(box, lit, PartMatrix(part) * Matrix4x4.Scale(new Vector3(grow, grow, grow)), ok ? new Color(0.30f, 0.95f, 0.45f) : new Color(0.95f, 0.25f, 0.20f));
+            Draw(PartMesh(part), lit, PartShape(part) * Matrix4x4.Scale(new Vector3(grow, grow, grow)), ok ? new Color(0.30f, 0.95f, 0.45f) : new Color(0.95f, 0.25f, 0.20f));
             Alpha = keep;
         }
 

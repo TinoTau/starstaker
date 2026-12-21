@@ -33,6 +33,8 @@ namespace StarStaker.Telemetry
             var have = new System.Collections.Generic.HashSet<string>();
             using (var c = db.CreateCommand()) { c.CommandText = "PRAGMA table_info(vehicles)"; using (var r = c.ExecuteReader()) while (r.Read()) have.Add(r.GetString(1)); }
             if (!have.Contains("complete")) using (var c = db.CreateCommand()) { c.CommandText = "ALTER TABLE vehicles ADD COLUMN complete INTEGER NOT NULL DEFAULT 1"; c.ExecuteNonQuery(); }
+            // 蓝图试验场的拼装台（STN-R86.2“草稿每种一份存服务器”）：每人一份正在拼的（载具一个文件、堡垒一个文件，各一份）
+            using (var c = db.CreateCommand()) { c.CommandText = "CREATE TABLE IF NOT EXISTS drafts (owner TEXT PRIMARY KEY, blueprint TEXT NOT NULL, updated TEXT NOT NULL);"; c.ExecuteNonQuery(); }
         }
 
         /// <summary>
@@ -113,6 +115,32 @@ namespace StarStaker.Telemetry
                         while (r.Read()) list.Add(new Entry { Id = r.GetString(0), Name = r.GetString(1), Owner = r.GetString(2), Uploaded = DateTime.Parse(r.GetString(3), null, System.Globalization.DateTimeStyles.RoundtripKind), Complete = r.GetInt64(4) != 0 });
                 }
             return list;
+        }
+
+        /// <summary>owner 正在拼的那一份草稿（蓝图文本）；没有返回 null。</summary>
+        public string Draft(string owner)
+        {
+            if (string.IsNullOrEmpty(owner)) return null;
+            lock (gate)
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "SELECT blueprint FROM drafts WHERE owner = $o";
+                    c.Parameters.AddWithValue("$o", owner);
+                    return c.ExecuteScalar() as string;
+                }
+        }
+
+        /// <summary>存 owner 正在拼的那一份（换掉原来的）。拼装台每一步都存（对局宿主已经查过零件和长度）。</summary>
+        public void SetDraft(string owner, string text, DateTime now)
+        {
+            if (string.IsNullOrEmpty(owner)) throw new ArgumentException("a draft needs an owner");
+            lock (gate)
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "INSERT INTO drafts (owner, blueprint, updated) VALUES ($o, $b, $t) ON CONFLICT(owner) DO UPDATE SET blueprint = $b, updated = $t";
+                    c.Parameters.AddWithValue("$o", owner); c.Parameters.AddWithValue("$b", text ?? ""); c.Parameters.AddWithValue("$t", now.ToString("o"));
+                    c.ExecuteNonQuery();
+                }
         }
 
         /// <summary>这一辆的蓝图文本（分享出去的：谁都拿得到）；没有、或者是不合规的（只有存的人自己拿得到，TPL-R53）返回 null。</summary>

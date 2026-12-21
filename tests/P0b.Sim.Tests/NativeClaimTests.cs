@@ -45,7 +45,7 @@ namespace P0b.Sim.Tests
                 Assert.Equal(s.Rules.WildFaction, s.E[Entity(s, b)].Faction);
             }
             Assert.True(t.FortSiegeMask.IsEmpty);          // 土著没有要拆的（玩家还没建）
-            Assert.True(t.CommandBuilding < 0);            // 土著的指挥室不给玩家用
+            Assert.False(t.HasCommandRoom);            // 土著的指挥室不给玩家用
             Assert.Equal(ShipLandingKind.OpenGround, t.ShipLandingKind);
             Assert.True(s.Rules.IsHostile(s.E[a].Faction, s.Rules.WildFaction));
         }

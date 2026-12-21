@@ -160,7 +160,8 @@ namespace StarStaker.P0c
         float feedTimer;
         double startedMs;
         float hitFlash;
-        string lastSaved = "";
+        string lastSaved = ""; float lastSavedUntil;   // 存统计的结果：在对局右上只显示 SavedShowSec 秒
+        const float SavedShowSec = 5f;
 
         // 输入
         Vec2 inMove; float inAim; byte inButtons; bool dodgeLatch;
@@ -238,7 +239,6 @@ namespace StarStaker.P0c
         /// <summary>横版的内部关卡（ARC-R60）：镜头固定从侧面看，没有第一、第三人称。</summary>
         bool SideView { get { return core.Terrain != null && core.Terrain.Course != null && core.Terrain.Course.Side; } }
         bool CloseView { get { return viewMode != 0 && !touchUi && core.Entity >= 0 && core.Alive && !SideView; } }
-        /// <summary>箱庭的内部关卡：只有第三人称和 MOBA 两种视角，参考《双影奇境》（ARC-R193、R200：“箱庭里不要第一人称”）。</summary>
         /// <summary>
         /// 自己正开着载具（ARC-R95 内部世界的车、ARC-R229 蓝图搭的载具：单位是坐得进去开的，UnitDef.Drivable）。驾驶视角只看这一处。
         /// </summary>
@@ -300,17 +300,24 @@ namespace StarStaker.P0c
         }
 
         /// <summary>
-        /// 第一、第三人称的眼睛离脚底多高：平时 1.5 米；开着蓝图搭的载具时在驾驶座上面（驾驶座的中心再往上 0.5 米，Claude 先定），从驾驶舱朝外看（ARC-R234）。
+        /// 第一、第三人称的眼睛离脚底多高：平时 1.5 米；开着蓝图搭的载具时在驾驶座上面（驾驶座的顶面再往上 SeatEyeLift，Claude 先定），从驾驶舱朝外看（ARC-R234）。
         /// 驾驶座在前后左右的偏移不算（眼睛在车的竖直中线上）。
         /// </summary>
         float EyeHeight()
         {
             var car = Driving && core.Rules.Units[core.Unit].Vehicle != null ? PosedVehicle(core.Entity, core.Unit, false) : null;   // 变形时眼睛跟着驾驶座升降
             if (car == null) return 1.5f;
-            foreach (var part in car.Parts) if (part.Vehicle == VehicleKind.Seat) return part.Pos.Y + SeatEyeLift;
+            var lay = core.Predicted.Lay; var lays = core.Rules.Units[core.Unit].Lays;
+            foreach (var part in car.Parts)
+                if (part.Vehicle == VehicleKind.Seat)
+                {
+                    if (lays == null || lay == Lay.Upright) return part.Pos.Y + VehicleEditor.Extent(part, new Vec3(0f, 1f, 0f)) + SeatEyeLift;
+                    return VehicleLays.Turn(lay, part.Pos).Y + lays[(int)lay].Lift + VehicleEditor.Extent(part, VehicleLays.Back(lay, new Vec3(0f, 1f, 0f))) * 0.5f;   // 翻倒了：眼睛在转过去的驾驶座那里（不往上加）
+                }
             return 1.5f;
         }
-        const float SeatEyeLift = 0.5f;   // 占位
+        // 眼睛在驾驶座顶面再往上多少（占位）。原来是“驾驶座中心往上 0.5 米”，比座位方块的顶面还低，第一人称的镜头在座位里面、画面几乎全暗（Unity 查看 r574）
+        const float SeatEyeLift = 0.35f;
 
         /// <summary>
         /// 坐进载具就换成驾驶舱视角（ARC-R234“载具的驾驶视角应该是从驾驶舱朝外看”）：第一人称加上驾驶舱的窗框；下车换回原来的视角。
@@ -322,10 +329,12 @@ namespace StarStaker.P0c
             bool now = Driving && !Leaping(core.Entity);   // 一跃入舱的动画放完才进驾驶舱：先在外面看着自己跳进去（ARC-R241）
             if (now == wasDriving) return;
             wasDriving = now;
+            carLookOn = false;   // 上车、下车：开车的视线重新摆正（P0cApp.DriveView.cs）
             if (now) { viewBeforeDriving = viewMode; if (!BoxView && !SideView && !touchUi) viewMode = 2; }
             else viewMode = viewBeforeDriving;
         }
 
+        /// <summary>箱庭的内部关卡：只有第三人称和 MOBA 两种视角，参考《双影奇境》（ARC-R193、R200：“箱庭里不要第一人称”）。</summary>
         bool BoxView { get { return core.Terrain != null && core.Terrain.Course != null && !core.Terrain.Course.Side; } }
         // 箱庭的镜头（占位，手感以后调，ARC-R123）：第三人称在身后多远、比眼睛高多少；MOBA 是《超级马力欧 3D 世界》那样的斜俯视（ARC-R129）
         const float BoxChaseDist = 6f, BoxChaseLift = 1.2f, BoxChaseWallGap = 0.3f, BoxMobaPitch = 45f, BoxMobaDist = 16f;

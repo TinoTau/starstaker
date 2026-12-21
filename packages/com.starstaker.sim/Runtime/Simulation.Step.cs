@@ -18,17 +18,20 @@ namespace StarStaker.Sim
             UpdatePods();
             UpdateArenaClock();
             if (Rules.Pve.Active) StepPve();
+            else if (Rules.Pve.Build.Swap) StepConstruction();   // 游历：地主落下的建筑往前建一步（STN-R72.2；对局里的在 StepPve 里走）
             if (Rules.Inner.Enabled) StepInner();
             if (Rules.Yard.Enabled || VehicleSlotCount(Rules) > 0) StepCars();   // 试验场、对局里造的车：上车、下车（与内部世界的车同一段）
             if (VehicleSlotCount(Rules) > 0) StepGarage();   // 产区的停车场：车位上的车开走了换下一台（ZoneGarage.cs）
             if (InfiltrationOn) StepInfiltration();
             StepFortColumns();   // 空中堡垒的升降光柱（ARC-R400）
             if (Rules.StationCage) StepStationCage();   // 空间站的八角笼：谁进了笼子、谁出来了（STN-R15）
+            if (TrialFirst >= 0) StepStationTrial();    // 空间站的试验区：谁踩进去了、对手该不该动（Simulation.StationTrial.cs）
             UpdateRespawns();
             RebuildSpatial();
             if (Rules.VisibilityEveryTicks <= 1 || Tick % Rules.VisibilityEveryTicks == 0) UpdateVisibility();
             UnitBrains();
             PlayerActions();
+            if (Driving != null) CheckRams();   // 敌对的车撞上（STN-R96.2、R103，Simulation.Tip.cs）
             Move();
             StepProjectiles();
             if (RogMain != null) StepGrowth();

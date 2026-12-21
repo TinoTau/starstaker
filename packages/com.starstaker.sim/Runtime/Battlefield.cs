@@ -149,7 +149,7 @@ namespace StarStaker.Sim
                     r.TerrainTemplates = new string[CageTemplates.Length];
                     for (int i = 0; i < CageTemplates.Length; i++) r.TerrainTemplates[i] = StationLayout.TemplateOf(CageTemplates[i]);
                     r.Materials = new string[0];   // 站里没有怪、不掉素材：素材表空着，每个快照里就不用带两排全是 0 的素材数（仓库里的素材以后在银行看，不走对局的快照）
-                    r.StationCage = true;
+                    r.StationCage = true; r.Trade = true;   // 空间站里能面对面交易（STN-R72.4；笼子里的人不行）
                     break;
                 case GroundKind.ShellInside:
                     // 壳中斗：球的内壁
@@ -274,6 +274,9 @@ namespace StarStaker.Sim
                     r.Hostile[f, StationLayout.Red + StationLayout.Blue - f] = true;
                     r.Hostile[f, r.WildFaction] = r.Hostile[r.WildFaction, f] = true;
                     }
+                    // 装备制造中心的试验区（TPL-R148、R150）：访客和里面的 3 台机器人、3 只首领互相打得到（只在试验区里算数，Simulation.StationTrial.cs）；访客之间仍然谁也伤不到谁
+                    r.Hostile[StationLayout.Visitors, r.WildFaction] = r.Hostile[r.WildFaction, StationLayout.Visitors] = true;
+                    PvpRobotUnits(r);
                     foreach (var z0 in CageSafeZones())
                     {
                         var zv = z0; zv.Min = zv.Min + at; zv.Max = zv.Max + at; zv.Owner = zv.Owner == 0 ? StationLayout.Red : StationLayout.Blue;
@@ -324,7 +327,7 @@ namespace StarStaker.Sim
                     break;
             }
             if (t.Infiltration.HasValue) r.Infiltration.Mode = t.Infiltration.Value;
-            if (t.ShowsZoneKeeps) r.ShowsZoneKeeps = true;   // 游历看得到停车场里的车、展示位上的模特（TPL-R43、R44、R50）
+            if (t.ShowsZoneKeeps) { r.Trade = true; r.ShowsZoneKeeps = true; }   // 游历里能面对面交易（STN-R72.4）   // 游历看得到停车场里的车、展示位上的模特（TPL-R43、R44、R50）
             if (t.ArriveByShip) r.ArriveByShip = true;   // 游历是坐运输船来的：落在港口、堡垒外面的空地或产区边上那片沼泽森林里，走回船边或港口才能走（STN-R33、R35）
             if (t.Ground == GroundKind.Zone && t.Contest == ContestKind.None) r.Pve.Enabled = false;   // 没有对局（给了文明等级就报错）；堡垒照样按 Pve.Fort 的尺寸放
         }

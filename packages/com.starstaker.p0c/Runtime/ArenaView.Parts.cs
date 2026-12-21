@@ -178,9 +178,12 @@ namespace StarStaker.P0c
         /// 同上；working 不为 null 时，在干活的移动组件动起来（ARC-R232“至少从外部能看到这个贴地组件在动”，ARC-R289；占位画法）：
         /// 轮子按走过的路程 travel 绕轴转（多画一根深色的辐条看得出转）、步足一条一条地抬起放下、履带上一块深色的履齿往后走、浮空器一明一暗。time 是秒。
         /// </summary>
-        public void DrawVehicle(Vector3 p, float facing, Blueprint bp, int faction, float shield01, bool[] working, float travel, float time)
+        public void DrawVehicle(Vector3 p, float facing, Blueprint bp, int faction, float shield01, bool[] working, float travel, float time) { DrawVehicle(p, facing, bp, faction, shield01, working, travel, time, Matrix4x4.identity); }
+
+        /// <summary>同上；tilt：车身在车头坐标里怎么歪（翻倒的车，STN-R96：转到倒向、抬到贴地的那一面上；正着是单位矩阵）。</summary>
+        public void DrawVehicle(Vector3 p, float facing, Blueprint bp, int faction, float shield01, bool[] working, float travel, float time, Matrix4x4 tilt)
         {
-            var at = Matrix4x4.TRS(p, Quaternion.Euler(0f, -facing * Mathf.Rad2Deg, 0f), Vector3.one);
+            var at = Matrix4x4.TRS(p, Quaternion.Euler(0f, -facing * Mathf.Rad2Deg, 0f), Vector3.one) * tilt;
             float top = 0f;
             for (int i = 0; i < bp.Parts.Length; i++)
             {
@@ -194,12 +197,12 @@ namespace StarStaker.P0c
                 if (on && part.Vehicle == VehicleKind.Wheel)
                 {
                     var spin = Matrix4x4.Rotate(Quaternion.Euler(0f, 0f, -travel / Mathf.Max(0.05f, part.Half.Y) * Mathf.Rad2Deg));
-                    Draw(box, lit, m * spin, c);
+                    Draw(cyl, lit, m * spin * WheelTurn, c);
                     Draw(box, lit, m * spin * Matrix4x4.Scale(new Vector3(1.02f, 0.18f, 1.04f)), new Color(0.45f, 0.45f, 0.45f));
                     top = Mathf.Max(top, part.Pos.Y + VehicleEditor.Extent(part, new Vec3(0f, 1f, 0f)));
                     continue;
                 }
-                Draw(box, lit, m, c);
+                Draw(PartMesh(part), lit, m * PartTurn(part), c);
                 if (on && part.Vehicle == VehicleKind.Track)
                 {
                     float u = 0.5f - Mathf.Repeat(travel / Mathf.Max(0.1f, 2f * part.Half.X), 1f);   // 上面那一截往后走
@@ -209,6 +212,15 @@ namespace StarStaker.P0c
             }
             if (shield01 >= 0f) DrawBar(p + Vector3.up * (top + 0.4f), 1.2f, shield01, faction);
         }
+
+        /// <summary>
+        /// 零件画成什么形状（Unity 查看 r574：轮子画成黑色小方块）：轮子是圆柱（轴沿零件自己的 z，和转动的轴一样），别的是方块。
+        /// 只是画法；撞上去、定型还是零件的外包方块（ARC-R228、R248）。PartShape = PartMatrix 再转到形状自己的朝向。
+        /// </summary>
+        Mesh PartMesh(BlueprintPart part) { return part.Vehicle == VehicleKind.Wheel && part.Class == PartClass.Vehicle ? cyl : box; }
+        static Matrix4x4 PartTurn(BlueprintPart part) { return part.Vehicle == VehicleKind.Wheel && part.Class == PartClass.Vehicle ? WheelTurn : Matrix4x4.identity; }
+        static Matrix4x4 PartShape(BlueprintPart part) { return PartMatrix(part) * PartTurn(part); }
+        static readonly Matrix4x4 WheelTurn = Matrix4x4.Rotate(Quaternion.Euler(90f, 0f, 0f));   // 圆柱的轴（y）转到零件的 z
 
         /// <summary>一个零件在车自己的坐标里的摆放（位置、三轴转过的朝向、大小）：朝向与模拟定型用的是同一个 Solid.Turned，画出来和撞上去的是同一个形状。</summary>
         static Matrix4x4 PartMatrix(BlueprintPart part)
@@ -237,9 +249,9 @@ namespace StarStaker.P0c
                 if (part.Vehicle == VehicleKind.Body) c = Color.Lerp(c, FactionColor(faction), 0.3f);
                 // 第 k 件在 [k/n, (k+1)/n] 这段时间里（压到前 85%，最后一段整辆亮一下）从 5 米高落到位
                 float s0 = 0.85f * k / n, s1 = 0.85f * (k + 1) / n, f = Mathf.Clamp01((t - s0) / Mathf.Max(1e-4f, s1 - s0));
-                if (f <= 0f) { float keep = Alpha; Alpha = 0.18f; Draw(box, lit, at * PartMatrix(part), c); Alpha = keep; continue; }
+                if (f <= 0f) { float keep = Alpha; Alpha = 0.18f; Draw(PartMesh(part), lit, at * PartShape(part), c); Alpha = keep; continue; }
                 float drop = (1f - f) * (1f - f) * 5f;
-                Draw(box, lit, Matrix4x4.Translate(Vector3.up * drop) * at * PartMatrix(part), f < 1f ? Color.Lerp(Color.white, c, f) : c);
+                Draw(PartMesh(part), lit, Matrix4x4.Translate(Vector3.up * drop) * at * PartShape(part), f < 1f ? Color.Lerp(Color.white, c, f) : c);
             }
             for (int k = 0; k < 8; k++)
             {
@@ -284,13 +296,13 @@ namespace StarStaker.P0c
             {
                 var c = PartColor(parts[i]);
                 if (i == selected) c = Color.Lerp(c, new Color(1f, 0.95f, 0.5f), 0.55f);
-                DrawRaw(box, lit, PartMatrix(parts[i]), c);
+                DrawRaw(PartMesh(parts[i]), lit, PartShape(parts[i]), c);
                 if (plotHalf > 0f) DrawDoorSpot(parts[i]);
             }
             if (hasGhost)
             {
                 float keep = Alpha; Alpha = 0.45f;
-                DrawRaw(box, lit, PartMatrix(ghost), PartColor(ghost));
+                DrawRaw(PartMesh(ghost), lit, PartShape(ghost), PartColor(ghost));
                 Alpha = keep;
             }
         }
@@ -333,6 +345,29 @@ namespace StarStaker.P0c
                 Draw(box, lit, at * Matrix4x4.TRS(new Vector3(side * 0.55f, 0.35f, 0f), Quaternion.Euler(0f, 0f, side * 50f), new Vector3(0.18f, 0.8f, 0.18f)), FactionColor(faction));
                 Draw(box, lit, at * Matrix4x4.TRS(new Vector3(side * 0.25f, -0.8f, 0f), Quaternion.Euler(0f, 0f, side * 25f), new Vector3(0.2f, 0.8f, 0.2f)), new Color(0.2f, 0.2f, 0.24f));
             }
+        }
+
+        /// <summary>
+        /// 蓝图试验场拼装台上的东西（STN-R61、R86.1；P0cApp.Assembly.cs）：origin 是台面正中（地面坐标 + 高度），零件按拼的东西自己的坐标摆上去。
+        /// 手上拿着的那一件画成半透明的：拼得上是原色，拼不上偏红。lift 是被选中要拿下来的那一件（亮一点；-1 没有）。hand 不是 null 时在手的位置画一个小方块。
+        /// </summary>
+        public void DrawAssembly(Vector3 origin, System.Collections.Generic.List<BlueprintPart> parts, bool held, BlueprintPart heldPart, bool heldFits, int lift, Vector3? hand)
+        {
+            var at = Matrix4x4.Translate(origin);
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var c = PartColor(parts[i]);
+                if (i == lift) c = Color.Lerp(c, new Color(1f, 0.95f, 0.5f), 0.55f);
+                Draw(PartMesh(parts[i]), lit, at * PartShape(parts[i]), c);
+            }
+            if (held)
+            {
+                float keep = Alpha; Alpha = 0.5f;
+                var c = PartColor(heldPart); if (!heldFits) c = Color.Lerp(c, new Color(1f, 0.3f, 0.25f), 0.6f);
+                Draw(PartMesh(heldPart), lit, at * PartShape(heldPart), c);
+                Alpha = keep;
+            }
+            if (hand.HasValue) Draw(box, unlit, Matrix4x4.TRS(hand.Value, Quaternion.identity, Vector3.one * 0.12f), new Color(0.95f, 0.85f, 0.3f));
         }
     }
 }

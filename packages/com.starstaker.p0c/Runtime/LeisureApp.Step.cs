@@ -14,8 +14,8 @@ namespace StarStaker.P0c
         {
             float dt = Mathf.Min(0.05f, Time.unscaledDeltaTime);
             now += dt;
-            var kb = Keyboard.current; var mouse = Mouse.current;
-            if (kb == null || mouse == null) return;
+            var mouse = Mouse.current;
+            pad = ReadPad();   // 方向和三个功能键（LeisureApp.Pad.cs）
             for (int i = fx.Count - 1; i >= 0; i--) if (now > fx[i].Until) { note = fx[i].Name + " 的时间到了"; fx.RemoveAt(i); }
             if (bikeUntil > 0f && now > bikeUntil) { bikeUntil = 0f; note = "时间到：你从单车上摔了下来，车不见了"; }
             for (int g = 0; g < Count; g++) if (winStreak[g] > 0 && now > winUntil[g]) winStreak[g] = 0; // 特效消失，连赢层数清零
@@ -26,19 +26,19 @@ namespace StarStaker.P0c
                 enterT += dt / EnterTime;
                 if (enterT >= 1f) { int g = entering; entering = -1; EnterVenue(g); }
             }
-            else if (inside < 0) Street(kb, mouse, dt);
+            else if (inside < 0) Street(mouse, dt);
             else
             {
-                if (kb.qKey.wasPressedThisFrame && !riding) { inside = -1; note = ""; return; }
+                if (pad.Back && !riding) { inside = -1; note = ""; return; }   // “返回”：离开场所
                 switch (inside)
                 {
-                    case Bar: BarStep(kb); break;
-                    case Casino: CasinoStep(kb); break;
-                    case Gym: GymStep(kb, dt); break;
-                    case Garden: GardenStep(kb, dt); break;
-                    case Shrine: ShrineStep(kb); break;
-                    case Market: MarketStep(kb, dt); break;
-                    case Cinema: CinemaStep(kb, dt); break;
+                    case Bar: BarStep(); break;
+                    case Casino: CasinoStep(); break;
+                    case Gym: GymStep(dt); break;
+                    case Garden: GardenStep(dt); break;
+                    case Shrine: ShrineStep(); break;
+                    case Market: MarketStep(dt); break;
+                    case Cinema: CinemaStep(dt); break;
                 }
             }
             for (int i = 0; i < walkers.Count; i++)
@@ -60,13 +60,12 @@ namespace StarStaker.P0c
             Draw();
         }
 
-        void Street(Keyboard kb, Mouse mouse, float dt)
+        void Street(Mouse mouse, float dt)
         {
-            if (Cursor.lockState != CursorLockMode.Locked) { if (mouse.leftButton.wasPressedThisFrame) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; } }
-            else { Vector2 d = mouse.delta.ReadValue(); yaw += d.x * 0.12f; pitch = Mathf.Clamp(pitch - d.y * 0.12f, -30f, 70f); }
-            if (kb.escapeKey.wasPressedThisFrame) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
-            float f = (kb.wKey.isPressed ? 1f : 0f) - (kb.sKey.isPressed ? 1f : 0f), r = (kb.dKey.isPressed ? 1f : 0f) - (kb.aKey.isPressed ? 1f : 0f);
-            if (kb.vKey.wasPressedThisFrame) { view = (view + 1) % 3; note = "视角：" + ViewName[view]; }
+            // 转视角：按住鼠标右键拖（不锁鼠标，屏幕上的键照样点得到）；手柄、触屏靠方向走、镜头跟着
+            if (mouse != null && mouse.rightButton.isPressed) { Vector2 d = mouse.delta.ReadValue(); yaw += d.x * 0.12f; pitch = Mathf.Clamp(pitch - d.y * 0.12f, -30f, 70f); }
+            float f = pad.Move.y, r = pad.Move.x;
+            if (pad.View) { view = (view + 1) % 3; note = "视角：" + ViewName[view]; }
             Vector3 dir = Quaternion.Euler(0f, view == 2 ? 0f : yaw, 0f) * new Vector3(r, 0f, f);
             if (dir.sqrMagnitude > 1f) dir.Normalize();
             float speed = 6f;
@@ -74,19 +73,19 @@ namespace StarStaker.P0c
             if (bikeUntil > 0f) speed *= 2f;      // 骑着单车（倍率为占位）
             pos += dir * (speed * dt);
             pos.x = Mathf.Clamp(pos.x, -46f, 46f); pos.z = Mathf.Clamp(pos.z, -7f, 7f);
-            if (kb.eKey.wasPressedThisFrame)
+            if (pad.Ok)   // 门口按“确定”进去
                 for (int i = 0; i < Count; i++)
                     if ((DoorPos(i) - pos).magnitude < 4.5f)
                     {
-                        if (CanEnter(i)) { entering = i; enterT = 0f; note = ""; Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
+                        if (CanEnter(i)) { entering = i; enterT = 0f; note = ""; }
                         break;
                     }
         }
 
         // ---- 酒吧：猜硬币（NPC-52）
-        void BarStep(Keyboard kb)
+        void BarStep()
         {
-            int guess = kb.aKey.wasPressedThisFrame ? 0 : kb.dKey.wasPressedThisFrame ? 1 : -1;
+            int guess = pad.Left ? 0 : pad.Right ? 1 : -1;   // ← 正面，→ 反面
             if (guess < 0) return;
             if (now - flipAt < 0.6f) return; // 硬币还在空中
             bool right = rng.Next(2) == guess;
@@ -122,13 +121,13 @@ namespace StarStaker.P0c
         }
         int Draw1() { if (deck.Count == 0) { for (int i = 0; i < 52; i++) deck.Add(i); } int k = rng.Next(deck.Count); int c = deck[k]; deck.RemoveAt(k); return c; }
 
-        void CasinoStep(Keyboard kb)
+        void CasinoStep()
         {
             if (cstate == 0 || cstate == 2)
             {
-                if (kb.aKey.wasPressedThisFrame) bet = Mathf.Max(100, bet - 100);
-                if (kb.dKey.wasPressedThisFrame) bet = Mathf.Min(chips, bet + 100);
-                if (kb.spaceKey.wasPressedThisFrame && chips >= 100)
+                if (pad.Left) bet = Mathf.Max(100, bet - 100);
+                if (pad.Right) bet = Mathf.Min(chips, bet + 100);
+                if (pad.Ok && chips >= 100)
                 {
                     bet = Mathf.Clamp(bet, 100, chips);
                     deck.Clear(); hand.Clear(); dealer.Clear();
@@ -138,9 +137,9 @@ namespace StarStaker.P0c
                 }
                 return;
             }
-            if (kb.hKey.wasPressedThisFrame) { hand.Add(Draw1()); if (Total(hand) >= 21) Settle(false); }
-            else if (kb.sKey.wasPressedThisFrame) Settle(false);
-            else if (kb.xKey.wasPressedThisFrame && hand.Count == 2 && chips >= bet * 2) { hand.Add(Draw1()); Settle(true); }
+            if (pad.Up) { hand.Add(Draw1()); if (Total(hand) >= 21) Settle(false); }   // ↑ 要牌
+            else if (pad.Down) Settle(false);   // ↓ 停牌
+            else if (pad.Right && hand.Count == 2 && chips >= bet * 2) { hand.Add(Draw1()); Settle(true); }   // → 加倍
         }
 
         void Settle(bool doubled)
@@ -169,15 +168,15 @@ namespace StarStaker.P0c
 
         // ---- 健身房：骑单车（NPC-54）
         float GymWindow { get { return 0.22f + 0.03f * luck; } }
-        void GymStep(Keyboard kb, float dt)
+        void GymStep(float dt)
         {
             if (!riding)
             {
-                if (kb.spaceKey.wasPressedThisFrame) { riding = true; gymT = 0f; beatGap = 0.75f; beatAt = 1.2f; expectLeft = true; note = ""; staffLine = ""; }
+                if (pad.Ok) { riding = true; gymT = 0f; beatGap = 0.75f; beatAt = 1.2f; expectLeft = true; note = ""; staffLine = ""; }
                 return;
             }
             gymT += dt;
-            bool a = kb.aKey.wasPressedThisFrame, d = kb.dKey.wasPressedThisFrame;
+            bool a = pad.Left, d = pad.Right;
             bool fail = false;
             if (a || d)
             {

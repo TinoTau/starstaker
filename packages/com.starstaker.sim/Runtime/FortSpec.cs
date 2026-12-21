@@ -137,7 +137,8 @@ namespace StarStaker.Sim
         public static string RegisterBuilt(Blueprint bp, MatchRuleSet rules, MatchRuleSet zoneRules)
         {
             CheckZone(bp, zoneRules, true);
-            return Put(ZonePrefix + "built:" + rules.Name, bp);
+            // 名字里带上地貌和地形种子：守自己产区的 PvE 也能当场建造（STN-R72），几个产区同时在打的都叫 pve-zone，不带就撞了
+            return Put(ZonePrefix + "built:" + rules.Name + ":" + rules.Landform.ToString().ToLowerInvariant() + ":" + rules.TerrainSeed.ToString(System.Globalization.CultureInfo.InvariantCulture), bp);
         }
 
         /// <summary>产区的规矩（FortSpec zone）。unfinished：对局里一栋一栋当场建到一半的（FortBuild.cs）——只差“还缺东西”的那几条时照样过。</summary>

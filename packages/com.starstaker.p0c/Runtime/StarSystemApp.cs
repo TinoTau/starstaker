@@ -18,7 +18,7 @@ namespace StarStaker.P0c
     public sealed partial class StarSystemApp : MonoBehaviour
     {
         enum BodyKind { Colony, GasGiant, Extreme, TooSmall, DecorMoon, ColonyMoon, Station, Home, Closed }
-        enum Mode { Space, Orbit, Warp, TransitDown, TransitUp, Low }
+        enum Mode { Space, Orbit, Warp, TransitDown, TransitUp, Low, Cruise }
         struct Zone { public Vector3 Dir; public int Landform; public float Spin; public int Seed; public bool Empty; public byte[] Outline; }   // Outline：堡垒的粗略轮廓（ZoneOutline），没有是 null
         sealed class Body
         {
@@ -27,12 +27,14 @@ namespace StarStaker.P0c
             public Color Col; public Vector3 Pos; public Zone[] Zones; public bool Rings; public string NameZh;
             /// <summary>这颗星球是 ColonyWorld.Planets 里的第几个；不是殖民星球是 -1。它的第 i 个产区（0 起）就是这颗星球的 i + 1 号。</summary>
             public int Colony = -1;
+            /// <summary>殖民星球：60 个产区怎么散在球面上的那个种子（MakeZones）。</summary>
+            public int ZoneSeed;
             public ZoneId IdOf(int i) { return new ZoneId(Colony, i + 1); }
             public bool Colonizable { get { return Kind == BodyKind.Colony || Kind == BodyKind.ColonyMoon; } }
         }
         static readonly string[] EnvNames = { "desert", "lush", "frozen", "ocean" };
         static readonly Color[] EnvColors = { new Color(0.80f, 0.62f, 0.38f), new Color(0.30f, 0.62f, 0.35f), new Color(0.80f, 0.88f, 0.95f), new Color(0.20f, 0.42f, 0.75f) };
-        static readonly string[] LandNames = { "flat", "plain", "desert", "canyon", "archipelago", "ruins" }, LandNamesZh = { "平地", "平原", "沙漠", "峡谷", "群岛", "遗迹" };
+        internal static readonly string[] LandNames = { "flat", "plain", "desert", "canyon", "archipelago", "ruins" }, LandNamesZh = { "平地", "平原", "沙漠", "峡谷", "群岛", "遗迹" };
         static readonly Color[] LandColors = { Color.gray, new Color(0.40f, 0.70f, 0.35f), new Color(0.90f, 0.78f, 0.45f), new Color(0.70f, 0.40f, 0.28f), new Color(0.35f, 0.65f, 0.95f), new Color(0.55f, 0.55f, 0.52f) };
         // 占位数值
         const float StarR = 150f, ShipSpeed = 60f, BoostMul = 5f, Patch = 14f, ColonyMinR = 60f;
@@ -152,7 +154,7 @@ namespace StarStaker.P0c
             dot.Apply();
 
             // 现实时间就是星系时间：所有人算出来的星球位置相同
-            simTime = (DateTime.UtcNow - new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+            simTime = NowSeconds();
             Generate();
             UpdateBodies();
             var st = bodies[stationBody];
@@ -170,6 +172,7 @@ namespace StarStaker.P0c
                     if (StartLow) EnterLow(at, StartZone.Number - 1, StartX, StartZ);   // 从产区的运输船选了“低空”（STN-R40、R49）
                 }
             }
+            if (AutoTo.Valid) StartCruise();   // 去好友的最佳产区：离站后自己飞过去（StarSystemApp.Cruise.cs）
             // 背景星点
             var rng = new System.Random(99);
             for (int i = 0; i < 500; i++)
@@ -197,30 +200,8 @@ namespace StarStaker.P0c
         void Generate()
         {
             bodies.Clear();
-            var rng = new System.Random(20261215);
-            // 名字、中文名、种类、半径、轨道半长轴、偏心率、颜色
-            Planet("Mercury", "水星", BodyKind.Closed, 34f, 1500f, 0.20f, new Color(0.55f, 0.52f, 0.50f), rng);
-            Planet("Venus", "金星", BodyKind.Extreme, 70f, 3000f, 0.01f, new Color(0.88f, 0.74f, 0.45f), rng);
-            int earth = Planet("Earth", "地球", BodyKind.Home, 75f, 4500f, 0.02f, new Color(0.25f, 0.50f, 0.85f), rng);
-            Planet("Mars", "火星", BodyKind.Closed, 52f, 6000f, 0.09f, new Color(0.75f, 0.36f, 0.22f), rng);
-            int jupiter = Planet("Jupiter", "木星", BodyKind.GasGiant, 320f, 9000f, 0.05f, new Color(0.82f, 0.68f, 0.50f), rng);
-            int saturn = Planet("Saturn", "土星", BodyKind.GasGiant, 270f, 12000f, 0.06f, new Color(0.85f, 0.78f, 0.58f), rng);
-            bodies[saturn].Rings = true;
-            Planet("Uranus", "天王星", BodyKind.GasGiant, 140f, 15000f, 0.05f, new Color(0.60f, 0.85f, 0.88f), rng);
-            Planet("Neptune", "海王星", BodyKind.GasGiant, 135f, 18000f, 0.01f, new Color(0.30f, 0.45f, 0.85f), rng);
-            Moon("Moon", "月球", earth, BodyKind.DecorMoon, 20f, 620f, 2700f, new Color(0.70f, 0.70f, 0.72f), 1f);   // 在空间站的轨道外面，不和空间站挤在一起
-            Moon("Io", "木卫一", jupiter, BodyKind.DecorMoon, 22f, 520f, 1100f, new Color(0.88f, 0.80f, 0.40f), 0.5f);
-            Moon("Europa", "木卫二", jupiter, BodyKind.DecorMoon, 20f, 700f, 1700f, new Color(0.85f, 0.83f, 0.78f), 2.2f);
-            // 木卫三：第一个殖民星球（STN-R45），冰冻环境，60 个产区（哪一号是什么见 ColonyWorld）
-            int ganymede = Moon(ColonyWorld.Planets[0], ColonyWorld.PlanetsZh[0], jupiter, BodyKind.ColonyMoon, 78f, 950f, 2600f, EnvColors[2], 3.6f);
-            bodies[ganymede].Env = 2; MakeZones(bodies[ganymede], 0, new System.Random(503));
-            // 土卫二：5 级文明的殖民星球（TPL-R05），60 个产区，有的无主产区上立着土著堡垒（TPL-R04）
-            int enceladus = Moon(ColonyWorld.Planets[1], ColonyWorld.PlanetsZh[1], saturn, BodyKind.ColonyMoon, 78f, 1150f, 3300f, EnvColors[2], 4.4f);
-            bodies[enceladus].Env = 2; MakeZones(bodies[enceladus], 1, new System.Random(617));
-            Moon("Callisto", "木卫四", jupiter, BodyKind.DecorMoon, 24f, 1250f, 3900f, new Color(0.45f, 0.42f, 0.40f), 5.1f);
-            Moon("Titan", "土卫六", saturn, BodyKind.DecorMoon, 26f, 760f, 2400f, new Color(0.85f, 0.65f, 0.35f), 1.4f);
-            // 星系空间站在地球旁边（STN-R45）：绕着地球转（WLD-28 空间站有自己的轨道）
-            stationBody = Moon("system station", "星系空间站", earth, BodyKind.Station, 40f, 330f, 2100f, Color.white, 4.2f);
+            bodies.AddRange(SystemTable(out stationBody));
+            foreach (var body in bodies) if (body.Colony >= 0) MakeZones(body, body.Colony, new System.Random(body.ZoneSeed));
 
             // 轨道线
             orbitM.Clear();
@@ -239,7 +220,56 @@ namespace StarStaker.P0c
             }
         }
 
-        int Planet(string name, string zh, BodyKind kind, float r, float a, float e, Color col, System.Random rng)
+        /// <summary>这个星系有哪些天体（只有这一张表：宇宙场景和空间站指挥室的全息星图都照它）。殖民星球标了 Colony 和 ZoneSeed，产区由 Generate 另外生成。</summary>
+        static List<Body> SystemTable(out int station)
+        {
+            var bodies = new List<Body>();
+            var rng = new System.Random(20261215);
+            // 名字、中文名、种类、半径、轨道半长轴、偏心率、颜色
+            Planet(bodies, "Mercury", "水星", BodyKind.Closed, 34f, 1500f, 0.20f, new Color(0.55f, 0.52f, 0.50f), rng);
+            Planet(bodies, "Venus", "金星", BodyKind.Extreme, 70f, 3000f, 0.01f, new Color(0.88f, 0.74f, 0.45f), rng);
+            int earth = Planet(bodies, "Earth", "地球", BodyKind.Home, 75f, 4500f, 0.02f, new Color(0.25f, 0.50f, 0.85f), rng);
+            Planet(bodies, "Mars", "火星", BodyKind.Closed, 52f, 6000f, 0.09f, new Color(0.75f, 0.36f, 0.22f), rng);
+            int jupiter = Planet(bodies, "Jupiter", "木星", BodyKind.GasGiant, 320f, 9000f, 0.05f, new Color(0.82f, 0.68f, 0.50f), rng);
+            int saturn = Planet(bodies, "Saturn", "土星", BodyKind.GasGiant, 270f, 12000f, 0.06f, new Color(0.85f, 0.78f, 0.58f), rng);
+            bodies[saturn].Rings = true;
+            Planet(bodies, "Uranus", "天王星", BodyKind.GasGiant, 140f, 15000f, 0.05f, new Color(0.60f, 0.85f, 0.88f), rng);
+            Planet(bodies, "Neptune", "海王星", BodyKind.GasGiant, 135f, 18000f, 0.01f, new Color(0.30f, 0.45f, 0.85f), rng);
+            Moon(bodies, "Moon", "月球", earth, BodyKind.DecorMoon, 20f, 620f, 2700f, new Color(0.70f, 0.70f, 0.72f), 1f);   // 在空间站的轨道外面，不和空间站挤在一起
+            Moon(bodies, "Io", "木卫一", jupiter, BodyKind.DecorMoon, 22f, 520f, 1100f, new Color(0.88f, 0.80f, 0.40f), 0.5f);
+            Moon(bodies, "Europa", "木卫二", jupiter, BodyKind.DecorMoon, 20f, 700f, 1700f, new Color(0.85f, 0.83f, 0.78f), 2.2f);
+            // 木卫三：第一个殖民星球（STN-R45），冰冻环境，60 个产区（哪一号是什么见 ColonyWorld）
+            int ganymede = Moon(bodies, ColonyWorld.Planets[0], ColonyWorld.PlanetsZh[0], jupiter, BodyKind.ColonyMoon, 78f, 950f, 2600f, EnvColors[2], 3.6f);
+            bodies[ganymede].Env = 2; bodies[ganymede].Colony = 0; bodies[ganymede].ZoneSeed = 503;
+            // 土卫二：5 级文明的殖民星球（TPL-R05），60 个产区，有的无主产区上立着土著堡垒（TPL-R04）
+            int enceladus = Moon(bodies, ColonyWorld.Planets[1], ColonyWorld.PlanetsZh[1], saturn, BodyKind.ColonyMoon, 78f, 1150f, 3300f, EnvColors[2], 4.4f);
+            bodies[enceladus].Env = 2; bodies[enceladus].Colony = 1; bodies[enceladus].ZoneSeed = 617;
+            Moon(bodies, "Callisto", "木卫四", jupiter, BodyKind.DecorMoon, 24f, 1250f, 3900f, new Color(0.45f, 0.42f, 0.40f), 5.1f);
+            Moon(bodies, "Titan", "土卫六", saturn, BodyKind.DecorMoon, 26f, 760f, 2400f, new Color(0.85f, 0.65f, 0.35f), 1.4f);
+            // 星系空间站在地球旁边（STN-R45）：绕着地球转（WLD-28 空间站有自己的轨道）
+            station = Moon(bodies, "system station", "星系空间站", earth, BodyKind.Station, 40f, 330f, 2100f, Color.white, 4.2f);
+            return bodies;
+        }
+
+        /// <summary>星系时间就是现实时间（从 2026 年 1 月 1 日起的秒数）：所有人、所有地方算出来的星球位置相同。</summary>
+        static double NowSeconds() { return (DateTime.UtcNow - new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds; }
+
+        /// <summary>全息星图要的一颗天体（P0cApp.StarMap.cs）：现在在哪（恒星在原点）、多大、绕着谁（Parent 是这张表里的序号，-1 是绕恒星）、轨道半长轴、能不能殖民、是不是空间站。</summary>
+        public struct MapBody { public string Name, NameZh; public Vector3 Pos; public float R, A; public int Parent; public bool Colonizable, Station; }
+
+        /// <summary>此刻整个星系的位置：和宇宙场景里是同一张表、同一个算法（SystemTable、Place）。</summary>
+        public static List<MapBody> Snapshot()
+        {
+            int station;
+            var bodies = SystemTable(out station);
+            Place(bodies, NowSeconds());
+            var map = new List<MapBody>();
+            for (int i = 0; i < bodies.Count; i++)
+                map.Add(new MapBody { Name = bodies[i].Name, NameZh = bodies[i].NameZh, Pos = bodies[i].Pos, R = bodies[i].R, A = bodies[i].A, Parent = bodies[i].Parent, Colonizable = bodies[i].Colonizable, Station = i == station });
+            return map;
+        }
+
+        static int Planet(List<Body> bodies, string name, string zh, BodyKind kind, float r, float a, float e, Color col, System.Random rng)
         {
             var b = new Body { Name = name, NameZh = zh, Kind = kind, R = r, A = a, E = e, Col = col, Seed = bodies.Count };
             b.W = (float)rng.NextDouble() * 6.2832f; b.M0 = (float)rng.NextDouble() * 6.2832f; b.Inc = ((float)rng.NextDouble() - 0.5f) * 0.06f;
@@ -247,7 +277,7 @@ namespace StarStaker.P0c
             bodies.Add(b); return bodies.Count - 1;
         }
 
-        int Moon(string name, string zh, int parent, BodyKind kind, float r, float a, float period, Color col, float m0)
+        static int Moon(List<Body> bodies, string name, string zh, int parent, BodyKind kind, float r, float a, float period, Color col, float m0)
         {
             bodies.Add(new Body { Name = name, NameZh = zh, Parent = parent, Kind = kind, R = r, A = a, E = 0.02f, Period = period, Col = col, M0 = m0, Seed = bodies.Count });
             return bodies.Count - 1;
@@ -304,7 +334,10 @@ namespace StarStaker.P0c
             return Quaternion.Euler(b.Inc * Mathf.Rad2Deg, b.W * Mathf.Rad2Deg, 0f) * p;
         }
 
-        void UpdateBodies()
+        void UpdateBodies() { Place(bodies, simTime); }
+
+        /// <summary>把各天体摆到 simTime 这一刻的位置上：先摆绕恒星的，再摆绕着它们的。</summary>
+        static void Place(List<Body> bodies, double simTime)
         {
             for (int pass = 0; pass < 2; pass++)
                 for (int i = 0; i < bodies.Count; i++)

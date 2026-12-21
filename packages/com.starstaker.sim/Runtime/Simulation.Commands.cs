@@ -58,6 +58,12 @@ namespace StarStaker.Sim
             cmds.Add(new Cmd { Kind = CmdKind.DropGear, Robot = entity, Target = item });
         }
 
+        /// <summary>在储物箱跟前把一件装备从仓库拿进背包（toPack），或者从背包放回仓库（TPL-R150、R151）。item 是装备表里的序号。</summary>
+        public void SubmitMoveGear(int entity, int item, bool toPack)
+        {
+            cmds.Add(new Cmd { Kind = CmdKind.MoveGear, Robot = entity, Target = item, Faction = toPack ? 1 : 0 });
+        }
+
         /// <summary>造一辆载具（ARC-R250）：在下一个 tick 里造（与别的指令一起，事件随那一 tick 发出去）。unit 为 -1：没有这辆，发“造不了”。</summary>
         public void SubmitBuildVehicle(int entity, int unit)
         {
@@ -102,6 +108,9 @@ namespace StarStaker.Sim
                         break;
                     case CmdKind.DropGear:
                         DiscardGear(c.Robot, c.Target);
+                        break;
+                    case CmdKind.MoveGear:
+                        MoveGear(c.Robot, c.Target, c.Faction != 0);
                         break;
                     case CmdKind.DropMaterial:
                         DiscardMaterial(c.Robot, c.Target);

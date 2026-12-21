@@ -25,7 +25,7 @@ namespace StarStaker.Sim.Tests
             Assert.Contains("update the client", old.Core.RejectText);
             Assert.False(old.Core.Welcomed);
             Assert.False(host.GetSession(oldId).Hello);
-            Assert.Equal(0, host.Sim.AliveCount());
+            Assert.Equal(StationLayout.TrialDummies, host.Sim.AliveCount());   // 没有人进场：活着的只有试验区的那 6 个对手
 
             // 机体不由客户端指定（协议 42，EQP-69）：入场消息里没有它，用的是服务器按玩家存着的那一身装备里的主武器。
             // 存着的那一身必须合规、必须有主武器，而且主武器得是玩家能用的；不是的交不进来
@@ -35,7 +35,7 @@ namespace StarStaker.Sim.Tests
                 Assert.Throws<ArgumentException>(() => host.SetSavedLoadout(id, "helmet:A:speed2+shield3:-"));       // 没有主武器
                 Assert.Throws<ArgumentException>(() => host.SetSavedLoadout(id, "helmet:A:speed5:-;weapon:rifle:1-0-0")); // 不合规
                 Assert.Equal(MatchRuleSet.UnitSword, host.GetSession(id).Unit);                                       // 没交过：第一次来的那一身，一把单手剑
-                Assert.Equal(0, host.Sim.AliveCount());
+                Assert.Equal(StationLayout.TrialDummies, host.Sim.AliveCount());   // 没有人进场：活着的只有试验区的那 6 个对手
             }
 
             // 不存在的阵营：拒绝，不改成“自动”
@@ -43,7 +43,7 @@ namespace StarStaker.Sim.Tests
             host.SetSavedLoadout(sideId, host.Rules.Equip.WeaponItem(MatchRuleSet.UnitRifle));
             host.Receive(sideId, buf, side.Core.WriteHello(buf, 7, Proto.TierNone, "side"), 0);
             Assert.Equal(Proto.RejectSide, side.Core.Rejected);
-            Assert.Equal(0, host.Sim.AliveCount());
+            Assert.Equal(StationLayout.TrialDummies, host.Sim.AliveCount());   // 没有人进场：活着的只有试验区的那 6 个对手
 
             // 观战者入场时报不存在的阵营：同样拒绝，仍是观战
             var watch = new Pipe(); int watchId = host.Connect(watch);

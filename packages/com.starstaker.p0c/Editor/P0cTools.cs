@@ -119,14 +119,17 @@ namespace StarStaker.P0c.EditorTools
         [MenuItem("StarStaker/Tools/Save the built-in vehicles to my vehicle list (server must be running)", false, 42)]
         public static void SaveBuiltInVehicles()
         {
-            string key = StarStaker.P0c.P0cApp.PlayerKey();
+            string token = StarStaker.P0c.P0cApp.SessionTokenForTools();   // 和游戏里登录的是同一个账号（进过一次游戏、起过昵称才有）
+            if (token.Length == 0) { Debug.LogError("[P0c] log in first: enter the game once and pick a nickname"); return; }
             using (var http = new System.Net.Http.HttpClient())
                 foreach (var name in new[] { "buggy", "crawler", "walker", "skimmer", "strider", "warbuggy" })
                 {
                     try
                     {
                         var body = new System.Net.Http.StringContent(StarStaker.Sim.Vehicles.Blueprint(name).ToText(), System.Text.Encoding.UTF8, "text/plain");
-                        var res = http.PostAsync("http://localhost:8080/vehicles?player=" + key, body).Result;
+                        var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, "http://localhost:8080/vehicles") { Content = body };
+                        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+                        var res = http.SendAsync(req).Result;
                         Debug.Log("[P0c] save " + name + ": " + (int)res.StatusCode + " " + res.Content.ReadAsStringAsync().Result);
                     }
                     catch (Exception e) { Debug.LogError("[P0c] save " + name + " failed (is the server running?): " + e.Message); return; }

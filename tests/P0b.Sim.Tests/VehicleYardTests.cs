@@ -19,9 +19,9 @@ namespace StarStaker.Sim.Tests
         static MotorState Drive(Simulation s, int k, float x, float z, int ticks, out float top, float dirX = 1f, float dirZ = 0f)
         {
             var r = s.Rules; var def = r.Units[r.Yard.Units[k]];
-            var m = new MotorState { Pos = new Vec2(x, z), Room = Terrain.MainRoom };
+            var m = new MotorState { Pos = new Vec2(x, z), Room = Terrain.MainRoom, Facing = (float)Math.Atan2(dirZ, dirX) };   // 车头朝要开的方向，油门踩到底（STN-R96.1 车头会转）
             m.Y = s.Terrain.Ground(m.Room, x, z, def.Radius, 10f) + (def.Mobility.Hover ? def.HoverHeight : 0f); m.PeakY = m.Y;
-            var go = InputCmd.From(new Vec2(dirX, dirZ), (float)Math.Atan2(dirZ, dirX), 0);
+            var go = InputCmd.From(new Vec2(0f, 1f), (float)Math.Atan2(dirZ, dirX), 0);
             top = m.Y;
             for (int t = 0; t < ticks; t++) { PlayerMotor.Step(ref m, go, s.Terrain, r, def, 0); top = Math.Max(top, m.Y); }
             return m;
@@ -86,7 +86,7 @@ namespace StarStaker.Sim.Tests
             }
             var hover = Drive(s, 3, 50f, z, 30 * 8);
             Assert.True(hover.Pos.X > L.YardPondMaxX, "the skimmer did not cross the pond: x " + hover.Pos.X);
-            var mid = Drive(s, 3, 50f, z, 30 * 3);   // 正在池塘上方：离水面 HoverHeight
+            var mid = Drive(s, 3, 50f, z, 30 * 4);   // 正在池塘上方：离水面 HoverHeight（STN-R96.1 起车速从 0 慢慢加上去，原来 3 秒到这里，现在多开 1 秒）
             Assert.InRange(mid.Pos.X, L.YardPondMinX + 4f, L.YardPondMaxX - 4f);
             Assert.Equal(s.Terrain.WaterLevel + s.Rules.Units[s.Rules.Yard.Units[3]].HoverHeight, mid.Y, 3);
             // 浮空器也上得去 50 度的坡道
@@ -129,8 +129,9 @@ namespace StarStaker.Sim.Tests
             run(15, new Vec2(0f, 0f), 0);   // 客户端收到换了单位
             Assert.Equal(sim.Rules.Yard.Units[0], core.Unit);
             int corrections = core.M.Corrections;
+            run(30, new Vec2(0f, 1f), 0);   // 先加速到最高车速（STN-R96.1：前后是油门）
             float x0 = sim.E[p].M.Pos.X;
-            run(30, new Vec2(1f, 0f), 0);
+            run(30, new Vec2(0f, 1f), 0);
             float speed = (sim.E[p].M.Pos.X - x0) / 1f;
             Assert.InRange(speed, sim.Rules.Units[sim.Rules.Yard.Units[0]].Speed * 0.85f, sim.Rules.Units[sim.Rules.Yard.Units[0]].Speed * 1.05f);
             Assert.Equal(corrections, core.M.Corrections);

@@ -125,38 +125,7 @@ namespace StarStaker.Telemetry.Tests
             }
         }
 
-        [Fact]
-        public void AccountsKeepNoPlainPasswordAndOnlyTheRightPasswordLogsIn()
-        {
-            string path = TempFile("a.db");
-            var now = DateTime.UtcNow;
-            using (var a = new AccountStore(path))
-            {
-                long id, id2;
-                Assert.Null(a.Register("Landlord_1", "correct horse battery", out id));
-                Assert.True(id > 0);
-                Assert.Contains("taken", a.Register("landlord_1", "another password", out id2));      // 名字不分大小写
-                Assert.Contains("3 to 24", a.Register("ab", "long enough password", out id2));
-                Assert.Contains("letters, digits", a.Register("bad name!", "long enough password", out id2));
-                Assert.Contains("8 to 128", a.Register("someone", "short", out id2));
-                Assert.Null(a.Login("Landlord_1", "wrong password", now));
-                Assert.Null(a.Login("nobody", "correct horse battery", now));
-                string token = a.Login("Landlord_1", "correct horse battery", now);
-                Assert.NotNull(token);
-                Assert.Equal(id, a.AccountOf(token, now));
-                Assert.Equal(0, a.AccountOf(token, now + AccountStore.TokenLife + TimeSpan.FromSeconds(1)));   // 令牌过期
-                Assert.Equal(0, a.AccountOf("not-a-token", now));
-                // 同一来源一分钟里的尝试次数有上限
-                for (int k = 0; k < AccountStore.AttemptsPerMinute; k++) Assert.True(a.Allow("1.2.3.4", now));
-                Assert.False(a.Allow("1.2.3.4", now));
-                Assert.True(a.Allow("5.6.7.8", now));
-                Assert.True(a.Allow("1.2.3.4", now + TimeSpan.FromSeconds(61)));
-            }
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            // 库文件里找不到密码原文
-            byte[] file = File.ReadAllBytes(path);
-            Assert.True(Encoding.UTF8.GetString(file).IndexOf("correct horse battery", StringComparison.Ordinal) < 0);
-        }
+        // 账号的测试在 TelemetryTests.Accounts.cs（登录方案 TPL-R173 起换了一套：起昵称就是账号、密码可选）
     
         // ARC-R186：玩家传上来的关卡存在服务器上：同一份蓝图只存一次；按上传者认“自己的”；数量有上限；取得回蓝图
         [Fact]

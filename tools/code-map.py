@@ -22,7 +22,7 @@ GUIDE = """规矩见 `docs/CODING-STANDARDS.md`：一件事只写一套逻辑；
 - **首领**：身体与招式的数据 `BossBody.cs`；模拟里的姿势、选招、生效 `Simulation.Boss.cs`；巨大化 `Simulation.Grow.cs`；卡肉与腿部倒地 `Simulation.BossHits.cs`；部位破坏 `Simulation.Damage.cs`（HitPart）；命中体积 `Hit.cs`；客户端 `P0cApp.Boss.cs`、`P0cApp.HitStop.cs`、`ArenaView.Boss.cs`。
 - **堡垒与载具**：`Blueprint.cs`、`Fortress.cs`、`FortSpec.cs`、`FortPower.cs`、`FortRepair.cs`、`CommandRoom.cs`、`Vehicle*.cs`、`ZoneFort.cs`。
 - **内部世界**：`Level*.cs`、`Mech*.cs`、`TerrainSolids*.cs`、`Infiltration.cs`。
-- **协议**：`Net/Protocol.cs`（版本号与每一版改了什么）、`Net/Protocol.Segments.cs`、`Net/ArenaHost*.cs`（房间）、`Net/ClientCore*.cs`（客户端）。
+- **协议**：`Net/Protocol.Ids.cs`（版本号与每一版改了什么、消息编号）、`Net/Protocol.cs`、`Net/Protocol.Segments.cs`、`Net/ArenaHost*.cs`（房间）、`Net/ClientCore*.cs`（客户端）。
 - **检查**：模拟测试 `tests/P0b.Sim.Tests`；客户端编译检查 `tools/client-compile-check`；自动对局 `server/P1k.PveMatch`、基线 `server/P1e.BotBattle`。
 """
 

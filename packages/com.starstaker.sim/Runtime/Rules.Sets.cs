@@ -64,24 +64,9 @@ namespace StarStaker.Sim
         /// <summary>P0-PLAN 的 P0b 目标场景：4v4＋200 机器人＋怪物。开场即可全部投放，用来测最坏情况。</summary>
         public static MatchRuleSet ZonePvpWorstCase(int monsters = 30) { var r = Create("zone-4v4-200robots"); r.Monsters = monsters; return r; }
 
-        /// <summary>
-        /// 战术小队 PvP（SQD-01 至 SQD-07）：没有机器人；开局每人 15 个肉鸽升级道具；胜利方式是摧毁对方运输船、中场占旗累计 10 分钟、20 分钟后决战全灭对方。
-        /// 占位：4 对 4（归档与用户都还没说人数）、80 米的空场地、复活时间 10 秒。
-        /// 按“最大护盾比例”算的伤害（三角雷）对运输船只有 3%（SQD-08，WeaponDef.StructureShieldFraction）：原来的 33% 三颗就炸掉一艘船，船有多少耐久都一样（自动对局实测）。
-        /// </summary>
-
-
         /// <summary>P0b 用的八角笼开销场景：8 名玩家常驻，随机墙段，不分回合。</summary>
         public static MatchRuleSet Arena() { return Create("arena-4v4"); }
 
-        /// <summary>
-        /// 公共八角笼的完整规则集（V0.25.4–V0.25.6，PRO-01）：红蓝各 4 席、随时进出、10 秒复活、
-        /// 安全区 30 秒无敌、180 秒回合、金边、每 10 回合轮换地形。场地尺寸为占位（TEST_PENDING）。
-        /// </summary>
-        /// <summary>
-        /// 方块体的测试场（统一架构 A1）：48 米的平地加一组手写的方块体（SolidLevels.Yard），两方对打、随时进出。
-        /// 只用来试任意朝向的墙、能站的顶面、滑落、坡道、头顶的板；不是一种正式玩法。
-        /// </summary>
         /// <summary>
         /// 内部世界的横版测试关（统一架构 A4 第一步；IW-006、010 至 012、ARC-R14、R60 至 R63）。一个独立的房间、一份独立的规则集（IWA-01）：
         /// 成长线整个关着，所以没有装备词条、套装、肉鸽、装备给的滞空——角色用的就是单位表里的标准数值（IW-010、011、012）；
@@ -93,6 +78,10 @@ namespace StarStaker.Sim
         public const string InnerLevelPrefix = "inner-level:";
 
 
+        /// <summary>
+        /// 方块体的测试场（统一架构 A1）：48 米的平地加一组手写的方块体（SolidLevels.Yard），两方对打、随时进出。
+        /// 只用来试任意朝向的墙、能站的顶面、滑落、坡道、头顶的板；不是一种正式玩法。
+        /// </summary>
         public static MatchRuleSet SolidYard() { return Create("solid-yard"); }
 
         // <summary>

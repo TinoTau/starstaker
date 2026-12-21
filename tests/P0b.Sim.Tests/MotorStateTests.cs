@@ -24,6 +24,7 @@ namespace StarStaker.Sim.Tests
             if (f.FieldType == typeof(uint)) return 123456u;
             if (f.FieldType == typeof(byte)) return (byte)3;
             if (f.FieldType == typeof(bool)) return true;
+            if (f.FieldType == typeof(Lay)) return Lay.Upside;   // 车的倒向（STN-R96）
             throw new InvalidOperationException("MotorState." + f.Name + " has a type this test does not know: " + f.FieldType);
         }
 
@@ -86,7 +87,7 @@ namespace StarStaker.Sim.Tests
             var sent = AllSet();
             var got = RoundTrip(sent, out n);
             foreach (var g in Fields) Assert.True(FieldEquals(g, sent, got), g.Name + " came back different");
-            Assert.Equal(94, n); // 玩家运动状态在线上的长度：改了就要升 Proto.Version（v104 卡肉多了 StopLeft、PendStop、PendStopSeq 共 6 字节，88 → 94，ARC-R458；v62 加了 1 字节的房间编号，87 → 88；ARC-R155。v63 的传送次数挤在开关那个字节的高 5 位里，长度不变。v79 曾加 1 字节、v80 又去掉，ARC-R290、R294）
+            Assert.Equal(103, n); // 玩家运动状态在线上的长度：改了就要升 Proto.Version（v145 按方向键爬起来多了 3 字节，100 → 103，STN-R102.3；v144 车会翻多了倒向、翻倒还剩几个 tick 共 2 字节，98 → 100，STN-R96；v143 车头会转多了车速 Speed 4 字节，94 → 98，STN-R96.1；v104 卡肉多了 StopLeft、PendStop、PendStopSeq 共 6 字节，88 → 94，ARC-R458；v62 加了 1 字节的房间编号，87 → 88；ARC-R155。v63 的传送次数挤在开关那个字节的高 5 位里，长度不变。v79 曾加 1 字节、v80 又去掉，ARC-R290、R294）
         }
 
         [Fact]

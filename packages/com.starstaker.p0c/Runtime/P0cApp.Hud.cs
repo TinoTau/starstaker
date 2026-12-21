@@ -179,10 +179,13 @@ namespace StarStaker.P0c
 
             // ---- 顶部居中：堡垒的八个象限；首领在场时每只一条血条 ----
             const float BossBarStep = 40f;   // 每条首领血条（名字一行、条一行）占多高
-            float cx = w * 0.5f - 260f;
+            float colW = TopColumnW(w), cx = w * 0.5f - colW * 0.5f, inner = colW - 28f;   // 夹在左上、右上两块面板中间，窄的时候跟着变窄（Unity 查看 r564）
             if (!(rules.Pve.Pvp && !PvpHoldsFort))   // 产区 PvP 的进攻方不看这一条（TPL-R89“3不留”）：左上角的“外墙 N / M”够了；双船两边都没有堡垒，也不看
             {
-            Panel(new Rect(cx, 12f, 520f, 54f + bars * BossBarStep));
+            const float CellTagRow = 16f;   // 格子下面一行字：每座设施的种类（Unity 查看 r568：格子窄时一个字都没有）
+            Panel(new Rect(cx, 12f, colW, 54f + CellTagRow + bars * BossBarStep));
+            topColumnBottom = 12f + 54f + CellTagRow + bars * BossBarStep;
+            bool narrow = colW < 460f;   // 窄的时候标题、电力都写短的（Unity 查看 r568：“堡垒建筑 31 / 31”和“电力 1000 / 需要 144”叠在一起）
             // 每栋数一遍：自己这边立着几栋、共几栋（土著的不算）；土著的外墙、设施各还有几栋没拿下（Simulation.NativeBuildingTaken，和胜负同一条）
             int standing = 0, mine = 0, wallsLeft = 0, facilitiesLeft = 0;
             var terrain = core.Terrain;
@@ -199,35 +202,32 @@ namespace StarStaker.P0c
             if (core.Rules.Pve.Ship && AtClaimShip && GUI.Button(new Rect(w * 0.5f - 200f, h - 230f, 400f, 34f), T("put your materials into the ship (G)", "把背包里的素材投进运输船（G）"))) depositTap = true;
             if (core.Rules.Pve.Ship && pv.FortBuilding01.Length == 0) GUI.Label(new Rect(cx + 14f, 18f, 220f, 20f), (AtClaimShip ? T("G: put your materials into the ship", "G：把背包里的素材投进运输船") : T("keep your ship alive", "守住运输船：被打掉算失败")), inkBold);
             else if (natives) GUI.Label(new Rect(cx + 14f, 18f, 340f, 20f), T("to take: walls ", "还没拿下：外墙 ") + wallsLeft + T(", facilities ", " 段、设施 ") + facilitiesLeft + T("", " 座") + T("   yours ", "   你的 ") + standing + "/" + mine, inkBold);   // 拿下土著堡垒就赢（TPL-R04、R55）
-            else GUI.Label(new Rect(cx + 14f, 18f, 220f, 20f), T("fortress buildings  ", "堡垒建筑  ") + standing + " / " + mine, inkBold);
-            // 供电与耗电（统一架构 A3）：耗电超过供电时有建筑被断电
-            GUI.Label(new Rect(cx + (natives ? 360f : 240f), 18f, natives ? 150f : 270f, 20f), T("power  ", "电力  ") + pv.PowerSupply + " / " + T("needed ", "需要 ") + pv.PowerDemand, inkBold);
-            // 每栋一格：外墙在前、设施在后；格子里的字是设施的种类；断电、被渗透的在格子下面标出来（占位的画法）
-            float slot = Mathf.Min(62f, 492f / Mathf.Max(1, pv.FortBuilding01.Length));
-            for (int k = 0; k < pv.FortBuilding01.Length; k++)
+            else GUI.Label(new Rect(cx + 14f, 18f, 220f, 20f), (narrow ? T("buildings ", "建筑 ") : T("fortress buildings  ", "堡垒建筑  ")) + standing + " / " + mine, inkBold);
+            // 供电与耗电（统一架构 A3）：耗电超过供电时有建筑被断电。靠右写，窄的时候不压左边那一句
+            float pw = natives || narrow ? 120f : 200f;
+            GUI.Label(new Rect(cx + colW - 14f - pw, 18f, pw, 20f), narrow ? T("power ", "电 ") + pv.PowerSupply + "/" + pv.PowerDemand : T("power  ", "电力  ") + pv.PowerSupply + " / " + T("needed ", "需要 ") + pv.PowerDemand, inkBold);
+            // 一格一格：外墙合成一格（自己的一格、土著的一格：写着立着几段、有几段在建、断电、被渗透），每座设施一格（写着种类和状态）。
+            // 原来每栋一格：加建过的堡垒三十多栋，一格十几个像素，写不下字，看不出哪格是哪栋（Unity 查看 r564）
+            var cells = FortCells(pv);
+            int spans = 0; foreach (var c0 in cells) spans += c0.Span;
+            float slot = Mathf.Min(62f, inner / Mathf.Max(1, spans)), tagFree = 0f, cellX = cx + 14f;
+            for (int k = 0; k < cells.Count; k++)
             {
-                var r = new Rect(cx + 14f + k * slot, 42f, slot - 4f, 12f);
+                var cell = cells[k];
+                var r = new Rect(cellX, 42f, slot * cell.Span - 4f, 12f); cellX += slot * cell.Span;
                 Fill(r, ClayGrey);
-                bool down = pv.FortDown != null && (pv.FortDown[k] & (StarStaker.Sim.BuildingDown.Unpowered | StarStaker.Sim.BuildingDown.Infiltrated)) != 0;
-                var unit = core.Terrain != null && core.Terrain.Fort != null && k < core.Terrain.Fort.Units.Length ? core.Terrain.Fort.Units[k] : null;
-                bool nativeCell = unit != null && core.Terrain.FortBuildingIsNative(k);   // 土著的：红色，拿下了（被渗透）是灰的
-                if (pv.FortBuilding01[k] > 0f) Fill(new Rect(r.x, r.y, r.width * Mathf.Clamp01(pv.FortBuilding01[k]), r.height), down ? ClayGrey * 0.7f : nativeCell ? ClayRed : pv.FortBuilding01[k] > 0.5f ? ClayGreen : ClayAmber);
-                string tag = unit == null || unit.Class != StarStaker.Sim.PartClass.Facility || unit.Kind == StarStaker.Sim.FacilityKind.None ? "" : T(StarStaker.Sim.Facilities.Of(unit.Kind).Short, StarStaker.Sim.Facilities.Of(unit.Kind).ShortZh);
-                if (pv.FortDown != null && pv.FortBuilding01[k] > 0f)
-                {
-                    if ((pv.FortDown[k] & StarStaker.Sim.BuildingDown.Infiltrated) != 0) tag += T(" infiltrated", " 被渗透");
-                    else if ((pv.FortDown[k] & StarStaker.Sim.BuildingDown.Constructing) != 0) tag += T(" building", " 建造中");
-                    else if ((pv.FortDown[k] & StarStaker.Sim.BuildingDown.Unpowered) != 0) tag += T(" no power", " 断电");
-                }
-                if (tag.Length > 0) GUI.Label(new Rect(r.x + 2f, 38f, slot + 30f, 18f), tag, ink);   // 叠在这一格的耐久条上
+                if (cell.Fill > 0f) Fill(new Rect(r.x, r.y, r.width * Mathf.Clamp01(cell.Fill), r.height), cell.Colour);
+                bool roomy = slot >= 40f;
+                if (cell.Tag.Length > 0 && (roomy || cell.Span > 1 || (cell.Urgent && r.x >= tagFree))) { GUI.Label(new Rect(r.x + 2f, 38f, Mathf.Max(r.width + 30f, 96f), 18f), cell.Tag, ink); tagFree = r.x + Mathf.Max(r.width + 4f, roomy ? 0f : 96f); }
+                if (cell.Span == 1 && !roomy && cell.Short.Length > 0) GUI.Label(new Rect(r.x, 56f, Mathf.Max(r.width + 4f, 16f), 18f), cell.Short, ink);   // 格子窄：下面写一个字的种类
             }
             // 在场的每一只首领一条血条，标着它的名字（ARC-R508；名字见 ChiefName）。不显示部位的进度（ARC-R507：按怪物猎人的来，看护甲掉没掉、尾巴断没断）
             for (int k = 0; k < bars; k++)
             {
-                float by = 58f + k * BossBarStep;
+                float by = 58f + CellTagRow + k * BossBarStep;
                 GUI.Label(new Rect(cx + 14f, by, 300f, 20f), ChiefName(pv.BarIndex[k]) + "   " + Mathf.RoundToInt(pv.Bar01[k] * 100f) + "%", inkBold);
-                Fill(new Rect(cx + 14f, by + 22f, 492f, 12f), ClayGrey);
-                Fill(new Rect(cx + 14f, by + 22f, 492f * Mathf.Clamp01(pv.Bar01[k]), 12f), ClayRed);
+                Fill(new Rect(cx + 14f, by + 22f, inner, 12f), ClayGrey);
+                Fill(new Rect(cx + 14f, by + 22f, inner * Mathf.Clamp01(pv.Bar01[k]), 12f), ClayRed);
             }
             }
 
@@ -261,13 +261,17 @@ namespace StarStaker.P0c
             }
 
             // ---- 右下：按键提示与小地图 ----
-            Panel(new Rect(w - 196f, h - 300f, 184f, 92f));
-            GUI.Label(new Rect(w - 184f, h - 294f, 170f, 20f), T("Tab  hold: free mouse, stats", "Tab  按住：松开鼠标、计分"), ink);
-            if (!SquadMatch) GUI.Label(new Rect(w - 184f, h - 276f, 170f, 20f), rules.Pve.Pvp ? T("B  drop a pod here", "B  运兵舱投到脚下") : T("B  beacon here", "B  在此放信标"), ink);
+            // 右边那一列功能键（账号、背包、好友）不压这一块（Unity 查看 r563：好友键压住了一半）：放不下就往左挪
+            float hintX = Mathf.Min(w - 196f, KeysLeft(w) - 184f);
+            Panel(new Rect(hintX, h - 300f, 184f, 92f));
+            GUI.Label(new Rect(hintX + 12f, h - 294f, 170f, 20f), T("Tab  hold: free mouse, stats", "Tab  按住：松开鼠标、计分"), ink);
+            if (!SquadMatch) GUI.Label(new Rect(hintX + 12f, h - 276f, 170f, 20f), rules.Pve.Pvp ? T("B  drop a pod here", "B  运兵舱投到脚下") : T("B  beacon here", "B  在此放信标"), ink);
             ZonePvpButtons(w, h);
-            GUI.Label(new Rect(w - 184f, h - 258f, 170f, 20f), T("4 5 6  level secondary", "4 5 6  升级副武器"), ink);
-            GUI.Label(new Rect(w - 184f, h - 240f, 170f, 20f), T("7 8 9  drop element   V view", "7 8 9  丢下元素   V 视角"), ink);
-            if (Event.current.type == EventType.Repaint) MiniMap(new Rect(w - 196f, h - 196f, 184f, 184f));
+            GUI.Label(new Rect(hintX + 12f, h - 258f, 170f, 20f), T("4 5 6  level secondary", "4 5 6  升级副武器"), ink);
+            GUI.Label(new Rect(hintX + 12f, h - 240f, 170f, 20f), T("7 8 9  drop element   V view", "7 8 9  丢下元素   V 视角"), ink);
+            // 小地图：不压底部正中的护盾条和格子（Unity 查看 r564：Game 视图没放大时压住了“390/390”和血瓶格）——右下放不下就缩小（最小 90）
+            float barRight = w * 0.5f + 300f + 8f, mm = Mathf.Clamp(w - 12f - barRight, 90f, 184f);
+            if (Event.current.type == EventType.Repaint) MiniMap(new Rect(w - 12f - mm, h - 12f - mm, mm, mm));
 
             // ---- 能源动物的捕获进度 ----
             for (int k = 0; k < pv.Animals; k++)

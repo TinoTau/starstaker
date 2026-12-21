@@ -125,6 +125,10 @@ namespace StarStaker.Sim
         public bool Drivable;
         /// <summary>蓝图搭的载具（ARC-R229）：它的蓝图（客户端按零件画）。内部世界的占位小车没有蓝图（null）。</summary>
         public Blueprint Vehicle;
+        /// <summary>蓝图搭的载具按哪种移动组件走（VehicleSpec.Move）：车头会转的手感按它（VehicleRules.TurnDegPerSec 等，STN-R96.1）。</summary>
+        public VehicleKind Gait;
+        /// <summary>蓝图搭的载具：六种倒向各一份（STN-R96 车会翻，VehicleLay.cs）、车重（吨，冲击按它分摊）。</summary>
+        public VehicleLay[] Lays; public float Mass;
         /// <summary>自带走法（载具，BLD-08 由零件算出来）：这个单位走的那一步换成 Mobility（坡度、水、台阶、浮空）；为假时按规则集的走路规矩。</summary>
         public bool OwnMobility; public Terrain.Mobility Mobility;
         /// <summary>浮空的载具离地（或水面）多高（Mobility.Hover 时有用）。</summary>

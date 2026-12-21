@@ -111,6 +111,9 @@ namespace StarStaker.Sim
         /// </summary>
         public bool ShowsZoneKeeps;
         public bool StationCageBare;               // 基线对局用（STN-R27）：进笼子不给满级肉鸽——不穿装备、肉鸽 0 级的八角笼就是手感基线
+        public bool Trade;                         // 这一局里玩家之间能面对面交易（STN-R72.4）：空间站和游历；对局里不能
+        public float TradeReach = 5f;              // 交易的两个人最远隔多少米；走远了取消（先定第 6 条）
+        public int TradeSlots = 6, TradeStack = 100; // 一方的交易窗口有几个格子、一格素材最多几个（STN-R78“素材按堆，每堆100个，每次交易只有6个格子，和魔兽世界一样”）；一件装备占一格，钱不占格子、没有上限
         public bool StationCage;                   // 空间站：访客走进公共大厅的八角笼就换成红方或蓝方，出来换回访客（STN-R15，Simulation.Station.cs）
         public bool RemoveOnConsecutiveGolden;     // 连续两回合金边者被移出（ARE-21、ARE-29）
         // ---- 命中判定（PVE-30、PVE-32）：所有规则集走同一条路径，就是八角笼的那一条；下面的默认值就是八角笼的数值 ----

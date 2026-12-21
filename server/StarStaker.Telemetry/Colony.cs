@@ -11,9 +11,12 @@ namespace StarStaker.Telemetry
     public sealed partial class EstateStore
     {
         /// <summary>一个有主人的产区存着的样子。Health：每块零件的耐久，逗号分隔（空的是全满）。</summary>
-        public sealed class ColonyZone { public string Planet; public int Number; public string Owner, Landform, Layout, Health = ""; public int Seed; public bool AutoRepair; public ZoneId Slot { get { return ColonyWorld.Of(Planet, Number); } } }
+        public sealed class ColonyZone { public string Planet; public int Number; public string Owner, Landform, Layout, Health = "", Name = "", BuiltAt = "", Power = ""; /* Power：供电计划（STN-R67 第 3 步，ZonePower 的写法；空的是没有） */ public int Seed; public bool AutoRepair;   // BuiltAt：每块零件什么时候建成（STN-R72.2，BuildPace 的写法；空的是都建好了）。Name：地主起的名字（STN-R70；没起是空的）
+            /// <summary>封闭到什么时候（WLD-106：PvP 里换了主人，从匹配池里移除，给新地主经营的时间）；没在封闭是 DateTime.MinValue。</summary>
+            public DateTime ClosedUntil = DateTime.MinValue;
+            public ZoneId Slot { get { return ColonyWorld.Of(Planet, Number); } } }
 
-        const string ZoneColumns = "planet, number, owner, landform, seed, layout, health, autorepair";
+        const string ZoneColumns = "planet, number, owner, landform, seed, layout, health, autorepair, closed_until, name, built_at, power";
         static readonly string EmptyLayout = new Blueprint { Name = "zone" }.ToText();
 
         void CreateColony()
@@ -31,23 +34,39 @@ namespace StarStaker.Telemetry
             var have = new HashSet<string>();
             using (var c = db.CreateCommand()) { c.CommandText = "PRAGMA table_info(colony_zones)"; using (var r = c.ExecuteReader()) while (r.Read()) have.Add(r.GetString(1)); }
             if (!have.Contains("closed_until")) using (var c = db.CreateCommand()) { c.CommandText = "ALTER TABLE colony_zones ADD COLUMN closed_until TEXT NOT NULL DEFAULT ''"; c.ExecuteNonQuery(); }
+            // 地主给产区起的名字（STN-R70）。老库没有这一列：补上
+            if (!have.Contains("name")) using (var c = db.CreateCommand()) { c.CommandText = "ALTER TABLE colony_zones ADD COLUMN name TEXT NOT NULL DEFAULT ''"; c.ExecuteNonQuery(); }
+            // 每块零件什么时候建成（STN-R72.2：局外落下的建筑也要 20 秒建造；空的是都建好了）。老库没有这一列：补上
+            if (!have.Contains("built_at")) using (var c = db.CreateCommand()) { c.CommandText = "ALTER TABLE colony_zones ADD COLUMN built_at TEXT NOT NULL DEFAULT ''"; c.ExecuteNonQuery(); }
+            // 供电计划（STN-R67 第 3 步：哪几栋关着、断电的先后；空的是没有）。老库没有这一列：补上
+            if (!have.Contains("power")) using (var c = db.CreateCommand()) { c.CommandText = "ALTER TABLE colony_zones ADD COLUMN power TEXT NOT NULL DEFAULT ''"; c.ExecuteNonQuery(); }
         }
 
         /// <summary>现在几点（测试里换掉它来量封闭阶段）。</summary>
         public Func<DateTime> Clock = () => DateTime.UtcNow;
+        /// <summary>现在是从 1970 年起的第几秒（在建的零件什么时候建成按它记，BuildPace）。</summary>
+        public long UnixNow { get { return new DateTimeOffset(Clock().ToUniversalTime()).ToUnixTimeSeconds(); } }
 
-        /// <summary>这一号产区封闭到什么时候（WLD-106：PvP 里换了主人，从匹配池里移除，给新地主经营的时间）；没在封闭是 DateTime.MinValue。</summary>
-        public DateTime ClosedUntil(ZoneId slot)
+        /// <summary>
+        /// 这一号产区里在建的进度变了（有人站定帮着建、建成了）：把每块零件什么时候建成存回去（STN-R72）。layout：算这些时间时立着的那一座——
+        /// 这期间被换过了（地主又落了一张）就不存，返回 false。
+        /// </summary>
+        public bool SetBuiltAt(ZoneId slot, string layout, string builtAt)
         {
             lock (gate)
                 using (var c = db.CreateCommand())
                 {
-                    c.CommandText = "SELECT closed_until FROM colony_zones WHERE planet = $p AND number = $n";
-                    c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number);
-                    string v = c.ExecuteScalar() as string;
-                    return string.IsNullOrEmpty(v) ? DateTime.MinValue : DateTime.Parse(v, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+                    c.CommandText = "UPDATE colony_zones SET built_at = $b WHERE planet = $p AND number = $n AND layout = $y";
+                    c.Parameters.AddWithValue("$b", builtAt ?? ""); c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number); c.Parameters.AddWithValue("$y", layout);
+                    return c.ExecuteNonQuery() > 0;
                 }
         }
+
+        /// <summary>存进库里的时刻（NowText 写的那种字；空的是没有）。</summary>
+        static DateTime WhenText(string v) { return string.IsNullOrEmpty(v) ? DateTime.MinValue : DateTime.Parse(v, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind); }
+
+        /// <summary>这一号产区封闭到什么时候；没有主人、没在封闭是 DateTime.MinValue。</summary>
+        public DateTime ClosedUntil(ZoneId slot) { var z = Zone(slot); return z == null ? DateTime.MinValue : z.ClosedUntil; }
 
         /// <summary>这一号产区此刻是不是在封闭阶段：不能被打、也不能拿来应战。</summary>
         public bool PvpClosed(ZoneId slot) { return ClosedUntil(slot) > Clock(); }
@@ -58,7 +77,7 @@ namespace StarStaker.Telemetry
             {
                 c.CommandText = "INSERT OR IGNORE INTO colony_zones (planet, number, owner, since, landform, seed, layout, health, autorepair) VALUES ($p, $n, $o, $t, $l, $s, $y, $h, $a)";
                 c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number); c.Parameters.AddWithValue("$o", owner);
-                c.Parameters.AddWithValue("$t", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+                c.Parameters.AddWithValue("$t", NowText());
                 c.Parameters.AddWithValue("$l", landform); c.Parameters.AddWithValue("$s", seed); c.Parameters.AddWithValue("$y", layout); c.Parameters.AddWithValue("$h", health ?? ""); c.Parameters.AddWithValue("$a", autoRepair ? 1 : 0);
                 if (c.ExecuteNonQuery() == 0) throw new InvalidOperationException("zone " + slot + " already has an owner");
             }
@@ -73,7 +92,7 @@ namespace StarStaker.Telemetry
                 c.CommandText = "SELECT " + ZoneColumns + " FROM colony_zones" + (where == null ? "" : " WHERE " + where) + " ORDER BY since, rowid";
                 if (value != null) c.Parameters.AddWithValue("$v", value);
                 using (var r = c.ExecuteReader())
-                    while (r.Read()) list.Add(new ColonyZone { Planet = r.GetString(0), Number = r.GetInt32(1), Owner = r.GetString(2), Landform = r.GetString(3), Seed = r.GetInt32(4), Layout = r.GetString(5), Health = r.GetString(6), AutoRepair = r.GetInt64(7) != 0 });
+                    while (r.Read()) list.Add(new ColonyZone { Planet = r.GetString(0), Number = r.GetInt32(1), Owner = r.GetString(2), Landform = r.GetString(3), Seed = r.GetInt32(4), Layout = r.GetString(5), Health = r.GetString(6), AutoRepair = r.GetInt64(7) != 0, ClosedUntil = WhenText(r.GetString(8)), Name = r.GetString(9), BuiltAt = r.GetString(10), Power = r.GetString(11) });
             }
             return list;
         }
@@ -101,8 +120,8 @@ namespace StarStaker.Telemetry
         /// <summary>
         /// 这一号产区归 owner 了（占领成功，STN-R51）。已经有主人的会报错：先到先得，不在这里换主人。
         /// layout：占下来时立着的那一座（null 是空地）；health：每块零件的耐久。地貌、种子是这一号本来的（ColonyWorld）。
-        /// </summary>
         /// kept：占下来时还在的机器人、载具、车位上该停的、展示位上的模特，留在这一号上（5f-3、停车场；null 是没有）。
+        /// </summary>
         public void Claim(ZoneId slot, string owner, string layout = null, string health = "", ZoneKeeps kept = null)
         {
             CheckKey(owner);
@@ -128,46 +147,23 @@ namespace StarStaker.Telemetry
                 string health = z.Health;
                 if (layoutAtStart != null && z.Layout == layoutAtStart && buildingHealth != null && buildingHealth.Length > 0)
                     health = HealthText(ZoneRepair.PerPart(Blueprint.Parse(z.Layout), buildingHealth));
+                bool handOver = newOwner != null && newOwner != z.Owner;
                 using (var c = db.CreateCommand())
                 {
-                    c.CommandText = "UPDATE colony_zones SET health = $h, owner = $o, since = $t WHERE planet = $p AND number = $n";
-                    c.Parameters.AddWithValue("$h", health ?? ""); c.Parameters.AddWithValue("$o", newOwner ?? z.Owner);
-                    // 换了主人：得到的时刻是现在（一个人的产区按得到的先后排，TPL-R37）；没换的照旧
-                    c.Parameters.AddWithValue("$t", newOwner != null && newOwner != z.Owner ? DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) : SinceOf(slot));
+                    // 换了主人：原主人起的名字不跟着走（STN-R70，Claude 先定）；得到的时刻是现在（一个人的产区按得到的先后排，TPL-R37），封闭一个狂潮周期（WLD-106、108）；没换的只存损伤
+                    c.CommandText = "UPDATE colony_zones SET health = $h" + (handOver ? ", owner = $o, since = $t, closed_until = $u, name = ''" : "") + " WHERE planet = $p AND number = $n";
+                    c.Parameters.AddWithValue("$h", health ?? ""); c.Parameters.AddWithValue("$o", newOwner ?? z.Owner); c.Parameters.AddWithValue("$t", NowText());
+                    c.Parameters.AddWithValue("$u", Clock().ToUniversalTime().AddHours(ColonyWorld.PvpClosedHours).ToString("o", CultureInfo.InvariantCulture));
                     c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number);
                     c.ExecuteNonQuery();
                 }
-                if (newOwner != null && newOwner != z.Owner)
+                if (handOver)
                 {
-                    // 换了主人：封闭一个狂潮周期（WLD-106、108）
-                    using (var c = db.CreateCommand())
-                    {
-                        c.CommandText = "UPDATE colony_zones SET closed_until = $u WHERE planet = $p AND number = $n";
-                        c.Parameters.AddWithValue("$u", Clock().AddHours(ColonyWorld.PvpClosedHours).ToString("o", CultureInfo.InvariantCulture));
-                        c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number);
-                        c.ExecuteNonQuery();
-                    }
-                    WriteKept(slot, new ZoneKeeps());
-                    if (dismantled != null)
-                    {
-                        if (dismantled.Length != materialCount) throw new ArgumentException("materials come as " + materialCount + " counts, got " + dismantled.Length);
-                        var old = Read(z.Owner, ZoneId.None);
-                        for (int k = 0; k < dismantled.Length; k++) { if (dismantled[k] < 0) throw new ArgumentException("cannot refund a negative amount"); old.Materials[k] += dismantled[k]; }
-                        Write(old);
-                    }
+                    WriteKept(slot, new ZoneKeeps());   // 留在产区上的机器人和载具拆掉（TPL-R96、R97）
+                    if (dismantled != null) AddMaterials(z.Owner, dismantled);   // 素材还进原主人的仓库
                 }
                 return z.Owner;
             });
-        }
-
-        string SinceOf(ZoneId slot)
-        {
-            using (var c = db.CreateCommand())
-            {
-                c.CommandText = "SELECT since FROM colony_zones WHERE planet = $p AND number = $s";
-                c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$s", slot.Number);
-                return (string)c.ExecuteScalar();
-            }
         }
 
         /// <summary>
@@ -236,6 +232,58 @@ namespace StarStaker.Telemetry
                     }
                 return 0;
             });
+        }
+
+        /// <summary>
+        /// 游历里随地拼出来的车（STN-R93、R94.1“存进这个产区的停车场”）：加在这一号产区留着的车的最后；已经有 max 台就先去掉最早的那一台
+        /// （和对局里第 17 台挤掉最早的一样，TPL-R47；游历里那台的素材不退——游历不带仓库）。别的（机器人、车位上停哪一台）不动。
+        /// </summary>
+        public void KeepVehicle(ZoneId slot, string vehicle, int max)
+        {
+            if (string.IsNullOrEmpty(vehicle)) throw new ArgumentException("a kept vehicle needs its blueprint");
+            Atomic(() =>
+            {
+                var seqs = new List<long>(); long last = -1;
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "SELECT seq, kind FROM zone_keeps WHERE planet = $p AND number = $n ORDER BY seq";
+                    c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number);
+                    using (var rd = c.ExecuteReader()) while (rd.Read()) { long s = rd.GetInt64(0); last = Math.Max(last, s); string kind = rd.GetString(1); if (kind != KeptRobot && kind != KeptRobotShown) seqs.Add(s); }
+                }
+                for (int k = 0; k + max <= seqs.Count; k++)
+                    using (var c = db.CreateCommand())
+                    {
+                        c.CommandText = "DELETE FROM zone_keeps WHERE planet = $p AND number = $n AND seq = $s";
+                        c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number); c.Parameters.AddWithValue("$s", seqs[k]);
+                        c.ExecuteNonQuery();
+                    }
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "INSERT INTO zone_keeps (planet, number, seq, kind, what) VALUES ($p, $n, $s, $k, $w)";
+                    c.Parameters.AddWithValue("$p", slot.PlanetName); c.Parameters.AddWithValue("$n", slot.Number); c.Parameters.AddWithValue("$s", last + 1);
+                    c.Parameters.AddWithValue("$k", KeptVehicle); c.Parameters.AddWithValue("$w", vehicle);
+                    c.ExecuteNonQuery();
+                }
+                return 0;
+            });
+        }
+
+        /// <summary>
+        /// 从 player 的仓库一次扣 cost（游历里随地拼的车变成车时，STN-R93.2）。够就扣、返回 null；哪一样不够返回原因，什么都不扣。
+        /// </summary>
+        public string TakeMaterials(string player, int[] cost, string[] names)
+        {
+            string why = null;
+            Change(player, z =>
+            {
+                if (cost.Length != z.Materials.Length) throw new ArgumentException("materials come as " + z.Materials.Length + " counts, got " + cost.Length);
+                var need = new List<string>();
+                for (int m = 0; m < cost.Length; m++) { if (cost[m] < 0) throw new ArgumentException("cannot take a negative amount"); if (z.Materials[m] < cost[m]) need.Add((cost[m] - z.Materials[m]) + " more " + (names != null && m < names.Length ? names[m] : "material " + m)); }
+                if (need.Count > 0) { why = "not enough materials in your warehouse: " + string.Join(", ", need.ToArray()); return false; }
+                for (int m = 0; m < cost.Length; m++) z.Materials[m] -= cost[m];
+                return true;
+            });
+            return why;
         }
 
         const string KeptRobot = "robot", KeptVehicle = "vehicle", KeptShownDriven = "vehicle-shown-driven", KeptShownBuilt = "vehicle-shown-built", KeptRobotShown = "robot-shown";

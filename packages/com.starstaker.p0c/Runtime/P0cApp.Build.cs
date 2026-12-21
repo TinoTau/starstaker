@@ -30,7 +30,7 @@ namespace StarStaker.P0c
         bool buildDemolish; int buildTarget = -1; bool buildRemoveTap;   // 拆除状态：正指着第几栋（-1：没指着）
         int buildRobot = -1;   // 正在摆机器人：这一局能出的第几种（-1：不在摆）。和摆建筑同一套虚影、同一组按钮（5e，TPL-R33“用虚影摆放”）
         /// <summary>正在放或正在拆：这时左键是放下、拆掉，不是开火。</summary>
-        bool BuildBusy { get { return BuildOn && (buildPiece != null || buildDemolish || buildRobot >= 0); } }
+        bool BuildBusy { get { return (BuildOn && (buildPiece != null || buildDemolish || buildRobot >= 0)) || groundPlacer != null; } }   // 在产区里对着地面摆蓝图也算（P0cApp.ZonePlace.cs）：左键是钉住，不出手
 
         bool BuildOn { get { return core.Rules != null && core.Rules.Pve.Active && core.Rules.Pve.Warehouse /* 产区 PvP 没有仓库：不能建造、不能摆机器人（TPL-R34） */ && core.Entity >= 0 && core.Terrain != null; } }   // 所有 PvE 对局：仓库带进来了，能摆机器人（TPL-R34）
         /// <summary>这一局能当场摆建筑、拆建筑（只有占领无主产区，TPL-R16）。</summary>
@@ -59,7 +59,7 @@ namespace StarStaker.P0c
             {
                 string id = f[0];
                 if (buildBp.ContainsKey(id)) continue;
-                yield return Http("GET", "/forts/" + id + "?" + IdentityQuery(), text =>
+                yield return Http("GET", "/forts/" + id + "?", text =>
                 {
                     var bp = Blueprint.Parse(text); var rows = new List<BuildRow>();
                     int n = BuildPiece.Count(bp);
@@ -243,6 +243,9 @@ namespace StarStaker.P0c
         /// </summary>
         static Rect BarButton(float w, int i, int n) { const float bw = 124f, gap = 14f; float x0 = w * 0.5f - (n * bw + (n - 1) * gap) * 0.5f; return new Rect(x0 + i * (bw + gap), 92f, bw, 40f); }
 
+        /// <summary>顶部正中那一块下面有没有“兑换建筑”“拆除建筑”（或“摆机器人”）那一排按钮：指挥室的提示接在它下面（P0cApp.Menu.cs）。</summary>
+        bool BuildButtonsShown { get { return BuildOn && !buildDemolish && !buildPanel && !gearOpen; } }
+
         void BuildHud(float w, float h)
         {
             if (!BuildOn) return;
@@ -283,9 +286,11 @@ namespace StarStaker.P0c
             {
                 // 两个按钮一直在屏幕上，随时能点（TPL-R30、R31）：兑换建筑、拆除建筑
                 if (gearOpen) return;
-                if (!BuildForts) { if (GUI.Button(new Rect(w * 0.5f - 80f, 70f, 160f, 34f), T("robots", "摆机器人"))) BuildPanelToggle(); return; }   // 别的 PvE 对局：只有机器人
-                if (GUI.Button(new Rect(w * 0.5f - 166f, 70f, 160f, 34f), T("build", "兑换建筑"))) BuildPanelToggle();
-                if (GUI.Button(new Rect(w * 0.5f + 6f, 70f, 160f, 34f), T("take down", "拆除建筑"))) { buildDemolish = true; buildTarget = -1; buildMsg = ""; }
+                // 接在顶部正中那一块下面、不比那一列宽（Unity 查看 r564：Game 视图窄的时候夹在左上、右上两块面板中间被压着）
+                float by = topColumnBottom + 4f, bw = Mathf.Min(160f, (TopColumnW(w) - 12f) * 0.5f);
+                if (!BuildForts) { if (GUI.Button(new Rect(w * 0.5f - bw * 0.5f, by, bw, 34f), T("robots", "摆机器人"))) BuildPanelToggle(); return; }   // 别的 PvE 对局：只有机器人
+                if (GUI.Button(new Rect(w * 0.5f - bw - 6f, by, bw, 34f), T("build", "兑换建筑"))) BuildPanelToggle();
+                if (GUI.Button(new Rect(w * 0.5f + 6f, by, bw, 34f), T("take down", "拆除建筑"))) { buildDemolish = true; buildTarget = -1; buildMsg = ""; }
                 return;
             }
             var r = new Rect(w * 0.5f - 280f, 90f, 560f, Mathf.Min(520f, h - 170f));

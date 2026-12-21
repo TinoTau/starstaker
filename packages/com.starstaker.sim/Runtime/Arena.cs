@@ -47,10 +47,6 @@ namespace StarStaker.Sim
         }
 
         /// <summary>
-        /// 加入一个阵营的空席位（ARE-02：有空位即可加入，不强制人数平衡）。faction 为 -1 时进人少的一方。
-        /// 返回实体编号；没有空位返回 -1。
-        /// </summary>
-        /// <summary>
         /// 坐船来的玩家自己挑的落点（STN-R50、R51）：按实体记，各有各的船。没挑的不在这张表里，船停在产区自动定的那一处。
         /// 入场前记下（JoinPlayer 带落点的那个），离场时清掉。
         /// </summary>
@@ -65,6 +61,10 @@ namespace StarStaker.Sim
         }
 
         /// <summary>坐船入场、自己挑了落点（产区里的坐标）。别的和 JoinPlayer(faction, unit) 一样。</summary>
+        /// <summary>
+        /// 加入一个阵营的空席位（ARE-02：有空位即可加入，不强制人数平衡）。faction 为 -1 时进人少的一方。
+        /// 返回实体编号；没有空位返回 -1。
+        /// </summary>
         public int JoinPlayer(int faction, int unit, Vec2 arrive)
         {
             joinPick = arrive; joinPicked = true;
@@ -128,6 +128,7 @@ namespace StarStaker.Sim
             E[i].Golden = false; prevRoundGolden[i] = false;
             inCount[SlotOf[i]] = 0;
             ForgetPayer(SlotOf[i]);   // 他付的机器人、车不再按这个席位退（会换人）
+            ForgetSeatLevels(SlotOf[i]);   // 对手档案定的肉鸽起始等级是给这个人的，不留给下一个坐这个席位的人（OpponentProfile.cs）
             Emit(MatchEventType.Left, i, 0, E[i].M.Pos);
             if (Rules.RoundSec > 0f) UpdateGolden();
         }

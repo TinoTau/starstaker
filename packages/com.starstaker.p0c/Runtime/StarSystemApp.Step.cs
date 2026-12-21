@@ -37,13 +37,14 @@ namespace StarStaker.P0c
                 case Mode.Space: SpaceStep(kb, md, dt); break;
                 case Mode.Orbit: OrbitStep(kb, md); break;
                 case Mode.Low: LowStep(kb, md, dt); if (this == null || mode != Mode.Low && mode != Mode.Orbit) return; break;
+                case Mode.Cruise: CruiseStep(dt); break;   // 自动飞去好友的最佳产区（StarSystemApp.Cruise.cs）
                 case Mode.Warp:
                     phaseT += dt;
                     if (phaseT >= WarpTime) Arrive(warpTarget);
                     break;
                 case Mode.TransitDown:
                     phaseT += dt;
-                    if (phaseT >= TransitTime) EnterZone();
+                    if (phaseT >= TransitTime && !landHeld) EnterZone();
                     break;
                 case Mode.TransitUp:
                     phaseT += dt;
@@ -187,7 +188,7 @@ namespace StarStaker.P0c
         /// <summary>降落到云层为止：地面上的产区在正式的对局里玩（PvE 对局、产区闲逛）。原来这里接的单机产区原型 ZoneTestApp 已删除（2026-12-15，代码规范“已知的违反项”）。</summary>
         void EnterZone()
         {
-            if (Hosted && OnLand != null) { OnLand(bodies[orbitBody].IdOf(selZone)); return; }   // 由游戏接手：连到这一号产区（游戏随后把这个场景收掉）
+            if (Hosted && OnLand != null) { landHeld = HoldAfterLand; OnLand(bodies[orbitBody].IdOf(selZone)); return; }   // HoldAfterLand：停在云层那一处等游戏收（StarSystemApp.Cruise.cs）   // 由游戏接手：连到这一号产区（游戏随后把这个场景收掉）
             SetupSpaceCamera();
             mode = Mode.TransitUp; phaseT = 0f;
             Say("the zone itself is played in the game (PvE match / zone visit); back to orbit");
@@ -197,6 +198,7 @@ namespace StarStaker.P0c
         {
             Vector3 lightFrom;
             if (mode == Mode.Low) { LowCamera(); lightFrom = bodies[orbitBody].Pos; }
+            else if (mode == Mode.Cruise) { CruiseCamera(); lightFrom = shipPos; }
             else if (mode == Mode.Space || mode == Mode.Warp)
             {
                 var rot = Quaternion.Euler(pitch, yaw, 0f);

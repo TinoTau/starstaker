@@ -16,9 +16,10 @@ namespace StarStaker.Sim
         public string Enhance = "";
         /// <summary>强化机器人的肉鸽维度（0 范围、1 速度、2 追踪；没有强化是 -1）和随机到的主武器（武器的名字；没有强化是空）。</summary>
         public int Rog = -1; public string Weapon = "";
-        /// <summary>带着几个修理包（一个给一次原地复活）；还有没有使用资格（修理包用完又被打掉的要局外维修）。</summary>
         /// <summary>这一局带没带修理包（0 或 1）：修理包平时放在仓库里，开局前的准备阶段装到机器人身上（TPL-R102）；不存在机器人这一行里。</summary>
-        public int Kits; public bool Usable = true;
+        public int Kits;
+        /// <summary>还有没有使用资格（没带修理包、或者修过一次又被打掉的要局外维修）。</summary>
+        public bool Usable = true;
         /// <summary>强化时用掉的是哪种首领部位材料（素材的序号；没强化是 -1）：拆解时退的就是它（TPL-R102）。</summary>
         public int Part = -1;
         public bool Enhanced { get { return Enhance.Length > 0; } }
@@ -42,7 +43,7 @@ namespace StarStaker.Sim
         public const int StackMax = 100;         // 仓库里一堆最多几台（TPL-R104“最高堆叠100个”）
         public const int EnhancePoints = 15;    // 强化的点数（TPL-R92）
         public const int EnhanceAttrMax = 10;   // 单项上限
-        public const float ReviveSec = 10f;      // 用一个修理包原地修多久（这段时间是掩体）   // 拆解退回花在它身上的素材的几成（TPL-R101“部分素材返还”）
+        public const float ReviveSec = 10f;      // 用一个修理包原地修多久（这段时间是掩体）
 
         /// <summary>首领部位破坏后掉的材料（强化素材，TPL-R91）：六种里任意一种都行。</summary>
         public static bool IsPartMaterial(int material) { return material >= MatchRuleSet.MatCrest && material <= MatchRuleSet.MatTail; }
@@ -72,12 +73,7 @@ namespace StarStaker.Sim
         public static void RollEnhance(ForgedRobot r, Rng rng)
         {
             var points = new int[Attrs.Length];
-            for (int left = EnhancePoints; left > 0; )
-            {
-                int k = rng.Range(0, Attrs.Length);
-                if (points[k] >= EnhanceAttrMax) continue;
-                points[k]++; left--;
-            }
+            GearForge.Scatter(EnhancePoints, points, EnhanceAttrMax, rng);
             var parts = new List<string>();
             for (int k = 0; k < points.Length; k++) if (points[k] > 0) parts.Add(attrKeys[k] + points[k]);
             r.Enhance = string.Join("+", parts.ToArray());
@@ -110,6 +106,18 @@ namespace StarStaker.Sim
             }
             if (total > EnhancePoints) throw new ArgumentException("robot enhancement spends " + total + " points; the most is " + EnhancePoints);
             return row;
+        }
+
+        // ---- 编队（TPL-R138“记在服务器，玩家的常用编队，允许记录10套编队，允许改编队名字”）：一套编队是排进运兵舱的名单加上哪几台装修理包
+        public const int FormationCount = 10;      // 一个人存几套
+        public const int FormationRobots = 100;    // 一套最多几个位置：10 个运兵舱、每舱 10 台（PodRules 的 TotalUnits）
+        public const int FormationNameMax = 16;    // 名字最多几个字（占位）
+        /// <summary>编队的名字合不合规：可以空着（界面上写“编队 N”），最多 FormationNameMax 个字，不能有换行之类的控制字符。不合规报错。</summary>
+        public static void CheckFormationName(string name)
+        {
+            if (name == null) throw new ArgumentException("a formation needs a name (it may be empty)");
+            if (name.Length > FormationNameMax) throw new ArgumentException("a formation name has at most " + FormationNameMax + " characters");
+            foreach (char ch in name) if (char.IsControl(ch)) throw new ArgumentException("a formation name cannot hold line breaks or other control characters");
         }
 
         /// <summary>这台机器人在对局里是哪个单位：没强化的就是它的兵种；强化的是“兵种+主武器”（AddWeaponUnits 加的）。</summary>

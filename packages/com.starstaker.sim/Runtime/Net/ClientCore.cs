@@ -39,6 +39,7 @@ namespace StarStaker.Sim.Net
         public float Size;               // 体型倍数（1 为正常；被肉鸽范围 6 级缩小时小于 1）
         public bool Staggered; public bool Windup; // 正在发射激光；BeamTarget 为 -1 表示没照到人
         public bool Chute, RocketUp, RocketDash, NoPower;   // 打着降落伞、火箭跳正往上冲、火箭冲刺当中、开着的车断了电（ARC-R289：画别人的车）
+        public Lay Lay;   // 车的倒向（STN-R96：别人的车、停着的车翻倒着）
     }
 
     public struct RemoteProjectile { public int Id, Room, Weapon, Owner; public Vec2 Pos; public float Y; public float Angle; }
@@ -67,8 +68,22 @@ namespace StarStaker.Sim.Net
         // ---- 装备（SGear）----
         public int BagSeq;                         // 每收到一次“背包变了”加一
         public int PackUsed, PackSlots;            // 背包用了几格、一共几格（EQP-65）
-        public int[] PackGear = new int[0];        // 这一局捡到、放在背包里的装备：装备清单里的序号，每件一项
-        public string[] Inventory = new string[0]; // 仓库里的装备，每件一段文本（Loadout.cs 的写法）
+        public string[] PackGear = new string[0];  // 背包里带着的装备（捡到的、从仓库拿出来的、试验箱领的临时装备）：每件一段文本
+        public bool[] PackTemp = new bool[0];      // 和 PackGear 一一对应：这一件是不是试验箱领的临时装备（v132）
+        public string[] Inventory = new string[0]; // 仓库和背包里的装备，每件一段文本（Loadout.cs 的写法）；背包里的那几件也在 PackGear 里
+        readonly System.Collections.Generic.Dictionary<int, string> gearDefs = new System.Collections.Generic.Dictionary<int, string>();
+        /// <summary>在场玩家的昵称（SNames，TPL-R177）：实体编号 → 昵称；没登录的（代打）不在里面。</summary>
+        public readonly System.Collections.Generic.Dictionary<int, string> Names = new System.Collections.Generic.Dictionary<int, string>();
+        /// <summary>服务器发来、界面还没取走的好友提示（SNotice，STN-R63）：种类（Proto.Notice*）、说的是谁。界面取走后清掉。</summary>
+        public readonly System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<byte, string>> Notices = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<byte, string>>();
+        /// <summary>这个实体的昵称；不是登录的玩家是 null。</summary>
+        public string NameOf(int entity) { string n; return Names.TryGetValue(entity, out n) ? n : null; }
+        /// <summary>这一局装备表里第 item 件的文本（地上的装备、事件里的装备都是序号）：清单上的两端都有；清单之外的要等服务器发来定义（SGearDef），还没到返回 null。</summary>
+        public string GearText(int item)
+        {
+            string text;
+            return Rules == null || item < 0 ? null : item < Rules.Equip.Catalogue.Length ? Rules.Equip.Catalogue[item] : gearDefs.TryGetValue(item, out text) ? text : null;
+        }
         public string Worn = "";          // 此刻穿着的整身装备的文本；空：没有穿过具体的装备
         public WearResult GearResult; public string GearReason = ""; // 最近一次换装的结果与原因
         public int GearSeq;              // 每收到一次回执加一（界面据此刷新）

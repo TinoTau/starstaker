@@ -2,6 +2,7 @@
 // 每栋建筑只回答一个问题：现在工作吗（FortBuildingWorking）。不工作的原因是并列的几个标记（BuildingDown），谁设谁清：
 //   Destroyed    被打成废墟（ARC-R09：功能一起停摆）
 //   Unpowered    电不够，按先后被断开（恢复供电后自动恢复）
+//   SwitchedOff  地主在产区的供电计划里把它关了（STN-R67 第 3 步，ZonePower.cs）：不用电、不工作；同时带着 Unpowered（没电的后果一样：传送门不能用、浮空的落地）
 //   Infiltrated  内部空间被渗透（ARC-R12：无限持续，这一局不恢复）。渗透的玩法在 A5；这里只有状态与它的后果。
 //                ARC-R56（用户 2026-12-12 07:29）：被渗透的建筑仍在运行、照样占电，只是不产出结果——炮台不开火、车间不出机器人、能源设施完全不发电
 // 武器、车间只读“工作吗”，不关心原因。
@@ -20,7 +21,7 @@ namespace StarStaker.Sim
     public enum PowerClass { Portal = 0, Hover = 1, Move = 2, WallWeapon = 3, Workshop = 4, Other = 5, Vehicle = 6 }
 
     [Flags]
-    public enum BuildingDown : byte { None = 0, Destroyed = 1, Unpowered = 2, Infiltrated = 4, Constructing = 8 }   // Constructing：当场建造还没建成（TPL-R15，FortBuild.cs）
+    public enum BuildingDown : byte { None = 0, Destroyed = 1, Unpowered = 2, Infiltrated = 4, Constructing = 8, SwitchedOff = 16 }   // Constructing：当场建造还没建成（TPL-R15，FortBuild.cs）
 
     public sealed partial class Simulation
     {
@@ -54,6 +55,24 @@ namespace StarStaker.Sim
             StepFortPower();
         }
 
+        // 产区的供电计划对到这一座的每栋建筑上（ZonePower.cs）：关着的、排过先后的（按先后）。堡垒换了一座（当场建造、地主换了）就重对一遍
+        bool[] powerOff = new bool[0], powerRanked = new bool[0]; int[] powerOrder = new int[0]; Baked powerPlanFor;
+        void ResolvePowerPlan()
+        {
+            if (ReferenceEquals(powerPlanFor, Terrain.Fort) && powerOff.Length == FortDown.Length) return;
+            powerPlanFor = Terrain.Fort; int n = FortDown.Length;
+            powerOff = new bool[n]; powerRanked = new bool[n]; powerOrder = new int[0];
+            string text = Rules.Pve.Fort.PowerPlan;
+            if (n == 0 || string.IsNullOrEmpty(text)) return;
+            PowerEntry[] plan;
+            try { plan = ZonePower.Parse(text); } catch (FormatException e) { throw new ArgumentException("Pve.Fort.PowerPlan: " + e.Message); }
+            var rank = new int[n];
+            ZonePower.Resolve(Terrain.Fort, plan, rank, powerOff);
+            for (int b = 0; b < n; b++) if (Terrain.FortBuildingIsNative(b)) { rank[b] = 0; powerOff[b] = false; }   // 土著的建筑不归地主的计划管
+            powerOrder = ZonePower.Ranked(rank);
+            foreach (int b in powerOrder) powerRanked[b] = true;
+        }
+
         void InitFortPower()
         {
             FortDown = new BuildingDown[Terrain.FortBuildings];
@@ -65,10 +84,10 @@ namespace StarStaker.Sim
         float PowerWanted(int b, out PowerClass cls)
         {
             cls = PowerClass.Other;
-            if ((FortDown[b] & (BuildingDown.Destroyed | BuildingDown.Constructing)) != 0) return 0f;   // 还在建的不用电（第二十七节第 2 条；审查 D5）
+            if ((FortDown[b] & (BuildingDown.Destroyed | BuildingDown.Constructing | BuildingDown.SwitchedOff)) != 0) return 0f;   // 还在建的不用电（第二十七节第 2 条；审查 D5）
             float want = BuildingPower(Terrain.Fort, b, Rules, out cls);
             // 指挥室（ARC-R366）：只有复活点时不耗电；有传送门时按绑了载具的扇数耗电，排在最前（ARC-R38、R54）
-            if (b == Terrain.CommandBuilding) { int bound = PortalsBound(); if (bound > 0) { cls = PowerClass.Portal; want += bound * Rules.Pve.Fort.Command.PortalPower; } }
+            if (Terrain.IsCommandBuilding(b)) { int bound = PortalsBound(); if (bound > 0) { cls = PowerClass.Portal; want += bound * Rules.Pve.Fort.Command.PortalPower; } }
             return want;
         }
 
@@ -117,20 +136,36 @@ namespace StarStaker.Sim
             int n = FortDown.Length;
             if (n == 0) return;
             var f = Rules.Pve.Fort;
+            ResolvePowerPlan();
             // 两张网（TPL-R55、R57 第 2 条）：土著的建筑只吃土著的能源（网 1），守方玩家的只吃自己的（网 0）；开着的载具在玩家那张网上
             float supply = 0f, demand = 0f, nativeSupply = 0f;
             for (int b = 0; b < n; b++)
             {
-                FortDown[b] &= ~(BuildingDown.Destroyed | BuildingDown.Unpowered);
+                FortDown[b] &= ~(BuildingDown.Destroyed | BuildingDown.Unpowered | BuildingDown.SwitchedOff);
                 if (!Terrain.FortBuildingAlive(b)) FortDown[b] |= BuildingDown.Destroyed;
+                if (powerOff[b]) FortDown[b] |= BuildingDown.SwitchedOff | BuildingDown.Unpowered;   // 地主关着的：不发电、不用电、不工作
                 if (Terrain.Fort.Units[b].Kind == FacilityKind.Energy && FortDown[b] == BuildingDown.None) { if (Terrain.FortBuildingIsNative(b)) nativeSupply += f.EnergyOutput; else supply += f.EnergyOutput; }
             }
             float left = supply, nativeLeft = nativeSupply; bool cut = false, nativeCut = false;
+            // 地主排过先后的（供电计划）：照排的一栋一栋给，不分级；每栋先给它的浮空组件、再给它自己。没排过的在后面照级别给
+            for (int k = 0; k < powerOrder.Length; k++)
+            {
+                int b = powerOrder[k]; PowerClass cls;
+                for (int part = 0; part < 2; part++)
+                {
+                    float want = part == 0 ? ((FortDown[b] & (BuildingDown.Destroyed | BuildingDown.SwitchedOff)) != 0 ? 0f : FloatPowerNow(b)) : PowerWanted(b, out cls);
+                    if (want <= 0f) continue;
+                    demand += want;
+                    if (!cut && want <= left) { left -= want; continue; }
+                    cut = true; FortDown[b] |= BuildingDown.Unpowered;
+                }
+            }
             for (int c = 0; c <= (int)PowerClass.Other; c++)
                 for (int b = 0; b < n; b++)
                 {
+                    if (powerRanked[b]) continue;
                     PowerClass cls; float want = PowerWanted(b, out cls);
-                    if (c == (int)PowerClass.Hover) { want = (FortDown[b] & BuildingDown.Destroyed) != 0 ? 0f : FloatPowerNow(b); cls = PowerClass.Hover; }
+                    if (c == (int)PowerClass.Hover) { want = (FortDown[b] & (BuildingDown.Destroyed | BuildingDown.SwitchedOff)) != 0 ? 0f : FloatPowerNow(b); cls = PowerClass.Hover; }
                     if (want <= 0f || (int)cls != c) continue;
                     if (Terrain.FortBuildingIsNative(b))
                     {

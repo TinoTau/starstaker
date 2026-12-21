@@ -10,15 +10,15 @@ namespace StarStaker.P0c
     public sealed partial class LeisureApp
     {
         // ---- 庭院：撸猫（NPC-55）
-        void GardenStep(Keyboard kb, float dt)
+        void GardenStep(float dt)
         {
             if (!petting)
             {
-                if (kb.spaceKey.wasPressedThisFrame) { petting = true; strokes = 0; lastDir = 0; catMood = 0; strokeLeft = StrokeTime; note = ""; staffLine = ""; }
+                if (pad.Ok) { petting = true; strokes = 0; lastDir = 0; catMood = 0; strokeLeft = StrokeTime; note = ""; staffLine = ""; }
                 return;
             }
             strokeLeft -= dt;
-            int dir = kb.aKey.wasPressedThisFrame ? 1 : kb.dKey.wasPressedThisFrame ? 2 : 0;
+            int dir = pad.Left ? 1 : pad.Right ? 2 : 0;   // ← 向前撸，→ 向后撸
             bool fail = strokeLeft <= 0f;
             if (dir != 0)
             {
@@ -44,9 +44,9 @@ namespace StarStaker.P0c
         }
 
         // ---- 神龛：抽签（NPC-56）
-        void ShrineStep(Keyboard kb)
+        void ShrineStep()
         {
-            if (!kb.spaceKey.wasPressedThisFrame) return;
+            if (!pad.Ok) return;
             if (now < fortuneNextAt) { note = "刚抽过，再等 " + (fortuneNextAt - now).ToString("0") + " 秒"; return; }
             double r = rng.NextDouble();
             luck = r < 0.10 ? -2 : r < 0.35 ? -1 : r < 0.65 ? 0 : r < 0.90 ? 1 : 2; // 概率为占位
@@ -56,11 +56,11 @@ namespace StarStaker.P0c
         }
 
         // ---- 黑市：鉴宝（NPC-57）
-        void MarketStep(Keyboard kb, float dt)
+        void MarketStep(float dt)
         {
             if (!appraising)
             {
-                if (!kb.spaceKey.wasPressedThisFrame) return;
+                if (!pad.Ok) return;
                 string[] sym = { "龙", "凤", "云", "莲", "山", "月", "鹤", "鱼" };
                 for (int i = 0; i < 6; i++) { catalog[i] = sym[rng.Next(sym.Length)] + (1 + rng.Next(9)); item[i] = catalog[i]; }
                 diff = -1;
@@ -72,14 +72,16 @@ namespace StarStaker.P0c
                     do { other = sym[rng.Next(sym.Length)] + (1 + rng.Next(9)); } while (other == catalog[diff]);
                     item[diff] = other;
                 }
-                appraising = true; appraiseLeft = AppraiseTime + 2f * luck; note = ""; staffLine = "";
+                appraising = true; appraiseLeft = AppraiseTime + 2f * luck; note = ""; staffLine = ""; marketSel = 0;
                 return;
             }
             appraiseLeft -= dt;
+            // ←、→ 在 6 处和最后一格“真品”之间挑，“确定”定下来（原来是 1 到 6 和 G）
+            if (pad.Left) marketSel = (marketSel + MarketChoices - 1) % MarketChoices;
+            if (pad.Right) marketSel = (marketSel + 1) % MarketChoices;
             int pick = -2;
-            if (kb.digit1Key.wasPressedThisFrame) pick = 0; if (kb.digit2Key.wasPressedThisFrame) pick = 1; if (kb.digit3Key.wasPressedThisFrame) pick = 2;
-            if (kb.digit4Key.wasPressedThisFrame) pick = 3; if (kb.digit5Key.wasPressedThisFrame) pick = 4; if (kb.digit6Key.wasPressedThisFrame) pick = 5;
-            if (kb.gKey.wasPressedThisFrame || appraiseLeft <= 0f) pick = -1; // 找不到不同处，就鉴定为真
+            if (pad.Ok) pick = marketSel == MarketChoices - 1 ? -1 : marketSel;
+            if (appraiseLeft <= 0f) pick = -1; // 时间到，就鉴定为真
             if (pick == -2) return;
             appraising = false;
             bool right = pick == diff;
@@ -90,16 +92,22 @@ namespace StarStaker.P0c
         }
 
         // ---- 电影院：敲扰民观众（NPC-61）。玩家坐最后一排，前排有人扰民时头上出现标志，用锤子敲他
-        void CinemaStep(Keyboard kb, float dt)
+        void CinemaStep(float dt)
         {
             if (!showing)
             {
-                if (!kb.spaceKey.wasPressedThisFrame) return;
+                if (!pad.Ok) return;
                 showing = true; showT = 0f; nextNuisance = 1f; nextNormal = 2.5f; hammerBanUntil = 0f; hits = 0; wrong = 0; missed = 0; note = ""; staffLine = "";
                 for (int i = 0; i < seatKind.Length; i++) { seatKind[i] = -1; seatBonk[i] = -100f; seatNormal[i] = -1; }
                 return;
             }
             showT += dt;
+            // 方向键挪框、“确定”敲框里那位（手柄、键盘、触屏都能玩；鼠标照旧直接点）
+            int row = cineSel / Cols, col = cineSel % Cols;
+            if (pad.Left) col = (col + Cols - 1) % Cols; if (pad.Right) col = (col + 1) % Cols;
+            if (pad.Up) row = (row + 1) % Rows; if (pad.Down) row = (row + Rows - 1) % Rows;
+            cineSel = row * Cols + col;
+            if (pad.Ok && showT >= hammerBanUntil) Bonk(cineSel);
             for (int i = 0; i < seatNormal.Length; i++) if (seatNormal[i] >= 0 && showT > normalUntil[i]) seatNormal[i] = -1;
             if (showT >= nextNormal)
             {
@@ -236,13 +244,13 @@ namespace StarStaker.P0c
             int g = Cinema;
             GUI.color = new Color(0f, 0f, 0f, 0.55f); GUI.DrawTexture(new Rect(8f, 8f, 760f, showing ? 56f : 122f), Texture2D.whiteTexture); GUI.color = Color.white;
             float y = 12f;
-            Line(ref y, "<b>" + Venue[g] + "：" + Game[g] + "</b>   战绩 " + wins[g] + " 胜 " + losses[g] + " 负" + (Title(g) != null ? "   称号：" + Title(g) : "") + "      Q 离开");
+            Line(ref y, "<b>" + Venue[g] + "：" + Game[g] + "</b>   战绩 " + wins[g] + " 胜 " + losses[g] + " 负" + (Title(g) != null ? "   称号：" + Title(g) : "") + "      “返回”离开");
             if (!showing)
             {
                 if (staffLine.Length > 0) { GUI.color = new Color(0.75f, 0.95f, 1f); Line(ref y, staffLine); GUI.color = Color.white; }
-                Line(ref y, "你坐在最后一排。前排有人扰民就用鼠标点他，一锤子敲下去；被前面的人挡住的，你看不见也敲不到。");
+                Line(ref y, "你坐在最后一排。前排有人扰民就用鼠标点他（或者方向键挪黄框、按“确定”），一锤子敲下去；被前面的人挡住的，你看不见也敲不到。");
                 Line(ref y, "扰民：喧哗 ♪!!、看手机（亮光）、站起来挡人、小孩哭闹、打呼噜 Zzz。哈哈笑、咳嗽、挪身子是正常的，敲错禁敲 3 秒。");
-                Line(ref y, "空格开场，" + ShowTime.ToString("0") + " 秒内敲中 " + WinHits + " 个算赢。" + (hasFortune ? "   签运 " + Fortune[luck + 2] + "：扰民的人露头时间" + (luck > 0 ? "延长 " : luck < 0 ? "缩短 " : "不变 ") + (Mathf.Abs(luck) * 0.2f).ToString("0.0") + " 秒" : ""));
+                Line(ref y, "“确定”开场，" + ShowTime.ToString("0") + " 秒内敲中 " + WinHits + " 个算赢。" + (hasFortune ? "   签运 " + Fortune[luck + 2] + "：扰民的人露头时间" + (luck > 0 ? "延长 " : luck < 0 ? "缩短 " : "不变 ") + (Mathf.Abs(luck) * 0.2f).ToString("0.0") + " 秒" : ""));
                 return;
             }
             Line(ref y, "剩 " + Mathf.Max(0f, ShowTime - showT).ToString("0") + " 秒      敲中 " + hits + " / " + WinHits + "   敲错 " + wrong + "   漏掉 " + missed);
@@ -264,6 +272,21 @@ namespace StarStaker.P0c
                 GUI.Label(new Rect(sp.x / s - 60f, (Screen.height - sp.y) / s - 14f, 120f, 26f), "<b>" + mark + "</b>", bubble);
             }
             GUI.color = Color.white;
+            // 方向键框住的那个座位：头上画一个框（敲的时候锤子落在这里）
+            {
+                Vector3 bc, bs, hc, hs;
+                SeatBoxes(cineSel, out bc, out bs, out hc, out hs);
+                Vector3 sp = cam.WorldToScreenPoint(hc);
+                if (sp.z > 0f)
+                {
+                    var r = new Rect(sp.x / s - 22f, (Screen.height - sp.y) / s - 22f, 44f, 44f);
+                    GUI.color = new Color(1f, 0.85f, 0.2f, 0.9f);
+                    GUI.DrawTexture(new Rect(r.x, r.y, r.width, 3f), Texture2D.whiteTexture); GUI.DrawTexture(new Rect(r.x, r.yMax - 3f, r.width, 3f), Texture2D.whiteTexture);
+                    GUI.DrawTexture(new Rect(r.x, r.y, 3f, r.height), Texture2D.whiteTexture); GUI.DrawTexture(new Rect(r.xMax - 3f, r.y, 3f, r.height), Texture2D.whiteTexture);
+                    GUI.color = Color.white;
+                    if (pad.Ok) hammerPos = r.center;   // 这一帧用“确定”敲的：锤子落在框上
+                }
+            }
             var ev = Event.current;
             Vector2 mp = ev.mousePosition;
             bool banned = showT < hammerBanUntil;
@@ -273,18 +296,7 @@ namespace StarStaker.P0c
                 // 锤子敲到的是这条视线上最靠近你的那个人：前面的人挡着，就敲不到更前面的
                 Ray ray = cam.ScreenPointToRay(new Vector3(mp.x * s, Screen.height - mp.y * s, 0f));
                 int seat = FirstSeat(ray.origin, ray.direction, 60f, -1);
-                if (seat >= 0)
-                {
-                    int kind = seatKind[seat], normal = kind < 0 ? seatNormal[seat] : -1;
-                    seatBonk[seat] = now;
-                    if (kind >= 0) { hits++; seatKind[seat] = -1; note = "敲中：" + Nuisance[kind]; }
-                    else
-                    {
-                        // 敲错：禁敲 3 秒（NPC-66）
-                        wrong++; hammerBanUntil = showT + BanTime;
-                        note = (normal == 0 ? "人家只是笑了一下" : normal == 1 ? "人家只是咳嗽了一声" : normal == 2 ? "人家只是挪了挪身子" : "误伤了一位安静看电影的观众") + "：禁敲 3 秒";
-                    }
-                }
+                if (seat >= 0) Bonk(seat);
             }
             // 虚拟锤子：跟着鼠标，点一下砸下去
             bool swinging = now - hammerAt < 0.18f;
@@ -294,6 +306,17 @@ namespace StarStaker.P0c
             GUI.color = new Color(0.80f, 0.82f, 0.86f, fade); GUI.DrawTexture(new Rect(hp.x - 14f, hp.y - 20f - lift, 48f, 26f), Texture2D.whiteTexture);
             GUI.color = Color.white;
             if (banned) { GUI.color = new Color(1f, 0.4f, 0.35f); GUI.Label(new Rect(w * 0.5f - 330f, h - 150f, 660f, 30f), "<b>禁敲 " + (hammerBanUntil - showT).ToString("0.0") + " 秒</b>", big); GUI.color = Color.white; }
+        }
+
+        /// <summary>锤子敲在这个座位上（鼠标点的、方向键挪框后“确定”的）：扰民的算敲中；安静的人是误伤，禁敲 3 秒（NPC-66）。</summary>
+        void Bonk(int seat)
+        {
+            hammerAt = now;
+            int kind = seatKind[seat], normal = kind < 0 ? seatNormal[seat] : -1;
+            seatBonk[seat] = now;
+            if (kind >= 0) { hits++; seatKind[seat] = -1; note = "敲中：" + Nuisance[kind]; return; }
+            wrong++; hammerBanUntil = showT + BanTime;
+            note = (normal == 0 ? "人家只是笑了一下" : normal == 1 ? "人家只是咳嗽了一声" : normal == 2 ? "人家只是挪了挪身子" : "误伤了一位安静看电影的观众") + "：禁敲 3 秒";
         }
 
         // ---- 酒吧的画面：酒保、硬币、酒杯、呕吐

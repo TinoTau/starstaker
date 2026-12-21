@@ -109,7 +109,6 @@ namespace StarStaker.Sim.Tests
                 if (kind == StationRoomKind.Hangar && p.Solid) hangarSolid += 4f * p.HalfAlong * p.HalfBack;
                 Assert.True(Math.Abs(p.Along) + p.HalfAlong <= StationLayout.RoomLen * 0.5f - 1f, p.Name + " sticks out of its room along the ring");
                 Assert.True(Math.Abs(p.Back) + p.HalfBack <= StationLayout.RingWidth * 0.5f - 0.5f, p.Name + " sticks out of its room across the ring");
-                Assert.True(kind != StationRoomKind.Security && kind != StationRoomKind.Blueprint && kind != StationRoomKind.Leisure, p.Name);   // 新加的三间先空着（STN-R58）
                 if (p.Use != StationUse.None) Assert.True(p.Functional, p.Name);
             }
             foreach (var kind in new[] { StationRoomKind.Hangar, StationRoomKind.Hall, StationRoomKind.Bank, StationRoomKind.Auction, StationRoomKind.Bridge, StationRoomKind.Forge, StationRoomKind.RobotWorks })
@@ -125,6 +124,11 @@ namespace StarStaker.Sim.Tests
                     // 公共大厅：门洞正对着笼子的红门、蓝门，笼子里面有掩体（MAP-01），所以这一间只量门洞到笼门的那两段
                     bool hall = StationLayout.KindOf(ring, k) == StationRoomKind.Hall;
                     for (float d = -StationLayout.RoomLen * 0.5f; d <= StationLayout.RoomLen * 0.5f; d += 1f) if (!hall || Math.Abs(d) > StationLayout.CageSize * 0.5f) Assert.False(t.CircleBlocked(Terrain.MainRoom, c.X + d, c.Z, 0.4f), "door lane blocked in ring " + ring + " room " + k);
+                    // 门洞正对着的那一段（门洞有多宽就多宽）往房间里 12 米都不能有摆设：不然一进门就被堵住（r506：拍卖行的询价柜台堵过）
+                    foreach (float side in new[] { -1f, 1f })
+                        for (float d = 1f; d <= 12f; d += 1f)
+                            for (float z = -StationLayout.DoorHalf + 0.5f; z <= StationLayout.DoorHalf - 0.5f; z += 1f)
+                                Assert.False(t.CircleBlocked(Terrain.MainRoom, c.X + side * (StationLayout.RoomLen * 0.5f - 2f - d), c.Z + z, 0.4f), "something stands in front of a doorway in ring " + ring + " room " + k);
                     float toOther = ring == 0 ? 1f : -1f;
                     // 公共大厅的正中是八角笼（STN-R15）：那一间从笼子的围栏外面量起
                     float from = StationLayout.KindOf(ring, k) == StationRoomKind.Hall ? StationLayout.CageSize * 0.5f + 1.5f : 0f;
@@ -169,7 +173,99 @@ namespace StarStaker.Sim.Tests
                 var c = StationProps.All[i].Centre;
                 var at = new Vec2(c.X, c.Z - StationProps.All[i].HalfBack - 1f);   // 朝房间正中那一侧、离它的边 1 米
                 Assert.Equal(i, StationProps.UsableNear(at, StationProps.Reach));
+                Assert.True(new Simulation(MatchRuleSet.Create(StationLayout.Name)).Terrain.CircleBlocked(Terrain.MainRoom, c.X, c.Z, 0.4f), StationProps.All[i].Name + " should block the way");
             }
+        }
+
+        // TPL-R140、R141：三间新房间里各有能用的东西——蓝图试验场两头一台蓝图台（编辑）、一台试验台（测试），隔开至少 60 米；
+        // 内部世界安保测试房间一台挑战终端；休闲街一道入口。都是固定的功能物件、挡人
+        [Fact]
+        public void TheThreeNewRoomsHoldTheirWorkingObjects()
+        {
+            var want = new[] { StationUse.BlueprintEdit, StationUse.BlueprintTest, StationUse.Challenge, StationUse.Leisure };
+            var where = new[] { StationRoomKind.Blueprint, StationRoomKind.Blueprint, StationRoomKind.Security, StationRoomKind.Leisure };
+            var at = new Vec2[want.Length];
+            for (int w = 0; w < want.Length; w++)
+            {
+                int n = 0;
+                foreach (var p in StationProps.All)
+                    if (p.Use == want[w]) { n++; at[w] = p.Centre; Assert.Equal(where[w], StationLayout.KindOf(p.Ring, p.Room)); Assert.True(p.Functional && p.Solid); }
+                Assert.Equal(1, n);
+            }
+            Assert.True(Math.Abs(at[0].X - at[1].X) >= 60f, "the blueprint desk and the test rig stand at the two ends of the room");
+        }
+
+        // TPL-R141：进站可以指定出现在哪一间（从编辑器、内部关卡、休闲街回来，回到出去的那一间）；每一间的那个位置都在那一间里、没被挡住；不指定还是指挥室
+        [Fact]
+        public void APlayerCanArriveInANamedRoomInsteadOfTheBridge()
+        {
+            var s = new Simulation(MatchRuleSet.Create(StationLayout.Name));
+            foreach (StationRoomKind kind in Enum.GetValues(typeof(StationRoomKind)))
+            {
+                var p = StationLayout.EntryOf(kind); int ring, room;
+                Assert.True(StationLayout.RoomAt(p, out ring, out room)); Assert.Equal(kind, StationLayout.KindOf(ring, room));
+                Assert.False(s.Terrain.CircleBlocked(Terrain.MainRoom, p.X, p.Z, 1f), kind + " entry is blocked");
+            }
+            int a = s.JoinPlayer(StationLayout.Visitors, 0, StationLayout.EntryOf(StationRoomKind.Leisure)), b = s.JoinPlayer(StationLayout.Visitors, 0);
+            s.Step();
+            int r2, k2;
+            Assert.True(StationLayout.RoomAt(s.E[a].M.Pos, out r2, out k2)); Assert.Equal(StationRoomKind.Leisure, StationLayout.KindOf(r2, k2));
+            Assert.True(StationLayout.RoomAt(s.E[b].M.Pos, out r2, out k2)); Assert.Equal(StationRoomKind.Bridge, StationLayout.KindOf(r2, k2));
+        }
+
+        // 每一道门洞都走得过去，而且不只是正中那一条线：两圈各五道门洞，离中线 0、±2、±3 米各走一遍，都进了隔壁那一间（r509：Unity 里说拍卖行去机器人制造中心的门走不过去）
+        [Fact]
+        public void EveryDoorwayCanBeWalkedThroughAcrossItsWidth()
+        {
+            foreach (float off in new[] { 0f, 2f, -2f, 3f, -3f })
+                for (int ring = 0; ring < StationLayout.Rings; ring++)
+                    for (int k = 0; k < StationLayout.RoomsPerRing; k++)
+                        foreach (int dir in new[] { 1, -1 })
+                        {
+                            int a, b; var s = Open(out a, out b);
+                            var c = StationLayout.Centre(ring, k);
+                            s.E[a].M.Pos = new Vec2(c.X + dir * (StationLayout.RoomLen * 0.5f - 5f), c.Z + off);
+                            Walk(s, a, new Vec2(dir, 0), 150);
+                            int r2, k2;
+                            Assert.True(StationLayout.RoomAt(s.E[a].M.Pos, out r2, out k2));
+                            int want = ((k + dir) % StationLayout.RoomsPerRing + StationLayout.RoomsPerRing) % StationLayout.RoomsPerRing;
+                            Assert.True(r2 == ring && k2 == want, "ring " + ring + " room " + k + " dir " + dir + " offset " + off + ": ended at x " + s.E[a].M.Pos.X + " z " + s.E[a].M.Pos.Z);
+                        }
+        }
+
+        // TPL-R143：银行、拍卖行里用占位方块当 NPC——银行有职员、拍卖行有拍卖师，是一人高的固定功能物件；能用的只有他们（柜台、拍卖台只是摆设）；
+        // 站在每一位面前（朝房间正中那一侧 1 米）够得着的就是他
+        [Fact]
+        public void TheBankAndTheAuctionHouseAreStaffedByPlaceholderNpcs()
+        {
+            int tellers = 0, auctioneers = 0;
+            for (int i = 0; i < StationProps.All.Length; i++)
+            {
+                var p = StationProps.All[i];
+                if (p.Use != StationUse.Bank && p.Use != StationUse.Auction) continue;
+                bool bank = p.Use == StationUse.Bank;
+                Assert.Equal(bank ? StationProps.TellerName : StationProps.AuctioneerName, p.Name);
+                Assert.Equal(bank ? StationRoomKind.Bank : StationRoomKind.Auction, StationLayout.KindOf(p.Ring, p.Room));
+                Assert.True(p.Functional && p.Solid); Assert.True(p.Height >= 1.6f && p.Height <= 2f && p.HalfAlong <= 0.5f && p.HalfBack <= 0.5f, "an NPC is a person-sized block");
+                if (bank) tellers++; else auctioneers++;
+                var c = p.Centre; float inward = p.Ring == 0 ? 1f : -1f;   // 朝另一圈的那一侧是房间靠里（背墙的反面）
+                Assert.Equal(i, StationProps.UsableNear(new Vec2(c.X, c.Z + inward * (p.HalfBack + 1f)), StationProps.Reach));
+            }
+            Assert.True(tellers >= 2, "the bank has tellers"); Assert.True(auctioneers >= 3, "the auction house has auctioneers");
+        }
+
+        // TPL-R145（旧档 D-G11、D-W12）：产区换主人，原主人拿回建筑价值的 80%——整座堡垒每块零件的价钱加起来，每种素材各取八成、零头不算；没有堡垒什么都不退
+        [Fact]
+        public void ATakenOverZonePaysEightyPercentOfItsBuildingsBackToTheOldLandlord()
+        {
+            var rules = MatchRuleSet.Create("pve-zone");
+            var fort = Blueprints.Fort(rules.Pve.Fort);
+            int[] full = PartCost.Sum(fort.Parts, rules), back = PartCost.TakeoverRefund(fort, rules);
+            Assert.Equal(80, ColonyWorld.TakeoverRefundPercent);
+            int some = 0;
+            for (int m = 0; m < full.Length; m++) { Assert.Equal(full[m] * 80 / 100, back[m]); some += back[m]; }
+            Assert.True(some > 0, "the built-in fortress is worth something");
+            foreach (int n in PartCost.TakeoverRefund(new Blueprint { Parts = new BlueprintPart[0] }, rules)) Assert.Equal(0, n);
         }
     }
 }

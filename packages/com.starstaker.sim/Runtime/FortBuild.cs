@@ -16,6 +16,13 @@ namespace StarStaker.Sim
     {
         /// <summary>这一局能不能当场建造（只有占领无主产区的那一局开，TPL-R16）。</summary>
         public bool Enabled;
+        /// <summary>
+        /// 这一局里产区立着的那一座能不能当场换成新的（STN-R71：地主在产区管理里落了蓝图，正在这个产区里的人不用出去重进，压着的人挤到旁边）。
+        /// 玩家自己不能发建造请求（那是 Enabled）。游历的那一局开。
+        /// </summary>
+        public bool Swap;
+        /// <summary>场地会不会在对局中途换一座：当场建造，或者地主当场换。收发 SFortLayout 看它。</summary>
+        public bool Live { get { return Enabled || Swap; } }
         /// <summary>兑换的建筑放下以后多久建成（TPL-R15“20秒”）。</summary>
         public float Seconds = 20f;
         /// <summary>刚放下时的血是上限的几成；之后匀速涨到满（参考《魔兽争霸》）。</summary>
@@ -27,6 +34,11 @@ namespace StarStaker.Sim
         public int RobotCostCommon = 2, RobotCostCore = 1;
         /// <summary>同一个人两次当场建造的请求（放、拆、摆机器人、选车）至少隔这么久（秒），快了回“太快了”（代码审查 12-17 第三节：每次都在对局线程上查库、解析蓝图，不限会被刷）。占位。</summary>
         public float RequestGapSec = 0.08f;
+        /// <summary>
+        /// 站定加速（STN-R72“玩家可以通过在建筑旁站定3秒来加速建筑制造过程”）：人在一栋还在建的建筑旁边 BoostReach 米以内、连续 BoostAfterSec 秒没移动也没出手，
+        /// 这一栋的建造就加快；每个这样站着的人加 BoostPerPlayer 倍，可以叠加（STN-R72.3“每人加一倍，可叠加”：1 人 2 倍速、2 人 3 倍、4 人 5 倍；占位，靠测试调）。
+        /// </summary>
+        public float BoostAfterSec = 3f, BoostReach = 3f, BoostPerPlayer = 1f;
     }
 
     /// <summary>从一份存好的蓝图里取出一栋（TPL-R16 一栋一栋兑换；TPL-R24 自己存的所有蓝图都能兑换）。</summary>
@@ -70,7 +82,9 @@ namespace StarStaker.Sim
         {
             var f = rules.Pve.Fort;
             if (layout == null) { f.Layout = Forts.None; f.StartHealth = ""; t.ReplaceZoneFortress(null, f); return; }
-            f.Layout = Forts.RegisterBuilt(layout, rules, ZoneState.Rules(rules.Landform, rules.TerrainSeed));
+            // 当场建造的一局：按规则集名字登记在一个固定的名字下（一号产区同时只有一局占领）；游历里地主换的一座：照产区存着的那样按内容登记（几个游历的房间同名，不能共用一个名字）
+            var zoneRules = ZoneState.Rules(rules.Landform, rules.TerrainSeed);
+            f.Layout = rules.Pve.Build.Enabled ? Forts.RegisterBuilt(layout, rules, zoneRules) : Forts.RegisterZone(layout, zoneRules, true);
             f.StartHealth = startHealth;
             rules.ApplyFortHealth();   // 总血量按新的栋数平摊（ARC-R44）
             t.ReplaceZoneFortress(layout, f);
@@ -156,24 +170,7 @@ namespace StarStaker.Sim
         }
 
         /// <summary>每栋此刻的血，写成发给客户端的样子（BuiltFort.HealthText）。</summary>
-        public string FortHealthText() { return FortLayout == null ? "" : BuiltFort.HealthText(BuildingFractions()); }
-
-        /// <summary>
-        /// 这一栋还在建（建成前挡路，但设施不起作用）：它的零件全都还在建。新零件接到一栋建好的上面（TPL-R60“贴上好的可以合成一栋”），
-        /// 原来那部分照常工作，只有新加的零件在建（选项说明“合成一栋后原来那部分不停工”）。
-        /// </summary>
-        public bool UnderConstruction(int building)
-        {
-            if (partBuildLeft.Length == 0 || (uint)building >= (uint)Terrain.FortBuildings) return false;
-            bool any = false;
-            for (int i = 0; i < partBuildLeft.Length; i++)
-            {
-                if (Terrain.Fort.UnitOfSolid[i] != building) continue;
-                if (partBuildLeft[i] <= 0) return false;   // 有建好的零件：这一栋在工作
-                any = true;
-            }
-            return any;
-        }
+        public string FortHealthText() { return FortLayout == null ? "" : swappedHealth ?? BuiltFort.HealthText(BuildingFractions()); }
 
         /// <summary>
         /// 每栋的血（放下、拆掉以后重新定型时用）：有建好的零件的，按建好的零件算——新接上去还在建的零件不拉低它（TPL-R60）；
@@ -289,6 +286,8 @@ namespace StarStaker.Sim
             if (who != null) return who;
             if (FortLayout == null || (uint)building >= (uint)Terrain.FortBuildings) return "there is no such building";
             if (Terrain.FortBuildingIsNative(building)) return "that building is the natives': it can only be destroyed or infiltrated";   // TPL-R55
+            // 守自己产区的对局（没有运输船的那种，STN-R72）：建的归地主，所以只有地主能拆——队友只管建，不能把地主的建筑拆了把素材退进自己的仓库
+            if (!Rules.Pve.Ship && SlotOf[by] != LandlordSlot) return "only the landlord can take buildings down in this zone";
             var unit = Terrain.Fort.Units[building];
             // 拆的距离和放的一样（TPL-R31“还是恢复成20米吧”；TPL-R25 的“看攻击距离”作废）：人离这一栋的边不超过 Build.Reach
             float reach = Rules.Pve.Build.Reach;
@@ -350,38 +349,7 @@ namespace StarStaker.Sim
             if (oldIndex != null) PutFortCarry(carry, oldIndex);
             if (InfiltrationOn) PlaceFortEntrances();
             MarkConstruction(); StepFortPower();   // 还在建的不工作、不供电也不用电
-        }
-
-        void MarkConstruction()
-        {
-            for (int b = 0; b < FortDown.Length; b++)
-            {
-                if (UnderConstruction(b)) FortDown[b] |= BuildingDown.Constructing; else FortDown[b] &= ~BuildingDown.Constructing;
-            }
-        }
-
-        /// <summary>每一步：还在建的零件往前走一步，它那一栋涨一点血（挨打扣的是当时的血；扣到 0 这一栋就没了）。</summary>
-        void StepConstruction()
-        {
-            if (partBuildLeft.Length == 0) return;
-            float full = Rules.Units[MatchRuleSet.UnitFortBuilding].MaxShield; int total = Math.Max(1, Ticks(Rules.Pve.Build.Seconds));
-            float gainPerPart = full * (1f - Rules.Pve.Build.StartFraction) / total;
-            bool any = false, finished = false;
-            for (int i = 0; i < partBuildLeft.Length; i++)
-            {
-                if (partBuildLeft[i] <= 0) continue;
-                any = true;
-                int b = Terrain.Fort.UnitOfSolid[i];
-                bool fresh = UnderConstruction(b);   // 先看（这一步减完以后，最后一块建好的那一下也要涨）
-                partBuildLeft[i]--;
-                if (partBuildLeft[i] == 0) finished = true;
-                int e = octFirst + b;
-                if (!E[e].Alive || !fresh) continue;   // 接到建好的那栋上的新零件：那一栋的血不跟着涨（不能靠接零件回血，TPL-R60）
-                int parts = 0;
-                for (int j = 0; j < partBuildLeft.Length; j++) if (Terrain.Fort.UnitOfSolid[j] == b) parts++;
-                E[e].Shield = Math.Min(full, E[e].Shield + gainPerPart / parts);
-            }
-            if (any && finished) { MarkConstruction(); StepFortPower(); }
+            BuildPaceSeq++;
         }
     }
 }

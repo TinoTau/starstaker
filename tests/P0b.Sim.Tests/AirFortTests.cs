@@ -190,7 +190,7 @@ namespace StarStaker.Sim.Tests
             Assert.True(t.CommandRoomOpen);
             // 屋里的人跟着下来：还在屋里，站在落地以后的屋子地板上，没有受伤
             Assert.True(s.Sheltered(me)); Assert.True(s.E[me].Alive); Assert.Equal(meFull, s.E[me].Shield);
-            var box = t.FortRooms[t.CommandRoom].Box;
+            var box = t.CommandRoomOf(0).Box;
             Assert.Equal(box.Centre.Y - box.Half.Y, s.E[me].M.Y, 1);
             // 断电落下的，来电以后升回去——这里没有办法让被渗透的能源设施恢复（ARC-R12），换一局用“电不够”来验
             int e2, s2, c2, l2, me2;
@@ -206,7 +206,7 @@ namespace StarStaker.Sim.Tests
             Run(m, 6);
             Assert.Equal(h, t2.FortLift[0]);
             Assert.True(m.Sheltered(me2));
-            var box2 = t2.FortRooms[t2.CommandRoom].Box;
+            var box2 = t2.CommandRoomOf(0).Box;
             Assert.Equal(box2.Centre.Y - box2.Half.Y, m.E[me2].M.Y, 1);   // 屋里的人跟着升回去
         }
 

@@ -112,6 +112,7 @@ namespace StarStaker.Sim
             if (Covering(target)) return;      // 用修理包原地修理中、决战里当掩体的自有机器人：不受伤害（Pve.Roster.cs）
             if (Untouchable(target)) return;   // 人在内部世界里（外面的身体，ARC-R214）、躲在指挥室里（ARC-R372）：什么伤害都不算
             if (MatchOver) return;   // 分出胜负之后不再有伤害（SQD-12）：结算画面出来以后场上不再死人
+            if (TrialFirst >= 0 && TrialBlocks(source, target)) return;   // 空间站试验区：只有站在试验区里的人和里面的对手互相打得到
             if (Rules.PlayersUnhurtForTest && E[target].Kind == EntityKind.Player) { EmitHit(source, target, shotSeq, projId, HitVerdict.SafeZone, 0f); return; }   // 测试开关：玩家不受伤害、照样能出手
             if (E[target].GrowTick > 0) { GrowHit(source, target); EmitHit(source, target, shotSeq, projId, HitVerdict.SafeZone, 0f); return; }   // 变身读条：无敌，玩家的命中只算次数（ARC-R475）
             // 机器人出手：按打的是建筑还是别的乘一个倍率（Pve.RobotVsBuildingMul、RobotVsUnitMul；所有机器人、所有武器同一个数）
@@ -134,6 +135,7 @@ namespace StarStaker.Sim
             { int b = target - octFirst; BuildingHitTick[b] = Tick; BuildingHitAt[b] = source >= 0 ? E[source].M.Pos : E[target].M.Pos; }
             if (tallyOn) dmgTally += c.Amount;
             lastDamageHit = true;
+            if (IsTrialDummy(target)) TrialProvoke(target, source);   // 被打到的那一台才开始追打（TPL-R160）
             if (RogMain != null && source >= 0)
             {
                 if (statusActive[(int)StatusKind.Duel] > 0) DuelRefresh(source);
@@ -174,6 +176,7 @@ namespace StarStaker.Sim
             // 开着车的人护盾归零：坏的是车，人被弹出来、不算被打倒（ARC-R95“有血量……最后被破坏”）
             if (Driving != null && SlotOf[target] >= 0 && Driving[SlotOf[target]] >= 0) { LeaveCar(target, true); return; }
             if (KitRevive(target)) return;   // 带着修理包的自有机器人：原地修起来，不算被打掉（TPL-R88）
+            if (IsTrialDummy(target)) { TrialDown(target); return; }   // 试验区的对手：归位，10 秒后满血再激活，不算被打掉（TPL-R148）
             // 护盾归零即死亡（GDD-01-R003.2）
             E[target].Shield = 0f; E[target].Alive = false; E[target].M.Vel = new Vec2(0, 0);
             E[target].M.Y = Terrain.Ground(E[target].M.Room, E[target].M.Pos.X, E[target].M.Pos.Z, 0.1f); E[target].M.VelY = 0f; E[target].M.HangLeft = 0; E[target].M.Hover = false; E[target].M.DashVelY = 0f;

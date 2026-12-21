@@ -23,7 +23,7 @@ namespace StarStaker.Sim.Tests
             s.SubmitInteract(p); Stand(s, p, 0.1);
             Assert.Equal(7, s.MaterialsOf[q][2]); Assert.Equal(0, log.Count(MatchEventType.Stored));
             // 走到箱子旁：能换装；按交互键，背包里的都存进去，背包的格子腾出来
-            WalkTo(s, p, t.CommandBox, () => s.AtCommandBox(p));
+            WalkTo(s, p, t.CommandBox(0), () => s.AtCommandBox(p));
             Assert.True(s.AtCommandBox(p)); Assert.True(s.CanSwitchHere(p));
             s.SubmitInteract(p); Stand(s, p, 0.1);
             Assert.Equal(0, s.MaterialsOf[q][2]); Assert.Equal(0, s.MaterialsOf[q][5]);
@@ -60,15 +60,15 @@ namespace StarStaker.Sim.Tests
             Vec2 front = t.FortCentre + new Vec2(t.FortHalf + 60f, 0f);
             Put(s, car, front.X, front.Z);
             Stand(s, p, 0.2);
-            Assert.Equal(1 << 1, s.PortalMask); Assert.True(s.PortalWorks(1)); Assert.False(s.PortalWorks(0));
+            Assert.Equal(1 << 1, s.PortalMask); Assert.True(s.PortalWorks(0, 1)); Assert.False(s.PortalWorks(0, 0));
             Assert.Equal(before + c.PortalPower, s.PowerDemand);
             // 站在没绑车的那扇门上按交互键：不动
-            WalkTo(s, p, t.CommandPortal(0, n), () => s.PortalUnder(p) == 0);
+            WalkTo(s, p, t.CommandPortal(0, 0, n), () => s.PortalUnder(p) == 0);
             Assert.Equal(0, s.PortalUnder(p));
             s.SubmitInteract(p); Stand(s, p, 0.1);
             Assert.True(s.Sheltered(p));
             // 站在第 1 扇门上按交互键：到了车旁边，恢复原来的大小；不是从大门走出来的，没有无敌
-            WalkTo(s, p, t.CommandPortal(1, n), () => s.PortalUnder(p) == 1);
+            WalkTo(s, p, t.CommandPortal(0, 1, n), () => s.PortalUnder(p) == 1);
             Assert.Equal(1, s.PortalUnder(p));
             s.SubmitInteract(p); Stand(s, p, 0.1);
             Assert.False(s.Sheltered(p));
