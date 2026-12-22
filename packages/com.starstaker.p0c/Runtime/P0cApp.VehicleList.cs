@@ -85,8 +85,9 @@ namespace StarStaker.P0c
             {
                 Blueprint bp;
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(f[1], GUILayout.Width(150));
-                if (vehBp.TryGetValue(f[0], out bp))
+                bool bot = vehBp.TryGetValue(f[0], out bp) && VehicleSpec.Count(bp, VehicleKind.Core) > 0 && VehicleSpec.Count(bp, VehicleKind.Seat) == 0;   // 只装核心的无人车（STN-R111）
+                GUILayout.Label(f[1] + (bot ? T("  (unmanned)", "（无人车）") : ""), GUILayout.Width(150));
+                if (bp != null)
                 {
                     var cost = core.Rules.VehicleCost(bp);
                     var sb = new StringBuilder();

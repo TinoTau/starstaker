@@ -385,17 +385,16 @@ namespace StarStaker.Sim
             if (growthRng.Next01() < g.RareDropChance) DropMaterial(source, target, MatchRuleSet.MatCore);
         }
 
-        /// <summary>吸能（近战的追踪维度，GDD-04-R002.1）：造成的伤害按比例回到自己的护盾。</summary>
         /// <summary>土著此刻的肉鸽等级（三个维度相同；不是土著、或 1、2 级文明为 0）。玩家的见 MainLevel。</summary>
         int NativeRog(int i) { return RogMain != null && E[i].Kind == EntityKind.Monster && E[i].Faction == Rules.WildFaction && E[i].Unit != Rules.Pve.NativeBossGiant ? Rules.Pve.NativeRog : 0; }   // 巨大化以后的首领不再用肉鸽（ARC-R461）
+
+        /// <summary>这台机器人带 3 级肉鸽的是哪个维度（Rog.Range、Speed、Track）；还没投放过、或不是机器人返回 -1。</summary>
+        public int RobotRogDim(int e) { return robotRog != null && E[e].Kind == EntityKind.Robot ? robotRog[e] - 1 : -1; }
 
         /// <summary>
         /// 非玩家单位的武器在某个肉鸽维度上的等级：土著三个维度相同（NativeRog）；机器人随机一个维度 3 级，其余 0
         /// （GDD-06-R002.3“机器人随机获得3级肉鸽”；用户 2026-12-11：“是随机一个维度3级”）。
         /// </summary>
-        /// <summary>这台机器人带 3 级肉鸽的是哪个维度（Rog.Range、Speed、Track）；还没投放过、或不是机器人返回 -1。</summary>
-        public int RobotRogDim(int e) { return robotRog != null && E[e].Kind == EntityKind.Robot ? robotRog[e] - 1 : -1; }
-
         int NpcRog(int i, int dim)
         {
             if (E[i].Kind == EntityKind.Robot) return robotRog != null && robotRog[i] == dim + 1 ? Rules.RobotRogLevel : 0;

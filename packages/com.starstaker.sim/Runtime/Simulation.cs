@@ -45,6 +45,10 @@ namespace StarStaker.Sim
         public bool Posted;      // 守在 OrderPos 的非机器人单位（内部关卡的守卫，ARC-R106）：与“奉命去某处的机器人”同一条规则——不追出那一点 RobotLeashDist 以外，没有目标就走回去
         public int OrderTarget;
         public bool PatrolBack;
+        /// <summary>阵型（Formations.cs）：哪一种（RobotOrderKind 的值，0 是不在阵型里）、队长、自己那一格在队长车头坐标里的位置、队长此刻的朝向。</summary>
+        public byte FormShape; public int FormLeader; public Vec2 FormOffset; public float FormHeading;
+        /// <summary>装了核心、没人开的车翻倒着：到哪个 tick 自己起身（0：没在等，CarBots.cs）。</summary>
+        public int RightAt;
         /// <summary>机器人正在跳（PVE-132：滞空强化就是玩家的跳跃滞空）：这期间按 JumpVel 水平移动，落地为止。</summary>
         public bool Jumping; public Vec2 JumpVel;
         /// <summary>这个 tick 寻路的目的地（SteerTo 记下）。</summary>

@@ -1,5 +1,5 @@
 // 车头会转（STN-R96.1“做，先做车头会转”；细节设计第一节，STN-R100 确认）：蓝图搭的载具有车头和车速，前后是油门和倒车，左右是转弯。
-// 服务器和客户端预测走同一段（PlayerMotor.Step 里调 Drive）；玩家的摇杆、代打和以后的车形机器人、阵型跟随都进同一个“车走一步”——
+// 服务器和客户端预测走同一段（PlayerMotor.Step 里调 Drive）；玩家的摇杆、代打和装了核心的车（CarBots.cs）、阵型跟随都进同一个“车走一步”——
 // 玩家直接给油门和方向，机器给“想往哪去”，由 DriveToward 换成油门和方向（一处定义）。
 using System;
 
@@ -35,7 +35,7 @@ namespace StarStaker.Sim
         }
 
         /// <summary>
-        /// 机器开车（代打、以后的车形机器人和阵型跟随）：想往 want 那边走（长度 0 到 1 是想要的车速占最高车速的比例），换成摇杆的左右（方向）和前后（油门）。
+        /// 机器开车（代打、装了核心的车和阵型跟随）：想往 want 那边走（长度 0 到 1 是想要的车速占最高车速的比例），换成摇杆的左右（方向）和前后（油门）。
         /// 对得越准开得越快；差得多就边转边慢慢开；轮子停着转不动，所以要转的时候也给一点油门。
         /// </summary>
         public static Vec2 DriveToward(in MotorState s, UnitDef def, MatchRuleSet rules, Vec2 want)

@@ -14,13 +14,12 @@ namespace StarStaker.P0c
         /// <summary>
         /// 测试用（只在 Unity 编辑器里）：工程目录下放一个 start-room.txt，里面写一间房的名字（StationRoomKind，如 Bank），进游戏第一次进站就出现在那一间——
         /// 远程看界面时不用从指挥室走过去。没有这个文件、文件是空的，就照常出现在指挥室。
+        /// 第一次真进了站才算用过（Unity 第十九次查看：服务器没开、第一次没连上，再点进站就落在指挥室）。
         /// </summary>
-        bool devRoomRead;
+        bool devRoomUsed;
         void ReadDevStartRoom()
         {
-            if (devRoomRead) return;
-            devRoomRead = true;
-            if (!Application.isEditor || stationRoom.Length > 0) return;
+            if (devRoomUsed || !Application.isEditor || stationRoom.Length > 0) return;
             try { string p = System.IO.Path.Combine(Application.dataPath, "../start-room.txt"); if (System.IO.File.Exists(p)) stationRoom = System.IO.File.ReadAllText(p).Trim(); }
             catch (System.Exception) { }
         }

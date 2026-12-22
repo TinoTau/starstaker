@@ -38,6 +38,8 @@ namespace StarStaker.Sim
 
         /// <summary>载具位 k 上有没有车：停着的、或者正被谁开着（开着的车不在场上，人就是车，ARC-R95）。</summary>
         bool CarInSlot(int k) { int e = VehicleFirst + k; return E[e].Alive || DriverOf(e) >= 0; }
+        /// <summary>第一个空的载具位（造车、随地拼、从停车场停出来、出击都从这里找）；都有车返回 -1。</summary>
+        int FreeCarSlot() { for (int k = 0; k < VehicleSlotCount(Rules); k++) if (!CarInSlot(k)) return k; return -1; }
 
         /// <summary>正开着这台车的玩家（实体编号）；没人开是 -1。</summary>
         int DriverOf(int car)
@@ -99,9 +101,8 @@ namespace StarStaker.Sim
         /// <summary>把收着的第 g 台停到车位上（满血、马上能开，TPL-R41），车头朝外。没有空的载具位就不停。</summary>
         void ParkFromGarage(int g, FortParking.Spot spot)
         {
-            int k = 0;
-            while (k < carSeq.Length && CarInSlot(k)) k++;
-            if (k >= carSeq.Length) return;
+            int k = FreeCarSlot();
+            if (k < 0) return;
             var car = garage[g]; garage.RemoveAt(g);
             int e = VehicleFirst + k;
             carSeq[k] = car.Seq; carPayer[k] = car.Payer;
@@ -115,12 +116,9 @@ namespace StarStaker.Sim
         /// </summary>
         public string PickVehicle(int by, int index)
         {
-            if (VehicleSlotCount(Rules) == 0) return "there are no vehicles in this match";
-            if ((uint)by >= (uint)Count || !E[by].Alive || E[by].Kind != EntityKind.Player) return "only a living player can take out a vehicle";
             FortParking.Spot spot;
-            if (!ParkingSpot(out spot)) return "there is no vehicle workshop with a parking space";
-            if (Vec2.DistSq(E[by].M.Pos, spot.Centre) > ParkingReach * ParkingReach) return "too far: stand by the parking space in front of the vehicle workshop";
-            if ((uint)index >= (uint)garage.Count) return "there is no vehicle number " + index + " in the parking";
+            string why = GarageProblem(by, index, out spot);
+            if (why != null) return why;
             int chosen = garage[index].Seq;
             if (ParkedCar >= 0 && E[ParkedCar].Alive && DriverOf(ParkedCar) < 0)
             {
@@ -133,6 +131,67 @@ namespace StarStaker.Sim
             ParkedCar = -1;
             ParkFromGarage(garage.FindIndex(c => c.Seq == chosen), spot);
             return null;
+        }
+
+        /// <summary>选停车场里收着的第 index 台行不行（选到车位上、出击同一段）：行返回 null、spot 是车位。只有守方（地主一边）的人能选（产区 PvP 的进攻方不带载具，ARC-R255）。</summary>
+        string GarageProblem(int by, int index, out FortParking.Spot spot)
+        {
+            spot = default(FortParking.Spot);
+            if (VehicleSlotCount(Rules) == 0) return "there are no vehicles in this match";
+            if ((uint)by >= (uint)Count || !E[by].Alive || E[by].Kind != EntityKind.Player) return "only a living player can take out a vehicle";
+            if (E[by].Faction != Rules.Pve.Defenders) return "only the zone's own side can take out its vehicles";
+            if (!ParkingSpot(out spot)) return "there is no vehicle workshop with a parking space";
+            if (Vec2.DistSq(E[by].M.Pos, spot.Centre) > ParkingReach * ParkingReach) return "too far: stand by the parking space in front of the vehicle workshop";
+            if ((uint)index >= (uint)garage.Count) return "there is no vehicle number " + index + " in the parking";
+            return null;
+        }
+
+        /// <summary>
+        /// “出击”（STN-R99.4、R100：只是省掉一辆辆开出停车场的省事按钮，不是对局的规矩；R101：哪里有停车场哪里有，PvP 守方也有）：
+        /// 停车场里收着的第 index 台直接摆到车位外面（车位朝外那一边、空一米），车头朝外，马上能开、马上听指令；那里已经有车就把它往旁边挤开（连着挤）。
+        /// 不收素材、不改名额。没有空的载具位（16 台都在外面）就出不了。
+        /// </summary>
+        public string SortieVehicle(int by, int index)
+        {
+            FortParking.Spot spot;
+            string why = GarageProblem(by, index, out spot);
+            if (why != null) return why;
+            int k = FreeCarSlot();
+            if (k < 0) return "all " + carSeq.Length + " vehicles of this zone are already out";
+            float r = Rules.Units[garage[index].Unit].Radius;
+            Vec2 at = spot.Centre + spot.Out * (spot.Half + r + SortieGap);
+            ShoveAside(at, r, spot.Side);
+            var car = garage[index]; garage.RemoveAt(index);
+            int e = VehicleFirst + k;
+            carSeq[k] = car.Seq; carPayer[k] = car.Payer;
+            ParkVehicle(e, Rules.Pve.Defenders, car.Unit, at, spot.Centre, Tick);
+            return null;
+        }
+        const float SortieGap = 1f;   // 出击的车离车位多远、挤开的车之间空多少（米，占位）
+
+        /// <summary>at 一圈（半径 r）里停着的车往 side（或反过来，那边挡着时）挤开一个车身；挤过去又碰上的接着挤（连续出击互相挤开）。</summary>
+        void ShoveAside(Vec2 at, float r, Vec2 side)
+        {
+            var spots = new List<Vec3>(); var who = new List<int>(); spots.Add(new Vec3(at.X, r, at.Z)); who.Add(-1);   // 每一处：位置、半径（Y）、是哪台车挪过去的（-1 是新出来的那台）
+            for (int round = 0; round < carSeq.Length && spots.Count > 0; round++)
+            {
+                var next = new List<Vec3>(); var nextWho = new List<int>();
+                for (int n = 0; n < spots.Count; n++)
+                    for (int k = 0; k < carSeq.Length; k++)
+                    {
+                        int c = VehicleFirst + k; var s = spots[n];
+                        if (!E[c].Alive || !E[c].IsCar || c == who[n]) continue;
+                        float rc = Rules.Units[E[c].Unit].Radius, need = s.Y + rc + SortieGap;
+                        Vec2 d = E[c].M.Pos - new Vec2(s.X, s.Z);
+                        if (d.LenSq >= need * need) continue;
+                        Vec2 dir = Vec2.Dot(d, side) >= 0f ? side : side * -1f;
+                        Vec2 to = new Vec2(s.X, s.Z) + dir * need;
+                        if (Terrain.CircleBlocked(Terrain.MainRoom, to.X, to.Z, rc)) { dir = dir * -1f; to = new Vec2(s.X, s.Z) + dir * need; }
+                        E[c].M.Pos = to; E[c].M.Y = Terrain.Ground(Terrain.MainRoom, to.X, to.Z, rc, E[c].M.Y + 2f); E[c].M.PeakY = E[c].M.Y;
+                        next.Add(new Vec3(to.X, rc, to.Z)); nextWho.Add(c);
+                    }
+                spots = next; who = nextWho;
+            }
         }
 
         int FormZero(int unit) { var u = Rules.Units[unit]; return u.Form == 0 ? unit : u.OtherForm; }

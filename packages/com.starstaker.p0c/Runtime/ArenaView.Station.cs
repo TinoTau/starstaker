@@ -14,9 +14,9 @@ namespace StarStaker.P0c
         /// 圆环的轴线上画一根轮毂（比两个圆环加起来长一截），一头是三台推进器；每个圆环在每道隔墙的位置各有一根辐条连到轮毂。
         /// 站在环里抬头，隔着顶看得到它们和对面的环（顶是透明的，占位）。位置都从 StationLayout 和圆筒的形状算。
         /// </summary>
-        public void DrawStationCore()
+        public void DrawStationCore(bool topDown)
         {
-            if (terrain == null) return;
+            if (terrain == null || topDown) return;   // 俯视：镜头在顶上，轮毂和辐条横在镜头和地面之间，挡住屋里（STN-R120.4；Unity 第二十一次查看）
             var shape = ShapeOf(Room);
             if (!IsStation(shape)) return;
             // 都用“地面坐标 + 高度”摆（Draw 会把它弯到圆筒里）：抬到离地 R 高就在轴线上；离地 R - d 高就是离轴线 d、朝着脚下那一处的方向

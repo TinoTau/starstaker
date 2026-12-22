@@ -50,7 +50,7 @@ namespace StarStaker.P0c
             var floor = p; floor.Pos = new Vec3(p.Pos.X, p.Pos.Y - p.Half.Y + 0.03f, p.Pos.Z); floor.Half = new Vec3(p.Half.X, 0.03f, p.Half.Z);
             parts[furnPart] = floor;
             view.DrawVehicleEditor(parts, -1, false, vedGhost, plot);
-            var box = Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll);
+            var box = Solid.Of(p);
             for (int k = 0; k < ved.Furniture.Count; k++) if (ved.Furniture[k].Part == furnPart) view.DrawFurnishing(box, ved.Furniture[k], FurnScale, k == furnSel ? 1 : 0);
             if (furnHold >= 0 && furnGhostOn) view.DrawFurnishing(box, furnGhost, FurnScale, 2);
         }
@@ -91,7 +91,7 @@ namespace StarStaker.P0c
         {
             lx = 0f; lz = 0f;
             var p = ved.Parts[furnPart];
-            var box = Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll);
+            var box = Solid.Of(p);
             var ray = cam.ScreenPointToRay(screen);
             float floorY = p.Pos.Y - p.Half.Y;
             if (Mathf.Abs(ray.direction.y) < 1e-4f) return false;

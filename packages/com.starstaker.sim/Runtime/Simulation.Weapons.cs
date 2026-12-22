@@ -106,17 +106,17 @@ namespace StarStaker.Sim
             }
         }
 
-        /// <summary>
-        /// 让目标进入硬直，玩家、机器人、怪物走同一个函数（PVE-34）。目标统一记录次数：每次时长按比例衰减，第 4 次之后免疫一段时间（GDD-01-R007；比例与清零条件是占位）。
-        /// 硬直不是立刻开始，而是从目标稍后的一个输入序号开始：这段提前量大约是他的网络往返时间，
-        /// 这样他的客户端能在同一个序号上自己停下来，不会出现“先走出去再被拉回来”（NET-01）。
-        /// </summary>
         /// <summary>已经判定、要让这个人从哪个输入序号起生效的事（硬直、卡肉）提前几个 tick 约定：按他的画面落后多少算，这样他的预测不被拉回。不是玩家为 0。</summary>
         int PendLead(int e)
         {
             return E[e].ViewLag < 0f ? 0 : Math.Max(Ticks(Rules.StaggerLeadMinSec), Math.Min(Ticks(Rules.StaggerLeadMaxSec), (int)Math.Ceiling(E[e].ViewLag * Rules.StaggerLeadViewLagMul) + Ticks(Rules.StaggerLeadMarginSec)));
         }
 
+        /// <summary>
+        /// 让目标进入硬直，玩家、机器人、怪物走同一个函数（PVE-34）。目标统一记录次数：每次时长按比例衰减，第 4 次之后免疫一段时间（GDD-01-R007；比例与清零条件是占位）。
+        /// 硬直不是立刻开始，而是从目标稍后的一个输入序号开始：这段提前量大约是他的网络往返时间，
+        /// 这样他的客户端能在同一个序号上自己停下来，不会出现“先走出去再被拉回来”（NET-01）。
+        /// </summary>
         void Stagger(int source, int target, float baseSec)
         {
             if (!E[target].Alive) return;

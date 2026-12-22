@@ -12,9 +12,11 @@ namespace StarStaker.Telemetry
 {
     public sealed partial class EstateStore : IDisposable
     {
-        /// <summary>Health：每块零件存着的耐久，逗号分隔（ARC-R324；空的是全满）。AutoRepair：结算后自动从仓库修（ARC-R330）。</summary>
-        /// <summary>RepairOwed：局内维修按比例扣、还不满一份的零头（ARC-R333 每秒扣一部分），按素材序号；攒满一份就从 Materials 里扣。</summary>
-        /// <summary>Coins：这名玩家的货币（钱包，ARC-R339；存在 wallets 表里，读产区时一起读出来、写时一起写回去）。</summary>
+        /// <summary>
+        /// Health：每块零件存着的耐久，逗号分隔（ARC-R324；空的是全满）。AutoRepair：结算后自动从仓库修（ARC-R330）。
+        /// RepairOwed：局内维修按比例扣、还不满一份的零头（ARC-R333 每秒扣一部分），按素材序号；攒满一份就从 Materials 里扣。
+        /// Coins：这名玩家的货币（钱包，ARC-R339；存在 wallets 表里，读产区时一起读出来、写时一起写回去）。
+        /// </summary>
         public sealed class Estate { public string Player, Landform, Layout, Health = "", Name = "", BuiltAt = "", Power = ""; /* BuiltAt：每块零件什么时候建成（STN-R72.2；空的是都建好了） */ public ZoneId Slot = ZoneId.None; public int Seed; public int[] Materials; public bool AutoRepair; public float[] RepairOwed; public long Coins; }
 
         readonly SqliteConnection db;
@@ -49,6 +51,7 @@ namespace StarStaker.Telemetry
             CreateGear();
             CreatePieceMarket();   // 在机器人、装备两张表之后：它要把老的挂单搬过来
             CreateGearFavorites();
+            CreateLoose();
         }
 
         /// <summary>
@@ -205,7 +208,8 @@ namespace StarStaker.Telemetry
         /// <param name="newHealth">落完以后每块零件的耐久（ARC-R324，逗号分隔；空的是全满）。</param>
         /// <param name="newBuiltAt">落完以后每块零件什么时候建成（STN-R72.2，BuildPace.BuiltAtText；空的是都建好了）。</param>
         /// <param name="payer">谁付素材：null 是地主自己；地主的好友在这个产区里加建时是那名好友——从好友自己的仓库扣，落下的归地主（STN-R72.1“花自己的仓库，建的归地主”）。</param>
-        public int[] Spend(string player, int[] pay, string expectLayout, string newLayout, string newHealth = "", ZoneId slot = default(ZoneId), string newBuiltAt = "", string payer = null)
+        /// <param name="fromLoose">素材早就付过了（产区里现场拼的那一座粘到地上，STN-R126.2）：从这一号没粘地的账上出（LooseBuildings.cs），不动谁的仓库。</param>
+        public int[] Spend(string player, int[] pay, string expectLayout, string newLayout, string newHealth = "", ZoneId slot = default(ZoneId), string newBuiltAt = "", string payer = null, bool fromLoose = false)
         {
             CheckKey(player);
             if (pay.Length != materialCount) throw new ArgumentException("a price comes as " + materialCount + " counts, got " + pay.Length);
@@ -213,15 +217,17 @@ namespace StarStaker.Telemetry
             {
                 if (payer == player) payer = null;
                 if (payer != null) CheckKey(payer);
-                WarehouseLocks.CheckFree(payer ?? player);   // 局外修建从仓库扣：仓库押在对局里时不行（TPL-R59）
+                if (!fromLoose) WarehouseLocks.CheckFree(payer ?? player);   // 局外修建从仓库扣：仓库押在对局里时不行（TPL-R59）
                 var z = Read(player, slot);
                 if (!z.Slot.Valid) throw new InvalidOperationException("player " + player + " has no zone");
                 if (z.Layout != expectLayout) throw new InvalidOperationException("the fortress in this zone changed while the price was worked out; try again");
                 var purse = payer == null ? z : Read(payer, default(ZoneId));   // 付素材的那一份家当
+                var from = fromLoose ? ReadLoose(slot) : purse.Materials;
                 var shortBy = new int[materialCount]; bool enough = true;
-                for (int k = 0; k < pay.Length; k++) if (purse.Materials[k] < pay[k]) { shortBy[k] = pay[k] - purse.Materials[k]; enough = false; }
+                for (int k = 0; k < pay.Length; k++) if (from[k] < pay[k]) { shortBy[k] = pay[k] - from[k]; enough = false; }
                 if (!enough) return shortBy;
-                for (int k = 0; k < pay.Length; k++) purse.Materials[k] -= pay[k];
+                for (int k = 0; k < pay.Length; k++) from[k] -= pay[k];
+                if (fromLoose) WriteLoose(slot, from);
                 z.Layout = newLayout; z.Health = newHealth ?? ""; z.BuiltAt = newBuiltAt ?? "";
                 Write(z);
                 if (payer != null) Write(purse);
@@ -301,11 +307,6 @@ namespace StarStaker.Telemetry
             return "";
         }
 
-        /// <summary>
-        /// PvE 对局结束的结算（ARC-R314、R319、R324、R329、R333、R345）：每人背包里的素材进他自己的仓库、捡到的钱进他的钱包；这是 landlord 的产区（不是谁的产区传 null）时，
-        /// 地上没捡的进他的仓库、局内修花的记进维修的账、每栋结束时的耐久写回零件，开了自动维修的立刻修。
-        /// layoutAtStart：开局时产区里那一座的蓝图文本；对不上（这一局期间被换过）就不存损伤。slot：打的是地主的哪一个产区。
-        /// </summary>
         /// <summary>一名玩家带出对局的进他自己的仓库和钱包（ARC-R319、R345）。打完时每人一次（Settle）；没打完就退出的人退出时一次（ARC-R364）。</summary>
         public void TakeHome(PveCarry c)
         {
@@ -326,6 +327,11 @@ namespace StarStaker.Telemetry
         /// <param name="claimBy">占领无主产区的那一局（slot 是占的那一号；landlord 是 null）：守方赢了、这一号还没有主人，就归他——打完时立着的那一座带着损伤、
         /// 留下的机器人和载具一起存进这一号（TPL-R04、R37、R41）。返回这一次占下来没有。</param>
         /// 整份结算是一个事务（代码审查 12-17 第三节“结算分好几笔事务”）：中途出错就全部不算，不会有人拿了、有人没拿。
+        /// <summary>
+        /// PvE 对局结束的结算（ARC-R314、R319、R324、R329、R333、R345）：每人背包里的素材进他自己的仓库、捡到的钱进他的钱包；这是 landlord 的产区（不是谁的产区传 null）时，
+        /// 地上没捡的进他的仓库、局内修花的记进维修的账、每栋结束时的耐久写回零件，开了自动维修的立刻修。
+        /// layoutAtStart：开局时产区里那一座的蓝图文本；对不上（这一局期间被换过）就不存损伤。slot：打的是地主的哪一个产区。
+        /// </summary>
         public bool Settle(string landlord, string layoutAtStart, PveSettlement settled, ZoneId slot = default(ZoneId), string claimBy = null)
         {
             return Atomic(() =>

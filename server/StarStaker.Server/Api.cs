@@ -26,6 +26,7 @@ static partial class Program
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/vehicles", BlueprintApi),
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/forts", BlueprintApi),
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/levels", LevelApi),
+        new KeyValuePair<string, Func<HttpContext, string, Task>>("/looks", LooksApi),   // LooksApi.cs
     };
 
     // ---- 共用的小件 ----
@@ -157,10 +158,27 @@ static partial class Program
             {
                 var seen = EstateStore.State(estates.Seen(who, slot), estates.UnixNow);
                 seen.Mine = false;
-                return seen;
+                return WithCars(seen);
             }
         }
-        return EstateStore.State(estates.Get(who, slot), estates.UnixNow);
+        return WithCars(EstateStore.State(estates.Get(who, slot), estates.UnixNow));
+    }
+
+    /// <summary>
+    /// 带上这一号收着几台车（面板的用电要算上传送门，STN-R122.3；ZoneSummary），和此刻开着的房间（游历、对局）里实时的发电、用电（STN-R123.1）。
+    /// </summary>
+    static ZoneState WithCars(ZoneState z)
+    {
+        if (!z.Slot.Valid) return z;
+        z.Cars = estates.Kept(z.Slot).Vehicles.Length;
+        lock (gate)
+            foreach (var room in RoomsIn(z.Slot))
+            {
+                var sim = room.Host.Sim;
+                if (!sim.Terrain.HasFort || sim.Ended || sim.FortDown.Length == 0) continue;
+                z.Live = true; z.LiveSupply = sim.PowerSupply; z.LiveDemand = sim.PowerDemand; break;
+            }
+        return z;
     }
 
     static async Task ZoneApi(HttpContext ctx, string path)
@@ -208,8 +226,9 @@ static partial class Program
                 if (path == "/zone/repair" || z.AutoRepair) estates.Repair(z);   // 素材不够的先去交易所买（ARC-R339）
                 return true;
             }, slot);
-            var state = EstateStore.State(after, estates.UnixNow);
+            var state = WithCars(EstateStore.State(after, estates.UnixNow));
             if (path == "/zone/repair" || path == "/zone/autorepair") SwapLive(state);   // 修好了：在场的人当场看到修好的样子
+            if (plan != null) RestartLivePower(after.Slot, after.Power ?? "");   // 改了供电计划：这个产区正在打的对局当场换，电力系统重启一次（STN-R118.2）
             await ctx.Response.WriteAsync(state.ToText());
             return;
         }
@@ -217,25 +236,35 @@ static partial class Program
     }
 
     /// <summary>
-    /// 落地（ARC-R314 至 R318）：按存着的产区、选的那一座、位置与转角算出落完的样子和价钱（与客户端预览同一个 ZoneFort.Place），按产区的规矩查，再从仓库扣（多退少补）。
-    /// 不合规矩抛 ArgumentException；素材不够抛 InvalidOperationException（说清每种差多少）。成功返回新的产区（ZoneState 的写法）。
-    /// </summary>
-    /// <summary>
     /// 地主在局外改了产区里的那一座（落了蓝图、修了）：正有人在这个产区里游历的房间当场换成新的样子，人不用出去重进，被新建筑压着的挤到旁边（STN-R71）。
     /// 正在打的对局不换（落蓝图在那之前就被回绝了，ARC-R336；修理只改存档，照旧）。
     /// </summary>
     static void SwapLive(ZoneState now)
     {
-        if (!now.Slot.Valid) return;
         lock (gate)
-            foreach (var room in rooms)
+            foreach (var room in RoomsIn(now.Slot))
             {
-                if (room.ZoneSlot != now.Slot || !room.Host.SwapZoneFort(now.Layout.Parts.Length == 0 ? null : now.Layout, now.Health, Now, BuildPace.LeftTicks(now.BuildLeft, room.Host.Rules.TickHz))) continue;
+                if (!room.Host.SwapZoneFort(now.Layout.Parts.Length == 0 ? null : now.Layout, now.Health, Now, BuildPace.LeftTicks(now.BuildLeft, room.Host.Rules.TickHz))) continue;
                 Console.WriteLine("zone " + now.Slot + ": the visit in progress now shows the new fortress (" + room.Host.SessionCount + " inside)");
                 // 正在这座堡垒某栋建筑的内部关卡里的人：建筑变了，关卡直接结束，人传送出来（STN-R73）——通知他们的客户端离开里面那一局、连回外面
                 foreach (var inner in rooms)
                     if (inner.Outer == room)
                         foreach (string who in new List<string>(inner.Players.Values)) Tell(who, StarStaker.Sim.Net.Proto.NoticeLevelClosed, "");
+            }
+    }
+
+    /// <summary>
+    /// 地主改了这个产区的供电计划（STN-R118.2“当场生效，只不过是一个电力系统重启的过程”）：这个产区正在打的 PvE、产区 PvP 对局和游历（STN-R119.2 游历也供电）
+    /// 都换成新计划、电力系统重启一次（Simulation.RestartPower）。
+    /// </summary>
+    static void RestartLivePower(ZoneId slot, string plan)
+    {
+        lock (gate)
+            foreach (var room in RoomsIn(slot))
+            {
+                if (!room.Host.Sim.Terrain.HasFort || room.Host.Sim.Ended) continue;
+                room.Host.Sim.RestartPower(plan);
+                Console.WriteLine("zone " + slot + ": the room in progress restarted its power with the new plan (" + room.Host.SessionCount + " inside)");
             }
     }
 
@@ -253,61 +282,6 @@ static partial class Program
         int[] left = sim.FortPartBuildLeft(); var at = new long[left.Length];
         for (int i = 0; i < left.Length; i++) if (left[i] > 0) at[i] = unix + (left[i] + hz - 1) / hz;
         estates.SetBuiltAt(room.ZoneSlot, sim.FortLayout.ToText(), BuildPace.BuiltAtText(at, unix));
-    }
-
-    static string PlaceInZone(string who, IQueryCollection q)
-    {
-        foreach (string k in q.Keys) if (k != "fort" && k != "x" && k != "z" && k != "turn" && k != "mode" && k != "planet" && k != "number") throw new ArgumentException("unknown option '" + k + "'");
-        foreach (string k in new[] { "fort", "x", "z", "turn", "mode" }) if (!q.ContainsKey(k)) throw new ArgumentException("missing " + k + "=");
-        string mode = q["mode"].ToString();
-        if (mode != "replace" && mode != "add") throw new ArgumentException("mode= is replace (the whole fortress) or add (build inside it)");
-        // 对局进行中不能落地（ARC-R336，用户 2026-12-14）：打完或都退出以后才能
-        var zone = ZoneOf(who, SlotIn(q));
-        if (!zone.Slot.Valid) throw new InvalidOperationException("you have no zone yet: claim an unowned zone on a planet first");
-        string landlord = zone.Mine ? who : estates.Zone(zone.Slot).Owner;
-        if (!zone.Mine)
-        {
-            // 好友也能建（STN-R72.1“好友也能建”：花自己的仓库，建的归地主）。先定第 3、4 条（STN-R73.3 确认）：只许加建；人要在这个产区的现场，不能从柜台远程。访客不能建（STN-R75）
-            if (!accounts.AreFriends(landlord, who)) throw new InvalidOperationException("only the landlord and the landlord's friends can build in this zone");
-            if (mode != "add") throw new ArgumentException("in a friend's zone you can only build inside the fortress (mode=add), not replace it");
-            bool here = false;
-            lock (gate) foreach (var room in rooms) if (room.ZoneSlot == zone.Slot && room.Host.Rules.Pve.Build.Swap && room.Players.ContainsValue(who)) here = true;
-            if (!here) throw new InvalidOperationException("you have to be in your friend's zone to build there");
-        }
-        lock (gate) foreach (var room in rooms) if (room.Landlord == landlord && room.ZoneSlot == zone.Slot && room.ZoneLayout != null && !room.Host.Sim.Ended && room.Host.SessionCount + room.Host.ParkedCount > 0) throw new InvalidOperationException("a match is being fought in " + (zone.Mine ? "your" : "this") + " zone: place after it ends");
-        string text = forts.Usable(q["fort"].ToString(), who);   // 自己存的不合规的也能拿来加建（落完的那一座照样要合规，TPL-R53）
-        if (text == null) throw new ArgumentException("there is no saved fortress '" + q["fort"] + "'");
-        float x = FloatText.Parse(q["x"].ToString(), "x"), z = FloatText.Parse(q["z"].ToString(), "z");
-        int turn;
-        if (!int.TryParse(q["turn"].ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out turn)) throw new ArgumentException("turn= is a whole number of quarter turns");
-
-        var rules = ZoneState.Rules(zone.Landform, zone.Seed);
-        var p = ZoneFort.Place(zone.Layout, Blueprint.Parse(text), x, z, turn, mode == "replace", rules, ZoneFort.Ground(rules), zone.Health);
-        if (!p.Valid) throw new ArgumentException(string.Join("; ", p.Problems.ToArray()));
-        if (!zone.Mine && p.Removed > 0) throw new ArgumentException("it overlaps a building that is already there: in a friend's zone you can only add");   // 好友不能靠压上去拆地主的建筑
-        string before = zone.Layout.ToText(), after = p.Result.ToText();
-        // 留下的旧零件带着存着的损伤，新放的是满的（ARC-R324）
-        string health = "";
-        if (zone.Health != null)
-        {
-            var hp = new float[p.Result.Parts.Length]; bool full = true;
-            for (int i = 0; i < hp.Length; i++) { hp[i] = p.OldIndex[i] >= 0 ? zone.Health[p.OldIndex[i]] : 1f; if (hp[i] < 1f) full = false; }
-            if (!full) health = ZoneRepair.ListText(hp);
-        }
-        // 新放的零件要建 20 秒（STN-R72.2“都要 20 秒，可加速”：柜台远程落下也一样）；留下的旧零件里还在建的照原来的时间
-        long unix = estates.UnixNow;
-        string builtAt = BuildPace.BuiltAtText(BuildPace.AfterPlacing(p.OldIndex, zone.BuildLeft, unix, rules.Pve.Build), unix);
-        int[] shortBy = estates.Spend(landlord, p.Pay, before, after, health, zone.Slot, builtAt, who);   // 谁落的谁付（好友花自己的仓库），落下的归地主
-        if (shortBy != null)
-        {
-            var need = new List<string>();
-            for (int m = 0; m < shortBy.Length; m++) if (shortBy[m] > 0) need.Add(shortBy[m] + " more " + rules.Materials[m]);
-            throw new InvalidOperationException("not enough materials in your warehouse: " + string.Join(", ", need.ToArray()));
-        }
-        Console.WriteLine("zone " + zone.Slot + " of " + landlord + (zone.Mine ? "" : " (built by friend " + who + ")") + ": placed '" + q["fort"] + "' (" + mode + "), +" + p.Added + " parts, -" + p.Removed + " parts");
-        var placed = ZoneOf(who, zone.Slot);
-        SwapLive(placed);
-        return placed.ToText();
     }
 
     // ---- 玩家的载具（ARC-R249）与堡垒（ARC-R299、R303）：同一段存取，只是验证不同（VehicleSpec、FortSpec） ----
@@ -342,13 +316,14 @@ static partial class Program
             // 不合规矩的照样存，只是不能分享（TPL-R53：“编辑器里存的蓝图必须合规，不合规的可以保存但不能分享”）
             var bad = VehicleEditor.CatalogueProblems(bp, fortress);
             if (bad.Count > 0) throw new ArgumentException("not accepted: " + string.Join("; ", bad));
+            int undressed = TidyFurniture(bp, who);
             var problems = VehicleEditor.UploadProblems(bp, fortress, MatchRuleSet.Create(fortress ? "pve-zone" : "vehicle-yard"), FindLevel);
             string id = store.NewId();   // 每存一次一份，不按内容去重（TPL-R60）
             bool added;
             string full = store.Add(id, bp.Name, who, bp.ToText(), DateTime.UtcNow, out added, problems.Count == 0);
             if (full != null) throw new InvalidOperationException("not accepted: " + full);
             if (added) Console.WriteLine(noun + " saved: " + id + " '" + bp.Name + "' by " + who + (problems.Count == 0 ? "" : " (incomplete: not shared)"));
-            await ctx.Response.WriteAsync("ok " + id + (problems.Count == 0 ? "" : "\nincomplete: " + string.Join("; ", problems)));   // 第一行是编号；不合规的第二行说缺什么
+            await ctx.Response.WriteAsync("ok " + id + (problems.Count == 0 ? "" : "\nincomplete: " + string.Join("; ", problems)) + (undressed == 0 ? "" : "\nlooks removed: " + undressed));   // 第一行是编号；不合规的第二行说缺什么
             return;
         }
         if (path.Length > root.Length + 1 && method == "DELETE")

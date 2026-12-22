@@ -7,12 +7,12 @@ using StarStaker.Sim.Net;
 using Xunit;
 using Room = P0b.Sim.Tests.FortBuildNetTests.Room;
 using NetT = P0b.Sim.Tests.FortBuildNetTests;
+using static StarStaker.Sim.Tests.FortPieces;
 
 namespace StarStaker.Sim.Tests
 {
     public class VisitBuildTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
         static readonly MatchRuleSet R = MatchRuleSet.Create("pve-zone");
         static readonly Terrain Ground = ZoneFort.Ground(R);
         static Vec2 Spawn { get { return Terrain.LandformSpawn(R.Landform, R.ArenaSize, R.TerrainSeed, R.Land); } }

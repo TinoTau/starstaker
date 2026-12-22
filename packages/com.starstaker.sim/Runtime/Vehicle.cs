@@ -13,25 +13,25 @@ using System.Collections.Generic;
 
 namespace StarStaker.Sim
 {
-    /// <summary>载具的占位数值（规则集里一份）。下标按 VehicleKind：Body、Seat、Wheel、Leg、Track、Hover、Hinge、Slider、Cannon、Laser、Saw、Cage、Rocket、Fan、Swing。</summary>
+    /// <summary>载具的占位数值（规则集里一份）。下标按 VehicleKind：Body、Seat、Wheel、Leg、Track、Hover、Hinge、Slider、Cannon、Laser、Saw、Cage、Rocket、Fan、Swing、Core。</summary>
     public sealed class VehicleRules
     {
         /// <summary>每立方米多重（吨，占位）：车身、驾驶座、四种移动组件。</summary>
-        public float[] Density = { 0.6f, 0.5f, 0.8f, 1.0f, 1.2f, 0.7f, 0.8f, 0.8f, 1.0f, 0.8f, 1.0f, 0.5f, 0.7f, 0.6f, 0.8f };
+        public float[] Density = { 0.6f, 0.5f, 0.8f, 1.0f, 1.2f, 0.7f, 0.8f, 0.8f, 1.0f, 0.8f, 1.0f, 0.5f, 0.7f, 0.6f, 0.8f, 0.8f };
         /// <summary>每个移动组件能托多重（吨，占位）。车身、驾驶座不托。</summary>
-        public float[] Capacity = { 0f, 0f, 1.5f, 2.5f, 6f, 2f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
+        public float[] Capacity = { 0f, 0f, 1.5f, 2.5f, 6f, 2f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
         /// <summary>空载的速度（米每秒，占位）：轮子快、履带慢、步足最慢、浮空器中等。按载重往下降，满载时只剩 1 - LoadSlowdown。</summary>
-        public float[] Speed = { 0f, 0f, 12f, 4f, 7f, 9f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
+        public float[] Speed = { 0f, 0f, 12f, 4f, 7f, 9f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
         public float LoadSlowdown = 0.4f;
         /// <summary>
         /// 每件零件开着车时耗多少电（占位，和堡垒建筑的耗电同一个单位：外墙炮台 15、车间 40、一座能源设施发 100）。
         /// ARC-R275（用户 2026-12-13 21:23）：“只有不会动的零件不耗电，所有会动的机关，移动组件都耗电”；只在有人开着时耗（ARC-R276）——车身、驾驶座不耗；攻击组件会转着瞄准、锯齿会转，算会动的。
         /// </summary>
-        public float[] Power = { 0f, 0f, 2f, 4f, 3f, 5f, 2f, 2f, 3f, 4f, 2f, 2f, 3f, 3f, 2f };
+        public float[] Power = { 0f, 0f, 2f, 4f, 3f, 5f, 2f, 2f, 3f, 4f, 2f, 2f, 3f, 3f, 2f, 1f };
         /// <summary>爬得上去的最大坡度（高差 ÷ 水平距离，占位）：轮子最差、履带好、步足最好。浮空器贴着地面浮着，坡度、水都不管（照飞行单位的规则，FlyHeight）。</summary>
-        public float[] MaxSlope = { 0f, 0f, 0.6f, 1.4f, 1.0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
+        public float[] MaxSlope = { 0f, 0f, 0.6f, 1.4f, 1.0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
         /// <summary>迈得上去的台阶有多高（米，占位）。</summary>
-        public float[] StepHeight = { 0f, 0f, 0.3f, 1.2f, 0.6f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
+        public float[] StepHeight = { 0f, 0f, 0.3f, 1.2f, 0.6f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
         /// <summary>
         /// 浮空的载具离地（或水面）多高（米，占位）：越大飞得越高（ARC-R244，用户 2026-12-13 18:45：“载具越大飞得越高，小的是贴地飞行，大的是空中堡垒的感觉”）。
         /// 最长的一边不超过 SmallSize 的贴地飞，离地 HoverHeight；再长每多一米升高 HoverRisePerMeter（最长 16 米的离地约 18.6 米）。
@@ -42,19 +42,21 @@ namespace StarStaker.Sim
         /// TurnDegPerSec 最快每秒转多少度；Accel 加速（米每秒²）；Coast 松手（或反着推）时减速多快；TurnInPlace 车速为 0 时能不能原地转（轮子不能，像汽车）。
         /// 轮子的转向随车速变：车速到最高车速的 WheelFullTurnAt 倍时转得最快，越慢转得越慢，停着转不动。倒车最高是前进的 ReverseMul 倍。
         /// </summary>
-        public float[] TurnDegPerSec = { 0f, 0f, 90f, 120f, 100f, 140f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
-        public float[] Accel = { 0f, 0f, 6f, 8f, 4f, 5f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
-        public float[] Coast = { 0f, 0f, 8f, 12f, 10f, 3f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
-        public bool[] TurnInPlace = { false, false, false, true, true, true, false, false, false, false, false, false, false, false, false };
+        public float[] TurnDegPerSec = { 0f, 0f, 90f, 120f, 100f, 140f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
+        public float[] Accel = { 0f, 0f, 6f, 8f, 4f, 5f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
+        public float[] Coast = { 0f, 0f, 8f, 12f, 10f, 3f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
+        public bool[] TurnInPlace = { false, false, false, true, true, true, false, false, false, false, false, false, false, false, false, false };
         public float WheelFullTurnAt = 0.5f, ReverseMul = 0.5f;
+        /// <summary>变形以后翻倒了：同一个方向按几下方向键爬起来一次（STN-R102.3，占位）；推一把：车旁多远以内（米，从车身外沿算）、推多久（秒）推动一次（STN-R96 细节设计、STN-R99.2）。</summary>
+        public int GetUpTaps = 3; public float PushReach = 2f, PushSec = 1f;
+        /// <summary>装了核心、没人开的车翻倒了：等这么多秒自己起身（STN-R110.5“车形机器人和土著司机翻了以后需要等1.5秒起身”；CarBots.cs）。</summary>
+        public float SelfRightSec = 1.5f;
         /// <summary>
         /// 车会翻（STN-R96、R103、R104，都是占位）：翻倒那一下几秒（FlipSec，这期间开不了）、掉最大耐久的几成（FlipDamage）；
         /// 冲击：挨的那一下的硬直秒数（重击、爆炸的冲击，CMB-16）× ImpactPerStaggerSec ÷ 车重（吨），大过那个方向的倾翻余量就往被推的那边倒；
         /// 撞车：两辆敌对的车碰上时迎面的相对车速（米每秒）× 对方车重 × RamPerSpeed ÷ 自己车重，同样比倾翻余量；相对车速不到 RamMinSpeed 不算撞。
         /// 坡度按车头坐标的四个方向各量 TipProbe 米远的高差。
         /// </summary>
-        /// <summary>变形以后翻倒了：同一个方向按几下方向键爬起来一次（STN-R102.3，占位）；推一把：车旁多远以内（米，从车身外沿算）、推多久（秒）推动一次（STN-R96 细节设计、STN-R99.2）。</summary>
-        public int GetUpTaps = 3; public float PushReach = 2f, PushSec = 1f;
         public float FlipSec = 0.6f, FlipDamage = 0.05f, ImpactPerStaggerSec = 8f, RamPerSpeed = 0.3f, RamMinSpeed = 3f, TipProbe = 1f;
         /// <summary>运动机构多快（ARC-R270 变形靠机构自己动过去）：转动关节每秒转多少度、伸缩每秒伸多少米（占位）。</summary>
         public float HingeDegPerSec = 90f, SliderPerSec = 1f;
@@ -79,13 +81,13 @@ namespace StarStaker.Sim
         /// PvP 不花（ARC-R257）。BuildCostScale 乘在份数上（0：不花，给测试用）。
         /// </summary>
         /// 造车不看 CostMaterial（TPL-R32：载具收普通素材，外加一根稀有素材做的操纵杆——CostPartMaterial、CostStick*）；CostMaterial 只剩堡垒上的浮空组件等在用（PartCost.Of）。
-        public int[] CostMaterial = { 1, 6, 2, 3, 4, 7, 2, 2, 3, 7, 2, 1, 7, 2, 2 };
-        public int[] CostCount = { 1, 1, 1, 1, 2, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1 };
+        public int[] CostMaterial = { 1, 6, 2, 3, 4, 7, 2, 2, 3, 7, 2, 1, 7, 2, 2, MatchRuleSet.MatCore };
+        public int[] CostCount = { 1, 1, 1, 1, 2, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1 };
         public float BuildCostScale = 1f;
         /// <summary>TPL-R32“兑换载具和机器人都是普通素材加稀有素材制造的操纵杆和机器人核心”：载具的每个零件收普通素材（份数照 CostCount），每辆另收一根操纵杆——稀有素材 CostStickCount 份（占位）。</summary>
         public int CostPartMaterial = MatchRuleSet.MatHide, CostStickMaterial = MatchRuleSet.MatHeart, CostStickCount = 1;
         /// <summary>零件有几种（VehicleKind）：上面按种类的数组都这么长。</summary>
-        public const int KindCount = 15;
+        public const int KindCount = 16;
         // ---- 攻击组件（ARC-R264、R268、R269、R271；数值都是占位，伤害不高：用户 2026-12-13 20:31“伤害不用很高，让用户体验到边开边打就可以了”） ----
         /// <summary>
         /// 按住攻击键时，火炮、激光炮、铁笼各自瞄准、轮流开火（ARC-R269“开火时所有组件各自瞄准轮流开火”）：每隔 ArmTurnSec 轮到下一件；
@@ -148,6 +150,12 @@ namespace StarStaker.Sim
         public float Speed, MaxSlope, StepHeight, HoverHeight;
         public bool Hover;                  // 浮空：坡度、水面都不管
         public VehicleSize Size;
+        /// <summary>
+        /// 装了驾驶座（有人开）、装了机器人核心（没人开时听 RTS 指令，STN-R97.1、R99.3；TPL-R15“几何体+移动组件+机器人核心＝机器人”）。
+        /// 都是载具（停车场、占车位、不占机器人名额，STN-R111）；只装核心的是没人能开、只听指令的无人车（Unmanned）。
+        /// </summary>
+        public bool HasSeat, HasCore;
+        public bool Unmanned { get { return HasCore && !HasSeat; } }
         public float Length;                // 车身最长的一边（米）
         public float Radius, Height;        // 对地形的简化底盘外形（ARC-R34）：一个竖直的圆柱，半径是外包范围的长边的一半，高是外包范围的高
         public Vec3 Seat;                   // 驾驶座的位置（相对原点）
@@ -158,14 +166,14 @@ namespace StarStaker.Sim
         public bool Valid { get { return Problems.Count == 0; } }
 
         /// <summary>
-        /// 验证并算出性能（P6）。不合规矩的不报错，把原因都列在 Problems 里（编辑器要显示给玩家）；Valid 为假时性能没有意义。
-        /// </summary>
-        /// <summary>
         /// 有运动机构的车有两种形态（ARC-R270：全关、全开）：两种都要合规矩；FormB 是全开时的验证与性能（没有机构为 null）。
         /// Rig 是这辆车的机构（画面、变形都用它算零件位置）。
         /// </summary>
         public VehicleSpec FormB; public VehicleRig Rig; public float TransformSec;
 
+        /// <summary>
+        /// 验证并算出性能（P6）。不合规矩的不报错，把原因都列在 Problems 里（编辑器要显示给玩家）；Valid 为假时性能没有意义。
+        /// </summary>
         public static VehicleSpec Of(Blueprint bp, VehicleRules r)
         {
             var v = OneForm(bp, r);
@@ -184,18 +192,21 @@ namespace StarStaker.Sim
         {
             var v = new VehicleSpec { Blueprint = bp };
             if (bp == null || bp.Parts.Length == 0) { v.Problems.Add("a vehicle needs parts"); return v; }
-            int seats = 0;
+            int seats = 0, cores = 0;
             foreach (var p in bp.Parts)
             {
                 if (p.Class != PartClass.Vehicle) { v.Problems.Add("a vehicle is built from vehicle parts only, not " + p.Class + " parts"); return v; }
                 if (p.Half.X <= 0f || p.Half.Y <= 0f || p.Half.Z <= 0f) { v.Problems.Add("every part needs a size"); return v; }
                 if (p.Vehicle == VehicleKind.Seat) { seats++; v.Seat = p.Pos; }
+                if (p.Vehicle == VehicleKind.Core) { cores++; if (seats == 0) v.Seat = p.Pos; }   // 没有驾驶座的：“坐的位置”（机构的根、眼睛）是核心
             }
+            v.HasSeat = seats > 0; v.HasCore = cores > 0;
             v.Baked = Bake.Run(bp, new Vec3(0f, 0f, 0f));
             v.Lays = VehicleLays.Of(bp, r);   // 六种倒向各一份（STN-R96，VehicleLay.cs）
             if (v.Baked.Units.Length != 1 && !moved) v.Problems.Add("the parts are not all attached to each other (" + v.Baked.Units.Length + " separate pieces)");
-            if (seats == 0) v.Problems.Add("needs a driver seat");
-            else if (seats > 1) v.Problems.Add("one driver seat only (" + seats + ")");
+            if (seats == 0 && cores == 0) v.Problems.Add("needs a driver seat or a robot core");
+            if (seats > 1) v.Problems.Add("one driver seat only (" + seats + ")");
+            if (cores > 1) v.Problems.Add("one robot core only (" + cores + ")");
             v.Contact = new bool[bp.Parts.Length];
             foreach (var p in bp.Parts)
             {
@@ -299,7 +310,7 @@ namespace StarStaker.Sim
             {
                 Name = "vehicle:" + Blueprint.Name, MaxShield = MaxShield, Speed = Speed, Radius = Radius, Height = Height,
                 SightRange = 40f, AggroRange = 40f, Weapon = MatchRuleSet.WeaponBolter, Brain = UnitBrain.Inert,
-                Drivable = true, Vehicle = shown, Gait = Move, Lays = Lays, Mass = Mass, Posed = Blueprint, Power = Power, RocketCount = Count(Blueprint, VehicleKind.Rocket), VehicleSize = Size, OwnMobility = true, HoverHeight = HoverHeight,
+                Drivable = HasSeat, RobotCore = HasCore, Vehicle = shown, Gait = Move, Lays = Lays, Mass = Mass, Posed = Blueprint, Power = Power, RocketCount = Count(Blueprint, VehicleKind.Rocket), VehicleSize = Size, OwnMobility = true, HoverHeight = HoverHeight,
                 Mobility = Mobility(),
             };
         }
@@ -309,10 +320,10 @@ namespace StarStaker.Sim
         const float HoverSlope = 1000f;   // 浮空的“坡度上限”“水深上限”：大到不起作用（不用无穷大：地形里拿它乘距离、开方）
 
         /// <summary>零件自己的 +x 轴此刻朝哪（车自己的坐标）：火箭往这边推、风扇往这边吹（与定型、画面同一个 Solid.Turned）。</summary>
-        public static Vec3 Facing(BlueprintPart p) { return Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll).AxisX; }
+        public static Vec3 Facing(BlueprintPart p) { return Solid.Of(p).AxisX; }
 
         /// <summary>种类为 k 的零件有几件。</summary>
-        static int Count(Blueprint bp, VehicleKind k) { int n = 0; foreach (var p in bp.Parts) if (p.Vehicle == k) n++; return n; }
+        public static int Count(Blueprint bp, VehicleKind k) { int n = 0; foreach (var p in bp.Parts) if (p.Vehicle == k) n++; return n; }
 
         /// <summary>攻击组件（ARC-R264）：火炮、激光炮、锯齿、铁笼。</summary>
         public static bool IsArm(VehicleKind k) { return k == VehicleKind.Cannon || k == VehicleKind.Laser || k == VehicleKind.Saw || k == VehicleKind.Cage; }

@@ -103,7 +103,6 @@ namespace StarStaker.Sim.Net
         public void PatchU16(int at, int v) { B[at] = (byte)v; B[at + 1] = (byte)(v >> 8); }
         /// <summary>回填先前占位的 u8。</summary>
         public void PatchU8(int at, int v) { B[at] = (byte)v; }
-        /// <summary>短文本：u8 字节数 + UTF-8。超过 255 字节报错（调用方自己决定怎么截短）。</summary>
         /// <summary>长文本：u16 字节数 + UTF-8（整身装备的文本超过 255 字节）。</summary>
         public void Text(string s)
         {
@@ -111,6 +110,7 @@ namespace StarStaker.Sim.Net
             if (b.Length > 65535) throw new InvalidOperationException("text of " + b.Length + " bytes does not fit a u16-length string");
             U16(b.Length); Bytes(b, 0, b.Length);
         }
+        /// <summary>短文本：u8 字节数 + UTF-8。超过 255 字节报错（调用方自己决定怎么截短）。</summary>
         public void Str(string s)
         {
             var b = Encoding.UTF8.GetBytes(s);

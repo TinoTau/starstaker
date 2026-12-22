@@ -46,9 +46,10 @@ namespace StarStaker.P0c
         string ServerSays(string text)
         {
             if (!Cn || text == null) return text;
-            foreach (var kv in serverZh) if (text.StartsWith(kv[0], StringComparison.Ordinal)) return kv[1];
-            return text;
+            return ZhOf(serverZh, text) ?? text;
         }
+        /// <summary>翻译表里开头对得上的那一句中文；没有是 null。拼装台的那张表在 P0cApp.Assembly.cs。</summary>
+        static string ZhOf(string[][] table, string text) { foreach (var kv in table) if (text.StartsWith(kv[0], StringComparison.Ordinal)) return kv[1]; return null; }
         static readonly string[][] serverZh =
         {
             new[] { "take it off, or put it back in the storage box, before dismantling", "先脱下来，或者放回仓库，才能拆" },
@@ -88,6 +89,9 @@ namespace StarStaker.P0c
             new[] { "that player is not your friend", "这个人不是你的好友" },
             new[] { "a note is at most", "备注最多 40 个字，一行" },
             new[] { "that zone is not yours", "这不是你的产区" },
+            // 往产区里建（Placing.cs：摆蓝图、现场拼都回这两句）
+            new[] { "only the landlord", "只有地主和地主的好友能在这个产区里建" },
+            new[] { "a match is being fought", "这个产区正在打：打完再建" },
         };
 
         /// <summary>服务器回的表：一行一条、制表符分列。列数不到 minColumns 的行不要（末尾的空行）。</summary>

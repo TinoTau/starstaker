@@ -25,8 +25,8 @@ namespace StarStaker.Sim.Net
         public int Entity = -1;      // -1：观战或尚未入场
         // 面对面交易（ArenaHost.Trade.cs）：窗口开着的对方、我发起了在等回答的人、向我发起的人（都是连接编号，-1 没有）；我放进窗口的；我确认了没有
         public int TradeWith = -1, TradeAsk = -1, TradeAskedBy = -1; public TradeOffer TradeGive = new TradeOffer(); public bool TradeOk;
-        // 拼装台（ArenaHost.Assembly.cs）：正在拼的那一份（第一次拼时从服务器取）、在不在拼、在看谁拼（连接编号，-1 没有）、问过的好友关系（按对方身份）
-        public AssemblyDraft Draft; public bool Assembling; public int Watching = -1; public AssemblySpot AsmAt; public readonly System.Collections.Generic.Dictionary<string, bool> FriendOf = new System.Collections.Generic.Dictionary<string, bool>();
+        // 拼装台（ArenaHost.Assembly.cs）：正在拼的那一份（每种一份 Drafts，第一次拼那一种时从服务器取）、在不在拼、在看谁拼（连接编号，-1 没有）、问过的好友关系（按对方身份）
+        public AssemblyDraft Draft; public readonly AssemblyDraft[] Drafts = new AssemblyDraft[AssemblyDraft.Kinds]; public bool Assembling; public LooseFort Loose; /* 产区里现场拼、抬着的那一座（ArenaHost.Loose.cs） */ public int Watching = -1; public AssemblySpot AsmAt; public readonly System.Collections.Generic.Dictionary<string, bool> FriendOf = new System.Collections.Generic.Dictionary<string, bool>();
         public bool TrialWorn;       // 上一个 tick 身上穿着试验箱领的临时装备（ArenaHost.Gear.cs 的 TrackTrialKit：从穿着变成没穿着，就把现在这一身发给他）
         public int Faction = -1;
         public bool Hello;
@@ -288,6 +288,7 @@ namespace StarStaker.Sim.Net
         {
             var s = GetSession(id);
             if (s == null) return;
+            LetGo(s, lastNowMs);   // 抬着的那一座放回原处（ArenaHost.Loose.cs）
             if (s.Entity >= 0)
             {
                 // 人进了建筑的内部世界（ARC-R212）：客户端断开外面这条连接、去连里面的房间；身体留在外面原地，停放着等他回来
@@ -297,6 +298,7 @@ namespace StarStaker.Sim.Net
                 else LeaveMatch(s.Key, s.Entity);
             }
             sessions.Remove(id); sessionList.Remove(s);
+            ReturnLooseIfEmpty();
         }
 
         // ---- 人在建筑的内部世界里（ARC-R203 第 2 步）：外面这一局的身体停放着，等他从里面出来、连回来再接上 ----
@@ -317,8 +319,8 @@ namespace StarStaker.Sim.Net
         public void SetArrival(int id, Vec2 at) { var s = GetSession(id); if (s != null) { s.Arrive = at; s.Arrives = true; } }
         /// <summary>停放着的身体有几个（房间里没有连接、但有人在内部世界里时，房间不能关）。</summary>
         public int ParkedCount { get { return parked.Count; } }
-        /// <summary>key 这个人的身体停放在这一局、人在第几栋的内部世界里；不是返回 -1。服务器按它找到开哪一栋的内部房间。</summary>
-        /// 两条连接的先后不一定：客户端连里面的房间可能比服务器处理完“断开外面”还早——这时他外面的连接还挂着、身体已经在里面，也算。
+        /// <summary>key 这个人的身体停放在这一局、人在第几栋的内部世界里；不是返回 -1。服务器按它找到开哪一栋的内部房间。
+        /// 两条连接的先后不一定：客户端连里面的房间可能比服务器处理完“断开外面”还早——这时他外面的连接还挂着、身体已经在里面，也算。</summary>
         public int ParkedBuilding(string key)
         {
             if (key == null) return -1;
@@ -383,11 +385,11 @@ namespace StarStaker.Sim.Net
             foreach (var kv in parked) if (nowMs > kv.Value.DeadlineMs) (gone ?? (gone = new List<string>())).Add(kv.Key);
             if (gone == null) return;
             foreach (string k in gone) { LeaveMatch(k, parked[k].Entity); parked.Remove(k); }
+            ReturnLooseIfEmpty();
         }
 
     }
 
-    /// <summary>PvE 对局结束时的结算（ArenaHost.PveSettled）。</summary>
     /// <summary>一名玩家带出对局的东西（一人一份；以后装备、元素带出也加在这里）：背包里的素材（按素材序号）、这一局捡到的货币（ARC-R345）。</summary>
     public sealed class PveCarry
     {
@@ -398,6 +400,7 @@ namespace StarStaker.Sim.Net
         public float[] Repair;
     }
 
+    /// <summary>PvE 对局结束时的结算（ArenaHost.PveSettled）。</summary>
     public sealed class PveSettlement
     {
         /// <summary>守方赢了（打死了首领；没有堡垒的那种 PvE 也是打死首领算赢，ARC-R322）。占领无主产区的那一局看它（STN-R51）。</summary>

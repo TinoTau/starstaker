@@ -27,7 +27,10 @@ namespace StarStaker.Sim
                 default:
                     // 堡垒上的攻击组件收普通素材、活动机关收高级素材（TPL-R28）；份数照造车的那张表。别的载具类零件（浮空组件）还照造车的表
                     material = onVehicle ? rules.Vehicles.CostPartMaterial : VehicleSpec.IsArm(p.Vehicle) ? f.CostArmMaterial : Blueprint.IsMechanismKind(p.Vehicle) ? f.CostMechanismMaterial : rules.Vehicles.CostMaterial[(int)p.Vehicle];
-                    count = rules.Vehicles.CostCount[(int)p.Vehicle]; break;
+                    count = rules.Vehicles.CostCount[(int)p.Vehicle];
+                    // 机器人核心：和摆一台机器人的核心同价（TPL-R34 核心用高级素材做；细节设计第三节第 1 条“核心 1 份高级素材”）
+                    if (p.Vehicle == VehicleKind.Core) { material = MatchRuleSet.MatCore; count = rules.Pve.Build.RobotCostCore; }
+                    break;
             }
             if (material < 0 || material >= rules.Materials.Length) throw new ArgumentException("the price of a " + p.Class + " part names material " + material + "; there are " + rules.Materials.Length);
         }
@@ -41,6 +44,20 @@ namespace StarStaker.Sim
             int[] sum = Sum(layout.Parts, rules);
             for (int m = 0; m < sum.Length; m++) sum[m] = sum[m] * ColonyWorld.TakeoverRefundPercent / 100;
             return sum;
+        }
+
+        /// <summary>
+        /// 仓库里不够付 cost 的说法（“还差几份什么”），够返回 null。have 是 null：cost 就是差的份数。哪里付素材都用这一句（客户端按开头那几个字翻成中文）。
+        /// </summary>
+        public static string Shortage(int[] cost, int[] have, string[] names)
+        {
+            var need = new List<string>();
+            for (int m = 0; m < cost.Length; m++)
+            {
+                int lack = cost[m] - (have != null ? have[m] : 0);
+                if (cost[m] > 0 && lack > 0) need.Add(lack + " more " + (names != null && m < names.Length ? names[m] : "material " + m));
+            }
+            return need.Count == 0 ? null : "not enough materials in your warehouse: " + string.Join(", ", need.ToArray());
         }
 
         /// <summary>这些零件一共要多少，按素材的序号。</summary>
@@ -70,6 +87,8 @@ namespace StarStaker.Sim
     {
         /// <summary>两块零件嵌进去超过这么深才算“重合”、要拆掉（米）；只是贴着不算。几何容差，不是玩法数值。</summary>
         public const float OverlapSkin = 0.05f;
+        /// <summary>压着产区里已有的建筑、又不许拆它的时候说的话（好友加建、现场拼的粘到地上；客户端照它翻译）。</summary>
+        public const string OverlapsStanding = "it overlaps a building that is already there";
 
         /// <summary>进攻方落点（WLD-52）的长方形：贴着离出生点最远的那条边，正对出生点（占位，见 FortRules.LandingWidth/LandingDepth）。</summary>
         public static void LandingPatch(MatchRuleSet rules, out float x0, out float z0, out float x1, out float z1)
@@ -115,20 +134,28 @@ namespace StarStaker.Sim
         {
             float snap = rules.Pve.Fort.PlaceSnap;
             if (snap > 0f) { x = (float)Math.Round(x / snap) * snap; z = (float)Math.Round(z / snap) * snap; }
-            int q = ((quarterTurns % 4) + 4) % 4;
-            float cy = q == 0 ? 1f : q == 2 ? -1f : 0f, sy = q == 1 ? 1f : q == 3 ? -1f : 0f;
             var o = new Blueprint { Name = bp.Name, Version = bp.Version, Parts = new BlueprintPart[bp.Parts.Length], Inner = (BuildingLevel[])bp.Inner.Clone(), Furniture = (Furnishing[])bp.Furniture.Clone() };
             for (int i = 0; i < bp.Parts.Length; i++)
             {
-                var p = bp.Parts[i];
-                p.Pos = new Vec3(x + cy * p.Pos.X + sy * p.Pos.Z, p.Pos.Y, z - sy * p.Pos.X + cy * p.Pos.Z);
-                float yaw = p.Yaw + 90f * q;
-                while (yaw > 180f) yaw -= 360f;
-                while (yaw <= -180f) yaw += 360f;
-                p.Yaw = yaw;
+                var p = Turned(bp.Parts[i], 90f * quarterTurns);
+                p.Pos = new Vec3(x + p.Pos.X, p.Pos.Y, z + p.Pos.Z);
                 o.Parts[i] = p;
             }
             return o;
+        }
+
+        /// <summary>一件零件绕原点的竖直轴转 deg 度（和 Solid.Turned 的偏航同一个方向，所以朝向加上同样的角度）：摆蓝图转直角、抬起整体转 5 度一档都用它。直角是准的，没有零头。</summary>
+        public static BlueprintPart Turned(BlueprintPart p, float deg)
+        {
+            deg = deg % 360f; if (deg < 0f) deg += 360f;
+            double a = deg * Math.PI / 180.0;
+            float cy = deg == 0f ? 1f : deg == 180f ? -1f : deg == 90f || deg == 270f ? 0f : (float)Math.Cos(a), sy = deg == 90f ? 1f : deg == 270f ? -1f : deg == 0f || deg == 180f ? 0f : (float)Math.Sin(a);
+            p.Pos = new Vec3(cy * p.Pos.X + sy * p.Pos.Z, p.Pos.Y, cy * p.Pos.Z - sy * p.Pos.X);
+            float yaw = p.Yaw + deg;
+            while (yaw > 180f) yaw -= 360f;
+            while (yaw <= -180f) yaw += 360f;
+            p.Yaw = yaw;
+            return p;
         }
 
         /// <summary>脚下最低的地面（R316 每栋按它脚下的地面放）：在 (x0,z0)-(x1,z1) 上每米量一次高度场。取最低：建筑不会悬空，坡上高的一侧埋进地里（Claude 先定）。</summary>
@@ -187,13 +214,13 @@ namespace StarStaker.Sim
             }
             for (int i = 0; i < moved.Parts.Length; i++) moved.Parts[i].Pos.Y += lift[fresh.UnitOfSolid[i]];
             var newSolids = new Solid[moved.Parts.Length];
-            for (int i = 0; i < newSolids.Length; i++) { var p = moved.Parts[i]; newSolids[i] = Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll); }
+            for (int i = 0; i < newSolids.Length; i++) { var p = moved.Parts[i]; newSolids[i] = Solid.Of(p); }
 
             var old = current != null ? current.Parts : new BlueprintPart[0];   // 新产区里什么都没有（ARC-R320）：current 没有零件
             var oldSolids = new Solid[old.Length]; var gone = new bool[old.Length];
             for (int i = 0; i < old.Length; i++)
             {
-                oldSolids[i] = Solid.Turned(old[i].Pos, old[i].Half, old[i].Yaw, old[i].Pitch, old[i].Roll);
+                oldSolids[i] = Solid.Of(old[i]);
                 gone[i] = replace;
                 for (int j = 0; j < newSolids.Length && !gone[i]; j++) if (oldSolids[i].Touches(newSolids[j], -OverlapSkin)) gone[i] = true;
             }
@@ -258,6 +285,16 @@ namespace StarStaker.Sim
             return r;
         }
 
+        /// <summary>一份蓝图的零件离它的原点最远多少米（水平，两个方向里长的那一个）。</summary>
+        public static float Reach(Blueprint bp) { return Reach(bp.Parts); }
+        public static float Reach(IEnumerable<BlueprintPart> parts)
+        {
+            float far = 0f;
+            foreach (var p in parts)
+                far = Math.Max(far, Math.Max(Math.Abs(p.Pos.X) + VehicleEditor.Extent(p, new Vec3(1f, 0f, 0f)), Math.Abs(p.Pos.Z) + VehicleEditor.Extent(p, new Vec3(0f, 0f, 1f))));
+            return far;
+        }
+
         /// <summary>产区里那一座的外包范围（水平方向）：中心与半边长（取长的一边）。对局里土著围攻、信标、换装范围都按它（Terrain.FortCentre、FortHalf）。</summary>
         public static void Extent(Baked baked, out Vec2 centre, out float half)
         {
@@ -295,9 +332,8 @@ namespace StarStaker.Sim
         /// <summary>p 离停着的运输船够不够近（船边 ShipReach 米以内）。船跟着港口转过 yaw（弧度）；客户端的提示和按键用。</summary>
         public static bool AtShip(Vec2 p, Vec2 ship, float yaw)
         {
-            float c = (float)Math.Cos(yaw), s = (float)Math.Sin(yaw), rx = p.X - ship.X, rz = p.Z - ship.Z;
-            float lx = rx * c + rz * s, lz = -rx * s + rz * c;
-            float dx = Math.Max(0f, Math.Abs(lx) - ShipHalfLong), dz = Math.Max(0f, Math.Abs(lz) - ShipHalfWide);
+            Vec2 at = (p - ship).Turned(-yaw);
+            float dx = Math.Max(0f, Math.Abs(at.X) - ShipHalfLong), dz = Math.Max(0f, Math.Abs(at.Z) - ShipHalfWide);
             return dx * dx + dz * dz <= ShipReach * ShipReach;
         }
 
@@ -341,6 +377,10 @@ namespace StarStaker.Sim
         public long Coins;
         /// <summary>这个产区的供电计划（STN-R67 第 3 步：哪几栋关着、断电的先后；写法见 ZonePower.cs）。空的是没有计划。</summary>
         public string Power = "";
+        /// <summary>这个产区收着几台车（停车场里的，服务器从存着的留存里数；STN-R122.3 面板的用电要算上传送门）。0 不写进文字。</summary>
+        public int Cars;
+        /// <summary>这一号此刻有房间开着（游历或对局）：那里实时的发电、用电（STN-R123.1“用电应该实时更新”）。Live 是 false 时不写进文字。</summary>
+        public bool Live; public float LiveSupply, LiveDemand;
 
         public string ToText()
         {
@@ -354,6 +394,8 @@ namespace StarStaker.Sim
             if (!string.IsNullOrEmpty(Power)) sb.Append(' ').Append(Power);   // 有供电计划才多这一个词：没有的和原来一个样
             sb.Append("\nrepair ").Append(AutoRepair ? "auto" : "manual").Append(' ').Append(Health == null ? "-" : ZoneRepair.ListText(Health)).Append(' ').Append(ZoneRepair.ListText(RepairOwed ?? new float[Materials.Length]));
             if (BuildLeft != null) sb.Append(' ').Append(ZoneRepair.ListText(BuildLeft));   // 有在建的才多这一个词：都建好了的和原来一个样
+            if (Cars > 0) sb.Append("\ncars ").Append(Cars.ToString(System.Globalization.CultureInfo.InvariantCulture));   // 有车才多这一行：没有的和原来一个样
+            if (Live) sb.Append("\nlive ").Append(FloatText.Of(LiveSupply)).Append(' ').Append(FloatText.Of(LiveDemand));   // 有房间开着才多这一行
             sb.Append('\n').Append(Layout.ToText());
             return sb.ToString();
         }
@@ -375,7 +417,20 @@ namespace StarStaker.Sim
             for (int k = 1; k < mats.Length; k++) if (!int.TryParse(mats[k], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out z.Materials[k - 1])) throw new FormatException("'" + mats[k] + "' is not a material count");
             if (head.Length >= 5) { z.Slot = ColonyWorld.Parse(head[3]); z.Mine = head[4] == "mine"; }
             if (head.Length == 6) z.Name = Uri.UnescapeDataString(head[5]);
-            z.Layout = Blueprint.Parse(text.Substring(c + 1));
+            string rest = text.Substring(c + 1);
+            while (rest.StartsWith("cars ", StringComparison.Ordinal) || rest.StartsWith("live ", StringComparison.Ordinal))   // 可有可无的两行：收着几台车、此刻的电（在蓝图前面）
+            {
+                int e = rest.IndexOf('\n'); if (e < 0) throw new FormatException("a zone's 'cars' and 'live' lines come before its blueprint");
+                string[] word = rest.Substring(0, e).Split(' ');
+                if (word[0] == "cars") { if (word.Length != 2 || !int.TryParse(word[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out z.Cars)) throw new FormatException("the 'cars' line of a zone is 'cars <count>'"); }
+                else
+                {
+                    if (word.Length != 3) throw new FormatException("the 'live' line of a zone is 'live <supply> <demand>'");
+                    z.Live = true; z.LiveSupply = FloatText.Parse(word[1], "live supply"); z.LiveDemand = FloatText.Parse(word[2], "live demand");
+                }
+                rest = rest.Substring(e + 1);
+            }
+            z.Layout = Blueprint.Parse(rest);
             z.Coins = coins;
             if (coin.Length == 3) { ZonePower.Parse(coin[2]); z.Power = coin[2]; }
             z.AutoRepair = rep[1] == "auto";

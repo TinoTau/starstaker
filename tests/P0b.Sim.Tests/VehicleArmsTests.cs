@@ -81,6 +81,22 @@ namespace StarStaker.Sim.Tests
             throw new InvalidOperationException("no free native slot");
         }
 
+        /// <summary>当作这一局（算作 PvP）已经分出胜负。</summary>
+        internal static void Decide(Simulation s) { s.Rules.Pve.Attackers = 1 - s.Rules.Pve.Defenders; s.Ended = true; Assert.True(s.MatchOver); }
+
+        // 分出胜负以后（结算画面出来了）：开着车一直按着攻击键也不再开火（r614）
+        [Fact]
+        public void HoldingTheTriggerFiresNothingOnceTheMatchIsDecided()
+        {
+            var g = Drive(); Vec2 at = g.Park();
+            Target(g.S, at.X + 10f, at.Z);
+            g.Run(g.R.TickHz * 3, InputCmd.Light);
+            Assert.NotEmpty(g.L.Of(MatchEventType.VehicleFire));
+            Decide(g.S); g.L.All.Clear();
+            g.Run(g.R.TickHz * 3, InputCmd.Light);
+            Assert.Empty(g.L.Of(MatchEventType.VehicleFire));
+        }
+
         // ARC-R269“开火时所有组件各自瞄准轮流开火”、R271“装弹或者冷却时间”：不按攻击键不开火；按着时火炮、激光炮轮流，各自隔冷却再来；火炮从它摆在车上的位置出手
         [Fact]
         public void HoldingAttackFiresTheArmsInTurnsEachOnItsOwnCooldown()

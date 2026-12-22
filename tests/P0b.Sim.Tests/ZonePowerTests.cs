@@ -2,17 +2,17 @@
 using System;
 using System.Linq;
 using Xunit;
+using static StarStaker.Sim.Tests.FortPieces;
 
 namespace StarStaker.Sim.Tests
 {
     public class ZonePowerTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
         static readonly MatchRuleSet R = MatchRuleSet.Create("pve-zone");
         static readonly Terrain Ground = ZoneFort.Ground(R);
 
         /// <summary>落在产区里的一座：一段墙、一座能源设施、两座机器人车间、两间指挥室。</summary>
-        static ZoneState Zone()
+        internal static ZoneState Zone()
         {
             var e = new VehicleEditor(true) { Name = "powered" };
             e.PlaceOnGround(Piece("wall 8 m"), 0f, -10f, 0f, 0f, 0f);
@@ -41,7 +41,7 @@ namespace StarStaker.Sim.Tests
             return s;
         }
 
-        static PowerRow Row(PowerRow[] rows, FacilityKind kind, int which = 0) { return rows.Where(x => x.Class == PartClass.Facility && x.Kind == kind).OrderBy(x => x.Building).ElementAt(which); }
+        internal static PowerRow Row(PowerRow[] rows, FacilityKind kind, int which = 0) { return rows.Where(x => x.Class == PartClass.Facility && x.Kind == kind).OrderBy(x => x.Building).ElementAt(which); }
         static bool Has(Simulation s, int b, BuildingDown flag) { return (s.FortDown[b] & flag) != 0; }
 
         // 每座发电或用电的建筑一行；两间指挥室各是各的一行（STN-R83）；没有计划时行的先后就是原来的断电先后（级别、编号），面板上的发电用电和堡垒检查的一样
@@ -103,6 +103,29 @@ namespace StarStaker.Sim.Tests
             var dark = Match(z, ZonePower.ToPlan(rows));
             Assert.Equal(0f, dark.PowerSupply); Assert.True(Has(dark, e.Building, BuildingDown.SwitchedOff));
             Assert.True(Has(dark, Row(rows, FacilityKind.Workshop, 0).Building, BuildingDown.Unpowered)); Assert.False(Has(dark, Row(rows, FacilityKind.Workshop, 0).Building, BuildingDown.SwitchedOff));
+        }
+
+        // 对局开着时地主改了供电计划（STN-R118.2“当场生效，只不过是一个电力系统重启的过程”）：发 PowerRestart，重启的这几秒守方的建筑都断电，
+        // 之后照新计划（新计划里关着的那一座关着，别的有电）；写错的计划什么都不变
+        [Fact]
+        public void ChangingThePlanDuringAMatchRestartsThePowerThenUsesTheNewPlan()
+        {
+            var z = Zone(); var rows = ZonePower.Rows(z.Layout, "", R);
+            var s = Match(z, ""); var log = new EventLog(); s.Events = log;
+            var w0 = Row(rows, FacilityKind.Workshop, 0); var w1 = Row(rows, FacilityKind.Workshop, 1);
+            Assert.True(s.FortBuildingWorking(w0.Building)); Assert.True(s.FortBuildingWorking(w1.Building)); Assert.False(s.PowerRestarting);
+            Assert.Throws<FormatException>(() => s.RestartPower("not a plan"));
+            Assert.False(s.PowerRestarting); Assert.Equal(0, log.CountByType[(int)MatchEventType.PowerRestart]); Assert.True(s.FortBuildingWorking(w0.Building));
+            w1.Off = true;
+            s.RestartPower(ZonePower.ToPlan(rows));
+            Assert.True(s.PowerRestarting); Assert.Equal(1, log.CountByType[(int)MatchEventType.PowerRestart]);
+            s.Step();
+            Assert.True(Has(s, w0.Building, BuildingDown.Unpowered)); Assert.False(s.FortBuildingWorking(w0.Building));   // 重启中：没有浮空组件的都断电
+            int ticks = (int)Math.Ceiling(R.Pve.Fort.PowerRestartSec * R.TickHz);
+            for (int k = 0; k < ticks + 1; k++) s.Step();
+            Assert.False(s.PowerRestarting);
+            Assert.True(s.FortBuildingWorking(w0.Building));                                                   // 重启完：照新计划供电
+            Assert.Equal(BuildingDown.SwitchedOff | BuildingDown.Unpowered, s.FortDown[w1.Building]);         // 新计划里关着的那一座
         }
 
         // “排断电先后”：电只够一座车间时，没排过的照编号——第 0 座有电、第 1 座断电；把第 1 座排到最前，就换成它有电、第 0 座断电

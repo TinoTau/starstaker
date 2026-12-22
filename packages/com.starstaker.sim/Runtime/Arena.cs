@@ -61,10 +61,6 @@ namespace StarStaker.Sim
         }
 
         /// <summary>坐船入场、自己挑了落点（产区里的坐标）。别的和 JoinPlayer(faction, unit) 一样。</summary>
-        /// <summary>
-        /// 加入一个阵营的空席位（ARE-02：有空位即可加入，不强制人数平衡）。faction 为 -1 时进人少的一方。
-        /// 返回实体编号；没有空位返回 -1。
-        /// </summary>
         public int JoinPlayer(int faction, int unit, Vec2 arrive)
         {
             joinPick = arrive; joinPicked = true;
@@ -72,6 +68,10 @@ namespace StarStaker.Sim
             finally { joinPicked = false; }
         }
 
+        /// <summary>
+        /// 加入一个阵营的空席位（ARE-02：有空位即可加入，不强制人数平衡）。faction 为 -1 时进人少的一方。
+        /// 返回实体编号；没有空位返回 -1。
+        /// </summary>
         public int JoinPlayer(int faction, int unit)
         {
             if (faction < 0)

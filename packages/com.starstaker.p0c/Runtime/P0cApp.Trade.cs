@@ -65,7 +65,7 @@ namespace StarStaker.P0c
                 if (said) { var note = new Rect(16f, h - 306f, 420f, 34f); Panel(note); GUI.Label(new Rect(note.x + 8f, note.y + 6f, note.width - 16f, 22f), T("trade: ", "交易：") + TradeSaid(core.TradeNote), ink); }
                 if (InStationCage || Assembling) return;   // 在拼装台上拼着：那个位置是拼装的按钮
                 int near = TradeNearest();
-                if (near >= 0 && DeskButton(new Rect(16f, h - 266f, 220f, 40f), T("TRADE with ", "和 ") + TradeName(near) + T("", " 交易"), new Color(0.82f, 0.9f, 1f))) NetSend(tradeBuf, core.WriteTradeAsk(tradeBuf, near));
+                if (near >= 0 && ClayButton(new Rect(16f, h - 266f, 220f, 40f), T("TRADE with ", "和 ") + TradeName(near) + T("", " 交易"), ClayCool)) NetSend(tradeBuf, core.WriteTradeAsk(tradeBuf, near));
                 return;
             }
             if (core.TradeState == Proto.TradeAsked || core.TradeState == Proto.TradeAsking)
@@ -76,10 +76,10 @@ namespace StarStaker.P0c
                 GUI.Label(new Rect(box.x, box.y + 10f, box.width, 24f), asked ? TradeName(core.TradePartner) + T(" wants to trade with you", " 想和你交易") : T("waiting for ", "等 ") + TradeName(core.TradePartner) + T(" to answer", " 回答……"), inkCentre);
                 if (asked)
                 {
-                    if (DeskButton(new Rect(box.x + 40f, box.y + 46f, 150f, 36f), T("ACCEPT", "同意"), new Color(0.75f, 0.95f, 0.78f))) NetSend(tradeBuf, core.WriteTradeAnswer(tradeBuf, true));
-                    if (DeskButton(new Rect(box.x + 210f, box.y + 46f, 150f, 36f), T("decline", "拒绝"), Color.white)) NetSend(tradeBuf, core.WriteTradeAnswer(tradeBuf, false));
+                    if (ClayButton(new Rect(box.x + 40f, box.y + 46f, 150f, 36f), T("ACCEPT", "同意"), ClayGo)) NetSend(tradeBuf, core.WriteTradeAnswer(tradeBuf, true));
+                    if (ClayButton(new Rect(box.x + 210f, box.y + 46f, 150f, 36f), T("decline", "拒绝"))) NetSend(tradeBuf, core.WriteTradeAnswer(tradeBuf, false));
                 }
-                else if (DeskButton(new Rect(box.x + 125f, box.y + 46f, 150f, 36f), T("cancel", "取消"), Color.white)) NetSend(tradeBuf, core.WriteTradeCancel(tradeBuf));
+                else if (ClayButton(new Rect(box.x + 125f, box.y + 46f, 150f, 36f), T("cancel", "取消"))) NetSend(tradeBuf, core.WriteTradeCancel(tradeBuf));
                 return;
             }
             TradeWindow(w, h, said);
@@ -105,22 +105,22 @@ namespace StarStaker.P0c
             {
                 int have = tradeHave != null && m < tradeHave.Length ? tradeHave[m] : 0, give = tradeDraft.Materials[m];
                 GUI.Label(new Rect(lx, y, 150f, 22f), ShortMaterial(m) + T("  (have ", "（有 ") + have + T(")", "）"), ink);
-                if (DeskButton(new Rect(lx + 156f, y, 30f, 22f), "-", Color.white) && give > 0) { tradeDraft.Materials[m]--; changed = true; }
+                if (ClayButton(new Rect(lx + 156f, y, 30f, 22f), "-") && give > 0) { tradeDraft.Materials[m]--; changed = true; }
                 GUI.Label(new Rect(lx + 192f, y, 40f, 22f), give.ToString(), inkCentre);
                 // 这一种还能加到多少：不超过仓库里有的；格子满了就只能把最后那一堆填满
                 int room = used < slots ? ((give + stack - 1) / stack + (slots - used)) * stack : (give + stack - 1) / stack * stack, top = Mathf.Min(have, room);
-                if (DeskButton(new Rect(lx + 236f, y, 30f, 22f), "+", Color.white) && give < top) { tradeDraft.Materials[m]++; changed = true; }
-                if (DeskButton(new Rect(lx + 270f, y, 42f, 22f), "+10", Color.white) && give < top) { tradeDraft.Materials[m] = Mathf.Min(top, give + 10); changed = true; }
+                if (ClayButton(new Rect(lx + 236f, y, 30f, 22f), "+") && give < top) { tradeDraft.Materials[m]++; changed = true; }
+                if (ClayButton(new Rect(lx + 270f, y, 42f, 22f), "+10") && give < top) { tradeDraft.Materials[m] = Mathf.Min(top, give + 10); changed = true; }
                 int theirs = m < core.TradeTheirs.Materials.Length ? core.TradeTheirs.Materials[m] : 0;
                 if (theirs > 0) GUI.Label(new Rect(rx, y, half, 22f), ShortMaterial(m) + " × " + theirs, ink);
                 y += 24f;
             }
             GUI.Label(new Rect(lx, y, 150f, 22f), T("coins  (have ", "钱（有 ") + tradeCoins + T(")", "）"), ink);
-            if (DeskButton(new Rect(lx + 156f, y, 30f, 22f), "-", Color.white) && tradeDraft.Coins > 0) { tradeDraft.Coins = System.Math.Max(0, tradeDraft.Coins - 10); changed = true; }
+            if (ClayButton(new Rect(lx + 156f, y, 30f, 22f), "-") && tradeDraft.Coins > 0) { tradeDraft.Coins = System.Math.Max(0, tradeDraft.Coins - 10); changed = true; }
             GUI.Label(new Rect(lx + 188f, y, 46f, 22f), tradeDraft.Coins.ToString(), inkCentre);
-            if (DeskButton(new Rect(lx + 236f, y, 30f, 22f), "+10", Color.white) && tradeDraft.Coins < tradeCoins) { tradeDraft.Coins = System.Math.Min(tradeCoins, tradeDraft.Coins + 10); changed = true; }
-            if (DeskButton(new Rect(lx + 268f, y, 26f, 22f), "×10", Color.white) && tradeDraft.Coins > 0 && tradeDraft.Coins < tradeCoins) { tradeDraft.Coins = System.Math.Min(tradeCoins, tradeDraft.Coins * 10); changed = true; }
-            if (DeskButton(new Rect(lx + 296f, y, 24f, 22f), T("all", "全"), Color.white) && tradeDraft.Coins < tradeCoins) { tradeDraft.Coins = tradeCoins; changed = true; }
+            if (ClayButton(new Rect(lx + 236f, y, 30f, 22f), "+10") && tradeDraft.Coins < tradeCoins) { tradeDraft.Coins = System.Math.Min(tradeCoins, tradeDraft.Coins + 10); changed = true; }
+            if (ClayButton(new Rect(lx + 268f, y, 26f, 22f), "×10") && tradeDraft.Coins > 0 && tradeDraft.Coins < tradeCoins) { tradeDraft.Coins = System.Math.Min(tradeCoins, tradeDraft.Coins * 10); changed = true; }
+            if (ClayButton(new Rect(lx + 296f, y, 24f, 22f), T("all", "全")) && tradeDraft.Coins < tradeCoins) { tradeDraft.Coins = tradeCoins; changed = true; }
             if (core.TradeTheirs.Coins > 0) GUI.Label(new Rect(rx, y, half, 22f), T("coins × ", "钱 × ") + core.TradeTheirs.Coins, ink);
             y += 28f;
             // 装备：只能是背包里带着的（TPL-R151：要给人的先在储物箱取进背包）；试验箱领的临时装备不行
@@ -130,14 +130,14 @@ namespace StarStaker.P0c
             {
                 if (k < core.PackTemp.Length && core.PackTemp[k]) continue;
                 string item = core.PackGear[k]; bool inOffer = left.Remove(item);
-                if (DeskButton(new Rect(lx, gy + shown * 26f, half - 10f, 24f), TradeGearLabel(item), inOffer ? ClayAmber : Color.white) && (inOffer || used < slots)) { if (inOffer) tradeGear.Remove(item); else tradeGear.Add(item); changed = true; }
+                if (ClayButton(new Rect(lx, gy + shown * 26f, half - 10f, 24f), TradeGearLabel(item), inOffer) && (inOffer || used < slots)) { if (inOffer) tradeGear.Remove(item); else tradeGear.Add(item); changed = true; }
                 shown++;
             }
             for (int k = 0; k < core.TradeTheirs.Gear.Length && k < slots; k++) GUI.Label(new Rect(rx, gy + k * 26f, half, 24f), TradeGearLabel(core.Rules.Equip.Catalogue[core.TradeTheirs.Gear[k]]), ink);
             if (changed) TradeSendOffer();
             float by = box.yMax - 50f;
-            if (DeskButton(new Rect(box.x + 14f, by, 200f, 38f), core.TradeMineOk ? T("confirmed: take it back", "已确认：点一下取消确认") : T("CONFIRM", "确认"), core.TradeMineOk ? ClayAmber : new Color(0.75f, 0.95f, 0.78f))) NetSend(tradeBuf, core.WriteTradeConfirm(tradeBuf, !core.TradeMineOk));
-            if (DeskButton(new Rect(box.x + 224f, by, 120f, 38f), T("close", "关掉"), Color.white)) NetSend(tradeBuf, core.WriteTradeCancel(tradeBuf));
+            if (ClayButton(new Rect(box.x + 14f, by, 200f, 38f), core.TradeMineOk ? T("confirmed: take it back", "已确认：点一下取消确认") : T("CONFIRM", "确认"), core.TradeMineOk ? ClayAmber : ClayGo)) NetSend(tradeBuf, core.WriteTradeConfirm(tradeBuf, !core.TradeMineOk));
+            if (ClayButton(new Rect(box.x + 224f, by, 120f, 38f), T("close", "关掉"))) NetSend(tradeBuf, core.WriteTradeCancel(tradeBuf));
             bool wrap = ink.wordWrap; ink.wordWrap = true;
             GUI.Label(new Rect(box.x + 354f, by - 4f, 332f, 46f), said ? TradeSaid(core.TradeNote) : T("it happens when both sides confirm; changing anything clears both confirmations", "两边都确认才成交；谁改了内容，两边的确认都取消"), ink);
             ink.wordWrap = wrap;

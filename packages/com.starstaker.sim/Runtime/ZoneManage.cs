@@ -18,7 +18,11 @@ namespace StarStaker.Sim
         public float[] Need;
         /// <summary>哪种素材仓库里不够修（扣掉维修账上还没结的零头，ARC-R335）。</summary>
         public bool[] Short;
-        /// <summary>全部完好时的发电和用电（FortSpec）；有供电计划时关着的不算（ZonePower.Totals）。</summary>
+        /// <summary>
+        /// 全部完好时的发电和用电（FortSpec）；有供电计划时关着的不算（ZonePower.Totals）。
+        /// 用电里算上传送门（STN-R122.3“直接算成一个数”）：产区收着车、有载具车间（车位）时，开局停到车位上的那一台绑在每间开着的指挥室的传送门上，
+        /// 每间多耗 PortalPower——和游历、对局开局时模拟算的一样（FortPower.PowerWanted）。之后再开出去的车另算（那是局里的事）。
+        /// </summary>
         public float Supply, Demand;
         /// <summary>还缺什么才能开局（没有能源设施、没有指挥室、电不够；FortSpec.Missing）。</summary>
         public string[] Missing = new string[0];
@@ -46,6 +50,13 @@ namespace StarStaker.Sim
                 var spec = FortSpec.Of(done, rules, null, true);
                 s.Walls = spec.Walls; s.Facilities = spec.Facilities; s.Supply = spec.Supply; s.Demand = spec.Demand; s.Missing = spec.Missing.ToArray();
                 if (!string.IsNullOrEmpty(z.Power)) ZonePower.Totals(done, z.Power, rules, out s.Supply, out s.Demand);
+                if (z.Cars > 0 && spec.VehicleWorkshops > 0)
+                {
+                    int rooms = 0;
+                    foreach (var r in ZonePower.Rows(done, z.Power ?? "", rules)) if (r.Portals && !r.Off) rooms++;
+                    s.Demand += rooms * rules.Pve.Fort.Command.PortalPower;
+                }
+                if (z.Live) { s.Supply = z.LiveSupply; s.Demand = z.LiveDemand; }   // 有房间开着：用那里此刻的数（STN-R123.1 实时更新）
             }
             if (z.Health == null) return s;
             float sum = 0f; foreach (float h in z.Health) sum += h;

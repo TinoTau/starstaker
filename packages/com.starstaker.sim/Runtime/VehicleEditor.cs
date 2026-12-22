@@ -15,6 +15,7 @@ namespace StarStaker.Sim
     public sealed partial class VehicleEditor
     {
         public const float RotateStep = 45f, FineStep = 5f;   // 转一下 45 度；细调一下 5 度（ARC-R228 的“三轴可转”、ARC-R412“45 度一档用于快速改变角度，再按 5 度逐步微调”）
+        const float NarrowFace = 1.01f;   // 半宽不到这么多的面算窄的（墙头）：接上去对齐中线
         public const float Snap = 0.25f;                       // 贴到表面上时，沿着表面的位置吸到这么大的格子上（占位）
 
         public static readonly VehiclePiece[] Catalogue =
@@ -23,6 +24,8 @@ namespace StarStaker.Sim
             new VehiclePiece { Name = "body plate 2x0.5x2", Kind = VehicleKind.Body, Half = new Vec3(1f, 0.25f, 1f) },
             new VehiclePiece { Name = "body beam 3x0.5x1", Kind = VehicleKind.Body, Half = new Vec3(1.5f, 0.25f, 0.5f) },
             new VehiclePiece { Name = "driver seat", Kind = VehicleKind.Seat, Half = new Vec3(0.4f, 0.4f, 0.4f) },
+            // 机器人核心（STN-R99.3、R111）：装了它的车没人开时听 RTS 指令；只装它、不装驾驶座的是没人能开的无人车
+            new VehiclePiece { Name = "robot core", Kind = VehicleKind.Core, Half = new Vec3(0.3f, 0.3f, 0.3f) },
             new VehiclePiece { Name = "wheel", Kind = VehicleKind.Wheel, Half = new Vec3(0.4f, 0.4f, 0.2f) },
             new VehiclePiece { Name = "leg", Kind = VehicleKind.Leg, Half = new Vec3(0.2f, 0.7f, 0.2f) },
             new VehiclePiece { Name = "track", Kind = VehicleKind.Track, Half = new Vec3(1.5f, 0.4f, 0.3f) },
@@ -69,16 +72,20 @@ namespace StarStaker.Sim
             {
             // 门（ARC-R307 另做一种门零件）：宽 4 米、与外墙一样高 6 米、厚 1 米（占位）。粘在墙的一头，填在两段墙中间留的口子里；总是立在地面上
             new VehiclePiece { Name = "door 4 m", Class = PartClass.Door, Half = new Vec3(2f, 3f, 0.5f) },
-            new VehiclePiece { Name = "cannon", Kind = VehicleKind.Cannon, Half = new Vec3(0.5f, 0.25f, 0.2f) },
-            new VehiclePiece { Name = "laser cannon", Kind = VehicleKind.Laser, Half = new Vec3(0.3f, 0.2f, 0.2f) },
-            new VehiclePiece { Name = "saw blade", Kind = VehicleKind.Saw, Half = new Vec3(0.5f, 0.5f, 0.06f) },
+            VehiclePieceOf(VehicleKind.Cannon), VehiclePieceOf(VehicleKind.Laser), VehiclePieceOf(VehicleKind.Saw),   // 攻击组件和载具上的同一件
             // 浮空组件（ARC-R405、R409）：载具的浮空器这一种零件，堡垒用大一号的；只能粘在外墙上，和它粘成一串的都浮在空中
             new VehiclePiece { Name = "float component (lifts what it is glued to)", Kind = VehicleKind.Hover, Half = new Vec3(1f, 0.5f, 1f) },
-            new VehiclePiece { Name = "hinge (door, turns 90)", Kind = VehicleKind.Hinge, Half = new Vec3(0.15f, 0.15f, 0.15f), Travel = 90f },
-            new VehiclePiece { Name = "slider (moves 1 m)", Kind = VehicleKind.Slider, Half = new Vec3(0.15f, 0.15f, 0.15f), Travel = 1f },
-            new VehiclePiece { Name = "swing (sways 45)", Kind = VehicleKind.Swing, Half = new Vec3(0.15f, 0.15f, 0.15f), Travel = 45f },
+            VehiclePieceOf(VehicleKind.Hinge, "hinge (door, turns 90)"), VehiclePieceOf(VehicleKind.Slider), VehiclePieceOf(VehicleKind.Swing),   // 机构也是载具上的同一件（转动关节在堡垒上多半是门轴）
             });
             return list.ToArray();
+        }
+
+        /// <summary>载具目录里那一种的一件（堡垒目录借用攻击组件和机构：尺寸、行程只写一处）；name 不是 null 就换个名字。</summary>
+        static VehiclePiece VehiclePieceOf(VehicleKind kind, string name = null)
+        {
+            foreach (var p in Catalogue)
+                if (p.Kind == kind && p.Class == PartClass.Vehicle) return new VehiclePiece { Name = name ?? p.Name, Kind = p.Kind, Half = p.Half, Travel = p.Travel, Class = p.Class, Facility = p.Facility };
+            throw new System.InvalidOperationException("the vehicle catalogue has no " + kind);
         }
 
         /// <summary>搭的是堡垒（ARC-R299 编辑器堡垒模式）；否则是载具。同一个编辑器、同一套粘法，只换零件目录、原点和验证。</summary>
@@ -170,6 +177,13 @@ namespace StarStaker.Sim
             Vec3 lateral = rel - normal * Dot(rel, normal);
             lateral = new Vec3(Round(lateral.X), Round(lateral.Y), Round(lateral.Z));
             lateral = lateral - normal * Dot(lateral, normal);
+            // 堡垒：墙接在墙头上（那个面不到 2 米宽）对齐中线，一排墙才是直的（Unity 第二十八次查看：手动挪过去的一段段前后错开）
+            if (Fortress && !(p.Class == PartClass.Vehicle) && Math.Abs(normal.Y) < 0.5f)
+            {
+                var s = Solid.Of(t);
+                if (t.Half.X <= NarrowFace) lateral = lateral - s.AxisX * Dot(lateral, s.AxisX);
+                if (t.Half.Z <= NarrowFace) lateral = lateral - s.AxisZ * Dot(lateral, s.AxisZ);
+            }
             Vec3 face = t.Pos + normal * Extent(t, normal) + lateral;
             p.Pos = face + normal * Extent(p, normal);
             // 移动组件粘在侧面上：底面对齐到整辆车最低的那一点（Claude 先定）——四个轮子各点各的高度，吸格子之后会高低不齐，
@@ -198,8 +212,30 @@ namespace StarStaker.Sim
         /// <summary>零件沿着方向 n 伸出去多远（中心到它在 n 方向上最远的那一点）：按它转过之后的三根轴算。</summary>
         public static float Extent(BlueprintPart p, Vec3 n)
         {
-            var s = Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll);
+            var s = Solid.Of(p);
             return Math.Abs(Dot(n, s.AxisX)) * p.Half.X + Math.Abs(Dot(n, s.AxisY)) * p.Half.Y + Math.Abs(Dot(n, s.AxisZ)) * p.Half.Z;
+        }
+
+        /// <summary>这些零件的外包范围（按转过之后的）。</summary>
+        public static void Bounds(IEnumerable<BlueprintPart> parts, out Vec3 lo, out Vec3 hi)
+        {
+            lo = new Vec3(float.MaxValue, float.MaxValue, float.MaxValue); hi = new Vec3(float.MinValue, float.MinValue, float.MinValue);
+            foreach (var p in parts)
+            {
+                float ex = Extent(p, new Vec3(1f, 0f, 0f)), ey = Extent(p, new Vec3(0f, 1f, 0f)), ez = Extent(p, new Vec3(0f, 0f, 1f));
+                lo = new Vec3(Math.Min(lo.X, p.Pos.X - ex), Math.Min(lo.Y, p.Pos.Y - ey), Math.Min(lo.Z, p.Pos.Z - ez));
+                hi = new Vec3(Math.Max(hi.X, p.Pos.X + ex), Math.Max(hi.Y, p.Pos.Y + ey), Math.Max(hi.Z, p.Pos.Z + ez));
+            }
+        }
+
+        /// <summary>堡垒整个平移到外包范围的正中在原点（吸到格子上，高度不动）：拼装台上往一边一直拼，中心就偏了；存成蓝图以前调一次，摆进产区、进对局时中心才在建筑正中。grid：吸到多大的格子上。返回原点往哪边挪了多少。</summary>
+        public Vec2 Recentre(float grid = Snap)
+        {
+            if (!Fortress || Parts.Count == 0) return new Vec2(0f, 0f);
+            Vec3 lo, hi; Bounds(Parts, out lo, out hi);
+            var shift = new Vec3(Round((lo.X + hi.X) * 0.5f, grid), 0f, Round((lo.Z + hi.Z) * 0.5f, grid));
+            for (int i = 0; i < Parts.Count; i++) { var p = Parts[i]; p.Pos = p.Pos - shift; Parts[i] = p; }
+            return new Vec2(shift.X, shift.Z);
         }
 
         /// <summary>转一下：axis 0 偏航（绕竖直轴）、1 俯仰、2 滚转；fine 时转 FineStep，否则 RotateStep；back 时反着转。</summary>
@@ -208,6 +244,20 @@ namespace StarStaker.Sim
             var p = Parts[i];
             Turn(ref p.Yaw, ref p.Pitch, ref p.Roll, axis, fine, back);
             Parts[i] = p;
+        }
+
+        /// <summary>把一件放在第 i 件的位置（撤销拿下来的那一件）：后面的零件编号往后挪一位，关卡、家具跟着改。</summary>
+        public void Insert(int i, BlueprintPart p)
+        {
+            Parts.Insert(i, p);
+            Renumber(i, 1);
+        }
+
+        /// <summary>第 from 件和它后面的零件编号都挪了 by 位：挂的关卡、屋里的家具指的编号跟着挪。</summary>
+        void Renumber(int from, int by)
+        {
+            for (int k = 0; k < Furniture.Count; k++) { var f = Furniture[k]; if (f.Part >= from) { f.Part += by; Furniture[k] = f; } }
+            for (int k = 0; k < Inner.Count; k++) { var b = Inner[k]; if (b.Part >= from) { b.Part += by; Inner[k] = b; } }
         }
 
         public void Remove(int i)
@@ -226,9 +276,7 @@ namespace StarStaker.Sim
             }
             Furniture.RemoveAll(f => f.Part == i);   // 这座设施没了，屋里的家具跟着没了
             Parts.RemoveAt(i);
-            // 后面的零件编号往前挪一位
-            for (int k = 0; k < Furniture.Count; k++) { var f = Furniture[k]; if (f.Part > i) { f.Part--; Furniture[k] = f; } }
-            for (int k = 0; k < Inner.Count; k++) { var b = Inner[k]; if (b.Part > i) { b.Part--; Inner[k] = b; } }
+            Renumber(i + 1, -1);   // 后面的零件编号往前挪一位
         }
 
         /// <summary>改一个机构开着时转多少、伸多少（转动关节一下 HingeStep 度，伸缩一下 SliderStep 米；dir 是 +1 或 -1）。不是机构的不改。</summary>
@@ -277,15 +325,16 @@ namespace StarStaker.Sim
             for (int i = 0; i < bp.Parts.Length && problems.Count == 0; i++)
             {
                 var p = bp.Parts[i];
-                bool known = false;
-                foreach (var c in pieces)
-                    if (c.Class == p.Class && c.Facility == p.Kind && c.Kind == p.Vehicle && SameSize(c.Half, p.Half)) { known = true; break; }
+                bool known = PieceIndex(pieces, p) >= 0;
                 float lo, hi;
                 if (!known) problems.Add("part " + i + " is not a piece from the catalogue (pieces have fixed sizes)");
                 else if (p.Class == PartClass.Vehicle && TravelRange(p.Vehicle, out lo, out hi) && (p.Travel < lo || p.Travel > hi)) problems.Add("part " + i + " moves further than a " + p.Vehicle.ToString().ToLowerInvariant() + " can (" + lo.ToString("0") + " to " + hi.ToString("0") + ")");
             }
             return problems;
         }
+
+        /// <summary>这块零件是目录里的第几件（种类、尺寸都对上）；没有返回 -1。</summary>
+        public static int PieceIndex(VehiclePiece[] pieces, BlueprintPart p) { return Array.FindIndex(pieces, c => c.Class == p.Class && c.Facility == p.Kind && c.Kind == p.Vehicle && SameSize(c.Half, p.Half)); }
 
         static bool SameSize(Vec3 a, Vec3 b) { return Math.Abs(a.X - b.X) < 1e-3f && Math.Abs(a.Y - b.Y) < 1e-3f && Math.Abs(a.Z - b.Z) < 1e-3f; }
 
@@ -343,28 +392,35 @@ namespace StarStaker.Sim
             int best = -1; float bestT = float.MaxValue;
             for (int i = 0; i < Parts.Count; i++)
             {
-                var p = Parts[i];
-                var s = Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll);
-                Vec3[] axes = { s.AxisX, s.AxisY, s.AxisZ }; float[] half = { p.Half.X, p.Half.Y, p.Half.Z };
-                Vec3 o = origin - p.Pos;
-                float t0 = float.MinValue, t1 = float.MaxValue; int enterAxis = -1; float enterSign = 0f; bool miss = false;
-                for (int a = 0; a < 3; a++)
-                {
-                    float od = Dot(o, axes[a]), dd = Dot(dir, axes[a]);
-                    if (Math.Abs(dd) < 1e-6f) { if (Math.Abs(od) > half[a]) { miss = true; break; } continue; }
-                    float ta = (-half[a] - od) / dd, tb = (half[a] - od) / dd;
-                    float sign = -1f;
-                    if (ta > tb) { float x = ta; ta = tb; tb = x; sign = 1f; }
-                    if (ta > t0) { t0 = ta; enterAxis = a; enterSign = sign; }
-                    if (tb < t1) t1 = tb;
-                    if (t0 > t1) { miss = true; break; }
-                }
-                if (miss || t1 < 0f || enterAxis < 0 || t0 < 0f || t0 >= bestT) continue;
-                bestT = t0; best = i;
-                normal = axes[enterAxis] * enterSign;
-                hit = origin + dir * t0;
+                float t; Vec3 n;
+                if (!RayBox(origin, dir, Parts[i], out t, out n) || t >= bestT) continue;
+                bestT = t; best = i; normal = n; hit = origin + dir * t;
             }
             return best;
+        }
+
+        /// <summary>一条射线从外面碰到这一件：走多远（t 倍 dir）、碰到的面朝哪。零件和家具（FurnitureRay）都用它。</summary>
+        static bool RayBox(Vec3 origin, Vec3 dir, BlueprintPart p, out float t, out Vec3 normal)
+        {
+            var s = Solid.Of(p);
+            Vec3[] axes = { s.AxisX, s.AxisY, s.AxisZ }; float[] half = { p.Half.X, p.Half.Y, p.Half.Z };
+            Vec3 o = origin - p.Pos;
+            float t1 = float.MaxValue; int enterAxis = -1; float enterSign = 0f;
+            t = float.MinValue; normal = new Vec3(0f, 1f, 0f);
+            for (int a = 0; a < 3; a++)
+            {
+                float od = Dot(o, axes[a]), dd = Dot(dir, axes[a]);
+                if (Math.Abs(dd) < 1e-6f) { if (Math.Abs(od) > half[a]) return false; continue; }
+                float ta = (-half[a] - od) / dd, tb = (half[a] - od) / dd;
+                float sign = -1f;
+                if (ta > tb) { float x = ta; ta = tb; tb = x; sign = 1f; }
+                if (ta > t) { t = ta; enterAxis = a; enterSign = sign; }
+                if (tb < t1) t1 = tb;
+                if (t > t1) return false;
+            }
+            if (t1 < 0f || enterAxis < 0 || t < 0f) return false;
+            normal = axes[enterAxis] * enterSign;
+            return true;
         }
 
         /// <summary>
@@ -377,13 +433,8 @@ namespace StarStaker.Sim
             // 堡垒不挪：编辑器的原点就是堡垒的中心、地面（与内置蓝图一样），摆在哪个方位对局里就在哪个方位
             if (parts.Length > 0 && !Fortress)
             {
-                float minY = float.MaxValue, minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
-                foreach (var p in parts)
-                {
-                    float ex = Extent(p, new Vec3(1f, 0f, 0f)), ey = Extent(p, new Vec3(0f, 1f, 0f)), ez = Extent(p, new Vec3(0f, 0f, 1f));
-                    minY = Math.Min(minY, p.Pos.Y - ey); minX = Math.Min(minX, p.Pos.X - ex); maxX = Math.Max(maxX, p.Pos.X + ex); minZ = Math.Min(minZ, p.Pos.Z - ez); maxZ = Math.Max(maxZ, p.Pos.Z + ez);
-                }
-                Vec3 shift = new Vec3(Round((minX + maxX) * 0.5f), minY, Round((minZ + maxZ) * 0.5f));
+                Vec3 lo, hi; Bounds(parts, out lo, out hi);
+                Vec3 shift = new Vec3(Round((lo.X + hi.X) * 0.5f), lo.Y, Round((lo.Z + hi.Z) * 0.5f));
                 for (int i = 0; i < parts.Length; i++) parts[i].Pos = parts[i].Pos - shift;
             }
             return new Blueprint { Name = SafeName(Name), Version = 1, Parts = parts, Inner = Fortress ? Inner.ToArray() : new BuildingLevel[0], Furniture = Fortress ? Furniture.ToArray() : new Furnishing[0] };
@@ -414,7 +465,7 @@ namespace StarStaker.Sim
             return sb.Length == 0 ? "vehicle" : sb.ToString();   // 堡垒也走这里（编辑器给堡垒的默认名字是 my-fortress，不会是空的）
         }
 
-        static float Round(float v) { return (float)Math.Round(v / Snap) * Snap; }
+        static float Round(float v, float grid = Snap) { return (float)Math.Round(v / grid) * grid; }
         static float Dot(Vec3 a, Vec3 b) { return a.X * b.X + a.Y * b.Y + a.Z * b.Z; }
     }
 }

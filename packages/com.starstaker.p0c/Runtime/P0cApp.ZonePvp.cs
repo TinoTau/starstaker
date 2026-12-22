@@ -124,7 +124,6 @@ namespace StarStaker.P0c
         {
             var g = core.Growth;
             if (!SquadMatch || core.Entity < 0 || !g.Seen || g.UpgradeItems <= 0 || ZonePvpOver) return;
-            string[] dims = { T("range", "范围"), T("speed", "速度"), T("track", "追踪") };
             // 标题带底板、够宽（r501 在 Unity 里看到：没有底板时压在深色背景上看不清，244 宽把“6）”截掉了）
             Panel(new Rect(8f, 170f, 340f, 22f));
             GUI.Label(new Rect(14f, 171f, 330f, 20f), T("roguelike elements ", "肉鸽元素 ") + g.UpgradeItems + T(": tap to spend (keys 1-6)", "：点一下升一级（键盘 1 到 6）"), inkBold);
@@ -133,7 +132,7 @@ namespace StarStaker.P0c
                 var r = new Rect(12f + (k % 3) * 82f, 196f + (k / 3) * 28f, 78f, 24f);
                 int have = g.Main != null && g.Sec != null ? (k < 3 ? g.Main[k] : g.Sec[k - 3]) : 0;
                 Panel(r, Color.white);
-                GUI.Label(r, (k < 3 ? T("main ", "主 ") : T("2nd ", "副 ")) + dims[k % 3] + " " + have, inkCentre);
+                GUI.Label(r, (k < 3 ? T("main ", "主 ") : T("2nd ", "副 ")) + RogTitle(k % 3) + " " + have, inkCentre);
                 if (Event.current.type == EventType.MouseDown && Event.current.button == 0 && r.Contains(Event.current.mousePosition))
                 {
                     int nb = core.WriteUseElement(gearBuf, k % 3, k >= 3); NetSend(gearBuf, nb);

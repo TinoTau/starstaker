@@ -10,7 +10,7 @@ namespace UnityEngine.InputSystem
     public class TouchControl { public ButtonControl press; public IntegerControl touchId; public Vector2Control position, delta; }
     public class Touchscreen { public static Touchscreen current; public System.Collections.Generic.List<TouchControl> touches; public TouchControl primaryTouch; }
     public class DpadControl { public ButtonControl up, down, left, right; }
-    public class Gamepad { public static Gamepad current; public ButtonControl buttonEast, buttonSouth, buttonWest, buttonNorth, startButton, selectButton, leftShoulder, rightShoulder, leftTrigger, rightTrigger; public DpadControl dpad; public Vector2Control leftStick, rightStick; }
+    public class Gamepad { public static Gamepad current; public ButtonControl buttonEast, buttonSouth, buttonWest, buttonNorth, leftStickButton, rightStickButton, startButton, selectButton, leftShoulder, rightShoulder, leftTrigger, rightTrigger; public DpadControl dpad; public Vector2Control leftStick, rightStick; }
     public class Mouse { public static Mouse current; public ButtonControl leftButton, rightButton, middleButton; public Vector2Control position, delta, scroll; }
     public class Keyboard
     {

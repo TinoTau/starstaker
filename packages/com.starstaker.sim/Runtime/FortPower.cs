@@ -57,12 +57,32 @@ namespace StarStaker.Sim
 
         // 产区的供电计划对到这一座的每栋建筑上（ZonePower.cs）：关着的、排过先后的（按先后）。堡垒换了一座（当场建造、地主换了）就重对一遍
         bool[] powerOff = new bool[0], powerRanked = new bool[0]; int[] powerOrder = new int[0]; Baked powerPlanFor;
+        string powerPlanLive;   // 对局里改过的供电计划（RestartPower）；null：照开局时规则集里的
+        int powerRestartUntil;  // 电力系统重启到第几个 tick 为止
+        string PowerPlanNow { get { return powerPlanLive ?? Rules.Pve.Fort.PowerPlan; } }
+        /// <summary>电力系统正在重启（STN-R118.2）。</summary>
+        public bool PowerRestarting { get { return Tick < powerRestartUntil; } }
+
+        /// <summary>
+        /// 地主在局外改了这个产区的供电计划，对局开着（STN-R118.2“当场生效，只不过是一个电力系统重启的过程”）：换成新计划，电力系统重启——
+        /// PowerRestartSec 秒里守方不浮空的建筑都断电（浮空的外墙照常供电，不然会掉下来），之后照新计划供电。发一个 PowerRestart 事件。
+        /// plan 的写法见 ZonePower.cs（空的是没有计划）；写错抛 FormatException，什么都不变。
+        /// </summary>
+        public void RestartPower(string plan)
+        {
+            ZonePower.Parse(plan ?? "");   // 先验一遍：写错就什么都不变
+            powerPlanLive = plan ?? ""; powerPlanFor = null;
+            int ticks = Math.Max(1, Ticks(Rules.Pve.Fort.PowerRestartSec));
+            powerRestartUntil = Tick + ticks;
+            Emit(MatchEventType.PowerRestart, -1, 0, default(Vec2), ticks);
+            StepFortPower();
+        }
         void ResolvePowerPlan()
         {
             if (ReferenceEquals(powerPlanFor, Terrain.Fort) && powerOff.Length == FortDown.Length) return;
             powerPlanFor = Terrain.Fort; int n = FortDown.Length;
             powerOff = new bool[n]; powerRanked = new bool[n]; powerOrder = new int[0];
-            string text = Rules.Pve.Fort.PowerPlan;
+            string text = PowerPlanNow;
             if (n == 0 || string.IsNullOrEmpty(text)) return;
             PowerEntry[] plan;
             try { plan = ZonePower.Parse(text); } catch (FormatException e) { throw new ArgumentException("Pve.Fort.PowerPlan: " + e.Message); }
@@ -72,6 +92,23 @@ namespace StarStaker.Sim
             powerOrder = ZonePower.Ranked(rank);
             foreach (int b in powerOrder) powerRanked[b] = true;
         }
+
+        /// <summary>
+        /// 游历里的供电（STN-R119.2“游历也要供电，电力不足就显现出来”；取代 r565 的“游历里不供电”）：游历没有对局的那一步，这里每一步算一遍，
+        /// 和对局同一段（StepFortPower）、同一份供电计划。开着的车不在游历的电网上（游历里不打仗，车照常开）。断电的情况变了 FortPowerSeq 加一，宿主发给在场的人。
+        /// </summary>
+        void StepVisitPower()
+        {
+            if (!Terrain.HasFort) return;
+            if (FortDown.Length != Terrain.FortBuildings) InitFortPower();
+            MarkConstruction(); StepFortPower();
+            int sig = (int)PowerSupply * 7919 ^ (int)PowerDemand;
+            for (int b = 0; b < FortDown.Length; b++) sig = sig * 31 + (int)FortDown[b];
+            if (sig != powerSig) { powerSig = sig; FortPowerSeq++; }
+        }
+        int powerSig = int.MinValue;
+        /// <summary>游历里断电的情况（每栋停摆的原因、发电、用电）变了几次（宿主看它决定发不发 SFortPower）。</summary>
+        public int FortPowerSeq;
 
         void InitFortPower()
         {
@@ -177,7 +214,7 @@ namespace StarStaker.Sim
                     cut = true; FortDown[b] |= BuildingDown.Unpowered;
                 }
             // 开着的载具（ARC-R274）：建筑都给过了，剩下的电按玩家的位置先后一辆一辆给；给不上的那辆和它后面的都断电（开不动，浮空的落地）
-            if (Driving != null)
+            if (Driving != null && Rules.Pve.Active)   // 游历里开着的车不在电网上（StepVisitPower）
                 for (int q = 0; q < Driving.Length; q++)
                 {
                     if (Driving[q] < 0) continue;
@@ -186,6 +223,9 @@ namespace StarStaker.Sim
                     if (!cut && want <= left) { left -= want; E[i].M.NoPower = false; continue; }
                     cut = true; E[i].M.NoPower = true;
                 }
+            // 电力系统重启中（STN-R118.2）：守方不浮空的建筑都断电（浮空的外墙照常供电，不然会掉下来）；土著的那张网不受影响
+            if (Tick < powerRestartUntil)
+                for (int b = 0; b < n; b++) if (!Terrain.FortBuildingIsNative(b) && FloatPowerNow(b) <= 0f) FortDown[b] |= BuildingDown.Unpowered;
             PowerSupply = supply; PowerDemand = demand;
         }
     }

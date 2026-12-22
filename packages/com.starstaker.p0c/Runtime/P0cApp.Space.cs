@@ -126,7 +126,7 @@ namespace StarStaker.P0c
         void EnterSpace(bool orbit, bool low = false, float lowX = 0f, float lowZ = 0f)
         {
             ClayStyles();   // 中文字体在这里备好
-            travelNote = null; zoneShipOpen = false; zonePveOpen = false; zoneDeskHere = false; stationLeaveOpen = false;
+            travelNote = null; zoneShipOpen = false; zonePveOpen = false; zonePvpOpen = false; zoneDeskHere = false; stationLeaveOpen = false;
             var go = new GameObject("StarSystem");
             space = go.AddComponent<StarSystemApp>();
             space.Hosted = true; space.TextFont = cjkFont; space.UseCamera = cam;

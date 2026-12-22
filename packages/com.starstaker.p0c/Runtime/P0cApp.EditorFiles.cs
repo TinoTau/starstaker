@@ -126,7 +126,7 @@ namespace StarStaker.P0c
         {
             if (edVehicle) { VehicleEditorGui(w, h); return; }   // 同一个编辑器的载具模式（ARC-R226）
             EditorLinkLabels(w, h);
-            float guiScale = Mathf.Max(1f, Screen.height / 720f);
+            float guiScale = GuiScale;
             // 顶上一条：名字、新建、打开、试玩、保存、返回
             EdTopBegin(w);
             EdModeToggle();   // 关卡 / 载具（ARC-R226 同一个入口）

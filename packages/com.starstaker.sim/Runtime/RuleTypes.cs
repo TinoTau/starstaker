@@ -123,6 +123,8 @@ namespace StarStaker.Sim
         public BossBody Body;
         /// <summary>坐得进去开的（ARC-R95 内部世界的车、ARC-R229 蓝图搭的载具）：停着时是场上一个不动的单位，玩家坐进去就换成它。客户端按这个认“正在开车”（驾驶舱视角）。</summary>
         public bool Drivable;
+        /// <summary>蓝图搭的载具装了机器人核心（STN-R99.3、R111）：没人开时听 RTS 指令。坐不进去的（Drivable 为假）是只装核心的无人车。</summary>
+        public bool RobotCore;
         /// <summary>蓝图搭的载具（ARC-R229）：它的蓝图（客户端按零件画）。内部世界的占位小车没有蓝图（null）。</summary>
         public Blueprint Vehicle;
         /// <summary>蓝图搭的载具按哪种移动组件走（VehicleSpec.Move）：车头会转的手感按它（VehicleRules.TurnDegPerSec 等，STN-R96.1）。</summary>

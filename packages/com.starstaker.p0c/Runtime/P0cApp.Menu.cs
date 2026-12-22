@@ -1,4 +1,4 @@
-// 客户端：界面（大厅菜单、计分板……）（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：DrawEnemyBubbles、OnGUI、RoomQuery、Menu、Choice、Hud、Scoreboard、TouchButtons、Clock
+// 客户端：界面（大厅菜单、计分板……）（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：DrawEnemyBubbles、OnGUI、RoomQuery、Menu、Choice、Hud、Scoreboard、Clock
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -14,7 +14,7 @@ namespace StarStaker.P0c
     public sealed partial class P0cApp
     {
         // ------------------------------------------------------------------ 界面
-        GUIStyle big, small, boxStyle;
+        GUIStyle big, small, smallRight, boxStyle;
 
         Texture2D bubbleTex;
 
@@ -23,7 +23,7 @@ namespace StarStaker.P0c
         /// 只提示玩家，不提示机器人与怪物（WLD-71）。看不看得见由服务器按己方共享视野与视线遮挡决定（WLD-65），这里只管画。
         /// 气泡是队伍颜色的圆，中间一个字母表示他拿的武器。
         /// </summary>
-        void DrawEnemyBubbles(float w, float h, float scale)
+        void DrawEnemyBubbles(float w, float h)
         {
             if (cam == null || view == null || core == null || core.Entity < 0) return;
             if (bubbleTex == null)
@@ -45,15 +45,8 @@ namespace StarStaker.P0c
                 RemoteEntity e;
                 if (id == core.Entity || !core.GetRemote(id, clockMs, out e) || !e.Alive || e.Hidden || e.Faction == core.Faction) continue;
                 if (!MatchRuleSet.IsPlayerUnit(e.Unit)) continue;
-                Vector3 sp = cam.WorldToScreenPoint(view.ToWorld(e.Room, new Vector3(e.Pos.X, e.Y + 1f, e.Pos.Z)));
-                float gx = sp.x / scale, gy = h - sp.y / scale;
-                bool behind = sp.z <= 0f;
-                if (!behind && gx > m && gx < w - m && gy > m && gy < h - m) continue; // 已经在画面里，不用提示
-                var d = new Vector2(gx - w * 0.5f, gy - h * 0.5f);
-                if (behind) d = -d; // 在镜头后面时投影是反的
-                if (d.sqrMagnitude < 1e-4f) d = new Vector2(0f, 1f);
-                float k = Mathf.Min((w * 0.5f - m) / Mathf.Max(1e-3f, Mathf.Abs(d.x)), (h * 0.5f - m) / Mathf.Max(1e-3f, Mathf.Abs(d.y)));
-                Vector2 bp = new Vector2(w * 0.5f, h * 0.5f) + d * k;
+                Vector2 bp;
+                if (!EdgePointOf(view.ToWorld(e.Room, new Vector3(e.Pos.X, e.Y + 1f, e.Pos.Z)), w, h, m, 0f, out bp)) continue;   // 已经在画面里，不用提示
                 string letter = e.Unit == MatchRuleSet.UnitSword ? "S" : e.Unit == MatchRuleSet.UnitHammer ? "H" : e.Unit == MatchRuleSet.UnitLaser ? "L" : e.Unit == MatchRuleSet.UnitGrenade ? "G" : "R";
                 var oldCol = GUI.color;
                 GUI.color = new Color(0f, 0f, 0f, 0.6f); GUI.DrawTexture(new Rect(bp.x - 19f, bp.y - 19f, 38f, 38f), bubbleTex);
@@ -66,21 +59,24 @@ namespace StarStaker.P0c
         void OnGUI()
         {
             bool down = Event.current.type == EventType.MouseDown;
-            if (phase == Phase.Playing && !InSpace && !InLeisure && !Travelling && !ShipBoardOpen && !accountScreen) ScreenKeyClick(Event.current);   // 屏幕上的功能键：先于别的界面接鼠标（P0cApp.Interact.cs）
+            if (phase == Phase.Playing && !InSpace && !InLeisure && !Travelling && !ShipBoardOpen && !accountScreen && !mapOpen) ScreenKeyClick(Event.current);   // 屏幕上的功能键：先于别的界面接鼠标（P0cApp.Interact.cs）
             DrawGui();
+            if (down) AsmTapCheck(Event.current);   // 拼装台：没被按钮接走的按下是点在画面上的零件（P0cApp.Assembly.cs）
+            if (phase == Phase.Playing && Event.current.type != EventType.Used) CmdGuiEvent(Event.current, GuiScale);   // 指挥：框选、点击（RobotCommandUi.cs）
             NoteGuiPress(down);   // 界面接走了这一下按下：不算开火（P0cApp.Input.cs MouseFires）
         }
 
         void DrawGui()
         {
             if (InSpace || InLeisure) return;   // 在宇宙里、休闲街里：界面是它们自己的
-            float s = Mathf.Max(1f, Screen.height / 720f);
+            float s = GuiScale;
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
             float w = Screen.width / s, h = Screen.height / s;
             if (big == null)
             {
                 big = new GUIStyle(GUI.skin.label) { fontSize = 20, fontStyle = FontStyle.Bold };
                 small = new GUIStyle(GUI.skin.label) { fontSize = 13 };
+                smallRight = new GUIStyle(small) { alignment = TextAnchor.MiddleRight };   // 右下“view: …”贴右边，左边不伸到底部格子上（Unity 第十九次查看）
                 boxStyle = new GUIStyle(GUI.skin.box);
             }
             if (Travelling) { TravelOverlay(w, h); return; }
@@ -91,6 +87,7 @@ namespace StarStaker.P0c
             TraceGui(s);
             if (phase == Phase.Connecting) { if (transit != null) TransitOverlay(w, h); else GUI.Label(new Rect(12, 8, w - 24, 30), status, big); return; }   // 连接中：在通道里就不显示“connecting …”（ARC-R215）
             Hud(w, h);
+            if (phase == Phase.Playing) DrawBigMap(w, h);   // 大地图盖在最上面（P0cApp.MapView.cs）
         }
 
         /// <summary>进入界面里选的 PvE 测试情况（PveTestCases）：每条覆盖一个 set=。主动 PvE 和占领无主产区的那一局都带。</summary>
@@ -179,8 +176,8 @@ namespace StarStaker.P0c
                 if (!pveZone) pveLandform = Choice(LandformKeys, new[] { 0, 1, 2, 3, 4 }, pveLandform);   // 我的产区：地貌按存着的
                 pveCiv = Choice(new[] { "civ 1", "civ 2", "civ 3", "civ 4", "civ 5" }, new[] { 1, 2, 3, 4, 5 }, pveCiv);
                 pveMates = Choice(new[] { "alone", "1 bot", "3 bots" }, new[] { 0, 1, 3 }, pveMates);
-                for (int c = 0; c < PveTestCases.Names.Length; c += 2)
-                    pveCase = c + 1 < PveTestCases.Names.Length ? Choice(new[] { PveTestCases.Names[c], PveTestCases.Names[c + 1] }, new[] { c, c + 1 }, pveCase) : Choice(new[] { PveTestCases.Names[c] }, new[] { c }, pveCase);
+                for (int c = 0; c < PveTestCases.Names.Length; c++)   // 一行一个：两个一行时名字长的那几行把面板撑宽，JOIN 右半截被切掉（Unity 第十五次查看）
+                    pveCase = Choice(new[] { PveTestCases.Names[c] }, new[] { c }, pveCase);
                 FortList();
             }
             if (ModeKeys[mode] == "squad") SquadMenu();
@@ -222,7 +219,7 @@ namespace StarStaker.P0c
             GUILayout.Label("controls");
             touchUi = Choice(new[] { "keyboard + mouse", "touch" }, new[] { 0, 1 }, touchUi ? 1 : 0) == 1;
             GUILayout.Space(8);
-            GUILayout.Label("PC: WASD move, mouse aim, left click light attack, right click heavy, Space jump (flight level 10: hold Space to fly up, also out of a dive), Left Shift dodge, F secondary weapon, 1/2/3 use a carried element on the main weapon (4/5/6 on the secondary, 7/8/9 drop it for a teammate), E take off, Q land (flight level 10 only), V switch view (top-down, third person, first person), Tab scoreboard.\nTouch: left half moves, right half aims and fires, buttons for dodge and heavy.", small);
+            GUILayout.Label("PC: WASD move, mouse aim, left click light attack, left click the on-screen keys too; Q dodge, E heavy (hold; top-down also right click), F secondary weapon, R flask, Space jump (flight level 10: hold Space to fly up, also out of a dive), Left Shift land, 1/2/3 use a carried element on the main weapon (4/5/6 on the secondary, 7/8/9 drop it for a teammate), V switch view (top-down, third person, first person; hold right button to turn the view), Tab scoreboard.\nTouch: left half moves, right half aims and fires; the same four keys (dodge, heavy, secondary, flask) sit at the bottom right.", small);
             if (lastSaved.Length > 0) GUILayout.Label(lastSaved, small);
             GUILayout.EndScrollView();
             GUILayout.EndArea();
@@ -249,6 +246,7 @@ namespace StarStaker.P0c
             CineOverlay(w, h);
             DrawEntrancePies(w, h);
             DrawBuildBars(w, h);   // 在建的建筑头顶的读条（STN-R72）
+            DrawHeadIcons(w, h);   // 指挥室头上的图标（STN-R122.2，P0cApp.StationMap.cs）
             topColumnBottom = 12f;   // 顶部正中那一块：PvE 的界面画的时候再记下它的下沿（P0cApp.HudFort.cs）
             TradeHud(w, h);        // 面对面交易（STN-R72.4）
             AssemblyHud(w, h);     // 蓝图试验场的拼装台（STN-R61、R86）
@@ -258,8 +256,9 @@ namespace StarStaker.P0c
             if (CloseView)
             {
                 // 准星
-                GUI.DrawTexture(new Rect(w * 0.5f - 1f, h * 0.5f - 9f, 2f, 18f), Texture2D.whiteTexture);
-                GUI.DrawTexture(new Rect(w * 0.5f - 9f, h * 0.5f - 1f, 18f, 2f), Texture2D.whiteTexture);
+                Vector2 xc = CrossAt(w, h);   // 跟着鼠标指针（STN-R114）
+                GUI.DrawTexture(new Rect(xc.x - 1f, xc.y - 9f, 2f, 18f), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(xc.x - 9f, xc.y - 1f, 18f, 2f), Texture2D.whiteTexture);
             }
             // 画在角色身边的几样（聚焦、蓄力条、势能格、硬直）跟着角色在屏幕上的位置走：平时角色在屏幕中央；指挥机器人时拖动了地图（camPan），角色就不在中央了
             float pcx = w * 0.5f, pcy = h * 0.5f;
@@ -267,12 +266,12 @@ namespace StarStaker.P0c
             {
                 Vector3 self = SelfRenderPos();
                 Vector3 a = cam.WorldToScreenPoint(view.ToWorld(self)), b = cam.WorldToScreenPoint(view.ToWorld(self + camPan));
-                float gs = Mathf.Max(1f, Screen.height / 720f);
+                float gs = GuiScale;
                 pcx += (a.x - b.x) / gs; pcy -= (a.y - b.y) / gs;
             }
             if (c.Entity >= 0 && c.Rules.Weapons[c.Rules.UnitDefAt(c.Unit).Weapon].FocusSec > 0f)
                 GUI.Label(new Rect(pcx - 60f, pcy + 40f, 160f, 22f), "focus " + Mathf.RoundToInt(c.Focus01 * 100f) + "%", small);
-            DrawEnemyBubbles(w, h, Mathf.Max(1f, Screen.height / 720f));
+            DrawEnemyBubbles(w, h);
             if (Event.current.type == EventType.Repaint) PlayerNames();   // 玩家头顶的昵称（P0cApp.Names.cs）：先画，面板都压在它上面
             bool pve = c.Pve.Seen; // PvE 对局有自己的一套信息界面（HudPve）：下面八角笼的状态条、回合标题、消息列表在这时不画
             // 底部的护盾条与那排格子所有玩法共用一套（用户 2026-12-11 21:31：“请把所有PVE和PVP模式的UI都更新”）：八角笼原来左下角的三条不再画
@@ -282,6 +281,7 @@ namespace StarStaker.P0c
             if (c.Entity >= 0 && c.Alive)
             {
                 var hw = c.Rules.Weapons[c.Rules.UnitDefAt(c.Unit).Weapon];
+                HeavyWindupBar(pcx, pcy);   // 重击的前摇读条（P0cApp.CombatKeys.cs）
                 if (hw.ChargeMaxSec > 0f && c.Predicted.ChargeTicks > 0)
                 {
                     // 蓄力条：蓄满变金色，此时松开命中会造成硬直
@@ -305,7 +305,7 @@ namespace StarStaker.P0c
                 }
                 if (c.Predicted.StaggerLeft > 0) GUI.Label(new Rect(pcx - 60f, pcy + 60f, 160f, 22f), "STAGGERED", small);
             }
-            if (!touchUi && !pve) GUI.Label(new Rect(w - 250, h - 26, 240, 22), "view: " + (viewMode == 0 ? (BoxView ? "MOBA" : "top-down") : viewMode == 1 ? "third person" : "first person") + "  (V to switch)", small);
+            if (!touchUi && !pve && !Assembling && InteractIcon.Length == 0) GUI.Label(new Rect(w - 252, MiniMapRect(w, h).y - 24, 240, 22), "view: " + (viewMode == 0 ? (BoxView ? "MOBA" : "top-down") : viewMode == 1 ? "third person" : "first person") + "  (V to switch)", smallRight);
             // 顶部：回合与地形
             string top = "round " + c.RoundIndex + "   " + Clock(c.RoundTicksLeft / hz);
             if (InStation && !InStationCage && !StationSpectating) top = StationTop();   // 空间站：不在笼子里、不在场边，写自己在哪一间房（V0.27.5）
@@ -320,10 +320,12 @@ namespace StarStaker.P0c
             if (!pve)
             {
                 ClayStyles();
-                var tr = new Rect(w * 0.5f - 230f, 12f, 460f, 34f);
+                float tw = Mathf.Min(w - 24f, Mathf.Max(460f, inkCentre.CalcSize(new GUIContent(top)).x + 32f));   // 字长了面板跟着宽（Unity 第二十一次查看：缺电那句溢出、折行）
+                var tr = new Rect(w * 0.5f - tw * 0.5f, 12f, tw, 34f);
                 Panel(tr); GUI.Label(tr, top, inkCentre);
             }
             if (Event.current.type == EventType.Repaint) PlateNumbers(w, h);
+            if (!pve) DrawMiniMap(w, h);   // 任何场景都有小地图（STN-R122.7，P0cApp.MapView.cs）；PvE 的在 HudPve 里
             // 内部关卡通关以后（ARC-R188）：一直提示已通关，可以接着玩（等后面的人也到终点），想走就点这里离开
             if (InnerAlarmOn)
             {
@@ -331,16 +333,14 @@ namespace StarStaker.P0c
                 var cr = new Rect(w * 0.5f - 230f, 52f, 460f, 34f);
                 Panel(cr);
                 GUI.Label(new Rect(cr.x + 10f, cr.y, cr.width - 140f, cr.height), T("LEVEL CLEARED by " + Name(c.InnerClearedBy) + ". Keep playing, or", "已通关（" + Name(c.InnerClearedBy) + "）。可以接着玩，或者"), ink);
-                // 和装备界面的格子同一种画法（黏土面板 + 字 + 透明按钮）：GUI.Button 自带的字体在网页版里没有中文，字会是空的（2026-12-13 网页版里看到）
+                // 黏土按钮（ClayButton）：GUI.Button 自带的字体在网页版里没有中文，字会是空的（2026-12-13 网页版里看到）；指着时亮起来
                 var lr = new Rect(cr.xMax - 128f, cr.y + 4f, 118f, 26f);
-                Panel(lr, lr.Contains(Event.current.mousePosition) ? ClayAmber : Color.white); GUI.Label(lr, T("leave level", "离开关卡"), inkCentre);
-                if (GUI.Button(lr, GUIContent.none, GUIStyle.none) && cine == null) { ExitStart(); return; }   // 破墙离开（ARC-R196）：播完撤离的镜头再走
+                if (ClayButton(lr, T("leave level", "离开关卡"), lr.Contains(Event.current.mousePosition)) && cine == null) { ExitStart(); return; }   // 破墙离开（ARC-R196）：播完撤离的镜头再走
                 // 自己到过终点、这是大厅里选进来的玩家关卡、还没点过：可以点赞（ARC-R16a、R192）
                 if (playingLevel != null && innerMyTime >= 0f && likedLevel != playingLevel)
                 {
                     var kr = new Rect(cr.xMax + 8f, cr.y + 4f, 80f, 26f);
-                    Panel(kr, kr.Contains(Event.current.mousePosition) ? ClayAmber : Color.white); GUI.Label(kr, T("like", "点赞"), inkCentre);
-                    if (GUI.Button(kr, GUIContent.none, GUIStyle.none)) StartCoroutine(LikeLevel(playingLevel));
+                    if (ClayButton(kr, T("like", "点赞"), kr.Contains(Event.current.mousePosition))) StartCoroutine(LikeLevel(playingLevel));
                 }
             }
 
@@ -355,7 +355,7 @@ namespace StarStaker.P0c
                 if (c.Predicted.SafeLeft > 0 && !ZonePvpOver) GUI.Label(new Rect(14, h - 160f, 520, 24), T("protected " + (c.Predicted.SafeLeft / hz + 1) + " s (ends when you attack or leave)", "无敌 " + (c.Predicted.SafeLeft / hz + 1) + " 秒（按攻击或离开就没了）"), small);
                 // 屋里的提示接在顶部正中那一块（和下面那排按钮）下面，不比那一列宽、能折行（Unity 查看 r564：原来固定在 96，和兑换、拆除按钮叠在一起）
                 float cw = TopColumnW(w), cy = Mathf.Max(96f, topColumnBottom + 4f + (BuildButtonsShown ? 38f : 0f));
-                if (InCommandRoom)
+                if (InCommandRoom && !AnyPanelOpen)   // 开着面板不写（Unity 第二十五次查看：压在指挥室的页签上）
                 {
                     bool wrap = small.wordWrap; small.wordWrap = true;
                     GUI.Label(new Rect(w * 0.5f - cw * 0.5f, cy, cw, 40f), T("command room: safe in here, walking only. Go out through the door (first time out after spawning: 30 s protected)", "指挥室：屋里安全，只能走路。从大门出去（出生、复活后第一次出去有 30 秒无敌）"), small);
@@ -372,7 +372,7 @@ namespace StarStaker.P0c
                 Panel(new Rect(8f, h - 78f, 520f, 74f));
                 GUI.Label(new Rect(18, h - 72, 500, 26), c.RemovedReason != 0 ? "You held the gold edge two rounds in a row and were sent out." : c.Rejected != 0 ? c.RejectText : (c.Full ? "Arena is full: watching." : "Watching."), inkBold);
                 var er = new Rect(18f, h - 44f, 160f, 32f);
-                Panel(er, new Color(0.75f, 0.95f, 0.78f)); GUI.Label(er, T("enter arena", "进场"), inkCentre);
+                Panel(er, ClayGo); GUI.Label(er, T("enter arena", "进场"), inkCentre);
                 if (Event.current.type == EventType.MouseDown && Event.current.button == 0 && er.Contains(Event.current.mousePosition)) { Event.current.Use(); int n = c.WriteJoin(sendBuf, side == Proto.SideSpectator ? Proto.SideAuto : side); NetSend(sendBuf, n); }
             }
 
@@ -404,7 +404,7 @@ namespace StarStaker.P0c
             if (core.Rules == null) return;   // 刚在船上选了“回空间站”：这一局已经断开（Unity 查看 r545：下面的造车按钮拿空规则报错）
             // 驾驶室：变形、闪避、近战、远程是护盾条下面载具自己的格子（VehicleSlots，ARC-R291）；断电的提示叠在护盾条上面
             if (Driving && core.Predicted.NoPower) GUI.Label(new Rect(w * 0.5f - 200f, h - 262f, 400f, 28f), "NO POWER: the fortress has no power left for this vehicle", big);   // 断电（ARC-R274）：开不动，浮空的落地
-            if (!gearOpen && Simulation.VehicleSlotCount(core.Rules) > 0 && !ZonePvpMatch /* 产区 PvP 里不能新造车（TPL-R80 第 5 条） */ && GUI.Button(new Rect(w - 250, by + 30, 238, 26), vehPanel ? "close vehicles [N]" : "build a vehicle [N]")) VehPanelToggle();   // 对局里造载具（ARC-R250）
+            if (!gearOpen && !AnyPanelOpen /* 开着面板不画：压在面板的按钮上（Unity 第二十五次查看：压住“恢复默认先后”） */ && Simulation.VehicleSlotCount(core.Rules) > 0 && !ZonePvpMatch /* 产区 PvP 里不能新造车（TPL-R80 第 5 条） */ && !Assembling && GUI.Button(new Rect(w - 250, by + 30, 238, 26), vehPanel ? T("close vehicles [N]", "收起造车 [N]") : T("build a vehicle [N]", "造车 [N]"))) VehPanelToggle();   // 对局里造载具（ARC-R250）。放回右上（STN-R114：原来点不到是子代理操作时 Claude 的窗口挡住了）
             VehiclePanel(w, h);
             BuildHud(w, h);   // 当场建造（TPL-R15）：船边的兑换面板、放置时的提示
             if (lastSaved.Length > 0 && !pve && Time.unscaledTime < lastSavedUntil) GUI.Label(new Rect(w - 250, 164, 244, 22), lastSaved, small);   // 只留几秒（Unity 查看 r545：一直留着，回空间站还在）
@@ -418,8 +418,8 @@ namespace StarStaker.P0c
             }
 
             if (showScore || touchUi) Scoreboard(w, h);
-            CommandHud(w, h, Mathf.Max(1f, Screen.height / 720f));
-            if (touchUi) TouchButtons(w, h);
+            CommandHud(w, h, GuiScale);
+            DrawCombatKeys(w, h);   // 闪避、重击、副武器、血瓶四个键，鼠标和触屏同一组（STN-R115，P0cApp.CombatKeys.cs）
             if (accountPanel) AccountPanel(w, h);   // 账号面板（P0cApp.Account.cs）
             if (friendsPanel) FriendsPanel(w, h);   // 好友面板（P0cApp.Friends.cs）
             ScreenKeys();   // 互动键、背包键、账号键：三种操作方式都有（TPL-R171，P0cApp.Interact.cs）
@@ -451,21 +451,6 @@ namespace StarStaker.P0c
             string text = ScoreText();
             GUI.Box(new Rect(x, y, 240, 230), "");
             GUI.Label(new Rect(x + 8, y + 4, 230, 226), text, small);
-        }
-
-        void TouchButtons(float w, float h)
-        {
-            float scale = Mathf.Max(1f, Screen.height / 720f);
-            Rect d = DodgeRect, hv = HeavyRect;
-            GUI.Box(new Rect(d.x / scale, (Screen.height - d.yMax) / scale, d.width / scale, d.height / scale), "DODGE");
-            GUI.Box(new Rect(hv.x / scale, (Screen.height - hv.yMax) / scale, hv.width / scale, hv.height / scale), "HEAVY");
-            if (core.Rules != null && core.Rules.Growth.Enabled)
-            {
-                Rect sc = SecondaryRect;
-                GUI.Box(new Rect(sc.x / scale, (Screen.height - sc.yMax) / scale, sc.width / scale, sc.height / scale), "2ND");
-                Rect fr = FlaskRect;
-                GUI.Box(new Rect(fr.x / scale, (Screen.height - fr.yMax) / scale, fr.width / scale, fr.height / scale), "FLASK");
-            }
         }
 
         static string Clock(int sec) { return (sec / 60) + ":" + (sec % 60).ToString("00"); }

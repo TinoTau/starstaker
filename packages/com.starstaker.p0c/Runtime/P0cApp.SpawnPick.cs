@@ -50,7 +50,7 @@ namespace StarStaker.P0c
                 int point = k + first - 1;   // -1 是“自动”
                 bool gone = rooms && !ZonePvpMatch && !t.CommandAlive(point);
                 var r = new Rect(sx + k * bw, sy, bw - 4f, bh);
-                Panel(r, gone ? new Color(0.6f, 0.6f, 0.6f) : point == goes ? new Color(0.75f, 0.95f, 0.78f) : Color.white);
+                Panel(r, gone ? new Color(0.6f, 0.6f, 0.6f) : point == goes ? ClayGo : Color.white);
                 GUI.Label(r, point < 0 ? T("auto", "自动") : rooms ? T("room ", "指挥室 ") + (point + 1) : (dead ? T("point ", "复活点 ") : "") + (point + 1), inkCentre);
                 if (!gone && Event.current.type == EventType.MouseDown && Event.current.button == 0 && r.Contains(Event.current.mousePosition))
                 {

@@ -28,14 +28,23 @@ namespace StarStaker.Sim.Tests
             Assert.False(t.FortRooms[port].OverDeck(t.ShipLanding));
         }
 
-        // NPC-34、WLD-52：堡垒的范围撑满了产区——四面都放不下，船落在产区边上那片沼泽森林的正中
+        // 堡垒的外包范围撑满了产区（四个角上各一段墙）、正东南西北都在地图外面：船落在离建筑最近的空地，不去沼泽森林
+        // （用户 2026-12-22 08:53“堡垒整体就是主基地”、选“离建筑最近的空地”。原来这里断言落在沼泽森林正中：外包范围撑满当作“建满了”，现在不算了；
+        // 真的哪里都落不了才去沼泽森林，见 TravelTests.WhenNothingFitsTheShipLandsInTheWildPatchAtTheEdgeOfTheZone）
         [Fact]
-        public void AZoneBuiltFullSendsTheShipToTheSwamp()
+        public void AZoneSpreadToItsCornersLandsTheShipBesideTheNearestBuilding()
         {
             var s = Open(LandingScene.FullRules); var t = s.Terrain;
-            Assert.Equal(ShipLandingKind.Wild, t.ShipLandingKind);
+            Assert.Equal(ShipLandingKind.OpenGround, t.ShipLandingKind);
             float x0, z0, x1, z1; ZoneFort.LandingPatch(s.Rules, out x0, out z0, out x1, out z1);
-            Assert.Equal((x0 + x1) * 0.5f, t.ShipLanding.X, 3); Assert.Equal((z0 + z1) * 0.5f, t.ShipLanding.Z, 3);
+            Assert.False(t.ShipLanding.X > x0 && t.ShipLanding.X < x1 && t.ShipLanding.Z > z0 && t.ShipLanding.Z < z1, "landed in the swamp patch");
+            float near = float.MaxValue;
+            foreach (var u in t.Fort.Units)
+            {
+                float dx = Math.Max(0f, Math.Max(u.Min.X - t.ShipLanding.X, t.ShipLanding.X - u.Max.X)), dz = Math.Max(0f, Math.Max(u.Min.Z - t.ShipLanding.Z, t.ShipLanding.Z - u.Max.Z));
+                near = Math.Min(near, (float)Math.Sqrt(dx * dx + dz * dz));
+            }
+            Assert.InRange(near, ZoneFort.LandingGap + ZoneFort.ShipHalfLong - 0.01f, ZoneFort.LandingGap + ZoneFort.ShipHalfLong + 4f);   // 留出空当、又紧挨着：隔 4 米试一处
         }
 
         // 两个场景两端各造一遍是同一份（名字、堡垒、落点都一样）

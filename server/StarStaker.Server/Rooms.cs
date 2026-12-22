@@ -40,8 +40,24 @@ static partial class Program
         public ZoneId ClaimSlot = ZoneId.None; public string ClaimBy;
         /// <summary>这个房间算坏了（ARC-R349）：取消它，房间里每条连接就断开，客户端自己退回大厅。默认房间坏了以后重开一局，所以取消完换一个新的。</summary>
         public CancellationTokenSource Broken = new CancellationTokenSource();
+        /// <summary>房间里有人（有人在建筑的内部关卡里、身体停放着，也算）。</summary>
+        public bool Occupied { get { return Host.SessionCount + Host.ParkedCount > 0; } }
+        /// <summary>产区上的对局（PvE、产区 PvP）正打着：还没分出胜负、里面有人。</summary>
+        public bool Fighting { get { return (Key.StartsWith("pve|", StringComparison.Ordinal) || Key.StartsWith("pvp|", StringComparison.Ordinal)) && !Host.Sim.Ended && Occupied; } }
     }
     static readonly List<Room> rooms = new List<Room>();   // 第 0 个是命令行指定的那一个，永不关；其余按需创建。由 gate 保护
+    /// <summary>在 slot 这一号有主人的产区里开着的房间（对局、游历）；没有号数就是空的。调用的人拿着 gate。</summary>
+    static List<Room> RoomsIn(ZoneId slot) { return slot.Valid ? rooms.FindAll(r => r.ZoneSlot == slot) : new List<Room>(); }
+    /// <summary>这一号产区正在打（PvE、产区 PvP）：不能游历（TPL-R43），也不能从外面往里落建筑（ARC-R336）。调用的人拿着 gate。</summary>
+    static bool ZoneInMatch(ZoneId slot) { return RoomsIn(slot).Exists(r => r.Fighting); }
+    /// <summary>关掉一个房间：押着的仓库放开（TPL-R59），还没粘地的建筑收走、素材退给地主（STN-R126.2）。</summary>
+    static void CloseRoom(Room room)
+    {
+        rooms.Remove(room);
+        room.Host.ReleaseWarehouses();
+        try { room.Host.ReturnLoose(); }
+        catch (Exception e) { Console.WriteLine("unfinished buildings of that room could not be put away (their materials go back at the next start): " + e.Message); }
+    }
     static bool roomsEnabled; static string tuningFile;
     const double RoomIdleSec = 5;                           // 房间空了这么久就关掉（PvE 开战后不能再进，留着也没用）
     const int MaxRooms = 8;
@@ -196,10 +212,7 @@ static partial class Program
         foreach (string k in q.Keys) if (!RoomOptions.Contains(k)) throw new ArgumentException("unknown room option '" + k + "'");
         string key = mode + "|" + (levelRules != null ? MatchRuleSet.InnerLevelPrefix + levelRules : yardVehicle != null ? MatchRuleSet.VehicleYardPrefix + yardVehicle : (mode == "colony" || mode == "claim" ? mode + ColonyZoneOf(q) : zp.Slot.Valid ? zp.Slot.ToString() : "")) + "|" + landform + "|" + zoneSeed + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets) + (shipPvp ? "|" + pvpSide + "|" + pvpFoe.Name + "|" + pvpAlly.Name + "|" + pvpHumans : "");
         // 正在打 PvE、PvP 的产区不能游历（WLD-68；TPL-R43 第 4 条“正在对局的产区是无法游历的”；审查 D3）
-        if (mode == "visit" && zp.Slot.Valid)
-            foreach (var r in rooms)
-                if (r.ZoneSlot == zp.Slot && (r.Key.StartsWith("pve|", StringComparison.Ordinal) || r.Key.StartsWith("pvp|", StringComparison.Ordinal)) && !r.Host.Sim.Ended && (r.Host.SessionCount > 0 || r.Host.ParkedCount > 0))
-                    throw new InvalidOperationException("zone " + zp.Slot + " is in a match right now: it cannot be visited until the match is over");
+        if (mode == "visit" && ZoneInMatch(zp.Slot)) throw new InvalidOperationException("zone " + zp.Slot + " is in a match right now: it cannot be visited until the match is over");
         foreach (var r in rooms) if (r.Key == key) return r;
         if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
         string ruleSet = entry.RuleSetFor(levelRules, yardVehicle, entry.Name == EntryName.PlanetVisit || entry.Name == EntryName.PlanetClaim ? ColonyZoneOf(q) : ZoneId.None);
@@ -231,8 +244,10 @@ static partial class Program
             foreach (string why in h.PlaceKept(kept)) Console.WriteLine("zone " + zp.Slot + ": left out of the match: " + why);
             // 游历没有结算：地主在游历里坐进哪一台留下来的车，车位上下次就停哪一台（TPL-R44，第五十五节 Claude 先定第 2 条“对局或游历里”）。
             // 一坐进去就存（ArenaHost.LandlordDroveKept 给的是存着的第几台），不等房间关掉（代码审查 12-17 第三节）
+            if (mode != "visit") foreach (var r in RoomsIn(zp.Slot)) r.Host.ReturnLoose();   // 开打了：没粘地的建筑收走（STN-R126.2）
             if (mode == "visit")
             {
+                HookLoose(h, zp.Slot);   // 产区里现场拼建筑（Placing.cs）
                 var slot = zp.Slot; h.LandlordDroveKept = k => estates.SetShown(slot, k);
                 // 游历里随地拼出来的车（STN-R93、R94.1）：一变成车就存进这个产区的停车场（在别人产区拼的归地主），不等房间关掉
                 int max = h.Rules.Vehicles.BuildSlots; h.FieldCarKept = text => estates.KeepVehicle(slot, text, max);

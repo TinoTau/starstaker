@@ -36,9 +36,10 @@ namespace StarStaker.Sim
             for (int i = 0; i < n; i++) if (IsJoint(bp.Parts[i].Vehicle)) joints.Add(i);
             int seat = -1;
             for (int i = 0; i < n && seat < 0; i++) if (bp.Parts[i].Vehicle == VehicleKind.Seat) seat = i;
+            for (int i = 0; i < n && seat < 0; i++) if (bp.Parts[i].Vehicle == VehicleKind.Core) seat = i;   // 只装核心的无人车没有驾驶座：根是核心
             // 谁挨着谁（与定型同一个“粘在一起”的判断）
             var solids = new Solid[n];
-            for (int i = 0; i < n; i++) solids[i] = Solid.Turned(bp.Parts[i].Pos, bp.Parts[i].Half, bp.Parts[i].Yaw, bp.Parts[i].Pitch, bp.Parts[i].Roll);
+            for (int i = 0; i < n; i++) solids[i] = Solid.Of(bp.Parts[i]);
             var touch = new List<int>[n];
             for (int i = 0; i < n; i++) touch[i] = new List<int>();
             for (int i = 0; i < n; i++)
@@ -139,7 +140,7 @@ namespace StarStaker.Sim
             Vec3[] c = buf.C, ax = buf.Ax, ay = buf.Ay, az = buf.Az;
             for (int i = 0; i < n; i++)
             {
-                var p = Base.Parts[i]; var s = Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll);
+                var p = Base.Parts[i]; var s = Solid.Of(p);
                 c[i] = p.Pos; ax[i] = s.AxisX; ay[i] = s.AxisY; az[i] = s.AxisZ;
             }
             for (int k = 0; k < Joints.Length; k++)

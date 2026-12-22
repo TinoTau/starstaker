@@ -150,6 +150,15 @@ namespace StarStaker.Sim
             m.Momentum = 0; m.LastAct = 0; m.ChainLeft = 0; m.ChargeTicks = 0; m.Chute = false; m.NoPower = false;
         }
 
+        /// <summary>
+        /// 人 i 坐得进车 c 吗：停着的车、活着、同一个房间、组装好了（ARC-R258）、不是对方的（产区 PvP：守方能开产区里留着的车，进攻方不带载具，TPL-R78）、
+        /// 装了驾驶座（只装核心的无人车没有驾驶座，坐不进去，STN-R111）。
+        /// </summary>
+        bool Boardable(int i, int c)
+        {
+            return E[c].IsCar && E[c].Alive && E[c].M.Room == E[i].M.Room && Tick >= E[c].ReadyTick && !Rules.IsHostile(E[i].Faction, E[c].Faction) && Rules.Units[E[c].Unit].Drivable;
+        }
+
         /// <summary>坐进车里（ARC-R95“跳到载具头上就坐进去开始驾驶”）：车从场上取下，玩家自己换成车这个单位，护盾就是车的血量；自己原来的单位和护盾记着。</summary>
         void EnterCar(int i, int car)
         {
@@ -189,6 +198,7 @@ namespace StarStaker.Sim
             E[car].M.Room = E[i].M.Room; E[car].M.Pos = E[i].M.Pos; E[car].M.Y = E[i].M.Y; E[car].M.PeakY = E[i].M.Y; E[car].M.Vel = new Vec2(0f, 0f); E[car].M.VelY = 0f;
             E[car].M.Facing = E[i].M.Facing;   // 车头朝着下车时开的方向
             E[car].M.Lay = lay;                // 翻倒着下车：车照样倒着（等人推一把，STN-R96.3）
+            E[car].M.Speed = 0f; E[car].Order = RobotOrderKind.Move; E[car].OrderPos = E[car].M.Pos; E[car].OrderTarget = -1; E[car].Target = -1;   // 装了核心的车：人下车后原地待命（细节设计第四节）
             E[i].M.VelY = Rules.JumpSpeed;
         }
 
@@ -236,7 +246,7 @@ namespace StarStaker.Sim
                     if (Terrain.Course != null && Terrain.LevelSpace(E[i].M.Room) && E[i].M.Y < Terrain.Course.FailBelowY) { LeaveCar(i, true); continue; }   // 连车带人掉出去了：车没了，人按掉下去算（球面房间里掉不下去）
                     if (LastInput[q].MoveZ < -40 && (LastInput[q].Buttons & InputCmd.Jump) != 0) { LeaveCar(i, false); continue; }
                     StepTransform(i, q);
-                    StepArms(i, q);   // 车上的攻击组件（ARC-R269）
+                    StepArms(i, q, (LastInput[q].Buttons & InputCmd.Light) != 0);   // 车上的攻击组件（ARC-R269）；玩家的座位就是他的席位
                     // 碾压：碰到的敌人隔一会儿扣一次
                     if (Tick % Math.Max(1, Ticks(inner.CarCrushSec)) == 0)
                     {
@@ -261,7 +271,7 @@ namespace StarStaker.Sim
                     int best = -1; float bestD = float.MaxValue;
                     for (int c = 0; c < Count; c++)
                     {
-                        if (!E[c].IsCar || !E[c].Alive || E[c].M.Room != E[i].M.Room || Tick < E[c].ReadyTick || Rules.IsHostile(E[i].Faction, E[c].Faction)) continue;   // 还在组装的坐不进去（ARC-R258）；对方的车也坐不进去（产区 PvP：守方能开产区里留着的车，进攻方不带载具，TPL-R78）
+                        if (!Boardable(i, c)) continue;
                         float reach = Rules.Units[E[c].Unit].Radius + inner.CarBesideReach, d = Toward(i, E[c].M.Pos).LenSq;
                         if (d <= reach * reach && Math.Abs(E[i].M.Y - E[c].M.Y) <= Rules.BodyHeight && d < bestD) { bestD = d; best = c; }
                     }
@@ -272,7 +282,7 @@ namespace StarStaker.Sim
                 // 从上面落到车顶上：坐进去
                 for (int c = 0; c < Count; c++)
                 {
-                    if (!E[c].IsCar || !E[c].Alive || E[c].M.Room != E[i].M.Room || Tick < E[c].ReadyTick || Rules.IsHostile(E[i].Faction, E[c].Faction)) continue;
+                    if (!Boardable(i, c)) continue;
                     float top = E[c].M.Y + inner.CarTopHeight, r = Rules.Units[E[c].Unit].Radius;
                     if (Toward(i, E[c].M.Pos).LenSq > r * r || E[i].M.Y > top + 0.05f || E[i].M.Y < top - inner.CarEnterBand) continue;
                     if (E[i].M.VelY >= 0f && E[i].M.PeakY < top) continue;   // 没有从车顶以上落下来过：是从旁边走进来的

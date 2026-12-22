@@ -54,6 +54,20 @@ namespace StarStaker.P0c
             ApplyCjkFont();
         }
 
+        /// <summary>黏土面板、按钮的底色：点不了（灰）、可以做了（绿）、去别处（浅蓝）、建造和提醒（暖黄）。选中的用 ClayAmber。</summary>
+        static readonly Color ClayOff = new Color(0.8f, 0.8f, 0.8f), ClayGo = new Color(0.75f, 0.95f, 0.78f), ClayCool = new Color(0.82f, 0.9f, 1f), ClayWarm = new Color(1f, 0.93f, 0.75f);
+        /// <summary>界面换算的倍数：界面按 720 高画，屏幕更高时整体放大（GUI.matrix）。屏幕像素 ÷ 它 = 界面单位。</summary>
+        static float GuiScale { get { return Mathf.Max(1f, Screen.height / 720f); } }
+        /// <summary>黏土风格的按钮（面板底、居中的字）：所有面板上的按钮都用这一个。tint：底色（选中的用 ClayAmber，用不上的用 ClayOff）。</summary>
+        bool ClayButton(Rect r, string label, Color tint)
+        {
+            Panel(r, tint); GUI.Label(r, label, inkCentre);
+            return GUI.Button(r, GUIContent.none, GUIStyle.none);
+        }
+        bool ClayButton(Rect r, string label) { return ClayButton(r, label, Color.white); }
+        /// <summary>选中的（on）是琥珀色，没选中的是白的：页签、开关、选项都用这个。</summary>
+        bool ClayButton(Rect r, string label, bool on) { return ClayButton(r, label, on ? ClayAmber : Color.white); }
+
         void Panel(Rect r) { Panel(r, Color.white); }
         void Panel(Rect r, Color tint)
         {
@@ -97,7 +111,10 @@ namespace StarStaker.P0c
 
 
 
-        /// <summary>底部居中的护盾条与带按键的格子（闪避、副武器、肉鸽三维、主武器、血瓶）。开了局内成长的对局都画：PvE，以及开了成长的 PvP。</summary>
+        /// <summary>
+        /// 底部居中的护盾条与格子（肉鸽三维、主武器），格子在护盾条下面居中。开了局内成长的对局都画：PvE，以及开了成长的 PvP。
+        /// 闪避、副武器、血瓶只在右下的战斗键上（STN-R120.2“只留一边，重新布局”）：冷却、剩几次写在键上（P0cApp.CombatKeys.cs）。
+        /// </summary>
         void HudBar(float w, float h)
         {
             var rules = core.Rules; var g = core.Growth; int hz = rules.TickHz;
@@ -113,18 +130,13 @@ namespace StarStaker.P0c
                 Fill(new Rect(bx + 66f, h - 117f, 440f * Mathf.Clamp01(core.Shield / maxShield), 12f), ClayBlue);
                 GUI.Label(new Rect(bx + 512f, h - 121f, 84f, 20f), Mathf.CeilToInt(core.Shield) + " / " + Mathf.RoundToInt(maxShield), inkBold);
 
-                float sx = bx + 14f, sy = h - 88f;
+                float sy = h - 88f;
                 const float sw = 76f, gap = 8f;
-                if (Driving && def.Vehicle != null) { VehicleSlots(sx, sy, sw, gap); return; }   // 开着车：载具自己的格子（ARC-R291）
-                int dodge = core.Predicted.DodgeCd;
-                Slot(new Rect(sx, sy, sw, sw), T("dodge", "闪避"), dodge > 0 ? (dodge / (float)hz).ToString("F1") : T("ready", "就绪"), "Shift", dodge > 0 ? new Color(0.85f, 0.85f, 0.85f) : Color.white);
-                sx += sw + gap;
-                if (g.Seen && g.Own)
+                if (Driving && def.Vehicle != null) { VehicleSlots(bx + 14f, sy, sw, gap); return; }   // 开着车：载具自己的格子（ARC-R291）
+                bool rog = g.Seen && g.Own; int n = rog ? Rog.Dims + 1 : 1;
+                float sx = w * 0.5f - (n * sw + (n - 1) * gap + (rog ? 10f : 0f)) * 0.5f;   // 格子在护盾条下面居中
+                if (rog)
                 {
-                    string sec = g.SecKind < 0 ? T("none", "无") : g.Charges + " / " + rules.Equip.Capacity(rules.Growth.Capacity((SecondaryKind)g.SecKind), g.Attrs != null ? g.Attrs[Attr.ChargeCount] : 0);
-                    if (g.SecKind >= 0 && g.Charges == 0 && g.ReadyTicks > 0) sec = Mathf.CeilToInt(g.ReadyTicks / (float)hz) + " s";
-                    Slot(new Rect(sx, sy, sw, sw), g.SecKind < 0 ? T("secondary", "副武器") : SecondaryTitle(g.SecKind), sec, "F", g.SecKind >= 0 && g.Charges > 0 ? new Color(1f, 0.93f, 0.75f) : Color.white);
-                    sx += sw + gap + 10f;
                     for (int d = 0; d < Rog.Dims; d++)
                     {
                         // 带着元素的那一格用那个维度的颜色提示：按键即用
@@ -139,13 +151,6 @@ namespace StarStaker.P0c
                 bool reloading = wpn.MagSize > 0 && core.Predicted.AttackCd > wpn.CooldownSec * hz + 1 && wpn.ReloadSec > 0f && core.Predicted.AttackCd > wpn.HeavyCooldownSec * hz + 1;
                 string ammo = reloading ? T("reloading", "换弹中") : wpn.MagSize > 0 ? (core.Predicted.Ammo == 0 ? wpn.MagSize : core.Predicted.Ammo) + " / " + wpn.MagSize : wpn.HeatMax > 0 ? "heat " + core.Predicted.Heat : "-";
                 Slot(new Rect(sx, sy, sw, sw), wpn.Name, ammo, "", Color.white);
-                if (rules.Growth.Enabled)
-                {
-                    // 血瓶（EQP-33）：剩几次；正在喝的时候变色
-                    sx += sw + gap;
-                    bool drinking = core.Predicted.FlaskLeft > 0;
-                    Slot(new Rect(sx, sy, sw, sw), T("flask", "血瓶"), core.Predicted.FlaskCharges + " / " + rules.Growth.Flask.Charges, "R", drinking ? new Color(1f, 0.75f, 0.75f) : core.Predicted.FlaskCharges > 0 ? new Color(1f, 0.9f, 0.9f) : new Color(0.85f, 0.85f, 0.85f));
-                }
             }
         }
 
@@ -210,7 +215,7 @@ namespace StarStaker.P0c
             // 原来每栋一格：加建过的堡垒三十多栋，一格十几个像素，写不下字，看不出哪格是哪栋（Unity 查看 r564）
             var cells = FortCells(pv);
             int spans = 0; foreach (var c0 in cells) spans += c0.Span;
-            float slot = Mathf.Min(62f, inner / Mathf.Max(1, spans)), tagFree = 0f, cellX = cx + 14f;
+            float slot = Mathf.Min(62f, inner / Mathf.Max(1, spans)), tagFree = 0f, shortFree = 0f, cellX = cx + 14f;
             for (int k = 0; k < cells.Count; k++)
             {
                 var cell = cells[k];
@@ -219,7 +224,7 @@ namespace StarStaker.P0c
                 if (cell.Fill > 0f) Fill(new Rect(r.x, r.y, r.width * Mathf.Clamp01(cell.Fill), r.height), cell.Colour);
                 bool roomy = slot >= 40f;
                 if (cell.Tag.Length > 0 && (roomy || cell.Span > 1 || (cell.Urgent && r.x >= tagFree))) { GUI.Label(new Rect(r.x + 2f, 38f, Mathf.Max(r.width + 30f, 96f), 18f), cell.Tag, ink); tagFree = r.x + Mathf.Max(r.width + 4f, roomy ? 0f : 96f); }
-                if (cell.Span == 1 && !roomy && cell.Short.Length > 0) GUI.Label(new Rect(r.x, 56f, Mathf.Max(r.width + 4f, 16f), 18f), cell.Short, ink);   // 格子窄：下面写一个字的种类
+                if (cell.Span == 1 && !roomy && cell.Short.Length > 0 && r.x >= shortFree) { GUI.Label(new Rect(r.x, 56f, Mathf.Max(r.width + 4f, 16f), 18f), cell.Short, ink); shortFree = r.x + 16f; }   // 格子窄：下面写一个字的种类；放不下的不写，免得一个字压一个字（Unity 第二十五次查看：叠成“能机指载能指”）
             }
             // 在场的每一只首领一条血条，标着它的名字（ARC-R508；名字见 ChiefName）。不显示部位的进度（ARC-R507：按怪物猎人的来，看护甲掉没掉、尾巴断没断）
             for (int k = 0; k < bars; k++)
@@ -264,21 +269,20 @@ namespace StarStaker.P0c
             // 右边那一列功能键（账号、背包、好友）不压这一块（Unity 查看 r563：好友键压住了一半）：放不下就往左挪
             float hintX = Mathf.Min(w - 196f, KeysLeft(w) - 184f);
             Panel(new Rect(hintX, h - 300f, 184f, 92f));
-            GUI.Label(new Rect(hintX + 12f, h - 294f, 170f, 20f), T("Tab  hold: free mouse, stats", "Tab  按住：松开鼠标、计分"), ink);
+            GUI.Label(new Rect(hintX + 12f, h - 294f, 170f, 20f), T("Tab  hold: stats", "Tab  按住：计分"), ink);
             if (!SquadMatch) GUI.Label(new Rect(hintX + 12f, h - 276f, 170f, 20f), rules.Pve.Pvp ? T("B  drop a pod here", "B  运兵舱投到脚下") : T("B  beacon here", "B  在此放信标"), ink);
             ZonePvpButtons(w, h);
             GUI.Label(new Rect(hintX + 12f, h - 258f, 170f, 20f), T("4 5 6  level secondary", "4 5 6  升级副武器"), ink);
             GUI.Label(new Rect(hintX + 12f, h - 240f, 170f, 20f), T("7 8 9  drop element   V view", "7 8 9  丢下元素   V 视角"), ink);
-            // 小地图：不压底部正中的护盾条和格子（Unity 查看 r564：Game 视图没放大时压住了“390/390”和血瓶格）——右下放不下就缩小（最小 90）
-            float barRight = w * 0.5f + 300f + 8f, mm = Mathf.Clamp(w - 12f - barRight, 90f, 184f);
-            if (Event.current.type == EventType.Repaint) MiniMap(new Rect(w - 12f - mm, h - 12f - mm, mm, mm));
+            // 小地图：摆在战斗键那一行上面、按键提示框下面（MiniMapRect）
+            DrawMiniMap(w, h);   // P0cApp.MapView.cs：点一下打开大地图
 
             // ---- 能源动物的捕获进度 ----
             for (int k = 0; k < pv.Animals; k++)
             {
                 RemoteEntity a;
                 if (!core.GetRemote(pv.AnimalId[k], clockMs, out a) || pv.Animal01[k] <= 0f) continue;
-                Panel(new Rect(w * 0.5f - 130f, h * 0.5f + 70f + k * 30f, 260f, 26f), new Color(1f, 0.93f, 0.75f));
+                Panel(new Rect(w * 0.5f - 130f, h * 0.5f + 70f + k * 30f, 260f, 26f), ClayWarm);
                 GUI.Label(new Rect(w * 0.5f - 130f, h * 0.5f + 70f + k * 30f, 260f, 26f), T("energy animal  ", "能源动物  ") + Mathf.RoundToInt(pv.Animal01[k] * 100f) + "%  (stay within " + rules.Pve.Animals.FollowRange + " m)", inkCentre);
             }
 
@@ -307,16 +311,15 @@ namespace StarStaker.P0c
         {
             var mech = core.Terrain != null ? core.Terrain.Mech : null;
             if (cam == null || view == null || mech == null) return;
-            float scale = Mathf.Max(1f, Screen.height / 720f);
             ClayStyles();
             for (int k = 0; k < mech.Length; k++)
             {
                 if (mech[k].Kind != MechKind.Plate || mech[k].People <= 1) continue;
                 var spot = core.Terrain.Rooms.ToRoom(mech[k].Pos);
                 if (spot.Room != view.Room) continue;
-                Vector3 sp = cam.WorldToScreenPoint(view.ToWorld(spot.Room, new Vector3(spot.Pos.X, spot.Y + 0.9f, spot.Pos.Z)));
-                if (sp.z <= 0f) continue;
-                var r = new Rect(sp.x / scale - 16f, h - sp.y / scale - 14f, 32f, 28f);
+                Vector2 g;
+                if (!GuiPointOf(view.ToWorld(spot.Room, new Vector3(spot.Pos.X, spot.Y + 0.9f, spot.Pos.Z)), out g)) continue;
+                var r = new Rect(g.x - 16f, g.y - 14f, 32f, 28f);
                 Panel(r); GUI.Label(r, mech[k].People.ToString(), inkCentre);
             }
         }
@@ -326,7 +329,6 @@ namespace StarStaker.P0c
         {
             if (cam == null || view == null || core.Entity < 0) return;
             var rules = core.Rules;
-            float scale = Mathf.Max(1f, Screen.height / 720f);
             const float m = 46f;
             int shown = 0;
             for (int id = 0; id < core.EntityCount && shown < 8; id++)
@@ -335,18 +337,11 @@ namespace StarStaker.P0c
                 if (id == core.Entity || !core.GetRemote(id, clockMs, out e) || !e.Alive || e.Hidden || view.OtherRoom(e.Room)) continue;   // 别的房间里的不标（人在指挥室的室内时看不到外面）
                 bool chief = rules.Pve.IsBoss(e.Unit), elite = e.Unit == rules.Pve.NativeElite, animal = e.Unit == MatchRuleSet.UnitAnimalLow || e.Unit == MatchRuleSet.UnitAnimalHigh;
                 if (!chief && !elite && !animal) continue;
-                Vector3 sp = cam.WorldToScreenPoint(view.ToWorld(e.Room, new Vector3(e.Pos.X, e.Y + 1f, e.Pos.Z)));
-                float gx = sp.x / scale, gy = h - sp.y / scale;
-                bool behind = sp.z <= 0f;
-                if (!behind && gx > m && gx < w - m && gy > m && gy < h - m) continue;
-                var d = new Vector2(gx - w * 0.5f, gy - h * 0.5f);
-                if (behind) d = -d;
-                if (d.sqrMagnitude < 1e-4f) d = new Vector2(0f, 1f);
-                float k = Mathf.Min((w * 0.5f - m - 30f) / Mathf.Max(1e-3f, Mathf.Abs(d.x)), (h * 0.5f - m) / Mathf.Max(1e-3f, Mathf.Abs(d.y)));
-                Vector2 bp = new Vector2(w * 0.5f, h * 0.5f) + d * k;
+                Vector2 bp;
+                if (!EdgePointOf(view.ToWorld(e.Room, new Vector3(e.Pos.X, e.Y + 1f, e.Pos.Z)), w, h, m, 30f, out bp)) continue;
                 float dist = Mathf.Sqrt(Vec2.DistSq(e.Pos, core.Predicted.Pos));
                 var r = new Rect(bp.x - 52f, bp.y - 13f, 104f, 26f);
-                Panel(r, animal ? new Color(1f, 0.93f, 0.75f) : new Color(1f, 0.85f, 0.83f));
+                Panel(r, animal ? ClayWarm : new Color(1f, 0.85f, 0.83f));
                 GUI.Label(r, (chief ? "CHIEF " : elite ? "elite " : "animal ") + Mathf.RoundToInt(dist) + " m", inkCentre);
                 shown++;
             }
@@ -355,52 +350,5 @@ namespace StarStaker.P0c
         /// <summary>小地图：以堡垒为中心、上北（Z 正向）。堡垒四角按那一角上下两层里较差的一层上色；点是自己（蓝）、队友（浅蓝）、怪（红）、精英与首领（大红）、能源动物（黄）、信标（白）。</summary>
         const float ResultTop = 0.2f;   // 结算框的上沿在屏幕高度的几成处（原来 0.3，盖住屏幕中间的人和机器人）
 
-        void MiniMap(Rect r)
-        {
-            var t = core.Terrain;
-            Panel(r, new Color(0.35f, 0.34f, 0.4f));
-            if (t == null || !t.HasFort) return;
-            var rules = core.Rules;
-            var pv = core.Pve;
-            float range = t.FortHalf * 5f; // 地图边到堡垒中心的距离
-            Vector2 mid = new Vector2(r.x + r.width * 0.5f, r.y + r.height * 0.5f);
-            float px = (r.width * 0.5f - 8f) / range;
-            float fh = t.FortHalf * px;
-            // 四角：东西 × 南北，各取上下两层里耐久较少的
-            for (int qx = 0; qx < 2; qx++)
-                for (int qz = 0; qz < 2; qz++)
-                {
-                    float worst = 1f;
-                    for (int k = 0; k < pv.FortBuilding01.Length && k < t.FortBuildings; k++)   // 当场建造拆掉一栋的那一下，快照里的栋数可能比场地多一栋（场地先换）
-                    {
-                        Vec2 corner = t.FortBuildingCorner(k, 0f);
-                        if ((corner.X > t.FortCentre.X) != (qx == 1) || (corner.Z > t.FortCentre.Z) != (qz == 1)) continue;
-                        worst = Mathf.Min(worst, pv.FortBuilding01[k]);
-                    }
-                    Fill(new Rect(mid.x + (qx == 1 ? 0f : -fh), mid.y + (qz == 1 ? -fh : 0f), fh, fh), worst <= 0f ? ClayRed : worst > 0.5f ? ClayGreen : ClayAmber);
-                }
-            Fill(new Rect(mid.x - fh + 4f, mid.y - fh + 4f, fh * 2f - 8f, fh * 2f - 8f), new Color(0.35f, 0.34f, 0.4f));
-            Dot(r, mid, px, t.FortCentre, pv.Beacon, 5f, Color.white);
-            for (int id = 0; id < core.EntityCount; id++)
-            {
-                RemoteEntity e;
-                if (id == core.Entity || !core.GetRemote(id, clockMs, out e) || !e.Alive || e.Hidden) continue;
-                bool chief = rules.Pve.IsBoss(e.Unit), elite = e.Unit == rules.Pve.NativeElite, animal = e.Unit == MatchRuleSet.UnitAnimalLow || e.Unit == MatchRuleSet.UnitAnimalHigh;
-                if (animal) Dot(r, mid, px, t.FortCentre, e.Pos, 6f, new Color(1f, 0.81f, 0.29f));
-                else if (e.Faction == core.Faction) { if (e.Kind == EntityKind.Player || e.Kind == EntityKind.Robot) Dot(r, mid, px, t.FortCentre, e.Pos, e.Kind == EntityKind.Player ? 6f : 3f, new Color(0.6f, 0.8f, 1f)); }   // 己方的人大点、己方的机器人小点（2026-12-19：小地图上找不到自己的机器人）
-                else Dot(r, mid, px, t.FortCentre, e.Pos, chief ? 10f : elite ? 7f : 3f, new Color(1f, 0.42f, 0.36f));
-            }
-            if (core.Entity >= 0) Dot(r, mid, px, t.FortCentre, core.Predicted.Pos, 8f, ClayBlue);
-        }
-
-        void Dot(Rect r, Vector2 mid, float px, Vec2 centre, Vec2 p, float size, Color col)
-        {
-            float x = mid.x + (p.X - centre.X) * px, y = mid.y - (p.Z - centre.Z) * px;
-            x = Mathf.Clamp(x, r.x + 6f, r.xMax - 6f); y = Mathf.Clamp(y, r.y + 6f, r.yMax - 6f); // 地图外的贴在边上
-            var c = GUI.color; GUI.color = col;
-            if (bubbleTex != null) GUI.DrawTexture(new Rect(x - size * 0.5f, y - size * 0.5f, size, size), bubbleTex);
-            else GUI.DrawTexture(new Rect(x - size * 0.5f, y - size * 0.5f, size, size), Texture2D.whiteTexture);
-            GUI.color = c;
-        }
     }
 }

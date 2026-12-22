@@ -87,12 +87,12 @@ namespace StarStaker.Sim
                         if ((uint)c.Faction >= (uint)Rules.Factions.Length) break;
                         if (c.Robot >= 0)
                         {
-                            if (c.Robot < Count && E[c.Robot].Kind == EntityKind.Robot && E[c.Robot].Faction == c.Faction) SetOrder(c.Robot, c);
+                            if (c.Robot < Count && Commandable(E[c.Robot].Kind, Rules.Units[E[c.Robot].Unit]) && E[c.Robot].Faction == c.Faction) SetOrder(c.Robot, c);   // 机器人、停着的装了核心的车（CarBots.cs）
                         }
                         else
                         {
                             for (int i = 0; i < Count; i++)
-                                if (E[i].Kind == EntityKind.Robot && E[i].Faction == c.Faction && E[i].Deployed) SetOrder(i, c);
+                                if (Commandable(E[i].Kind, Rules.Units[E[i].Unit]) && E[i].Faction == c.Faction && E[i].Deployed) SetOrder(i, c);
                             if (c.Order == RobotOrderKind.Move) Rally[c.Faction] = c.Pos;
                         }
                         break;
@@ -127,6 +127,7 @@ namespace StarStaker.Sim
                 }
             }
             cmds.Clear();
+            if (formNew.Count > 0) AssignFormations();   // 这一 tick 点了阵型的一起分格（Formations.cs）
         }
 
         /// <summary>地面上的近战单位：不找天生会飞的目标（够不着，它们也不会落地）。单位自己找目标与自动指挥调兵用同一个判断。</summary>
@@ -137,7 +138,12 @@ namespace StarStaker.Sim
             if (E[i].PlayerOrdered && !c.ByPlayer) return;   // 玩家指挥过的机器人不听指挥 AI 的（PVE-121）
             if (c.ByPlayer) E[i].PlayerOrdered = true;
             E[i].OrderByPlayer = c.ByPlayer; E[i].JumpRefused = false;
-            E[i].Order = c.Order; E[i].OrderPos = c.Pos; E[i].OrderPos2 = c.Pos2; E[i].OrderTarget = c.Target;
+            var order = c.Order;
+            // 阵型（Formations.cs）：点了阵型就是跟着队长、记下阵型，格子等这一 tick 的指令都收完一起分；跟随、移动保留阵型（移动时按阵型排在目的地），别的指令散了阵型
+            if (IsFormation(order)) { E[i].FormShape = (byte)order; E[i].FormLeader = c.Target; formNew.Add(i); order = RobotOrderKind.Follow; }
+            else if (order == RobotOrderKind.Follow) E[i].FormLeader = c.Target;
+            else if (order != RobotOrderKind.Move) E[i].FormShape = 0;
+            E[i].Order = order; E[i].OrderPos = order == RobotOrderKind.Move && E[i].FormShape != 0 ? FormationGoal(i, c.Pos) : c.Pos; E[i].OrderPos2 = c.Pos2; E[i].OrderTarget = c.Target;
             // 巡逻：在机器人此刻所在的位置与指定的那一点之间来回（用户 2026-12-10：“巡逻就是从机器人当前位置到鼠标指定位置，来回巡逻”）
             if (c.Order == RobotOrderKind.Patrol) { E[i].OrderPos = E[i].M.Pos; E[i].OrderPos2 = c.Pos; }
             E[i].PatrolBack = false; E[i].Target = -1;

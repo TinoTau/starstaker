@@ -2,10 +2,10 @@
 // 有港口（一座带斜坡的高台，STN-R40）落在高台上；没有港口、港口被毁落在堡垒外面的空地上；堡垒把产区占满了又没有港口，落在产区边上那片沼泽或森林里。
 // 服务器和客户端造场地走的是同一个函数（LoadZone），所以两边算出来的落点一样，不用下发。
 using System;
+using System.Collections.Generic;
 
 namespace StarStaker.Sim
 {
-    /// <summary>运输船落在了哪一种地方。</summary>
     /// <summary>一艘停着的运输船：在哪、船身朝哪（弧度）、停的是哪一种地方。</summary>
     public struct ShipSpot
     {
@@ -33,6 +33,7 @@ namespace StarStaker.Sim
         }
     }
 
+    /// <summary>运输船落在了哪一种地方。</summary>
     public enum ShipLandingKind : byte { None = 0, Port = 1, OpenGround = 2, Wild = 3 }
 
     public sealed partial class Terrain
@@ -136,7 +137,8 @@ namespace StarStaker.Sim
         /// <summary>
         /// 定下运输船的落点（造完场地、放完堡垒之后调）：
         /// 一、有港口、台面停得下：落在高台的台面上（STN-R40；NPC-28：港口是主人和访客共用的）；港口被毁不算（旧蓝图里的小港口读进来时已经更新成高台，STN-R41）；
-        /// 二、堡垒外面的空地：外包范围外 LandingGap 处，东、北、西、南依次试，每个方向再往外退两次（NPC-29）；没有堡垒就在这张地图的出生点；
+        /// 二、堡垒外面的空地：外包范围外 LandingGap 处，东、北、西、南依次试，每个方向再往外退两次（NPC-29），试中的离建筑不远就落在那里；
+        ///    不然（分散的据点把外包范围撑大了、那几处都落不了）落在离建筑最近的空地（LandNearFort；用户 2026-12-22：整座堡垒就是一个）；没有堡垒就在这张地图的出生点；
         /// 三、都放不下（产区建满了）：产区边上那片不能建设的沼泽或森林的正中（NPC-34、WLD-52）。
         /// </summary>
         public void PlaceShip(MatchRuleSet rules)
@@ -181,15 +183,18 @@ namespace StarStaker.Sim
             }
             bool fort = rules.HasFortress && !Forts.IsNone(rules.Pve.Fort.Layout);
             if (!fort && ShipFits(Spawn)) { ShipLanding = Spawn; ShipLandingKind = ShipLandingKind.OpenGround; return; }
+            // 堡垒外面的空地：先试外包范围外正东北西南（NPC-29，每个方向再往外退两次）——试中的那一处离建筑不远（一座紧凑的堡垒都是这样）就落在那里；
+            // 有分散的据点时外包范围撑得很大，那几处在地图边上、离建筑很远：改落在离建筑最近的空地（STN-R120.4；用户 2026-12-22 08:53：整座堡垒就是一个，不分主基地）
             if (fort)
                 for (int back = 0; back < 3; back++)
                     for (int k = 0; k < 4; k++)
                     {
                         float d = FortHalf + ZoneFort.LandingGap + ZoneFort.ShipHalfLong + back * 8f;
                         var p = new Vec2(FortCentre.X + d * LandDirX[k], FortCentre.Z + d * LandDirZ[k]);
-                        if (p.X > x0 && p.X < x1 && p.Z > z0 && p.Z < z1) continue;   // 落进了产区边上那片沼泽森林：那不是“堡垒外面的空地”，留给下面第三条
-                        if (ShipFits(p)) { ShipLanding = p; ShipLandingKind = ShipLandingKind.OpenGround; return; }
+                        if (p.X > x0 && p.X < x1 && p.Z > z0 && p.Z < z1) continue;   // 落进了产区边上那片沼泽森林：那不是“堡垒外面的空地”，留给最后一条
+                        if (ShipFits(p) && NearestBuilding(p) <= ZoneFort.LandingGap + ZoneFort.ShipHalfLong + NearSlack) { ShipLanding = p; ShipLandingKind = ShipLandingKind.OpenGround; return; }
                     }
+            if (fort && LandNearFort(x0, z0, x1, z1)) return;
             ShipLanding = new Vec2((x0 + x1) * 0.5f, (z0 + z1) * 0.5f); ShipLandingKind = ShipLandingKind.Wild;
         }
 
@@ -263,6 +268,44 @@ namespace StarStaker.Sim
             return true;
         }
 
+        const float LandStep = 4f;    // 占位：找落点时隔多远试一处
+        const float NearSlack = 30f;  // 占位：外包范围外正东北西南那几处，离最近一栋建筑比“留出的空当”远多少以内还算挨着堡垒
         static readonly float[] LandDirX = { 1f, 0f, -1f, 0f }, LandDirZ = { 0f, 1f, 0f, -1f };   // 东、北、西、南
+
+        /// <summary>p 到最近一栋建筑外包范围的水平距离（在建筑里面是 0）。</summary>
+        float NearestBuilding(Vec2 p)
+        {
+            var units = Fort.Units; float near = float.MaxValue;
+            for (int b = 0; b < units.Length; b++)
+            {
+                float dx = Math.Max(0f, Math.Max(units[b].Min.X - p.X, p.X - units[b].Max.X)), dz = Math.Max(0f, Math.Max(units[b].Min.Z - p.Z, p.Z - units[b].Max.Z));
+                near = Math.Min(near, (float)Math.Sqrt(dx * dx + dz * dz));
+            }
+            return near;
+        }
+
+        /// <summary>
+        /// 堡垒外面离建筑最近的空地（NPC-29：堡垒外的空地；用户 2026-12-22 08:53：整座堡垒就是一个，落在离建筑最近的空地）：
+        /// 在整座的外包范围往外再放一圈的那一片里，隔 LandStep 试一处，船身离每栋建筑都至少 LandingGap、在地图里面、不在产区边上的沼泽森林里、整艘船放得下；
+        /// 离最近那栋建筑最近的一处胜出（一样近的，离外包范围中心近的先）。分散的据点之间、围墙围起来的院子里的空地也算。找到了记下落点、返回 true。
+        /// </summary>
+        bool LandNearFort(float x0, float z0, float x1, float z1)
+        {
+            float reach = FortHalf + ZoneFort.LandingGap + ZoneFort.ShipHalfLong + 80f, edge = ZoneFort.ShipHalfLong + 2f;
+            float clear = ZoneFort.LandingGap + ZoneFort.ShipHalfLong;   // 船中心离建筑至少这么远：船身和建筑之间留出 LandingGap
+            var tries = new List<KeyValuePair<float, Vec2>>();
+            for (float x = Math.Max(edge, FortCentre.X - reach); x <= Math.Min(Size - edge, FortCentre.X + reach); x += LandStep)
+                for (float z = Math.Max(edge, FortCentre.Z - reach); z <= Math.Min(Size - edge, FortCentre.Z + reach); z += LandStep)
+                {
+                    if (x > x0 && x < x1 && z > z0 && z < z1) continue;   // 产区边上那片沼泽森林：那不是“堡垒外面的空地”，留给最后一条
+                    var p = new Vec2(x, z); float near = NearestBuilding(p);
+                    if (near < clear) continue;
+                    tries.Add(new KeyValuePair<float, Vec2>(near + Vec2.DistSq(p, FortCentre) * 1e-7f, p));   // 一样近的，离中心近的在前
+                }
+            tries.Sort((a, b) => a.Key.CompareTo(b.Key));
+            foreach (var t in tries)
+                if (ShipFits(t.Value)) { ShipLanding = t.Value; ShipLandingKind = ShipLandingKind.OpenGround; return true; }
+            return false;
+        }
     }
 }

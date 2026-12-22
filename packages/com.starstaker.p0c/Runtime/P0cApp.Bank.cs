@@ -40,6 +40,18 @@ namespace StarStaker.P0c
             WorksAsk("GET", "/robots", "", null);   // 机器人各堆、修理包数（P0cApp.RobotWorks.cs 的那一份）
         }
 
+        /// <summary>面板底下那一行：说这一页的东西从哪来、到哪买卖（Unity 第二十一次查看：每一页都写着素材那句）。</summary>
+        string BankTabHint()
+        {
+            switch (bankTab)
+            {
+                case 0: return T("materials come from matches; sell and buy them at the auction house", "素材是对局里打来的；买卖到拍卖行");
+                case 1: return T("robots are made at the robot works; sell and buy them at the auction house", "机器人在机器人制造中心造；买卖到拍卖行");
+                case 3: return T("gear is made at the gear works; sell and buy it at the auction house", "装备在装备制造中心造；买卖到拍卖行");
+                default: return "";
+            }
+        }
+
         void BankPanel(float w, float h)
         {
             const float cell = 58f, gap = 4f, BankWidth = 740f; const int cols = 7, rows = 4;   // 740：顶上一排页签和“关上”放得下（右边原来的“我的产区”一栏并到产区管理柜台了）
@@ -48,22 +60,20 @@ namespace StarStaker.P0c
             Panel(box);
             GUI.Label(new Rect(box.x + 16f, box.y + 10f, 300f, 28f), T("BANK", "银行"), inkBig);
             var close = new Rect(box.xMax - 96f, box.y + 10f, 80f, 30f);
-            Panel(close, Color.white); GUI.Label(close, T("close", "关上"), inkCentre);
-            if (GUI.Button(close, GUIContent.none, GUIStyle.none)) { CloseStationPanel(); return; }
+            if (ClayButton(close, T("close", "关上"))) { CloseStationPanel(); return; }
             // 页签：一类一个（怪物猎人的道具箱那样分页）
             string[] tabs = { T("materials", "素材"), T("robots", "机器人"), T("items", "道具"), T("gear", "装备"), T("animals", "能源动物"), T("looks", "外观") };
             for (int t = 0; t < tabs.Length; t++)
             {
                 var tr = new Rect(box.x + 110f + t * 84f, box.y + 12f, 80f, 26f);
-                Panel(tr, bankTab == t ? ClayAmber : Color.white); GUI.Label(tr, tabs[t], inkCentre);
-                if (GUI.Button(tr, GUIContent.none, GUIStyle.none)) { bankTab = t; bankPage = 0; }
+                if (ClayButton(tr, tabs[t], bankTab == t)) { bankTab = t; bankPage = 0; }
             }
             float x0 = box.x + 16f, y0 = box.y + 48f; bool hover; string detail = "";
             int perPage = cols * rows, total = 0;
             if (bankTab == 1)
             {
                 // 机器人：一堆一格（格子大，一页 3 列 3 行）
-                const float tw = 136f, th = 64f; perPage = 9; total = worksStacks.Count;
+                float tw = (box.width - 32f - 12f) / 3f; const float th = 64f; perPage = 9; total = worksStacks.Count;   // 三格占满面板宽：两行词条放得下、不压右上角的数量（Unity 第二十一次查看：136 宽时字被切掉）
                 bankPage = Mathf.Clamp(bankPage, 0, Mathf.Max(0, (total - 1) / perPage));
                 for (int i = 0; i < perPage && bankPage * perPage + i < total; i++)
                 {
@@ -101,19 +111,13 @@ namespace StarStaker.P0c
                     var r = new Rect(x0 + (i % cols) * (cell + gap), y0 + (i / cols) * (cell + gap), cell, cell);
                     int n = bankPage * perPage + i;
                     if (n >= total) { Panel(r, new Color(0.9f, 0.9f, 0.9f)); continue; }
-                    Cell(r, top[n], bottom[n], bankTab == 2 ? new Color(0.82f, 0.9f, 1f) : new Color(1f, 0.95f, 0.8f), out hover);
+                    Cell(r, top[n], bottom[n], bankTab == 2 ? ClayCool : new Color(1f, 0.95f, 0.8f), out hover);
                     if (hover) detail = say[n];
                 }
             }
             // 翻页（一页放不下才有）
             int pages = Mathf.Max(1, (total + perPage - 1) / perPage);
-            if (pages > 1)
-            {
-                var pr = new Rect(x0 + gridW - 150f, y0 + rows * (cell + gap) + 4f, 40f, 24f); var nr = new Rect(x0 + gridW - 40f, pr.y, 40f, 24f);
-                Panel(pr); GUI.Label(pr, "<", inkCentre); if (GUI.Button(pr, GUIContent.none, GUIStyle.none)) bankPage--;
-                Panel(nr); GUI.Label(nr, ">", inkCentre); if (GUI.Button(nr, GUIContent.none, GUIStyle.none)) bankPage++;
-                GUI.Label(new Rect(pr.xMax, pr.y, 70f, 24f), (bankPage + 1) + " / " + pages, inkCentre);
-            }
+            bankPage = Pager(x0 + gridW - 150f, y0 + rows * (cell + gap) + 4f, 24f, bankPage, pages);
             float yb = y0 + rows * (cell + gap) + 6f;
             GUI.Label(new Rect(x0, yb, gridW, 22f), T("coins: ", "钱：") + bankCoins, inkBold);
             // 测试用（服务器带 --test-data 才有；开服前关掉）：装备页上领一小份测试装备（五种主武器各一把、一套三角雷 A 套；领过的不再给，TPL-R153）——真玩家的装备库里只有自己的装备（TPL-R150）
@@ -121,16 +125,14 @@ namespace StarStaker.P0c
             if (bankTab == 0)
             {
                 // 测试用：每种素材 +50（/zone/test-materials，原来只在产区面板里有）：空间站打不到首领，用它看“有了首领部位材料”时的提醒设密码（TPL-R176）
-                Panel(tg, Color.white); GUI.Label(tg, T("test: +50 of each material", "测试：每种素材 +50"), inkCentre);
-                if (GUI.Button(tg, GUIContent.none, GUIStyle.none)) StartCoroutine(Http("POST", "/zone/test-materials?", text => StartCoroutine(LoadBank()), why => bankMsg = why));
+                if (ClayButton(tg, T("test: +50 of each material", "测试：每种素材 +50"))) StartCoroutine(Http("POST", "/zone/test-materials?", text => StartCoroutine(LoadBank()), why => bankMsg = why));
             }
             if (bankTab == 3)
             {
-                Panel(tg, Color.white); GUI.Label(tg, T("test: grant the test gear", "测试：领测试装备"), inkCentre);
-                if (GUI.Button(tg, GUIContent.none, GUIStyle.none))
+                if (ClayButton(tg, T("test: grant the test gear", "测试：领测试装备")))
                     StartCoroutine(Http("POST", "/gear/test-grant?", text => { bankMsg = T("test gear granted: ", "测试装备领到了：") + text + T(" items", " 件"); StartCoroutine(LoadGearStock(why => bankMsg = why)); }, why => bankMsg = why));   // 这个入口还补远征材料、团本材料：领完重读一遍，道具页当场看得到
             }
-            GUI.Label(new Rect(x0, yb + 24f, box.width - 32f, 22f), detail.Length > 0 ? detail : bankMsg.Length > 0 ? bankMsg : T("materials come from matches; sell and buy them at the auction house", "素材是对局里打来的；买卖到拍卖行"), ink);
+            GUI.Label(new Rect(x0, yb + 24f, box.width - 32f, 22f), detail.Length > 0 ? detail : bankMsg.Length > 0 ? bankMsg : BankTabHint(), ink);
         }
     }
 }

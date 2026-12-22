@@ -12,7 +12,7 @@ namespace StarStaker.Sim
             float max = Rules.ArenaSize;
             for (int i = 0; i < Count; i++)
             {
-                if (cellOf[i] < 0 || !E[i].Alive || E[i].Kind == EntityKind.Player) continue; // 玩家已在 StepPlayer 中移动
+                if (cellOf[i] < 0 || !E[i].Alive || E[i].Kind == EntityKind.Player || SelfDriven(i)) continue; // 玩家已在 StepPlayer 中移动；自己开的车在 StepSelfDriven 中
                 var def = Rules.Units[E[i].Unit];
                 float r = def.Radius;
                 bool flying = def.FlyHeight > 0f;

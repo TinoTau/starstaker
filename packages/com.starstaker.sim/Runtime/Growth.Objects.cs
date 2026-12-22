@@ -96,10 +96,6 @@ namespace StarStaker.Sim
             return Vec2.DistSq(a + ab * t, c) <= r * r;
         }
 
-        /// <summary>
-        /// 烟挡不挡得住 faction 一方从 from 看 to（GDD-03-R009.1：遮挡普通视野，不分敌我）：视线穿过一团烟就看不见；
-        /// 贴到 SeeDist 以内看得见；to 在 faction 一方的真眼侦测范围里也看得见（R009.3）。机器人、怪物、外墙武器索敌时用它。
-        /// </summary>
         /// <summary>有没有需要让攻击停下来看一看的东西：挡攻击的实体、打得中的实体，或者附着在谁身上的真眼。没有的时候弹道不必逐个去查。</summary>
         bool AnyStoppers { get { return blockerCount > 0 || statusActive[(int)StatusKind.EyeTag] > 0; } }
 
@@ -129,6 +125,10 @@ namespace StarStaker.Sim
         /// <summary>room 号房间里 from 看 to 是不是被烟挡着（faction 一方的眼光）。烟只挡视线，不挡子弹和刀：看不见的地方照样打得到。</summary>
         public bool SmokeBlocksSight(int faction, int room, Vec2 from, Vec2 to) { return smokeCount > 0 && SmokeHides(faction, room, from, to); }
 
+        /// <summary>
+        /// 烟挡不挡得住 faction 一方从 from 看 to（GDD-03-R009.1：遮挡普通视野，不分敌我）：视线穿过一团烟就看不见；
+        /// 贴到 SeeDist 以内看得见；to 在 faction 一方的真眼侦测范围里也看得见（R009.3）。机器人、怪物、外墙武器索敌时用它。
+        /// </summary>
         bool SmokeHides(int faction, int room, Vec2 from, Vec2 to)
         {
             var sm = Rules.Growth.Smoke;

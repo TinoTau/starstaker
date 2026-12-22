@@ -10,7 +10,7 @@ namespace StarStaker.P0c
     public sealed partial class P0cApp
     {
         string builderRole = "";            // 我在这一号产区里是什么人：landlord、friend、visitor；空的是还没问到
-        ZoneId builderRoleFor = ZoneId.None; bool friendBuildOpen;
+        ZoneId builderRoleFor = ZoneId.None; bool friendBuildOpen; Vector2 friendPickScroll;
 
         /// <summary>人在别人的产区里：问一次服务器我是不是地主的好友（换了产区再问）。</summary>
         void FriendBuildTick()
@@ -29,7 +29,7 @@ namespace StarStaker.P0c
             FriendBuildTick();
             if (builderRole != "friend" || groundPlacer != null || zone == null || zone.Mine) return;
             ClayStyles();
-            if (DeskButton(new Rect(16f, h - 210f, 150f, 40f), T("BUILD FOR FRIEND", "帮好友建造"), friendBuildOpen ? ClayAmber : new Color(1f, 0.93f, 0.75f)))
+            if (ClayButton(new Rect(16f, h - 210f, 150f, 40f), T("BUILD FOR FRIEND", "帮好友建造"), friendBuildOpen ? ClayAmber : ClayWarm))
             {
                 friendBuildOpen = !friendBuildOpen; placeMsg = "";
                 if (friendBuildOpen) StartCoroutine(LoadFortList());   // 自己存过的堡垒：每次打开重取
@@ -41,18 +41,13 @@ namespace StarStaker.P0c
             bool wrap = ink.wordWrap; ink.wordWrap = true;
             GUI.Label(new Rect(box.x + 10f, box.y + 6f, box.width - 20f, 44f), T("build in your friend's zone: pick one of your blueprints. It is paid from your warehouse and belongs to the landlord.", "在好友的产区里加建：选一张自己的蓝图。素材从你的仓库扣，建的归地主。"), ink);
             float y = box.y + 54f;
-            if (pveForts == null) GUI.Label(new Rect(box.x + 10f, y, box.width - 20f, 22f), pveFortMsg, ink);
-            else if (pveForts.Count == 0) GUI.Label(new Rect(box.x + 10f, y, box.width - 20f, 40f), T("none saved yet: build one at the blueprint desk first", "还没存过：先到蓝图试验场的蓝图台搭一座存下来"), ink);
-            else
-                for (int k = 0; k < pveForts.Count && k < 6; k++)
-                {
-                    var row = pveForts[k];
-                    if (!DeskButton(new Rect(box.x + 10f, y + k * 34f, box.width - 20f, 30f), row[1], Color.white)) continue;
-                    var pl = new ZonePlacer(); pl.Set(zone);
-                    friendBuildOpen = false;
-                    GroundPlaceBegin(pl);
-                    StartCoroutine(PlacerPick(pl, row[0], row[1]));
-                }
+            FortPickList(new Rect(box.x + 10f, y, box.width - 20f, rows * 34f), ref friendPickScroll, null, (id, name) =>
+            {
+                var pl = new ZonePlacer(); pl.Set(zone);
+                friendBuildOpen = false;
+                GroundPlaceBegin(pl);
+                StartCoroutine(PlacerPick(pl, id, name));
+            });
             if (placeMsg.Length > 0) GUI.Label(new Rect(box.x + 10f, box.yMax - 24f, box.width - 20f, 22f), placeMsg, ink);
             ink.wordWrap = wrap;
         }

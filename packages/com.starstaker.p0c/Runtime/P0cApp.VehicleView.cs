@@ -160,7 +160,7 @@ namespace StarStaker.P0c
             bool hover = def.OwnMobility && def.Mobility.Hover, jump = !hover && def.Form == 0;
             int cd = core.Predicted.DodgeCd;
             string dodgeTitle = hover ? T("air dash", "空中冲刺") : jump ? T("rocket jump", "火箭跳") : T("rocket dash", "火箭冲刺");
-            Slot(new Rect(sx, sy, sw, sw), def.RocketCount == 0 ? T("dodge", "闪避") : dodgeTitle, def.RocketCount == 0 ? "-" : cd > 0 ? (cd / (float)hz).ToString("F1") : T("ready", "就绪"), def.RocketCount == 0 ? "" : jump ? "Space" : "Shift", def.RocketCount > 0 && cd == 0 && !core.Predicted.NoPower ? Color.white : off);
+            Slot(new Rect(sx, sy, sw, sw), def.RocketCount == 0 ? T("dodge", "闪避") : dodgeTitle, def.RocketCount == 0 ? "-" : cd > 0 ? (cd / (float)hz).ToString("F1") : T("ready", "就绪"), def.RocketCount == 0 ? "" : jump ? "Space" : CombatKeyName(CkDodge), def.RocketCount > 0 && cd == 0 && !core.Predicted.NoPower ? Color.white : off);
             sx += sw + gap;
             // 近战（锯齿）
             float mul = (def.Form == 1 ? rules.Vehicles.SawTransformedMul : 1f) * rules.Vehicles.SawSizeMul[(int)def.VehicleSize];

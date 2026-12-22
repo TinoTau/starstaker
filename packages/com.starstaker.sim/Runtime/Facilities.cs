@@ -20,7 +20,8 @@ namespace StarStaker.Sim
     public struct FacilityProp
     {
         public float X, Z, HalfX, HalfY, HalfZ, R, G, B;
-        public FacilityProp(float x, float z, float hx, float hy, float hz, float r, float g, float b) { X = x; Z = z; HalfX = hx; HalfY = hy; HalfZ = hz; R = r; G = g; B = b; }
+        public string Look; public bool Side;   // 玩家摆的家具：绑着的 AI 识别的物体（没绑是 null）、是不是转了 90 度（Furnishings.Dressed）
+        public FacilityProp(float x, float z, float hx, float hy, float hz, float r, float g, float b) { X = x; Z = z; HalfX = hx; HalfY = hy; HalfZ = hz; R = r; G = g; B = b; Look = null; Side = false; }
     }
 
     /// <summary>一种功能设施。</summary>

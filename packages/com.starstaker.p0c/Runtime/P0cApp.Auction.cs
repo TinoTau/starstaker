@@ -83,27 +83,21 @@ namespace StarStaker.P0c
             return value < min ? min : value;
         }
 
-        bool AhTabButton(Rect r, string text, bool on)
-        {
-            Panel(r, on ? ClayAmber : Color.white); GUI.Label(r, text, inkCentre);
-            return GUI.Button(r, GUIContent.none, GUIStyle.none);
-        }
-
         void AuctionPanel(float w, float h)
         {
             var box = new Rect(w * 0.5f - 430f, 60f, 860f, Mathf.Min(h - 110f, 540f));
             Panel(box);
             GUI.Label(new Rect(box.x + 16f, box.y + 10f, 300f, 28f), T("AUCTION HOUSE", "拍卖行"), inkBig);
             var close = new Rect(box.xMax - 96f, box.y + 10f, 80f, 30f);
-            if (AhTabButton(close, T("close", "关上"), false)) { CloseStationPanel(); return; }
+            if (ClayButton(close, T("close", "关上"))) { CloseStationPanel(); return; }
             var body = new Rect(box.x + 16f, box.y + 48f, box.width - 32f, box.height - 48f - 84f);
             if (ahTab == 0) AhBrowse(body); else AhAuctions(body);
             // 底下：页签（魔兽世界的拍卖行页签在窗口底下）、钱、上一步的结果
             float yb = box.yMax - 78f;
-            if (AhTabButton(new Rect(box.x + 16f, yb + 40f, 120f, 30f), T("Browse", "浏览"), ahTab == 0)) { ahTab = 0; ahMsg = ""; }
-            if (AhTabButton(new Rect(box.x + 142f, yb + 40f, 120f, 30f), T("Auctions", "拍卖"), ahTab == 1)) { ahTab = 1; ahMsg = ""; }
+            if (ClayButton(new Rect(box.x + 16f, yb + 40f, 120f, 30f), T("Browse", "浏览"), ahTab == 0)) { ahTab = 0; ahMsg = ""; }
+            if (ClayButton(new Rect(box.x + 142f, yb + 40f, 120f, 30f), T("Auctions", "拍卖"), ahTab == 1)) { ahTab = 1; ahMsg = ""; }
             // 测试用（服务器带 --test-data 才有；开服前关掉）：给自己加钱，再让一个测试卖家每种素材挂几笔
-            if (AhTabButton(new Rect(box.x + 276f, yb + 40f, 190f, 30f), T("test: coins + sell orders", "测试：加钱和卖单"), false)) AhPost("/exchange/test-data", "", text => T("test data added", "测试数据加好了"));
+            if (ClayButton(new Rect(box.x + 276f, yb + 40f, 190f, 30f), T("test: coins + sell orders", "测试：加钱和卖单"))) AhPost("/exchange/test-data", "", text => T("test data added", "测试数据加好了"));
             GUI.Label(new Rect(box.xMax - 386f, yb + 44f, 370f, 22f), T("coins: ", "钱：") + ahCoins + T("   (15% cut; listings last ", "   （成交抽税 15%；挂 ") + Market.ListingHours + T(" h)", " 小时）"), inkBold);
             if (ahMsg.Length > 0) GUI.Label(new Rect(box.x + 16f, yb + 8f, box.width - 32f, 24f), ahMsg, inkBold);
         }
@@ -115,7 +109,7 @@ namespace StarStaker.P0c
             // 分类：全部素材、每种素材，再是机器人、装备；能源动物（SPC：可以放进交易所用普通货币交易）、外观（玩家上传、AI 识别出来的模型外观）
             // 分类先有（TPL-R146），东西还没有——捕获到的能源动物还不会存下来，外观的上传还没做
             int row = 0;
-            System.Func<string, AhCat, int, bool> cat = (title, kind, pick) => AhTabButton(new Rect(body.x, body.y + row++ * (rowH + 2f), catW, rowH), title, ahCat == kind && ahPick == pick);
+            System.Func<string, AhCat, int, bool> cat = (title, kind, pick) => ClayButton(new Rect(body.x, body.y + row++ * (rowH + 2f), catW, rowH), title, ahCat == kind && ahPick == pick);
             System.Action<AhCat, int> choose = (kind, pick) => { ahCat = kind; ahPick = pick; ahBuy = 1; ahPage = 0; };
             if (cat(T("all", "全部"), AhCat.Materials, -1)) choose(AhCat.Materials, -1);
             for (int m = 0; m < MaterialNames.Length; m++) if (cat(ShortMaterial(m), AhCat.Materials, m)) choose(AhCat.Materials, m);
@@ -153,7 +147,7 @@ namespace StarStaker.P0c
             if (ahPick < 0) { GUI.Label(new Rect(lx, by, lw, 30f), T("pick an item on the left to buy it", "在左边挑一种，才能买"), ink); return; }
             GUI.Label(new Rect(lx, by + 4f, 150f, 24f), T("buy how many:", "买几份：") , ink);
             ahBuy = (int)AhStepper(new Rect(lx + 100f, by, 230f, 30f), ahBuy, 1);
-            if (AhTabButton(new Rect(lx + 344f, by, 200f, 30f), T("BUYOUT (cheapest first)", "一口价购买（从最便宜的）"), false))
+            if (ClayButton(new Rect(lx + 344f, by, 200f, 30f), T("BUYOUT (cheapest first)", "一口价购买（从最便宜的）")))
             {
                 if (onSale == 0) ahMsg = T("nobody else is selling this", "没有别人在卖这一种");
                 else AhPost("/exchange/buy", "&material=" + MaterialNames[ahPick] + "&count=" + ahBuy, AhSaid);
@@ -167,7 +161,7 @@ namespace StarStaker.P0c
             const float leftW = 330f, rowH = 26f;
             GUI.Label(new Rect(body.x, body.y, 130f, rowH), T("CREATE AUCTION", "创建拍卖"), inkBold);
             string[] kinds = { T("materials", "素材"), T("robots", "机器人"), T("gear", "装备") };
-            for (int k = 0; k < kinds.Length; k++) if (AhTabButton(new Rect(body.x + 134f + k * 64f, body.y, 60f, rowH - 2f), kinds[k], ahSellKind == k)) ahSellKind = k;
+            for (int k = 0; k < kinds.Length; k++) if (ClayButton(new Rect(body.x + 134f + k * 64f, body.y, 60f, rowH - 2f), kinds[k], ahSellKind == k)) ahSellKind = k;
             if (ahSellKind == 1) AhRobotCreate(body, body.y + rowH + 4f); else if (ahSellKind == 2) AhGearCreate(body, body.y + rowH + 4f); else AhMaterialCreate(body, rowH);
             AhMine(body, leftW, rowH);
         }
@@ -193,7 +187,7 @@ namespace StarStaker.P0c
                 GUI.Label(new Rect(body.x, fy + 40f, 90f, 24f), T("price each:", "单价："), ink);
                 ahSellPrice = AhStepper(new Rect(body.x + 90f, fy + 36f, 230f, 30f), ahSellPrice, 1);
                 GUI.Label(new Rect(body.x, fy + 72f, leftW, 24f), ShortMaterial(ahSell) + " x" + ahSellCount + T("  total ", "  一共 ") + (ahSellPrice * ahSellCount) + T(", you get ", "，到手 ") + Market.Proceeds(ahSellPrice * ahSellCount), ink);
-                if (AhTabButton(new Rect(body.x, fy + 100f, 200f, 32f), T("CREATE AUCTION", "创建拍卖"), false))
+                if (ClayButton(new Rect(body.x, fy + 100f, 200f, 32f), T("CREATE AUCTION", "创建拍卖")))
                     AhPost("/exchange/sell", "&material=" + MaterialNames[ahSell] + "&count=" + ahSellCount + "&price=" + ahSellPrice, text => T("listed", "挂上了"));
             }
             else GUI.Label(new Rect(body.x, fy, leftW, 24f), T("pick what to sell above", "先在上面挑一种"), ink);
@@ -205,7 +199,7 @@ namespace StarStaker.P0c
         /// </summary>
         bool AhMineRow(float lx, float y, float rowH, string what, string price, int hours)
         {
-            bool hit = AhTabButton(new Rect(lx, y, 70f, rowH - 2f), T("cancel", "取消"), false);
+            bool hit = ClayButton(new Rect(lx, y, 70f, rowH - 2f), T("cancel", "取消"));
             GUI.Label(new Rect(lx + 78f, y, 150f, rowH), what, ink);
             GUI.Label(new Rect(lx + 228f, y, 220f, rowH), price + T("  ", "  还剩 ") + hours + T(" h left", " 小时"), ink);
             return hit;

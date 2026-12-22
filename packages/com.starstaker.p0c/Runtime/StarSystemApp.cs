@@ -53,8 +53,8 @@ namespace StarStaker.P0c
         bool showMap, showTravel;
         Camera cam; Light sun;
         Mesh sphere, cube; float sphereK = 2f;
-        Material baseMat, starMat, lineMat, shipMat, whiteMat, goldMat, stationMat;
-        readonly Dictionary<int, Material> colorMats = new Dictionary<int, Material>();
+        Material starMat, lineMat, shipMat, whiteMat, goldMat, stationMat;
+        readonly MatCache colorMats = new MatCache(), unlitMats = new MatCache();   // 受光的、不受光的（星星、线、标记）
         Texture2D dot; GUIStyle label;
         string msg = ""; float msgUntil;
 
@@ -81,7 +81,7 @@ namespace StarStaker.P0c
         int stationBody = -1;
         /// <summary>殖民星球（ColonyWorld.Planets 里的第几个）是哪个天体；没有就是 -1。</summary>
         int BodyOfColony(int planet) { for (int i = 0; i < bodies.Count; i++) if (bodies[i].Zones != null && bodies[i].Colony == planet) return i; return -1; }
-        CameraClearFlags keepFlags; Color keepBack, keepAmbient; float keepFov, keepNear, keepFar, keepSun; Quaternion keepSunRot;
+        CameraKeep keep; float keepSun; Quaternion keepSunRot;
 
         string L(string en, string zh) { return TextFont != null ? zh : en; }
         string NameOf(Body b) { return TextFont != null && b.NameZh != null ? b.NameZh : b.Name; }
@@ -89,25 +89,15 @@ namespace StarStaker.P0c
         void OnDestroy()
         {
             if (!Hosted || cam == null) return;
-            cam.clearFlags = keepFlags; cam.backgroundColor = keepBack; cam.fieldOfView = keepFov; cam.nearClipPlane = keepNear; cam.farClipPlane = keepFar;
-            RenderSettings.ambientLight = keepAmbient;
+            keep.Restore(cam);
             if (sun != null) { sun.intensity = keepSun; sun.transform.rotation = keepSunRot; }
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
         }
 
         void Say(string t) { msg = t; msgUntil = Time.unscaledTime + 4f; }
 
-        Material Mat(Color c)
-        {
-            int key = ((int)(c.r * 255f) << 16) | ((int)(c.g * 255f) << 8) | (int)(c.b * 255f);
-            Material m;
-            if (colorMats.TryGetValue(key, out m)) return m;
-            m = new Material(baseMat); m.enableInstancing = true;
-            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
-            if (m.HasProperty("_Color")) m.SetColor("_Color", c);
-            colorMats[key] = m;
-            return m;
-        }
+        Material Mat(Color c) { return colorMats.Of(c); }
+        Material UnlitMat(Color c) { return unlitMats.Of(c); }
 
         void Start()
         {
@@ -116,31 +106,17 @@ namespace StarStaker.P0c
             if (cam == null) { var go = new GameObject("Camera"); cam = go.AddComponent<Camera>(); go.tag = "MainCamera"; }
             sun = FindAnyObjectByType<Light>();
             if (sun == null) { sun = new GameObject("Sun").AddComponent<Light>(); sun.type = LightType.Directional; sun.shadows = LightShadows.None; }
-            keepFlags = cam.clearFlags; keepBack = cam.backgroundColor; keepFov = cam.fieldOfView; keepNear = cam.nearClipPlane; keepFar = cam.farClipPlane;
-            keepAmbient = RenderSettings.ambientLight; keepSun = sun.intensity; keepSunRot = sun.transform.rotation;
+            keep = CameraKeep.Of(cam); keepSun = sun.intensity; keepSunRot = sun.transform.rotation;
             sphere = Resources.GetBuiltinResource<Mesh>("Sphere.fbx");
             cube = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
             sphereK = 1f / Mathf.Max(0.01f, sphere.bounds.extents.x); // 内置球体网格的半径不一定是 0.5，按实际大小换算
-            baseMat = Resources.Load<Material>("P0c/Lit");
-            if (baseMat == null)
-            {
-                var sh = Shader.Find("Universal Render Pipeline/Lit");
-                if (sh == null) sh = Shader.Find("Standard");
-                baseMat = new Material(sh);
-            }
+            colorMats.From = SceneKit.LoadLit();
             var unlit = Resources.Load<Material>("P0c/Unlit");
-            starMat = new Material(unlit != null ? unlit : baseMat); starMat.enableInstancing = true;
-            if (starMat.HasProperty("_BaseColor")) starMat.SetColor("_BaseColor", new Color(1f, 0.92f, 0.65f));
-            if (starMat.HasProperty("_Color")) starMat.SetColor("_Color", new Color(1f, 0.92f, 0.65f));
-            whiteMat = new Material(starMat);
-            if (whiteMat.HasProperty("_BaseColor")) whiteMat.SetColor("_BaseColor", Color.white);
-            if (whiteMat.HasProperty("_Color")) whiteMat.SetColor("_Color", Color.white);
-            lineMat = new Material(starMat);
-            if (lineMat.HasProperty("_BaseColor")) lineMat.SetColor("_BaseColor", new Color(0.30f, 0.36f, 0.45f));
-            if (lineMat.HasProperty("_Color")) lineMat.SetColor("_Color", new Color(0.30f, 0.36f, 0.45f));
-            goldMat = new Material(starMat);
-            if (goldMat.HasProperty("_BaseColor")) goldMat.SetColor("_BaseColor", new Color(1f, 0.82f, 0.15f));
-            if (goldMat.HasProperty("_Color")) goldMat.SetColor("_Color", new Color(1f, 0.82f, 0.15f));
+            starMat = new Material(unlit != null ? unlit : colorMats.From); starMat.enableInstancing = true; SceneKit.Tint(starMat, new Color(1f, 0.92f, 0.65f));
+            whiteMat = SceneKit.Tinted(starMat, Color.white);
+            lineMat = SceneKit.Tinted(starMat, new Color(0.30f, 0.36f, 0.45f));
+            goldMat = SceneKit.Tinted(starMat, new Color(1f, 0.82f, 0.15f));
+            unlitMats.From = whiteMat;
             shipMat = Mat(new Color(0.85f, 0.87f, 0.90f));
             stationMat = Mat(new Color(0.70f, 0.72f, 0.78f));
 

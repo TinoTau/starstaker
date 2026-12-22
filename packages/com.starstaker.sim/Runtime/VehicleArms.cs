@@ -18,17 +18,21 @@ namespace StarStaker.Sim
 {
     public sealed partial class Simulation
     {
-        // 按玩家位置（SlotEntity 的下标）记：每件零件什么时候冷却好、下一次什么时候轮到、上一次轮到的是哪一件；扔出去还没落地的铁笼
+        // 按“座位”记（ArmSeat：玩家是席位，自己开的车是席位数 + 实体编号）：每件零件什么时候冷却好、下一次什么时候轮到、上一次轮到的是哪一件；扔出去还没落地的铁笼
         int[][] armReady = new int[0][];
         int[] armTurnTick = new int[0], armTurn = new int[0];
         int[] cageLandTick = new int[0], cagePart = new int[0], cageAnimal = new int[0]; Vec2[] cageAt = new Vec2[0];
 
         void InitArms(int slots)
         {
+            slots += Count;   // 自己开的车（CarBots.cs）每个实体一个座位
             armReady = new int[slots][]; armTurnTick = new int[slots]; armTurn = new int[slots];
             cageLandTick = new int[slots]; cagePart = new int[slots]; cageAnimal = new int[slots]; cageAt = new Vec2[slots];
             for (int q = 0; q < slots; q++) { armReady[q] = new int[0]; cageLandTick[q] = -1; }
         }
+
+        /// <summary>i 的攻击组件记在哪个座位：开车的玩家是他的席位；自己开的车（没人开的装了核心的车）是席位数 + 实体编号。</summary>
+        int ArmSeat(int i) { return SlotOf[i] >= 0 ? SlotOf[i] : SlotEntity.Length + i; }
 
         /// <summary>坐进车里：每件攻击组件都是好的（冷却清零），从第一件开始轮。</summary>
         void ResetArms(int q, int unit)
@@ -50,8 +54,8 @@ namespace StarStaker.Sim
             if (def.Rig == null) return def.Posed;
             float swing = def.Rig.HasSwing && !E[i].M.NoPower ? VehicleRig.SwingAt(Tick, Rules.TickHz, Rules.Vehicles.SwingPeriodSec) : 0f;   // 来回摆（ARC-R260），断了电不摆
             // 在摆、在变形的车每个 tick 都要摆一次：每个席位留一份工作区反复用（这一步里用完，不留到下一步）
-            int q = SlotOf[i];
-            if (armPose.Length != SlotEntity.Length) armPose = new VehicleRig.PoseBuffer[SlotEntity.Length];
+            int q = ArmSeat(i);
+            if (armPose.Length != armReady.Length) armPose = new VehicleRig.PoseBuffer[armReady.Length];
             if (armPose[q] == null) armPose[q] = new VehicleRig.PoseBuffer();
             if (E[i].FormTo == 0) return swing == 0f ? def.Posed : def.Rig.Pose(def.Form, swing, armPose[q]);
             int total = Math.Max(1, Ticks(def.TransformSec));
@@ -69,8 +73,7 @@ namespace StarStaker.Sim
             Vec3 at = TurnedPart(i, p.Pos);   // 翻倒的车：零件跟着车一起转了，炮口跟着走（STN-R96.3“翻倒的车照样能开火”）
             y = E[i].M.Y + at.Y;
             if (Terrain.ShapeOf(E[i].M.Room).Shell) { pos = E[i].M.Pos; return; }
-            float c = (float)Math.Cos(E[i].M.Facing), s = (float)Math.Sin(E[i].M.Facing);
-            pos = E[i].M.Pos + new Vec2(at.X * c - at.Z * s, at.X * s + at.Z * c);
+            pos = E[i].M.Pos + new Vec2(at.X, at.Z).Turned(E[i].M.Facing);
         }
 
         /// <summary>车身坐标里的一点，按这辆车此刻的倒向转到车头坐标里（正着的原样；翻倒的转过去、再抬到贴地那一面上）。方向用 TurnedDir。</summary>
@@ -83,9 +86,10 @@ namespace StarStaker.Sim
         }
         Vec3 TurnedDir(int i, Vec3 v) { return Rules.Units[E[i].Unit].Lays != null ? VehicleLays.Turn(E[i].M.Lay, v) : v; }
 
-        /// <summary>开着车的玩家 i（位置 q）这一步的攻击组件：锯齿碰到就扣；铁笼落地；按着攻击键时轮到的那一件开火。</summary>
-        void StepArms(int i, int q)
+        /// <summary>开着的车 i（座位 q，ArmSeat）这一步的攻击组件：锯齿碰到就扣；铁笼落地；扣着扳机（trigger：玩家按着攻击键，自己开的车一直扣着）时轮到的那一件开火。</summary>
+        void StepArms(int i, int q, bool trigger)
         {
+            if (MatchOver) trigger = false;   // 分出胜负以后不扣扳机了：结算画面后面不该看着还在打（人开的、自己开的车都是；和机器人同一条，Simulation.Units.cs）
             var def = Rules.Units[E[i].Unit];
             if (def.Posed == null || armReady[q].Length == 0) return;
             if (cageLandTick[q] >= 0 && Tick >= cageLandTick[q]) LandCage(i, q);   // 已经扔出去的铁笼照样落下
@@ -105,7 +109,7 @@ namespace StarStaker.Sim
                     SawAt(i, E[i].M.Room, at, ay, p, sawHit);
                 }
             // 轮流开火（ARC-R269）：按着攻击键、到了轮到下一件的时候
-            if ((LastInput[q].Buttons & InputCmd.Light) == 0 || Tick < armTurnTick[q]) return;
+            if (!trigger || Tick < armTurnTick[q]) return;
             int n = bp.Parts.Length;
             for (int step = 1; step <= n; step++)
             {
@@ -203,10 +207,8 @@ namespace StarStaker.Sim
                 {
                     var p = f.Parts[k];
                     if (!Bake.IsAttachment(p)) continue;
-                    // 多近算“敌人靠近”：这一栋里够得最远的那件（火炮、激光炮按射程，锯齿按碰得到的距离）
-                    float r = p.Vehicle == VehicleKind.Cannon ? Rules.Weapons[MatchRuleSet.WeaponVehicleCannon].Range
-                        : p.Vehicle == VehicleKind.Laser ? Rules.Weapons[MatchRuleSet.WeaponVehicleLaser].Range
-                        : p.Vehicle == VehicleKind.Saw ? Math.Max(p.Half.X, Math.Max(p.Half.Y, p.Half.Z)) + Rules.Vehicles.SawReach : 0f;
+                    // 多近算“敌人靠近”：这一栋里够得最远的那件（火炮、激光炮按射程，锯齿按碰得到的距离；堡垒上没有铁笼）
+                    float r = p.Vehicle == VehicleKind.Saw ? Math.Max(p.Half.X, Math.Max(p.Half.Y, p.Half.Z)) + Rules.Vehicles.SawReach : RangedReach(p.Vehicle);
                     fortReach[b] = Math.Max(fortReach[b], r);
                 }
             }
@@ -265,6 +267,14 @@ namespace StarStaker.Sim
             }
         }
 
+        /// <summary>隔着距离出手的攻击组件够多远：火炮、激光炮按射程，铁笼按扔得多远；别的（锯齿要碰到）是 0。堡垒和自己开的车（CarBots.StandOff）同一段。</summary>
+        float RangedReach(VehicleKind k)
+        {
+            return k == VehicleKind.Cannon ? Rules.Weapons[MatchRuleSet.WeaponVehicleCannon].Range
+                : k == VehicleKind.Laser ? Rules.Weapons[MatchRuleSet.WeaponVehicleLaser].Range
+                : k == VehicleKind.Cage ? Rules.Vehicles.CageReach : 0f;
+        }
+
         /// <summary>扔铁笼（ARC-R268）：CageReach 以内最近的能源动物；落点按它此刻跑的方向往前算前摇那么久。扔着一只的时候不再扔。</summary>
         bool ThrowCage(int i, int q, int k, Vec2 at)
         {
@@ -312,13 +322,12 @@ namespace StarStaker.Sim
             if (Terrain.ShapeOf(room).Shell) return;
             var vr = Rules.Vehicles;
             float cosA = (float)Math.Cos(vr.FanHalfAngleDeg * Math.PI / 180.0), step = vr.FanPushSpeed * Dt, reach2 = vr.FanReach * vr.FanReach;
-            float fc = (float)Math.Cos(E[i].M.Facing), fs = (float)Math.Sin(E[i].M.Facing);
             for (int k = 0; k < bp.Parts.Length; k++)
             {
                 var p = bp.Parts[k];
                 if (p.Vehicle != VehicleKind.Fan) continue;
                 var a = TurnedDir(i, VehicleSpec.Facing(p));   // 翻倒的车：风扇跟着转了
-                Vec2 dir = new Vec2(a.X * fc - a.Z * fs, a.X * fs + a.Z * fc);
+                Vec2 dir = new Vec2(a.X, a.Z).Turned(E[i].M.Facing);
                 if (dir.LenSq < 0.01f) continue;   // 朝上、朝下吹的不推水平方向
                 dir = dir.Normalized;
                 Vec2 at; float ay; ArmAt(i, p, out at, out ay);

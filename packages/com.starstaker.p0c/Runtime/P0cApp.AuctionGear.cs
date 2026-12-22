@@ -39,7 +39,7 @@ namespace StarStaker.P0c
                 GUI.Label(new Rect(lx + 440f, y, 70f, rowH), o.Price.ToString(), ink);
                 GUI.Label(new Rect(lx + 515f, y, 50f, rowH), o.Mine ? T("you", "我") : T("other", "别人"), ink);
                 long order = o.Order;
-                if (!o.Mine && AhTabButton(new Rect(lx + 570f, y + 2f, 80f, rowH - 4f), T("BUY", "购买"), false)) AhPost("/exchange/buy-gear", "&order=" + order, AhSaid);
+                if (!o.Mine && ClayButton(new Rect(lx + 570f, y + 2f, 80f, rowH - 4f), T("BUY", "购买"))) AhPost("/exchange/buy-gear", "&order=" + order, AhSaid);
             }
             if (ahGear.Count == 0) GUI.Label(new Rect(lx, body.y + 26f, lw, rowH), T("no gear on sale", "没有在卖的装备"), ink);
         }
@@ -66,7 +66,7 @@ namespace StarStaker.P0c
             ink.wordWrap = wrap;
             ahGearPrice = AhPieceForm(body.x, fy + 42f, ahGearPrice);
             string item = ahSellGear;
-            if (AhTabButton(new Rect(body.x, fy + 134f, 200f, 32f), T("SELL THIS PIECE", "拍卖这一件"), false))
+            if (ClayButton(new Rect(body.x, fy + 134f, 200f, 32f), T("SELL THIS PIECE", "拍卖这一件")))
                 AhPost("/exchange/sell-gear", "&item=" + System.Uri.EscapeDataString(item) + "&price=" + ahGearPrice, text => { ahSellGear = null; return T("the gear is on sale", "装备挂上了"); });
         }
 

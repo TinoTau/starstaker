@@ -130,6 +130,7 @@ namespace StarStaker.P0c
             if (core.Welcomed && phase == Phase.Connecting)
             {
                 phase = Phase.Playing; status = "";
+                if (InStation) devRoomUsed = true;   // 测试开关 start-room.txt 只管第一次进站（P0cApp.StationRooms.cs）
                 SizeAnim(core.EntityCount);
                 nextTickMs = clockMs; startedMs = clockMs;
                 prevPos = currPos = core.Predicted.Pos;

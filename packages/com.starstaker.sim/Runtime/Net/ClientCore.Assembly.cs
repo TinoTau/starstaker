@@ -22,6 +22,17 @@ namespace StarStaker.Sim.Net
         public int WriteAsmClear(byte[] dst) { var w = new W(dst); w.U8(Proto.CAssembly); w.U8(Proto.AsmClear); return w.N; }
         public int WriteAsmSet(byte[] dst, string text) { var w = new W(dst); w.U8(Proto.CAssembly); w.U8(Proto.AsmSet); w.Text(text); return w.N; }
 
+        public int WriteAsmExtras(byte[] dst, string text) { var w = new W(dst); w.U8(Proto.CAssembly); w.U8(Proto.AsmExtras); w.Text(text); return w.N; }
+
+        /// <summary>看着的那个人手上那一件变了：只换它，台子上的不动（AsmSeq 不变，界面不用重建）。</summary>
+        void ReadAssemblyHeld(ref R r)
+        {
+            bool held = r.U8() != 0; var p = held ? Proto.ReadPart(ref r) : new BlueprintPart();
+            r.Done();
+            if (AsmMode != Proto.AsmWatch) return;   // 没在看别人拼：不理
+            AsmDraft.Held = held; AsmDraft.HeldPart = p;
+        }
+
         void ReadAssembly(ref R r)
         {
             int mode = r.U8(), owner = r.U16(); string note = r.Str();
@@ -31,13 +42,15 @@ namespace StarStaker.Sim.Net
             if (mode != Proto.AsmNone)
             {
                 at.Centre = new Vec2(r.F32(), r.F32()); at.Top = r.F32(); at.Half = r.F32(); at.Lab = r.U8() != 0;
-                if (float.IsNaN(at.Centre.X) || float.IsNaN(at.Centre.Z) || float.IsNaN(at.Top) || !(at.Half > 0f && at.Half < 50f)) throw new ProtocolException("an assembly message carries a broken spot");
+                if (float.IsNaN(at.Centre.X) || float.IsNaN(at.Centre.Z) || float.IsNaN(at.Top) || !(at.Half > 0f && at.Half < 2f * FortSpec.MaxHalf)) throw new ProtocolException("an assembly message carries a broken spot");
                 int kind = r.U8();
-                if (kind != (int)AssemblyKind.Vehicle) throw new ProtocolException("an assembly message names kind " + kind);
+                if (kind >= AssemblyDraft.Kinds) throw new ProtocolException("an assembly message names kind " + kind);
+                draft = new AssemblyDraft((AssemblyKind)kind);
                 int n = r.U16();
-                if (n > AssemblyDraft.MaxParts) throw new ProtocolException("an assembly message carries " + n + " parts");
+                if (n > draft.Limit) throw new ProtocolException("an assembly message carries " + n + " parts");
                 for (int k = 0; k < n; k++) draft.Parts.Add(Proto.ReadPart(ref r));
                 draft.Held = r.U8() != 0; if (draft.Held) draft.HeldPart = Proto.ReadPart(ref r);
+                if (draft.Kind == AssemblyKind.Fort) { string why = draft.SetExtras(r.Text()); if (why != null) throw new ProtocolException("an assembly message carries broken extras: " + why); }
             }
             r.Done();
             AsmMode = mode; AsmOwner = owner == Proto.NoEntity ? -1 : owner; AsmNote = note; AsmDraft = draft; AsmAt = at; AsmSeq++;

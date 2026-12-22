@@ -111,6 +111,23 @@ namespace StarStaker.Sim.Tests
         }
 
         [Fact]
+        public void BackingOffALedgeDropsTheTailAndPointsTheNoseUp()
+        {
+            // 倒车开出平台边：车尾先掉，往后倒（车尾着地），车头朝天——开车的人看出去是朝上的（Unity 查看 r578 子代理觉得朝下，这里钉死规则）
+            var r = MatchRuleSet.Create("vehicle-yard", MatchRuleSet.Create("vehicle-yard").Params);
+            var s = new Simulation(r); var t = s.Terrain; int n = t.HN + 1;
+            for (int iz = 0; iz < n; iz++) for (int ix = 0; ix < n; ix++) { float x = ix * t.Cell, z = iz * t.Cell; if (x >= 36f && x <= 84f && z >= 16f && z <= 54f) t.H[iz * n + ix] = 0f; }
+            for (int cz = 20; cz < 50; cz++) for (int cx = 60; cx < 80; cx++) t.Set(cx, cz, true);   // 平台在 x ≥ 60，车尾那边（-x）是落差
+            t.CoverHeight = 2.5f;
+            var def = r.Units[r.Yard.Units[0]];
+            var m = new MotorState { Pos = new Vec2(59.6f, 35f), Room = Terrain.MainRoom, Facing = 0f };   // 车头朝 +x（平台里），车身中间已经退到平台外
+            m.Y = t.Ground(Terrain.MainRoom, m.Pos.X, m.Pos.Z, def.Radius, 5f); m.PeakY = m.Y;
+            PlayerMotor.Step(ref m, InputCmd.From(new Vec2(0f, 0f), 0f, 0), t, r, def, 0);
+            Assert.Equal(Lay.Back, m.Lay);
+            Assert.Equal(1f, VehicleLays.Turn(Lay.Back, new Vec3(1f, 0f, 0f)).Y, 4);   // 车身的车头方向转到朝上（客户端画车、驾驶舱的歪法用的是同一个 Turn）
+        }
+
+        [Fact]
         public void TippingOnTheGroundInAMatchAlsoCostsFivePercent()
         {
             // 对局里开出平台边翻了（PlayerMotor 报上来）：和被打翻一样掉 5%（小车的台阶只迈得上 0.3 米，平台 2.5 米高）

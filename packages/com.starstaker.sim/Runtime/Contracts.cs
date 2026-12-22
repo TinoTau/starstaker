@@ -5,7 +5,7 @@ using System.Collections.Generic;
 namespace StarStaker.Sim
 {
     /// <summary>机器人五种 RTS 指令（GDD-06-R012.1）。</summary>
-    public enum RobotOrderKind : byte { Move = 0, Attack = 1, Follow = 2, Patrol = 3, Repair = 4 }
+    public enum RobotOrderKind : byte { Move = 0, Attack = 1, Follow = 2, Patrol = 3, Repair = 4, Column = 5, Line = 6, Wedge = 7, Ring = 8 }   // Column 至 Ring：阵型（纵队、横排、楔形、围一圈，STN-R97.2；Formations.cs），目标是队长
 
     /// <summary>
     /// 一个 tick 的玩家输入。字段就是线上传输的量化值：客户端预测和服务器用完全相同的数，结果逐位一致。
@@ -143,6 +143,7 @@ namespace StarStaker.Sim
         RobotJumpTooFar = 37, // 玩家指挥机器人过水、一跳够不着对岸：机器人原地跳一下、落回原处（PVE-137；不给玩家文字提醒）：A=机器人 B=它的滞空等级 X、Z=位置
         RobotRepair = 53,    // 产区 PvP：带修理包的自有机器人被打掉、原地修起来（Pve.Roster.cs）：A=机器人 B=它还剩几个修理包
         RobotJumped = 36,    // 机器人起跳过水（PVE-132）：A=机器人 B=它的滞空等级 X、Z=起跳的位置
+        PowerRestart = 54,   // 地主改了供电计划、对局里的电力系统重启（STN-R118.2）：C=重启要几个 tick。这段时间守方不浮空的建筑都断电，之后照新计划供电
     } // Stagger：A=来源 B=目标 V=硬直秒数（0 表示目标免疫或已在硬直中）； // Explode：A=出手者 X、Z=位置 P=高度（厘米） V=半径
 
     /// <summary>一次伤害结算的结果。</summary>

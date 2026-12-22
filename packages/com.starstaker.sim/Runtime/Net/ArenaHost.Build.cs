@@ -86,7 +86,7 @@ namespace StarStaker.Sim.Net
             int action = r.U8(), building, turns = 0; string id = null; float x = 0f, z = 0f;
             if (action == Proto.BuildPlace) { id = r.Text(); building = r.U8(); x = r.F32(); z = r.F32(); turns = r.U8(); }
             else if (action == Proto.BuildRobot) { building = r.U8(); x = r.F32(); z = r.F32(); }   // building：第几种机器人
-            else if (action == Proto.BuildRemove || action == Proto.BuildPickVehicle) building = r.U8();   // 拆第几栋；停车场里收着的第几台
+            else if (action == Proto.BuildRemove || action == Proto.BuildPickVehicle || action == Proto.BuildSortieVehicle) building = r.U8();   // 拆第几栋；停车场里收着的第几台
             else throw new ProtocolException("build action " + action + " does not exist");
             r.Done();
             if (float.IsNaN(x) || float.IsNaN(z) || float.IsInfinity(x) || float.IsInfinity(z)) throw new ProtocolException("a building was placed at a position that is not a number");
@@ -96,6 +96,7 @@ namespace StarStaker.Sim.Net
             if (!soon) s.LastBuildMs = nowMs;
             if (soon) why = "too many build requests: wait a moment";
             else if (action == Proto.BuildPickVehicle) why = Sim.PickVehicle(s.Entity, building);
+            else if (action == Proto.BuildSortieVehicle) why = Sim.SortieVehicle(s.Entity, building);
             else if (action == Proto.BuildRobot) why = !Rules.Pve.Warehouse ? "robots are placed only in PvE matches" : building >= Rules.Pods.PodUnitDefs.Length ? "there is no robot number " + building + " in this match" : Sim.PlaceRobot(s.Entity, Rules.Pods.PodUnitDefs[building], x, z);
             else if (!Rules.Pve.Build.Enabled) why = "this match does not allow building";
             else if (action == Proto.BuildRemove) why = Sim.RemoveBuilding(s.Entity, building, out moved);
@@ -116,11 +117,7 @@ namespace StarStaker.Sim.Net
                     if (piece != null) why = Sim.PlaceBuilding(s.Entity, piece, x, z, turns & 3, out moved);
                 }
             }
-            if (why == null && action != Proto.BuildRobot && action != Proto.BuildPickVehicle)
-            {
-                byte[] layout = FortLayoutBytes();   // 整座的文字只算一次，发给每条连接（审查第三节：原来每条连接各算一遍）
-                for (int k = 0; k < sessionList.Count; k++) if (sessionList[k].Hello) SendFortLayout(sessionList[k], nowMs, layout);
-            }
+            if (why == null && action != Proto.BuildRobot && action != Proto.BuildPickVehicle) SendFortLayout(nowMs);
             var w = new W(buf);
             w.U8(Proto.SBuild); w.U8(action); w.U8(why == null ? 1 : 0); w.Text(why ?? "");
             SendTo(s, w.N, nowMs);
@@ -135,25 +132,22 @@ namespace StarStaker.Sim.Net
             if (!Rules.Pve.Build.Swap || Sim.Ended) return false;
             Sim.SwapFortLayout(layout, partHealth, partLeft);
             fortSwapped = true;
-            byte[] all = FortLayoutBytes();
-            for (int k = 0; k < sessionList.Count; k++) if (sessionList[k].Hello) SendFortLayout(sessionList[k], nowMs, all);
+            SendFortLayout(nowMs);
             return true;
         }
         bool fortSwapped;   // 这一局里地主换过那一座：之后进来的人也要收到新的（没换过的游历不发，场地就是开局的那一座）
 
-        /// <summary>产区里此刻的那一座：每栋的血、蓝图文字（SendFortLayout 发的内容）。</summary>
-        byte[] FortLayoutBytes() { return Encoding.UTF8.GetBytes(Sim.FortHealthText() + "\n" + (Sim.FortLayout == null ? "" : Sim.FortLayout.ToText())); }
-
-        /// <summary>产区里此刻的那一座（当场建造的对局才发；all 是 FortLayoutBytes），走可靠通道；大的分几片。</summary>
-        void SendFortLayout(Session s, double nowMs, byte[] all)
+        /// <summary>产区里此刻的那一座（每栋的血、蓝图文字）发给在场的每个人（only：只发给刚进来的这一个）：当场建造的对局、游历才发，走可靠通道；大的分几片。</summary>
+        void SendFortLayout(double nowMs, Session only = null)
         {
             if (!Rules.Pve.Build.Live) return;
+            byte[] all = Encoding.UTF8.GetBytes(Sim.FortHealthText() + "\n" + (Sim.FortLayout == null ? "" : Sim.FortLayout.ToText()));   // 整座的文字只算一次（审查第三节）
             for (int at = 0; ; )
             {
                 int n = Math.Min(Proto.LayoutChunk, all.Length - at);
                 var w = new W(buf);
                 w.U8(Proto.SFortLayout); w.U8((at == 0 ? 1 : 0) | (at + n >= all.Length ? 2 : 0)); w.U16(n); w.Bytes(all, at, n);
-                SendTo(s, w.N, nowMs);
+                SendAll(w.N, nowMs, only);
                 at += n;
                 if (at >= all.Length) break;
             }
@@ -176,10 +170,23 @@ namespace StarStaker.Sim.Net
                 w.U8(b); w.U16(Math.Min(65535, left)); w.U8(Math.Min(255, Sim.BuildHelpers(b))); n++;
             }
             w.PatchU8(countAt, n);
-            if (only != null) SendTo(only, w.N, nowMs);
-            else for (int k = 0; k < sessionList.Count; k++) if (sessionList[k].Hello) SendTo(sessionList[k], w.N, nowMs);
+            SendAll(w.N, nowMs, only);
         }
         int paceSent;
+
+        /// <summary>游历里的供电变了（STN-R119.2；Simulation.FortPowerSeq）：每栋停摆的原因、发电、用电发给在场的人（only：只发给刚进来的这一个）。对局里不发（快照里有）。</summary>
+        void SendFortPower(double nowMs, Session only = null)
+        {
+            if (Rules.Pve.Active || !Rules.Pve.Build.Swap || !Sim.Terrain.HasFort) return;
+            if (only == null) { if (Sim.FortPowerSeq == powerSent) return; powerSent = Sim.FortPowerSeq; }
+            var w = new W(buf);
+            int n = Math.Min(255, Sim.FortDown.Length);
+            w.U8(Proto.SFortPower); w.U8(n);
+            for (int b = 0; b < n; b++) w.U8((int)Sim.FortDown[b]);
+            w.U16((int)Math.Min(65535f, Sim.PowerSupply)); w.U16((int)Math.Min(65535f, Sim.PowerDemand));
+            SendAll(w.N, nowMs, only);
+        }
+        int powerSent = -1;
 
         /// <summary>停车场里收着的车、展示位上的模特变了：发给他（菜单里列的就是这些，TPL-R44；模特 TPL-R50）。</summary>
         void SendGarageIfChanged(Session s, double nowMs)

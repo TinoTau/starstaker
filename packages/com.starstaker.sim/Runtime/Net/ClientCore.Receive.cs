@@ -32,8 +32,11 @@ namespace StarStaker.Sim.Net
                 case Proto.SFortLayout: ReadFortLayout(ref r); break;
                 case Proto.SBuild: ReadBuild(ref r); break;
                 case Proto.SBuildPace: ReadBuildPace(ref r); break;
+                case Proto.SFortPower: ReadFortPower(ref r); break;
                 case Proto.STrade: ReadTrade(ref r); break;
                 case Proto.SAssembly: ReadAssembly(ref r); break;
+                case Proto.SLoose: ReadLoose(ref r); break;
+                case Proto.SAssemblyHeld: ReadAssemblyHeld(ref r); break;
                 case Proto.SFunds: ReadFunds(ref r); break;
                 case Proto.SGarage: ReadGarage(ref r); break;
                 case Proto.SVehicleDef:
@@ -136,6 +139,7 @@ namespace StarStaker.Sim.Net
             int version = r.U8();
             if (version != Proto.Version) throw new ProtocolException("welcome is protocol " + version + ", this client speaks " + Proto.Version);
             gearDefs.Clear();   // 新的一局：装备表从清单重新开始
+            Loose.Clear();      // 没粘地的建筑跟着再发一遍
             epoch = r.U8();
             int ent = r.U16(); int fac = r.U8();
             ServerTick = (int)r.U32();

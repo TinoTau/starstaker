@@ -14,7 +14,7 @@ namespace StarStaker.Sim
     /// 载具的零件是哪一种（ARC-R227 载具搭建；BLD-01 四种移动组件；P6 必须有驾驶座）。零件目录还没有审定（BLD-21）：这里只有第一段要用的，目录定了再加。
     /// Body：结构块（车身）；Seat：驾驶座；Wheel、Leg、Track、Hover：轮子、步足、履带、浮空器。
     /// </summary>
-    public enum VehicleKind { Body = 0, Seat = 1, Wheel = 2, Leg = 3, Track = 4, Hover = 5, Hinge = 6, Slider = 7, Cannon = 8, Laser = 9, Saw = 10, Cage = 11, Rocket = 12, Fan = 13, Swing = 14 }   // Hinge、Slider：运动机构（ARC-R260、R270：转动关节、伸缩），Travel 是开着时转多少度、伸多长；Cannon 至 Cage：攻击组件（ARC-R264、R268、R269）；Rocket：冲刺（ARC-R266）；Fan：吹开小怪与弹丸（ARC-R267）；Swing：来回摆的机构（ARC-R260“纵向和横向摆动”）
+    public enum VehicleKind { Body = 0, Seat = 1, Wheel = 2, Leg = 3, Track = 4, Hover = 5, Hinge = 6, Slider = 7, Cannon = 8, Laser = 9, Saw = 10, Cage = 11, Rocket = 12, Fan = 13, Swing = 14, Core = 15 }   // Hinge、Slider：运动机构（ARC-R260、R270：转动关节、伸缩），Travel 是开着时转多少度、伸多长；Cannon 至 Cage：攻击组件（ARC-R264、R268、R269）；Rocket：冲刺（ARC-R266）；Fan：吹开小怪与弹丸（ARC-R267）；Swing：来回摆的机构（ARC-R260“纵向和横向摆动”）
 
     /// <summary>
     /// 功能设施是哪一种（统一架构 A3）。None：没有功能（外墙都是 None；功能设施类里的 None 只是一栋占地方的建筑，测试用）。
@@ -98,7 +98,7 @@ namespace StarStaker.Sim
 
         // 存档里零件的种类写成一个词：wall（外墙）、door（门）；功能设施的词按种类写在 Facilities.All（facility 是没有功能的设施）
         // 载具的零件写成：body（车身）、seat（驾驶座）、wheel、leg、track、hover
-        static readonly string[] vehicleWords = { "body", "seat", "wheel", "leg", "track", "hover", "hinge", "slider", "cannon", "laser", "saw", "cage", "rocket", "fan", "swing" };
+        static readonly string[] vehicleWords = { "body", "seat", "wheel", "leg", "track", "hover", "hinge", "slider", "cannon", "laser", "saw", "cage", "rocket", "fan", "swing", "core" };
         static bool IsMechanism(BlueprintPart p) { return p.Class == PartClass.Vehicle && IsMechanismKind(p.Vehicle); }
         /// <summary>活动机关：转动关节、伸缩、摆锤。</summary>
         public static bool IsMechanismKind(VehicleKind k) { return k == VehicleKind.Hinge || k == VehicleKind.Slider || k == VehicleKind.Swing; }
@@ -210,15 +210,15 @@ namespace StarStaker.Sim
         /// <summary>两块零件离得不超过这么远就算粘在一起（米）。几何上的容差：粘合时两个面贴着，数值上会差一点。</summary>
         public const float GlueTolerance = 0.02f;
 
-        /// <summary>
-        /// 把蓝图摆到 origin 处定型：每个零件一块方块体；外墙按“连成一体”分成一栋一栋（BLD-18、ARC-R39），功能设施每个自己一栋，
-        /// 外墙与设施粘在一起也分属不同的建筑（ARC-R15）；零件指定了 Group 的按 Group 分。服务器与客户端用同一段代码，结果逐位相同。蓝图不合规矩（没有零件、尺寸不是正数）直接报错。
-        /// </summary>
         /// <summary>堡垒蓝图里的攻击组件（火炮、激光炮、锯齿、铁笼这几种载具零件，ARC-R298）：粘在建筑上，算那一栋的。</summary>
         public static bool IsAttachment(BlueprintPart p) { return p.Class == PartClass.Door || p.Class == PartClass.Vehicle && (VehicleSpec.IsArm(p.Vehicle) || VehicleRig.IsJoint(p.Vehicle) || p.Vehicle == VehicleKind.Hover); }
         /// <summary>堡垒的浮空组件（ARC-R405、R409）：载具的浮空器这一种零件粘在堡垒外墙上（堡垒和载具同一套零件）。</summary>
         public static bool IsFloat(BlueprintPart p) { return p.Class == PartClass.Vehicle && p.Vehicle == VehicleKind.Hover; }   // 攻击组件（ARC-R298）与门和机关（运动机构，ARC-R301）：在堡垒上都挂在它粘着的那一栋上
 
+        /// <summary>
+        /// 把蓝图摆到 origin 处定型：每个零件一块方块体；外墙按“连成一体”分成一栋一栋（BLD-18、ARC-R39），功能设施每个自己一栋，
+        /// 外墙与设施粘在一起也分属不同的建筑（ARC-R15）；零件指定了 Group 的按 Group 分。服务器与客户端用同一段代码，结果逐位相同。蓝图不合规矩（没有零件、尺寸不是正数）直接报错。
+        /// </summary>
         public static Baked Run(Blueprint bp, Vec3 origin)
         {
             if (bp == null) throw new ArgumentNullException("bp");
@@ -406,11 +406,6 @@ namespace StarStaker.Sim
     /// <summary>内置蓝图。</summary>
     public static class Blueprints
     {
-        /// <summary>
-        /// 现有 PvE 堡垒的那圈方墙（PVE-07、08）写成蓝图：四面墙，每面正中留一个门，所以是八段；原点在围墙的中心、墙脚的高度。
-        /// 不指定分组，按“连在一起就算一栋”来分（ARC-R39）：四个门把围墙断成四个拐角，所以定型出来是四栋外墙，各有各的耐久与内部空间。
-        /// 尺寸取自 FortRules，与 Terrain.PlaceFortress 写进格子的墙占的是同一片地方（测试逐点比过）。
-        /// </summary>
         /// <summary>规则集选的那座堡垒（FortRules.Layout）。服务器、客户端、数建筑数的地方都只走这一个入口。</summary>
         public static Blueprint Fort(FortRules f)
         {
@@ -467,6 +462,11 @@ namespace StarStaker.Sim
             return new Blueprint { Name = "pve-fort-test-facilities", Version = 1, Parts = parts.ToArray() };
         }
 
+        /// <summary>
+        /// 现有 PvE 堡垒的那圈方墙（PVE-07、08）写成蓝图：四面墙，每面正中留一个门，所以是八段；原点在围墙的中心、墙脚的高度。
+        /// 不指定分组，按“连在一起就算一栋”来分（ARC-R39）：四个门把围墙断成四个拐角，所以定型出来是四栋外墙，各有各的耐久与内部空间。
+        /// 尺寸取自 FortRules，与 Terrain.PlaceFortress 写进格子的墙占的是同一片地方（测试逐点比过）。
+        /// </summary>
         public static Blueprint PveFort(FortRules f)
         {
             float half = (int)f.HalfSize, thick = (int)f.WallThickness, gate = (int)f.GateHalfWidth, h = f.WallHeight * 0.5f;

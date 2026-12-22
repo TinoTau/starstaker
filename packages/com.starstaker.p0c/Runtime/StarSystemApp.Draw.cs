@@ -175,7 +175,19 @@ namespace StarStaker.P0c
                 GUI.Label(new Rect(w - 312f, ty, 300f, 20f), L("<b>FAST TRAVEL</b> (press the number)", "<b>快速旅行</b>（按数字）"), label); ty += 22f;
                 for (int i = 0; i < list.Count; i++) { GUI.Label(new Rect(w - 312f, ty, 300f, 20f), ((i + 1) % 10) + "  " + NameOf(bodies[list[i]]), label); ty += 20f; }
             }
-            if (showMap) DrawMap(w, h);
+            if (showMap)
+            {
+                float big = Mathf.Min(w, h) - 80f;
+                DrawMap(w * 0.5f, h * 0.5f, big, true);
+                if (GUI.Button(new Rect(w * 0.5f - big * 0.5f, h * 0.5f - big * 0.5f, 48f, 40f), "<b>×</b>", label == null ? GUI.skin.button : new GUIStyle(GUI.skin.button) { fontSize = 22, richText = true })) showMap = false;   // 屏幕上能关（操作不靠快捷键）
+            }
+            else
+            {
+                // 小地图（STN-R122.7“任何场景都需要小地图”；Unity 第二十五次查看：星系航行里没有）：右下角，点一下或按 M 打开大的星图
+                const float mini = 170f; float mx = w - 12f - mini * 0.5f - 10f, my = h - 84f - mini * 0.5f - 10f;   // 在底部那排按钮（降落、离开轨道……，h-74 起）上面（Unity 第二十六次查看：压住了“离开轨道”）
+                DrawMap(mx, my, mini, false);
+                if (GUI.Button(new Rect(mx - mini * 0.5f - 10f, my - mini * 0.5f - 10f, mini + 20f, mini + 20f), GUIContent.none, GUIStyle.none)) showMap = true;
+            }
             if (msg.Length > 0 && Time.unscaledTime < msgUntil)
             {
                 GUI.color = new Color(1f, 0.9f, 0.3f);
@@ -215,10 +227,10 @@ namespace StarStaker.P0c
             if (GUI.Button(new Rect(bx + 2f * (bw + 10f), by, bw, 40f), L("leave orbit", "离开轨道"))) askLeave = true;
         }
 
-        /// <summary>星图：俯视整个星系，位置与实际一致（WLD-33）。</summary>
-        void DrawMap(float w, float h)
+        /// <summary>星图：俯视整个星系，位置与实际一致（WLD-33）；以 (cx, cy) 为中心、边长 size 的一块。big：大的那张（星球名字、下面一行说明）；小地图不写字。</summary>
+        void DrawMap(float cx, float cy, float size, bool big)
         {
-            float size = Mathf.Min(w, h) - 80f, cx = w * 0.5f, cy = h * 0.5f, maxA = 1f;
+            float maxA = 1f;
             for (int i = 0; i < bodies.Count; i++) if (bodies[i].Parent < 0) maxA = Mathf.Max(maxA, bodies[i].A * (1f + bodies[i].E));
             float k = size * 0.5f / maxA;
             GUI.color = new Color(0f, 0f, 0f, 0.82f); GUI.DrawTexture(new Rect(cx - size * 0.5f - 10f, cy - size * 0.5f - 10f, size + 20f, size + 20f), Texture2D.whiteTexture);
@@ -236,14 +248,14 @@ namespace StarStaker.P0c
                 // 卫星离母星太近，在图上把间距放大才看得见
                 Vector3 p = b.Parent >= 0 ? bodies[b.Parent].Pos + (b.Pos - bodies[b.Parent].Pos).normalized * (14f / k) : b.Pos;
                 GUI.color = b.Col; GUI.DrawTexture(new Rect(cx + p.x * k - r, cy - p.z * k - r, r * 2f, r * 2f), dot);
-                if (b.Parent < 0) { GUI.color = Color.white; GUI.Label(new Rect(cx + p.x * k + 8f, cy - p.z * k - 10f, 200f, 20f), NameOf(b), label); }
+                if (big && b.Parent < 0) { GUI.color = Color.white; GUI.Label(new Rect(cx + p.x * k + 8f, cy - p.z * k - 10f, 200f, 20f), NameOf(b), label); }
             }
             Vector3 me = orbitBody >= 0 ? bodies[orbitBody].Pos : shipPos;
             GUI.color = new Color(0.3f, 1f, 0.4f);
             GUI.DrawTexture(new Rect(cx + me.x * k - 6f, cy - me.z * k - 1f, 12f, 2f), Texture2D.whiteTexture);
             GUI.DrawTexture(new Rect(cx + me.x * k - 1f, cy - me.z * k - 6f, 2f, 12f), Texture2D.whiteTexture);
             GUI.color = Color.white;
-            GUI.Label(new Rect(cx - size * 0.5f, cy + size * 0.5f - 14f, 400f, 20f), L("green cross = you   M: close", "绿色十字是你   M：关上"), label);
+            if (big) GUI.Label(new Rect(cx - size * 0.5f, cy + size * 0.5f - 14f, 400f, 20f), L("green cross = you   M: close", "绿色十字是你   M：关上"), label);
         }
 
         void Line(ref float y, string text)

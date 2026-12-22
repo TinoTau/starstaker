@@ -119,6 +119,8 @@ namespace StarStaker.Sim
         public string StartHealth = "";
         /// <summary>产区的供电计划（STN-R67 第 3 步：哪几栋关着、断电的先后；写法见 ZonePower.cs）。空的是没有计划：和以前逐项相同。服务器按产区存着的填。</summary>
         public string PowerPlan = "";
+        /// <summary>对局开着时地主改了供电计划（STN-R118.2“当场生效，只不过是一个电力系统重启的过程”）：重启要多少秒（占位）。这段时间不浮空的建筑都断电。</summary>
+        public float PowerRestartSec = 3f;
         /// <summary>
         /// 土著的那几块零件（TPL-R55：进攻占领有土著堡垒的无主产区）：布局里排在最前面的这么多块是土著堡垒的，玩家当场建的接在后面。
         /// 用到这几块零件的建筑归土著（Terrain.FortBuildingIsNative）；0 是整座都归守方玩家（别的对局都是 0）。
@@ -257,10 +259,6 @@ namespace StarStaker.Sim
         public float SiegeReach = 0.8f;        // 近战拆墙：武器距离加身体半径之外再放宽这么多（墙格是 1 米见方，量到格子中心）
         public BossRules Boss = new BossRules();
         public float BrokenPartDamageMul = 1.3f; // PVE-93、PVE-96：打已经被破坏的部位的伤害倍率。用户定在 1.25 到 1.35 之间（参照《怪物猎人》），取中间的 1.3
-        /// <summary>
-        /// 首领的护盾随小队人数变（PVE-97：四人打得最快，人少则削弱血量）：一人、两人、三人时是四人的多少倍；单位表里写的是四人的血量。默认都是 1（不变），候选值在 tuning/pve-candidate.txt。
-        /// 精英不用这个：精英按人数加数量（PVE-82），血量不变，本来就该被堡垒武器很快打死（PVE-100）。
-        /// </summary>
         /// <summary>精英与首领从这一级文明起带副武器（PVE-107：用户 2026-12-10“土著小怪不带副武器，精英怪和boss在4级文明以后开始带副武器”）；套装随机并搭配这种副武器（EQP-09）。</summary>
         public int NpcSecondaryFromCiv = 4;
         // 首领小队（PVE-105，用户 2026-12-10“文明5级的首领改成小队”“4级仍是1只”；只数 2026-12-11“boss小队2-4只根据测试结果而定”）
@@ -274,6 +272,10 @@ namespace StarStaker.Sim
         /// <summary>土著远程的“追踪”：每一级让一发弹道有这么大的概率锁定目标（锁定的弹道会追人，掩体挡得住、闪避躲得开）。占位。</summary>
         public float NativeLockPerLevel = 0.17f;
         public float NpcBarrierWithin = 8f;   // 占位：目标进到这么近，带屏障的精英才立屏障
+        /// <summary>
+        /// 首领的护盾随小队人数变（PVE-97：四人打得最快，人少则削弱血量）：一人、两人、三人时是四人的多少倍；单位表里写的是四人的血量。默认都是 1（不变），候选值在 tuning/pve-candidate.txt。
+        /// 精英不用这个：精英按人数加数量（PVE-82），血量不变，本来就该被堡垒武器很快打死（PVE-100）。
+        /// </summary>
         public float BossShieldMul1 = 1f, BossShieldMul2 = 1f, BossShieldMul3 = 1f;
         /// <summary>这一局里单位 unit 的护盾倍率。</summary>
         public float PartyShield(int unit)

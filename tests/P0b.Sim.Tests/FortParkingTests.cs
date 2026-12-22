@@ -1,13 +1,13 @@
 // 载具车间的停车场（TPL-R44、R45、R46）：大门外（车间自己的 +x）一个 6 米见方的车位，别的零件不能压；车间转了向，车位跟着转。
 using System;
 using Xunit;
+using static StarStaker.Sim.Tests.FortPieces;
 
 namespace StarStaker.Sim.Tests
 {
     public class FortParkingTests
     {
         static readonly MatchRuleSet R = MatchRuleSet.Create("pve-zone");
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
         static VehicleEditor Fort(float yaw, float barX, float barZ)
         {
             var e = new VehicleEditor(true) { Name = "parking" };

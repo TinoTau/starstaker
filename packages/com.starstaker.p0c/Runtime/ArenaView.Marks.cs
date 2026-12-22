@@ -30,7 +30,7 @@ namespace StarStaker.P0c
             return VehiclePartCol[Mathf.Clamp((int)p.Vehicle, 0, VehiclePartCol.Length - 1)];
         }
 
-        static readonly Color[] VehiclePartCol = { new Color(0.55f, 0.56f, 0.6f), new Color(0.3f, 0.45f, 0.75f), new Color(0.12f, 0.12f, 0.13f), new Color(0.4f, 0.36f, 0.3f), new Color(0.2f, 0.2f, 0.18f), new Color(0.35f, 0.8f, 0.9f), new Color(0.95f, 0.55f, 0.15f), new Color(0.9f, 0.75f, 0.2f), new Color(0.22f, 0.24f, 0.28f), new Color(0.85f, 0.25f, 0.65f), new Color(0.82f, 0.82f, 0.85f), new Color(0.55f, 0.45f, 0.3f), new Color(0.85f, 0.2f, 0.15f), new Color(0.75f, 0.9f, 0.95f) };   // 火炮、激光炮、锯齿、铁笼、火箭、风扇（占位）
+        static readonly Color[] VehiclePartCol = { new Color(0.55f, 0.56f, 0.6f), new Color(0.3f, 0.45f, 0.75f), new Color(0.12f, 0.12f, 0.13f), new Color(0.4f, 0.36f, 0.3f), new Color(0.2f, 0.2f, 0.18f), new Color(0.35f, 0.8f, 0.9f), new Color(0.95f, 0.55f, 0.15f), new Color(0.9f, 0.75f, 0.2f), new Color(0.22f, 0.24f, 0.28f), new Color(0.85f, 0.25f, 0.65f), new Color(0.82f, 0.82f, 0.85f), new Color(0.55f, 0.45f, 0.3f), new Color(0.85f, 0.2f, 0.15f), new Color(0.75f, 0.9f, 0.95f), new Color(0.22f, 0.24f, 0.28f), new Color(0.3f, 0.95f, 0.45f) };   // 火炮、激光炮、锯齿、铁笼、火箭、风扇、摆动（同关节）、机器人核心（亮绿，占位）
 
 
         /// <summary>
@@ -74,6 +74,8 @@ namespace StarStaker.P0c
                 Color whole = baked.Parts != null && i < baked.Parts.Length ? PartColor(baked.Parts[i]) : new Color(0.55f, 0.62f, 0.68f);
                 Color col = Color.Lerp(whole, new Color(0.70f, 0.28f, 0.22f), stage / 3f);
                 // 还在建（当场建造，TPL-R15；占位画法）：脚手架的黄色，建到多少就有多少变回它本来的颜色
+                // 断电（电不够、地主关着、电力系统重启中；STN-R119.2“电力不足就显现出来”）：整栋暗下去（占位画法）
+                if (down != null && w < down.Length && (down[w] & BuildingDown.Unpowered) != 0) col = Color.Lerp(col, new Color(0.12f, 0.12f, 0.16f), 0.6f);
                 if (down != null && w < down.Length && (down[w] & BuildingDown.Constructing) != 0) col = Color.Lerp(new Color(0.95f, 0.80f, 0.25f), whole, Mathf.Clamp01(build01 != null && w < build01.Length ? build01[w] : wall01[w]) * 0.7f);   // build01：建到几成（游历里没有血可看，STN-R72.2）；不给就看血
                 float sink = 0f;
                 // 开着的门（ARC-R305）：沉进地里（占位画法，没有开门的动画）
@@ -116,7 +118,6 @@ namespace StarStaker.P0c
             Draw(box, unlit, Trs(p, -angle * Mathf.Rad2Deg, new Vector3(1.1f, 0.10f, 0.10f)), mine ? new Color(1f, 0.95f, 0.5f) : new Color(1f, 0.55f, 0.2f));
         }
 
-        /// <summary>激光束：从 a 到 b 的一根细条。</summary>
         /// <summary>前摇或蓄力提示：身体外面一圈橙色的光。</summary>
         public void DrawWindup(Vector3 p, float radius)
         {
@@ -134,6 +135,7 @@ namespace StarStaker.P0c
             }
         }
 
+        /// <summary>激光束：从 a 到 b 的一根细条。</summary>
         public void DrawBeam(Vector3 a, Vector3 b, Color c, float width)
         {
             a = ToWorld(a); b = ToWorld(b); // 真实空间里是一条直线
@@ -227,8 +229,12 @@ namespace StarStaker.P0c
             Draw(box, lit, Trs(new Vector3(chest.X, y + 0.5f * k, chest.Z), 0, new Vector3(1.6f * k, 1f * k, 1f * k)), new Color(0.62f, 0.45f, 0.25f));   // 储物箱（第三步才有用）
         }
 
+        /// <summary>按编号拿玩家的 AI 识别的物体（P0cApp.Looks.cs 给；STN-R128）：拿不到返回 null，画占位的样子。</summary>
+        public System.Func<string, FurnitureLook> LookOf;
+        FacilityProp Dressed(FacilityProp p) { return p.Look != null && LookOf != null ? Furnishings.Dressed(p, LookOf(p.Look)) : p; }
+
         /// <summary>
-        /// 各设施室内摆的样子（ARC-R382“先只摆样子”；摆什么在 Facilities.All）：只是画面，不挡人、不能用。
+        /// 各设施室内摆的样子（ARC-R382“先只摆样子”；摆什么在 Facilities.All）：玩家摆的家具挡人（STN-R129，FacilityRoom.Blocks），固定的那几件不挡（STN-R130）；都不能用。
         /// 按屋里人的大小画（ARC-R371：scale），立在这间屋的地板上、跟着屋子转。被毁的那间不画。
         /// </summary>
         public void DrawFacilityProps(StarStaker.Sim.Terrain t, float scale)
@@ -240,8 +246,9 @@ namespace StarStaker.P0c
                 if (props.Length == 0 || !t.FortBuildingAlive(room.Building)) continue;
                 var b = room.Box;
                 var rot = Quaternion.LookRotation(new Vector3(b.AxisZ.X, b.AxisZ.Y, b.AxisZ.Z), new Vector3(b.AxisY.X, b.AxisY.Y, b.AxisY.Z));
-                foreach (var q in props)
+                foreach (var prop in props)
                 {
+                    var q = Dressed(prop);
                     Vec2 at = room.Point(q.X, q.Z);
                     float h = q.HalfY * scale;
                     Draw(box, lit, Matrix4x4.TRS(new Vector3(at.X, b.Centre.Y - b.Half.Y + h, at.Z), rot, new Vector3(q.HalfX * 2f * scale, h * 2f, q.HalfZ * 2f * scale)), new Color(q.R, q.G, q.B));
@@ -255,7 +262,7 @@ namespace StarStaker.P0c
         /// </summary>
         public void DrawFurnishing(StarStaker.Sim.Solid room, Furnishing f, float scale, int mark)
         {
-            var q = Furnishings.Prop(f);
+            var q = Dressed(Furnishings.Prop(f));
             var rot = Quaternion.LookRotation(new Vector3(room.AxisZ.X, room.AxisZ.Y, room.AxisZ.Z), new Vector3(room.AxisY.X, room.AxisY.Y, room.AxisY.Z));
             float px = room.Centre.X + room.AxisX.X * q.X + room.AxisZ.X * q.Z, pz = room.Centre.Z + room.AxisX.Z * q.X + room.AxisZ.Z * q.Z, h = q.HalfY * scale;
             var c = new Color(q.R, q.G, q.B);

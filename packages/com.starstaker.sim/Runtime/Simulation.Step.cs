@@ -18,7 +18,7 @@ namespace StarStaker.Sim
             UpdatePods();
             UpdateArenaClock();
             if (Rules.Pve.Active) StepPve();
-            else if (Rules.Pve.Build.Swap) StepConstruction();   // 游历：地主落下的建筑往前建一步（STN-R72.2；对局里的在 StepPve 里走）
+            else if (Rules.Pve.Build.Swap) { StepConstruction(); StepVisitPower(); }   // 游历：地主落下的建筑往前建一步（STN-R72.2）、供电（STN-R119.2）；对局里的在 StepPve 里走
             if (Rules.Inner.Enabled) StepInner();
             if (Rules.Yard.Enabled || VehicleSlotCount(Rules) > 0) StepCars();   // 试验场、对局里造的车：上车、下车（与内部世界的车同一段）
             if (VehicleSlotCount(Rules) > 0) StepGarage();   // 产区的停车场：车位上的车开走了换下一台（ZoneGarage.cs）
@@ -31,6 +31,7 @@ namespace StarStaker.Sim
             if (Rules.VisibilityEveryTicks <= 1 || Tick % Rules.VisibilityEveryTicks == 0) UpdateVisibility();
             UnitBrains();
             PlayerActions();
+            if (Driving != null) StepSelfDriven();   // 没人开的装了核心的车（CarBots.cs）
             if (Driving != null) CheckRams();   // 敌对的车撞上（STN-R96.2、R103，Simulation.Tip.cs）
             Move();
             StepProjectiles();

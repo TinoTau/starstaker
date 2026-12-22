@@ -55,7 +55,7 @@ namespace StarStaker.P0c
         /// </summary>
         float topPull = 1f; const float TopPullMax = 6f, TopPullStep = 0.25f;
         bool TopPullAllowed { get { return viewMode == 0 && CameByShip && !InStation && !SideView; } }
-        void TopPullWheel(float notches) { if (TopPullAllowed && !zoneDeskHere && !zonePveOpen && !zoneShipOpen && !gearOpen && !buildPanel) topPull = Mathf.Clamp(topPull - notches * TopPullStep, 1f, TopPullMax); }
+        void TopPullWheel(float notches) { if (TopPullAllowed && !zoneDeskHere && !zonePveOpen && !zonePvpOpen && !zoneShipOpen && !gearOpen && !buildPanel) topPull = Mathf.Clamp(topPull - notches * TopPullStep, 1f, TopPullMax); }
         int lastIndoorRoom = -1;
         float GroundY(float x, float z) { return core.Terrain != null ? core.Terrain.FieldHeight(x, z) : 0f; }
 
@@ -368,6 +368,7 @@ namespace StarStaker.P0c
                         break;
                     // 机关的变化不给文字提示（ARC-R67，用户 2026-12-12 08:20）：靠画面自己说明——连线亮起来、板开过来、门打开
                     case MatchEventType.RobotRepair: { RemoteEntity fixing; RobotRepairSeen(e.A, core.GetRemote(e.A, clockMs, out fixing) && fixing.Faction == core.Faction); break; }
+                    case MatchEventType.PowerRestart: powerRestartEnd = Time.unscaledTime + e.C / (float)core.Rules.TickHz; Feed(T("the power plan changed: the power system is restarting (" + Mathf.CeilToInt(e.C / (float)core.Rules.TickHz) + " s)", "供电计划改了：电力系统重启中（" + Mathf.CeilToInt(e.C / (float)core.Rules.TickHz) + " 秒）")); break;   // STN-R118.2
                     case MatchEventType.Showdown: Feed(T("SHOWDOWN: nobody respawns now. Wipe them out.", "决战开始：不再复活，先全灭对方的一方获胜")); break;
                     case MatchEventType.LootSettled:
                         if ((int)e.B + (int)e.C == 0) break;
@@ -383,8 +384,8 @@ namespace StarStaker.P0c
                             if (RobotForge.IsPartMaterial(e.B - Pickup.MaterialBase)) RemindPassword("parts");   // 第一次拿到首领部位材料：没设密码的提醒一次（TPL-R176）
                         }
                         break;
-                    case MatchEventType.ElementTaken: if (e.A == core.Entity && e.B == Pickup.FlaskCharge) Feed(T("picked up a flask charge", "捡到一次血瓶充能")); else if (e.A == core.Entity) Feed("picked up a " + Rog.Names[e.B % Rog.Dims] + " element: " + (e.B % Rog.Dims + 1) + " = main weapon, " + (e.B % Rog.Dims + 4) + " = secondary"); break;
-                    case MatchEventType.RogueLevel: if (e.A == core.Entity) Feed(T((e.D == 1 ? "secondary " : "main weapon ") + Rog.Names[e.B % Rog.Dims] + " is now level " + e.C, (e.D == 1 ? "副武器" : "主武器") + new[] { "范围", "速度", "追踪" }[e.B % Rog.Dims] + "升到 " + e.C + " 级")); break;
+                    case MatchEventType.ElementTaken: if (e.A == core.Entity && e.B == Pickup.FlaskCharge) Feed(T("picked up a flask charge", "捡到一次血瓶充能")); else if (e.A == core.Entity) Feed("picked up a " + RogTitle(e.B % Rog.Dims) + " element: " + (e.B % Rog.Dims + 1) + " = main weapon, " + (e.B % Rog.Dims + 4) + " = secondary"); break;
+                    case MatchEventType.RogueLevel: if (e.A == core.Entity) Feed(T((e.D == 1 ? "secondary " : "main weapon ") + RogTitle(e.B % Rog.Dims) + " is now level " + e.C, (e.D == 1 ? "副武器" : "主武器") + RogTitle(e.B % Rog.Dims) + "升到 " + e.C + " 级")); break;
                     case MatchEventType.StationBuff: if (e.A == core.Entity) Feed(T("energy station: every roguelike level +1 for a while", "能量站：一段时间内肉鸽等级全部 +1")); break;
                     case MatchEventType.FortBuildingDestroyed: Feed(core.Terrain.FortBuildingIsWall(e.B) ? T("a fortress wall has been reduced to ruins", "堡垒的一栋外墙被打成了废墟") : T("a fortress facility has been reduced to ruins", "堡垒的一座功能设施被打成了废墟")); break;
                     case MatchEventType.AnimalAppeared: Feed(T("an energy animal appeared: stay close to it to capture it", "出现了能源动物：靠近它就能捕获")); break;

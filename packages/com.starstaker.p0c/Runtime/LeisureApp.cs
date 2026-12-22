@@ -86,32 +86,20 @@ namespace StarStaker.P0c
 
         // ---- 由游戏挂起来时（Hosted；P0cApp.StationRooms.cs）：用游戏的镜头，出去时把镜头和环境光还原，街上多一个“回空间站”的按钮
         public bool Hosted; public Action OnLeave; public Camera UseCamera;
-        CameraClearFlags keepFlags; Color keepBack, keepAmbient; float keepFov, keepNear, keepFar;
+        CameraKeep keep;
         void OnDestroy()
         {
             if (!Hosted || cam == null) return;
-            cam.clearFlags = keepFlags; cam.backgroundColor = keepBack; cam.fieldOfView = keepFov; cam.nearClipPlane = keepNear; cam.farClipPlane = keepFar;
-            RenderSettings.ambientLight = keepAmbient;
+            keep.Restore(cam);
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
         }
 
-        Camera cam; Mesh cube; Material baseMat;
-        readonly Dictionary<int, Material> mats = new Dictionary<int, Material>();
+        Camera cam; Mesh cube; readonly MatCache mats = new MatCache();
         GUIStyle label, big, bubble; Font font;
         System.Random rng = new System.Random();
         float now;
 
-        Material Mat(Color c)
-        {
-            int key = ((int)(c.r * 255f) << 16) | ((int)(c.g * 255f) << 8) | (int)(c.b * 255f);
-            Material m;
-            if (mats.TryGetValue(key, out m)) return m;
-            m = new Material(baseMat); m.enableInstancing = true;
-            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
-            if (m.HasProperty("_Color")) m.SetColor("_Color", c);
-            mats[key] = m;
-            return m;
-        }
+        Material Mat(Color c) { return mats.Of(c); }
 
         // 六个场所分列街道两侧，电影院在街的东头
         static Vector3 VenuePos(int i) { return i == Cinema ? new Vector3(56f, 0f, 0f) : new Vector3(-30f + (i % 3) * 30f, 0f, i < 3 ? 14f : -14f); }
@@ -125,7 +113,7 @@ namespace StarStaker.P0c
             Application.targetFrameRate = 60;
             cam = UseCamera != null ? UseCamera : Camera.main;
             if (cam == null) { var go = new GameObject("Camera"); cam = go.AddComponent<Camera>(); go.tag = "MainCamera"; }
-            keepFlags = cam.clearFlags; keepBack = cam.backgroundColor; keepFov = cam.fieldOfView; keepNear = cam.nearClipPlane; keepFar = cam.farClipPlane; keepAmbient = RenderSettings.ambientLight;
+            keep = CameraKeep.Of(cam);
             cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.55f, 0.68f, 0.80f);
             cam.fieldOfView = 50f; cam.nearClipPlane = 0.3f; cam.farClipPlane = 500f;
             if (FindAnyObjectByType<Light>() == null)
@@ -135,13 +123,7 @@ namespace StarStaker.P0c
             }
             RenderSettings.ambientLight = new Color(0.50f, 0.52f, 0.55f);
             cube = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
-            baseMat = Resources.Load<Material>("P0c/Lit");
-            if (baseMat == null)
-            {
-                var sh = Shader.Find("Universal Render Pipeline/Lit");
-                if (sh == null) sh = Shader.Find("Standard");
-                baseMat = new Material(sh);
-            }
+            mats.From = SceneKit.LoadLit();
             // 中文字体：用系统里有的。网页版没有系统字体，正式做的时候要随包带一个中文字体
             try { font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "SimHei", "PingFang SC", "Noto Sans CJK SC", "Arial Unicode MS" }, 16); } catch { font = null; }
             for (int i = 0; i < Count; i++)

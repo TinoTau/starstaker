@@ -37,12 +37,13 @@ namespace StarStaker.P0c
         void DeskPowerGui(DeskZone dz, Rect area)
         {
             var rows = DeskPowerRows(dz); var s = dz.Sum;
+            float supply, demand; DeskPowerNow(dz, out supply, out demand);   // 和概览页同一套：实时（STN-R123.1；Unity 第二十五次查看：这一行原来换页才变）
             bool wrap = ink.wordWrap; ink.wordWrap = true;
-            GUI.Label(new Rect(area.x, area.y, area.width, 40f), T("power: makes ", "发电：") + Amount(s.Supply) + T(", needs ", "    用电：") + Amount(s.Demand)
-                + T("   (top rows keep power first; a command room also draws power per portal bound to a vehicle, in a match)", "    上面的先保电；指挥室在对局里另按绑了载具的传送门扇数耗电"), ink);
+            GUI.Label(new Rect(area.x, area.y, area.width, 40f), T("power: makes ", "发电：") + Amount(supply) + T(", needs ", "    用电：") + Amount(demand)
+                + T("   (top rows keep power first)", "    上面的先保电"), ink);
             ink.wordWrap = wrap;
             bool planned = false; foreach (var r in rows) if (r.Rank > 0) planned = true;
-            if (DeskButton(new Rect(area.xMax - 150f, area.y + 42f, 150f, 26f), T("default order", "恢复默认先后"), planned ? Color.white : new Color(0.8f, 0.8f, 0.8f)) && planned) { foreach (var r in rows) r.Rank = 0; DeskPowerPost(dz, rows); return; }
+            if (ClayButton(new Rect(area.xMax - 150f, area.y + 42f, 150f, 26f), T("default order", "恢复默认先后"), planned ? Color.white : ClayOff) && planned) { foreach (var r in rows) r.Rank = 0; DeskPowerPost(dz, rows); return; }
             GUI.Label(new Rect(area.x, area.y + 44f, area.width - 160f, 22f), planned ? T("order: yours", "先后：照你排的") : T("order: default (portal > hover > move > wall weapons > workshop > other)", "先后：默认（传送门 > 悬浮 > 移动 > 外墙武器 > 车间 > 其他）"), inkBold);
             var view = new Rect(area.x, area.y + 74f, area.width, area.height - 74f); const float rowH = 30f;
             deskPowerScroll = GUI.BeginScrollView(view, deskPowerScroll, new Rect(0f, 0f, view.width - 20f, rows.Length * rowH));
@@ -50,16 +51,16 @@ namespace StarStaker.P0c
             for (int k = 0, user = 0; k < rows.Length; k++)
             {
                 var r = rows[k]; float y = k * rowH; bool uses = r.Uses > 0f || r.Portals;
-                Panel(new Rect(0f, y, view.width - 22f, rowH - 4f), r.Off ? new Color(0.8f, 0.8f, 0.8f) : Color.white);
+                Panel(new Rect(0f, y, view.width - 22f, rowH - 4f), r.Off ? ClayOff : Color.white);
                 if (uses)
                 {
                     int at = user++;   // 在用电的那几行里排第几
-                    if (DeskButton(new Rect(4f, y + 1f, 28f, 24f), "^", at > 0 ? Color.white : new Color(0.8f, 0.8f, 0.8f)) && at > 0) { DeskPowerMove(dz, rows, k, -1); break; }
-                    if (DeskButton(new Rect(36f, y + 1f, 28f, 24f), "v", at < users - 1 ? Color.white : new Color(0.8f, 0.8f, 0.8f)) && at < users - 1) { DeskPowerMove(dz, rows, k, 1); break; }
+                    if (ClayButton(new Rect(4f, y + 1f, 28f, 24f), "^", at > 0 ? Color.white : ClayOff) && at > 0) { DeskPowerMove(dz, rows, k, -1); break; }
+                    if (ClayButton(new Rect(36f, y + 1f, 28f, 24f), "v", at < users - 1 ? Color.white : ClayOff) && at < users - 1) { DeskPowerMove(dz, rows, k, 1); break; }
                 }
                 GUI.Label(new Rect(70f, y, 250f, rowH - 4f), PowerRowName(r), ink);
                 GUI.Label(new Rect(322f, y, 190f, rowH - 4f), (r.Makes > 0f ? T("makes ", "发 ") + Amount(r.Makes) + "  " : "") + (uses ? T("needs ", "用 ") + Amount(r.Uses) + (r.Portals ? T("+portals", "＋传送门") : "") + "  " + T(PowerLevelEn[(int)r.Level], PowerLevelZh[(int)r.Level]) : ""), ink);
-                if (DeskButton(new Rect(view.width - 22f - 84f, y + 1f, 80f, 24f), r.Off ? T("OFF", "关着") : T("on", "开着"), r.Off ? ClayAmber : new Color(0.75f, 0.95f, 0.78f))) { r.Off = !r.Off; DeskPowerPost(dz, rows); break; }
+                if (ClayButton(new Rect(view.width - 22f - 84f, y + 1f, 80f, 24f), r.Off ? T("OFF", "关着") : T("on", "开着"), r.Off ? ClayAmber : ClayGo)) { r.Off = !r.Off; DeskPowerPost(dz, rows); break; }
             }
             GUI.EndScrollView();
         }

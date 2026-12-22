@@ -174,7 +174,7 @@ namespace StarStaker.Sim
         void Die(int source, int sourceFaction, int target)
         {
             // 开着车的人护盾归零：坏的是车，人被弹出来、不算被打倒（ARC-R95“有血量……最后被破坏”）
-            if (Driving != null && SlotOf[target] >= 0 && Driving[SlotOf[target]] >= 0) { LeaveCar(target, true); return; }
+            if (IsDriving(target)) { LeaveCar(target, true); return; }
             if (KitRevive(target)) return;   // 带着修理包的自有机器人：原地修起来，不算被打掉（TPL-R88）
             if (IsTrialDummy(target)) { TrialDown(target); return; }   // 试验区的对手：归位，10 秒后满血再激活，不算被打掉（TPL-R148）
             // 护盾归零即死亡（GDD-01-R003.2）

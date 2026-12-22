@@ -15,7 +15,8 @@ namespace StarStaker.P0c
 {
     public sealed partial class P0cApp
     {
-        sealed class DeskZone { public ZoneId Slot; public ZoneState State; public ZoneSummary Sum; public string Fail = ""; public float At; /* 这一行是什么时候从服务器拿到的（在建的还要多少秒从那时起往下数） */ }
+        sealed class DeskZone { public ZoneId Slot; public ZoneState State; public ZoneSummary Sum; public string Fail = ""; public float At; /* 这一行是什么时候从服务器拿到的（在建的还要多少秒从那时起往下数） */ public float Polled; public bool Polling; }
+        const float DeskLiveSec = 3f;   // 占位：面板开着时隔多久向服务器再要一遍选中的那一号（用电实时更新，STN-R123.1）
         readonly List<DeskZone> deskZones = new List<DeskZone>();
         int deskPick; string deskMsg = "";
         ZoneId deskLast = ZoneId.None;   // 银行柜台上一次选的是哪一号
@@ -54,8 +55,33 @@ namespace StarStaker.P0c
         }
 
         /// <summary>
+        /// 用电实时更新（STN-R123.1）：面板开着时隔 DeskLiveSec 再要一遍选中的那一号（有房间开着，服务器带上那里此刻的电，ZoneState.Live）。
+        /// 人就在这一号里的时候不用等：直接用自己收到的（游历的 SFortPower、对局快照里的电），DeskPowerNow。
+        /// </summary>
+        void DeskLiveTick(DeskZone dz)
+        {
+            if (dz.State == null || dz.Polling || Time.unscaledTime - Mathf.Max(dz.At, dz.Polled) < DeskLiveSec) return;
+            dz.Polling = true; dz.Polled = Time.unscaledTime;
+            StartCoroutine(Http("GET", "/zone?" + SlotQuery(dz.Slot), text =>
+            {
+                dz.Polling = false;
+                var fresh = DeskRow(dz.Slot, text);
+                if (fresh.State == null) return;
+                int i = deskZones.IndexOf(dz); if (i >= 0) { fresh.Polled = Time.unscaledTime; deskZones[i] = fresh; }
+            }, why => dz.Polling = false));
+        }
+        /// <summary>这一号此刻的发电、用电：人就在里面时用自己收到的（游历的 SFortPower；对局快照里的电），不然是服务器给的那一份。</summary>
+        void DeskPowerNow(DeskZone dz, out float supply, out float demand)
+        {
+            supply = dz.Sum.Supply; demand = dz.Sum.Demand;
+            if (phase != Phase.Playing || dz.Slot != landedSlot || !landedSlot.Valid) return;
+            if (core.Pve.Seen) { supply = core.Pve.PowerSupply; demand = core.Pve.PowerDemand; }
+            else if (core.VisitDown.Length > 0) { supply = core.VisitSupply; demand = core.VisitDemand; }
+        }
+
+        /// <summary>
         /// 在建的往下数（STN-R72.2）：服务器给的是拿到那一刻每块零件还要多少秒，面板开着的时候一秒减一次；有零件建成了，面板上的数（几段外墙、发电用电）跟着重算。
-        /// 有人在产区里站定帮着建会更快——那要重新打开面板才看得到。
+        /// 有人在产区里站定帮着建会更快：隔几秒再要一遍的时候跟上（DeskLiveTick）。
         /// </summary>
         void DeskBuildTick(DeskZone dz)
         {
@@ -110,12 +136,6 @@ namespace StarStaker.P0c
         static int Whole(float v) { return Mathf.CeilToInt(v - 1e-4f); }
         string DeskName(DeskZone dz) { return ZoneNaming.Shown(dz.Slot, dz.State == null ? "" : dz.State.Name, cjkFont != null); }
 
-        bool DeskButton(Rect r, string label, Color tint)
-        {
-            Panel(r, tint); GUI.Label(r, label, inkCentre);
-            return GUI.Button(r, GUIContent.none, GUIStyle.none);
-        }
-
         /// <summary>画面板。返回 true：点了“关上”。</summary>
         bool ZoneDeskGui(float w, float h)
         {
@@ -138,7 +158,7 @@ namespace StarStaker.P0c
         {
             Panel(box);
             GUI.Label(new Rect(box.x + 16f, box.y + 10f, 400f, 28f), all ? T("ZONE MANAGEMENT: all my zones", "产区管理：我的所有产区") : T("ZONE MANAGEMENT: this zone", "产区管理：当前产区"), inkBig);
-            if (DeskButton(new Rect(box.xMax - 96f, box.y + 10f, 80f, 30f), T("close", "关上"), Color.white)) return true;
+            if (ClayButton(new Rect(box.xMax - 96f, box.y + 10f, 80f, 30f), T("close", "关上"))) return true;
             float y0 = box.y + 52f, x0 = box.x + 16f;
             if (deskZones.Count == 0)
             {
@@ -166,39 +186,41 @@ namespace StarStaker.P0c
             // 建造（STN-R67 第 2 步；柜台里远程摆，STN-R68.1）：右边换成俯视图上的摆放，“返回”回到这一页
             if (deskPlacer != null && dz.State != null)
             {
-                if (DeskButton(new Rect(bx + bodyW - 90f, y - 2f, 90f, 26f), T("back", "返回"), Color.white)) { deskPlacer = null; return false; }
+                if (ClayButton(new Rect(bx + bodyW - 90f, y - 2f, 90f, 26f), T("back", "返回"))) { deskPlacer = null; return false; }
                 // 人就在这个产区里：还能对着地面摆（地上出虚影）——面板关上，屏幕下方出一条按钮
-                if (!all && DeskButton(new Rect(bx + bodyW - 260f, y - 2f, 160f, 26f), T("place on the ground", "到地面上摆"), new Color(1f, 0.93f, 0.75f))) { GroundPlaceBegin(deskPlacer); deskPlacer = null; return true; }
+                if (!all && ClayButton(new Rect(bx + bodyW - 260f, y - 2f, 160f, 26f), T("place on the ground", "到地面上摆"), ClayWarm)) { GroundPlaceBegin(deskPlacer); deskPlacer = null; return true; }
                 PlacerMapGui(deskPlacer, new Rect(bx, y + 30f, bodyW, box.yMax - y - 42f), text => { var now = DeskApply(dz, text); if (now.State != null && deskPlacer != null) deskPlacer.Set(now.State); });
                 return false;
             }
             // 供电（STN-R67 第 3 步）：右边换成每座设施一行的那一页（P0cApp.ZonePower.cs），“返回”回到这一页
             if (deskPower && dz.State != null)
             {
-                if (DeskButton(new Rect(bx + bodyW - 90f, y - 2f, 90f, 26f), T("back", "返回"), Color.white)) { deskPower = false; return false; }
+                if (ClayButton(new Rect(bx + bodyW - 90f, y - 2f, 90f, 26f), T("back", "返回"))) { deskPower = false; return false; }
+                DeskLiveTick(dz);   // 供电这一页也隔几秒再要一遍（实时，STN-R123.1）
                 DeskPowerGui(dz, new Rect(bx, y + 30f, bodyW, box.yMax - y - 78f));
                 GUI.Label(new Rect(bx, box.yMax - 44f, bodyW, 36f), deskMsg, ink);
                 return false;
             }
-            if (dz.State != null && dz.Sum.Built && !deskNaming && DeskButton(new Rect(bx + bodyW - 190f, y - 2f, 90f, 26f), T("POWER", "供电"), new Color(1f, 0.93f, 0.75f))) { deskPower = true; deskMsg = ""; return false; }
+            if (dz.State != null && dz.Sum.Built && !deskNaming && ClayButton(new Rect(bx + bodyW - 190f, y - 2f, 90f, 26f), T("POWER", "供电"), ClayWarm)) { deskPower = true; deskMsg = ""; return false; }
             // 起名字（STN-R70）：点“改名”出输入框，“保存”发给服务器；留空保存就是用回标准名字
-            if (dz.State != null && !deskNaming && DeskButton(new Rect(bx + bodyW - 90f, y - 2f, 90f, 26f), T("rename", "改名"), Color.white)) { deskNaming = true; deskName = dz.State.Name; }
+            if (dz.State != null && !deskNaming && ClayButton(new Rect(bx + bodyW - 90f, y - 2f, 90f, 26f), T("rename", "改名"))) { deskNaming = true; deskName = dz.State.Name; }
             y += 28f;
             if (deskNaming && dz.State != null)
             {
                 deskName = GUI.TextField(new Rect(bx, y, 260f, 26f), deskName, ZoneNaming.MaxLength);
-                if (DeskButton(new Rect(bx + 268f, y, 70f, 26f), T("save", "保存"), new Color(0.75f, 0.95f, 0.78f)))
+                if (ClayButton(new Rect(bx + 268f, y, 70f, 26f), T("save", "保存"), ClayGo))
                 {
                     try { DeskPost(dz, "/zone/rename", "&name=" + UnityWebRequest.EscapeURL(ZoneNaming.Clean(deskName))); deskNaming = false; }
                     catch (ArgumentException e) { deskMsg = e.Message; }
                 }
-                if (DeskButton(new Rect(bx + 344f, y, 70f, 26f), T("cancel", "取消"), Color.white)) deskNaming = false;
+                if (ClayButton(new Rect(bx + 344f, y, 70f, 26f), T("cancel", "取消"))) deskNaming = false;
                 if (!deskNaming) GUIUtility.keyboardControl = 0;   // 收起输入框：键盘还给游戏
                 GUI.Label(new Rect(bx + 422f, y, bodyW - 422f, 26f), T("up to " + ZoneNaming.MaxLength + "; empty = standard name", "最多 " + ZoneNaming.MaxLength + " 个字；留空用标准名"), ink);
                 y += 32f;
             }
             if (dz.State == null) { GUI.Label(new Rect(bx, y, bodyW, 44f), T("could not be read: ", "读不出来：") + dz.Fail, ink); return false; }
             DeskBuildTick(dz);
+            DeskLiveTick(dz);
             var z = dz.State; var s = dz.Sum; int hours;
             bool wrap = ink.wordWrap; ink.wordWrap = true;
             Action<string, float> line = (text, least) => { float tall = Mathf.Max(least, ink.CalcHeight(new GUIContent(text), bodyW)); GUI.Label(new Rect(bx, y, bodyW, tall), text, ink); y += tall + 2f; };   // 行高按字算：一行写得下就不空出第二行
@@ -214,7 +236,8 @@ namespace StarStaker.P0c
                 line(T("health: ", "耐久：") + Mathf.RoundToInt(100f * s.Health01) + "%" + (!s.Damaged ? T("  (undamaged)", "（没有损伤）")
                     : T("    full repair: ", "    全修好要：") + string.Join(", ", need.ToArray())
                     + (lacking.Count == 0 ? "" : T("  (short of ", "（仓库里缺 ") + string.Join(", ", lacking.ToArray()) + T(": bought at the auction house with coins, cheapest first)", "：用钱到拍卖行买，便宜的先买）"))), 22f);
-                line(T("power: makes ", "发电：") + Amount(s.Supply) + T(", needs ", "    用电：") + Amount(s.Demand) + (s.Missing.Length == 0 ? "" : T("    missing: ", "    还缺：") + string.Join("; ", s.Missing)), 22f);
+                float supply, demand; DeskPowerNow(dz, out supply, out demand);
+                line(T("power: makes ", "发电：") + Amount(supply) + T(", needs ", "    用电：") + Amount(demand) + (s.Missing.Length == 0 ? "" : T("    missing: ", "    还缺：") + string.Join("; ", s.Missing)), 22f);
             }
             var mats = new List<string>();
             for (int m = 0; m < z.Materials.Length; m++) if (z.Materials[m] > 0) mats.Add(ShortMaterial(m) + " " + z.Materials[m]);
@@ -225,18 +248,18 @@ namespace StarStaker.P0c
             float by = box.yMax - 84f, ax = bx;
             // 修理一直在这个位置：没有可修的时候是灰的、点了没用——后面几个按钮不跟着挪（Unity 查看 r549：修好以后按钮左移，原位置点到了“标为最佳产区”）
             bool canRepair = s.Built && s.Damaged;
-            if (DeskButton(new Rect(ax, by, 90f, 32f), T("REPAIR", "修理"), canRepair ? Color.white : new Color(0.8f, 0.8f, 0.8f)) && canRepair) DeskPost(dz, "/zone/repair", "");
+            if (ClayButton(new Rect(ax, by, 90f, 32f), T("REPAIR", "修理"), canRepair ? Color.white : ClayOff) && canRepair) DeskPost(dz, "/zone/repair", "");
             ax += 98f;
-            if (DeskButton(new Rect(ax, by, 170f, 32f), z.AutoRepair ? T("auto-repair: ON", "自动维修：开") : T("auto-repair: off", "自动维修：关"), z.AutoRepair ? new Color(0.75f, 0.95f, 0.78f) : Color.white)) DeskPost(dz, "/zone/autorepair", "&on=" + (z.AutoRepair ? "0" : "1"));
+            if (ClayButton(new Rect(ax, by, 170f, 32f), z.AutoRepair ? T("auto-repair: ON", "自动维修：开") : T("auto-repair: off", "自动维修：关"), z.AutoRepair ? ClayGo : Color.white)) DeskPost(dz, "/zone/autorepair", "&on=" + (z.AutoRepair ? "0" : "1"));
             ax += 178f;
             var star = new Rect(ax, by, 150f, 32f);
-            if (DeskButton(star, "      " + (isBest ? T("unmark", "不标了") : T("my best zone", "标为最佳产区")), isBest ? ClayAmber : Color.white)) BestZonePost(isBest ? "" : dz.Slot.ToString());
+            if (ClayButton(star, "      " + (isBest ? T("unmark", "不标了") : T("my best zone", "标为最佳产区")), isBest)) BestZonePost(isBest ? "" : dz.Slot.ToString());
             GUI.DrawTexture(new Rect(star.x + 8f, star.y + 6f, 20f, 20f), StarIcon);
             ax += 158f;
             // 建造：对着俯视图摆（柜台里远程摆，STN-R68.1；指挥室里的面板也有，还能从那里转到“对着地面摆”）
-            if (DeskButton(new Rect(ax, by, 90f, 32f), T("BUILD", "建造"), new Color(1f, 0.93f, 0.75f))) { DeskBuildOpen(dz); return false; }
+            if (ClayButton(new Rect(ax, by, 90f, 32f), T("BUILD", "建造"), ClayWarm)) { DeskBuildOpen(dz); return false; }
             ax += 98f;
-            if (all && InStation && phase == Phase.Playing && DeskButton(new Rect(ax, by, 110f, 32f), T("FLY THERE", "飞过去"), new Color(0.82f, 0.9f, 1f)))
+            if (all && InStation && phase == Phase.Playing && ClayButton(new Rect(ax, by, 110f, 32f), T("FLY THERE", "飞过去"), ClayCool))
             {
                 string name = DeskName(dz);
                 CloseStationPanel();

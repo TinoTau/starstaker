@@ -25,9 +25,12 @@ namespace StarStaker.P0c
         bool BoxDragging { get { return ptrDown && ptrDragged && cmdAim < 0 && !touchUi; } }   // 正在用鼠标拖选框
         bool cmdMode { get { return picked.Count > 0; } }   // 选中了己方机器人就是在指挥
         readonly List<int> picked = new List<int>();     // 选中的机器人（实体号）
+        GUIStyle cmdWrap;   // 指挥提示：放不下时折行
         int cmdAim = -1;                                 // 点了哪个图标、正等着点地面：(int)RobotOrderKind；-1 为没有
         Vector3 camPan;                                  // 拖动地图：镜头离开自己多远（地面坐标）
         bool ptrDown, ptrDragged; Vector2 ptrStart, ptrLast; int ptrTouch = -1;
+        float ptrDownAt; bool tapShot;   // 鼠标按下的时刻；按下又很快松开、没拖：补一枪（TakeTapShot）
+        const float DragDecideSec = 0.12f;   // 鼠标按下以后这么久之内还分不清是点（开枪）还是拖框：先不开枪（Unity 第十四次查看：拖框常常变成开一枪）
         float lastTapTime = -10f; Vector2 lastTapPos;
         bool tapPending; float tapPendingAt; Vector2 tapPendingPos;   // 触屏的单击要等一下，确认不是双击的第一下
         string cmdNote = ""; float cmdNoteUntil;
@@ -39,12 +42,20 @@ namespace StarStaker.P0c
         float DragPx { get { return Screen.height * 0.015f; } }
 
         // 屏幕坐标（原点左下）
-        Rect CmdToggleRect { get { float s = Screen.height * 0.10f; return new Rect(Screen.width - s * 1.3f, Screen.height - s * 3.3f, s, s); } }   // 往上挪了一格：原来的位置下半截压在产区 PvP 的投舱按钮上
+        // “取消”：在巡逻那一格的左边（原来在右上，那一块点不到，TPL-R142；Unity 第十五次查看点了没取消）
+        Rect CmdToggleRect { get { float s = Screen.height * 0.10f; return new Rect(Screen.width - s * 1.3f, Screen.height - s * 3.3f, s, s); } }   // 放回原处（STN-R114：右边点不到是 Claude 的窗口挡住了）；往上挪了一格：原来的位置下半截压在产区 PvP 的投舱按钮上
         // 放在底部那一排槽位和护盾条的上方（试玩时发现原来压在槽位上）
         Rect PatrolRect { get { float s = Screen.height * 0.11f; return new Rect(Screen.width * 0.5f - s * 1.1f, Screen.height * 0.24f, s, s); } }
         /// <summary>产区 PvP：选中己方机器人以后的第三个图标“运兵舱”——点了它再点地面，把下一个运兵舱投在那里（要在己方的人或机器人旁，TPL-R86）。</summary>
         Rect PodRect { get { float s = Screen.height * 0.11f; return new Rect(Screen.width * 0.5f + s * 1.3f, Screen.height * 0.24f, s, s); } }
         const int PodAim = 100;   // cmdAim 的一个值：正等着点运兵舱的落点（别的值是 RobotOrderKind）
+        /// <summary>
+        /// 四个阵型按钮（STN-R97.2；纵队、横排、楔形、围一圈，RobotOrderKind.Column 起）：在巡逻、维修那一排下面一排，点一下这一群就跟着自己排阵型（Formations.cs）。
+        /// 鼠标、触屏点；不用快捷键。
+        /// </summary>
+        Rect FormRect(int k) { float s = Screen.height * 0.08f; return new Rect(Screen.width * 0.5f + (k - 2f) * s * 1.15f, Screen.height * 0.24f - s * 1.15f, s, s); }
+        static readonly RobotOrderKind[] FormKinds = { RobotOrderKind.Column, RobotOrderKind.Line, RobotOrderKind.Wedge, RobotOrderKind.Ring };
+
         Rect RepairRect { get { float s = Screen.height * 0.11f; return new Rect(Screen.width * 0.5f + s * 0.1f, Screen.height * 0.24f, s, s); } }
 
         void CmdSay(string en, string zh) { cmdNote = T(en, zh); cmdNoteUntil = Time.unscaledTime + 2.5f; }
@@ -79,17 +90,39 @@ namespace StarStaker.P0c
             if (mouse == null) return cmdMode;
             Vector2 mp = mouse.position.ReadValue();
             if (cmdMode && kb != null && kb.escapeKey.wasPressedThisFrame) { if (cmdAim >= 0) { cmdAim = -1; camPan = Vector3.zero; } else LeaveCommandMode(); }
-            if (mouse.leftButton.wasPressedThisFrame) PointerDown(mp);
-            if (mouse.leftButton.isPressed) PointerMove(mp);
-            if (mouse.leftButton.wasReleasedThisFrame && ptrDown) PointerUp(mp, false);
+            // 鼠标左键的按下、拖动、松开从界面事件里读（CmdGuiEvent）：一帧里按下、拖过去、松开也分得清起点和终点（原来按帧读，快拖只剩终点，选不中）
+            if (ptrDown && ptrTouch < 0 && !mouse.leftButton.isPressed && Time.unscaledTime - ptrDownAt > LostUpSec) PointerUp(ptrLast, false);   // 松开的事件丢了（拖出了窗口）：当它在最后的位置松开
             if (cmdMode && mouse.rightButton.wasPressedThisFrame)
             {
                 if (cmdAim >= 0) { cmdAim = -1; camPan = Vector3.zero; }   // 右键：取消正在指定的巡逻、维修
                 else Context(mp);   // 右键下指令（TPL-R112：键鼠恢复右键和 Esc 的功能）
             }
-            // 没选中：左键照旧出手，直到拖出了方框（那就是在框选）
-            return cmdMode || (ptrDown && ptrDragged);
+            // 没选中：左键照旧出手，直到拖出了方框（那就是在框选）；刚按下的 DragDecideSec 之内先不出手（分清是点还是拖）
+            return cmdMode || (ptrDown && ptrTouch < 0 && (ptrDragged || Time.unscaledTime - ptrDownAt < DragDecideSec));
         }
+        const float LostUpSec = 0.5f;
+
+        /// <summary>
+        /// 界面画完以后（OnGUI 末尾）没被按钮接走的鼠标左键事件：按下、拖动、松开（s：界面缩放，事件位置换成屏幕像素、原点左下）。
+        /// 触屏、点不了指挥的时候不管。只在这里读鼠标的框选和点击。
+        /// </summary>
+        void CmdGuiEvent(Event e, float s)
+        {
+            if (touchUi || !CanCommand || e.button != 0) return;
+            var p = new Vector2(e.mousePosition.x * s, Screen.height - e.mousePosition.y * s);
+            if (e.type == EventType.MouseDown) { PointerDown(p); ptrDownAt = Time.unscaledTime; }
+            else if (e.type == EventType.MouseDrag && ptrDown && ptrTouch < 0) PointerMove(p);
+            else if (e.type == EventType.MouseUp && ptrDown && ptrTouch < 0)
+            {
+                PointerMove(p);
+                bool quick = !ptrDragged && !cmdMode && Time.unscaledTime - ptrDownAt < DragDecideSec;
+                PointerUp(p, false);
+                if (quick && !cmdMode) tapShot = true;   // 按下又很快松开、没拖、没选中东西：是一下点射（刚才先没开枪）
+            }
+        }
+
+        /// <summary>有没有一下要补的点射（取了就没了）。</summary>
+        bool TakeTapShot() { bool t = tapShot; tapShot = false; return t; }
 
         void PointerDown(Vector2 p) { ptrDown = true; ptrDragged = false; ptrStart = ptrLast = p; }
 
@@ -116,9 +149,11 @@ namespace StarStaker.P0c
             }
             // 没有拖动：一次点击
             if (GUIUtility.hotControl != 0) return;   // 这一下按在界面的按钮上（投运兵舱之类）：不当成点地面，免得把选中的机器人派到按钮底下那块地上去
-            if (cmdMode && cmdAim < 0 && CmdToggleRect.Contains(p)) { LeaveCommandMode(); return; }   // “取消”按钮：鼠标也能点
+            if (cmdMode && cmdAim < 0 && CmdToggleRect.Contains(p)) { LeaveCommandMode(); pressOnGui = true; return; }   // “取消”按钮：鼠标也能点；这一下归按钮，松开前不开枪（Unity 第十六次查看：点取消会开一枪）
             if (picked.Count > 0 && cmdAim < 0 && PatrolRect.Contains(p)) { cmdAim = (int)RobotOrderKind.Patrol; CmdSay("patrol: pick the other end (drag to move the map)", "巡逻：点另一端的位置（可以拖动地图）"); return; }
             if (picked.Count > 0 && cmdAim < 0 && RepairRect.Contains(p)) { cmdAim = (int)RobotOrderKind.Repair; CmdSay("repair: pick where (drag to move the map)", "维修：点维修的位置（可以拖动地图）"); return; }
+            for (int k = 0; k < FormKinds.Length; k++)
+                if (picked.Count > 0 && cmdAim < 0 && FormRect(k).Contains(p)) { Order(FormKinds[k], core.Predicted.Pos, core.Entity); return; }   // 阵型：跟着自己（开着车就是这辆车）
             if (picked.Count > 0 && cmdAim < 0 && ZonePvpMatch && PodRect.Contains(p)) { cmdAim = PodAim; CmdSay("pod: pick where it lands, next to your own robots or players (drag to move the map)", "运兵舱：点落点，要在己方的人或机器人旁（可以拖动地图）"); return; }
             if (cmdAim >= 0)
             {
@@ -181,6 +216,10 @@ namespace StarStaker.P0c
                 case RobotOrderKind.Attack: CmdSay("focus fire", "集火"); break;
                 case RobotOrderKind.Follow: CmdSay("follow", "跟随"); break;
                 case RobotOrderKind.Patrol: CmdSay("patrol", "巡逻"); break;
+                case RobotOrderKind.Column: CmdSay("column: they follow you in a file", "纵队：跟在你后面一个接一个"); break;
+                case RobotOrderKind.Line: CmdSay("line: they follow you side by side", "横排：在你两边一字排开跟着"); break;
+                case RobotOrderKind.Wedge: CmdSay("wedge: they follow you in a V", "楔形：在你身后人字形排开跟着"); break;
+                case RobotOrderKind.Ring: CmdSay("ring: they follow you all around", "围一圈：围在你四周跟着"); break;
                 default: CmdSay("repair", "维修"); break;
             }
         }
@@ -191,14 +230,35 @@ namespace StarStaker.P0c
             for (int k = picked.Count - 1; k >= 0; k--)
             {
                 RemoteEntity e;
-                if (!core.GetRemote(picked[k], clockMs, out e) || !e.Present || !e.Alive || e.Kind != EntityKind.Robot || e.Faction != core.Faction) picked.RemoveAt(k);
+                if (!MyRobot(picked[k], out e)) picked.RemoveAt(k);
             }
         }
 
         bool MyRobot(int id, out RemoteEntity e)
         {
-            return core.GetRemote(id, clockMs, out e) && e.Present && e.Alive && e.Kind == EntityKind.Robot && e.Faction == core.Faction;
+            return core.GetRemote(id, clockMs, out e) && e.Present && e.Alive && Commandable(e) && e.Faction == core.Faction;
         }
+
+        /// <summary>选中提示：分开数机器人、无人车（只装核心）、装了驾驶座和核心的车，比如“选中 机器人 2 台、无人车 1 台”（Unity 第十六次查看）。</summary>
+        void SayPicked()
+        {
+            int robots = 0, unmanned = 0, seated = 0;
+            foreach (int id in picked)
+            {
+                RemoteEntity e;
+                if (!core.GetRemote(id, clockMs, out e)) continue;
+                var def = core.Rules.UnitDefAt(e.Unit);
+                if (def.Vehicle == null) robots++; else if (def.Drivable) seated++; else unmanned++;
+            }
+            var en = new List<string>(); var zh = new List<string>();
+            if (robots > 0) { en.Add(robots + " robots"); zh.Add("机器人 " + robots + " 台"); }
+            if (unmanned > 0) { en.Add(unmanned + " unmanned"); zh.Add("无人车 " + unmanned + " 台"); }
+            if (seated > 0) { en.Add(seated + " cars with a seat"); zh.Add("有座的车 " + seated + " 台"); }
+            CmdSay("selected: " + string.Join(", ", en), "选中 " + string.Join("、", zh));
+        }
+
+        /// <summary>听 RTS 指令的：机器人、停着的装了核心的车（规矩在模拟里，Simulation.Commandable）。</summary>
+        bool Commandable(in RemoteEntity e) { return Simulation.Commandable(e.Kind, core.Rules.UnitDefAt(e.Unit)); }
 
         Vector3 ScreenOf(Vec2 pos, float y) { return cam.WorldToScreenPoint(view.ToWorld(new Vector3(pos.X, y + core.Rules.SightHeight, pos.Z))); }
 
@@ -213,7 +273,7 @@ namespace StarStaker.P0c
                 Vector3 s = ScreenOf(e.Pos, e.Y);
                 if (s.z > 0f && box.Contains(new Vector2(s.x, s.y))) picked.Add(id);
             }
-            if (picked.Count > 0) CmdSay(picked.Count + " robots selected", "选中 " + picked.Count + " 台机器人");
+            if (picked.Count > 0) SayPicked();
         }
 
         const float SelectMargin = 0.2f;   // 双击选同一种时，屏幕四边各往外多算两成
@@ -230,7 +290,7 @@ namespace StarStaker.P0c
                 float mx = Screen.width * SelectMargin, my = Screen.height * SelectMargin;   // 比屏幕稍大一圈（TPL-R110“可以稍微再大一些”）
                 if (s.z > 0f && s.x >= -mx && s.y >= -my && s.x <= Screen.width + mx && s.y <= Screen.height + my) picked.Add(id);
             }
-            CmdSay(picked.Count + " robots selected", "选中 " + picked.Count + " 台机器人");
+            SayPicked();
         }
 
         void SelectNear(Vec2 at, float radius)
@@ -241,7 +301,7 @@ namespace StarStaker.P0c
                 RemoteEntity e;
                 if (MyRobot(id, out e) && Vec2.DistSq(e.Pos, at) <= radius * radius) picked.Add(id);
             }
-            if (picked.Count > 0) CmdSay(picked.Count + " robots selected", "选中 " + picked.Count + " 台机器人");
+            if (picked.Count > 0) SayPicked();
 
         }
 
@@ -259,8 +319,8 @@ namespace StarStaker.P0c
                 }
                 else
                 {
-                    if (!core.GetRemote(id, clockMs, out e) || !e.Present || !e.Alive || e.Hidden) continue;
-                    if (robotsOnly && (e.Kind != EntityKind.Robot || e.Faction != core.Faction)) continue;
+                    if (robotsOnly ? !MyRobot(id, out e) : !core.GetRemote(id, clockMs, out e) || !e.Present || !e.Alive) continue;
+                    if (e.Hidden) continue;
                     s = ScreenOf(e.Pos, e.Y);
                 }
                 if (s.z <= 0f) continue;
@@ -303,24 +363,28 @@ namespace StarStaker.P0c
             if (!CanCommand) return;
             if (!cmdMode)
             {
-                if (!touchUi && !SquadMatch) GUI.Label(new Rect(Mathf.Min(w - 184f, KeysLeft(w) - 172f), h - 322f, 170f, 20f), T("drag / dbl-click: robots", "拖框、双击：选机器人"), ink);   // 小队没有机器人：不提示。让开右边那一列功能键（Unity 查看 r564：被背包键、好友键压住）
+                if (!touchUi && !SquadMatch && !AnyPanelOpen && !buildPanel) GUI.Label(new Rect(Mathf.Min(w - 184f, KeysLeft(w) - 172f), h - 322f, 170f, 20f), T("drag / dbl-click: robots", "拖框、双击：选机器人"), ink);   // 小队没有机器人：不提示。让开右边那一列功能键（Unity 查看 r564：被背包键、好友键压住）；开着面板不写（STN-R123.2：和指挥室菜单叠在一起）
                 DragBox(scale);
                 return;
             }
             GuiBox(CmdToggleRect, T("CANCEL", "取消"), scale);   // 鼠标、触屏都有（尽量用按钮）
             float hintX = Mathf.Max(w * 0.5f - 420f, 264f);   // 不压左上角的对局面板（它到 x = 256；屏幕窄的时候居中的这一行会伸进去，r495 在 Unity 里看到）
-            GUI.Label(new Rect(hintX, 84f, 840f, 22f),   // 一行写得下的宽度（原来 440 宽，折成两行，和下面那句“选中 N 台”叠在一起）
+            float hintW = Mathf.Min(840f, w - 262f - hintX);   // 也不压右上那一列（摆机器人、save stats、leave 到 x = w - 250；Unity 第十五次查看）：放不下就折成两行
+            if (cmdWrap == null && inkBold != null) cmdWrap = new GUIStyle(inkBold) { wordWrap = true };
+            GUI.Label(new Rect(hintX, 76f, hintW, 44f),   // 一行写得下的宽度（原来 440 宽，折成两行，和下面那句“选中 N 台”叠在一起）
                 cmdAim >= 0 ? T("pick a spot  (drag: move the map, right click / Esc: cancel)", "点一个位置（拖动：移动地图；右键或 Esc：取消）")
                 : touchUi ? T("tap enemy / ground / own unit: focus fire / move / follow   drag: move the map   CANCEL: back", "单击敌人、空地、己方单位：集火、移动、跟随　拖动：移动地图　“取消”：回到摇杆")
-                : T("COMMAND  right click ground / enemy / own unit: move / focus fire / follow   left click or Esc: back to combat", "指挥中　右键点空地、敌人、己方单位：移动、集火、跟随　左键单击或 Esc：取消选中，回到攻击"), inkBold);
+                : T("COMMAND  right click ground / enemy / own unit: move / focus fire / follow   left click or Esc: back to combat", "指挥中　右键点空地、敌人、己方单位：移动、集火、跟随　左键单击或 Esc：取消选中，回到攻击"), cmdWrap);
             if (picked.Count > 0)
             {
                 GuiBox(PatrolRect, T("PATROL", "巡逻"), scale);
                 GuiBox(RepairRect, T("REPAIR", "维修"), scale);
+                string[] form = { T("COLUMN", "纵队"), T("LINE", "横排"), T("WEDGE", "楔形"), T("RING", "围一圈") };
+                for (int k = 0; k < form.Length; k++) GuiBox(FormRect(k), form[k], scale);
                 if (ZonePvpMatch) GuiBox(PodRect, T("POD", "运兵舱"), scale);
             }
             DragBox(scale);
-            if (Time.unscaledTime < cmdNoteUntil) GUI.Label(new Rect(hintX, 110f, 840f, 22f), cmdNote, inkBold);
+            if (Time.unscaledTime < cmdNoteUntil) GUI.Label(new Rect(hintX, 122f, hintW, 22f), cmdNote, inkBold);
         }
 
         /// <summary>鼠标拖出来的选择方框。</summary>

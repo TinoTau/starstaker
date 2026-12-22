@@ -11,11 +11,15 @@ namespace StarStaker.Sim
 
         void UnitBrains()
         {
+            if (carWant.Length != Count) carWant = new Vec2[Count];   // 自己开的车这一步想往哪去（CarBots.cs）
             for (int i = 0; i < Count; i++)
             {
                 if (E[i].Kind == EntityKind.Player || E[i].Kind == EntityKind.Structure || !E[i].Alive || !E[i].Deployed) continue;
                 // 硬直：与玩家同一份状态（MotorState）、同一个生效函数；期间不移动、不索敌、不出手（PVE-34）
                 PlayerMotor.ApplyPending(ref E[i].M, ActionSeq(i));
+                // 自己开的车（CarBots.cs）：这一步想往哪去从零算起；硬直由“车走一步”自己数（PlayerMotor.Step），这里不再减一次
+                bool selfDriven = SelfDriven(i);
+                if (selfDriven) { carWant[i] = new Vec2(0f, 0f); if (E[i].M.StaggerLeft > 0) continue; }
                 if (Tick < E[i].CarryEndTick)
                 {
                     // 被卷走的途中（PVE-61）：沿直线贴着地面被带到目的地，期间什么也做不了
@@ -40,12 +44,13 @@ namespace StarStaker.Sim
                 var def = Rules.Units[E[i].Unit];
                 if (E[i].GrowTick > 0 || Covering(i) || MatchOver) { E[i].M.Vel = new Vec2(0, 0); continue; }   // 站着不动、不出手：变身读条（ARC-R475）、当掩体的、分出胜负以后（MatchOver：结算画面后面不该看着还在打）
                 if (def.Body != null && BossMoveStep(i, def.Body)) continue;   // 首领正在出招（ARC-R452）：原地把这一招走完
-                if (def.Brain == UnitBrain.Inert) continue; // 运输船：不动、不索敌、不出手
+                if (def.Brain == UnitBrain.Inert && !selfDriven) continue; // 运输船、没人开的车：不动、不索敌、不出手（自己开的车除外）
                 if (E[i].Jumping) { E[i].M.Vel = E[i].JumpVel; continue; } // 跳在空中的机器人：按起跳时定好的水平速度飞，落地之前不索敌、不出手、不转向
                 if (def.Brain == UnitBrain.Animal) { AnimalBrain(i, def); continue; }
                 int f = E[i].Faction;
-                bool robot = E[i].Kind == EntityKind.Robot || E[i].Posted;   // 守卫按机器人的指令规则走（守在一点）
+                bool robot = E[i].Kind == EntityKind.Robot || E[i].Posted || selfDriven;   // 守卫按机器人的指令规则走（守在一点）；没人开的装了核心的车也听指令
                 bool canFight = !(robot && E[i].Order == RobotOrderKind.Repair);
+                bool formation = robot && HoldingFormation(i);   // 在阵型里跟着队长（Formations.cs）：够得着就打，不追出去
 
                 if (IsTrialDummy(i)) E[i].Target = TrialTarget(i);   // 试验区的对手：不主动找人，只打打过它的（TPL-R160、R161）
                 else if ((Tick + i) % retargetTicks == 0 || (E[i].Target >= 0 && (!ValidTarget(E[i].Target) || E[E[i].Target].M.Room != E[i].M.Room || NativesIgnore(f, E[i].Target))))
@@ -65,7 +70,7 @@ namespace StarStaker.Sim
                     }
                     else
                     {
-                        E[i].Target = E[i].Kind == EntityKind.Robot ? NearestHostileForRobot(i, E[i].M.Pos, def.AggroRange) : NearestHostile(E[i].M.Room, E[i].M.Pos, def.AggroRange, f, f, GroundMelee(E[i].Unit));
+                        E[i].Target = E[i].Kind == EntityKind.Robot || selfDriven ? NearestHostileForRobot(i, E[i].M.Pos, def.AggroRange) : NearestHostile(E[i].M.Room, E[i].M.Pos, def.AggroRange, f, f, GroundMelee(E[i].Unit));
                     }
                     if (E[i].Squad != 0) SquadChase(i);
                     // 奉命去某处（移动指令）的机器人不追出离那一点 RobotLeashDist 以外：否则会被引得越走越远，丢下要守的地方
@@ -77,9 +82,9 @@ namespace StarStaker.Sim
 
                 Vec2 desired = new Vec2(0, 0);
                 int t = E[i].Target;
-                if (npcSecCount > 0 && NpcSecKind[i] >= 0 && t >= 0 && canFight) NpcSecondary(i, t);
+                if (npcSecCount > 0 && NpcSecKind[i] >= 0 && t >= 0 && canFight && !selfDriven) NpcSecondary(i, t);
                 // 敌方的副武器实体（屏障、能量站）也是目标：比手上的单位目标近就先打它（用户 2026-12-09：“土著应该打副武器实体”）
-                if (RogMain != null && canFight && !def.HuntsPlayers && !(IsTrialDummy(i) && t < 0) && ((Tick + i) % retargetTicks == 0 || E[i].ObjTarget != 0))
+                if (RogMain != null && canFight && !selfDriven && !def.HuntsPlayers && !(IsTrialDummy(i) && t < 0) && ((Tick + i) % retargetTicks == 0 || E[i].ObjTarget != 0))
                 {
                     int oi = TargetObject(i, def, t);
                     if (oi >= 0)
@@ -96,7 +101,9 @@ namespace StarStaker.Sim
                         continue;
                     }
                 }
-                if (t >= 0)
+                // 自己开的车有目标：开到攻击组件够得着的地方停下（只有锯齿的开到跟前），开火由攻击组件自己来（StepSelfDriven）
+                if (t >= 0 && selfDriven) { if (formation) desired = FormationDesired(i, def); else if (Toward(i, E[t].M.Pos).Len > StandOff(def)) desired = SteerTo(i, E[t].M.Pos); }
+                else if (t >= 0)
                 {
                     var w = Rules.Weapons[def.Weapon];
                     Vec2 to = Toward(i, E[t].M.Pos);
@@ -130,7 +137,8 @@ namespace StarStaker.Sim
                     }
                     // 隔着高度分带打不到的目标（WLD-80）不出手，继续靠近：找路下到谷底或上到崖顶
                     if (reach && los && !Terrain.BandsApart(BandOf(i), BandOf(t))) Attack(i, t, w, def.Weapon, part);
-                    else desired = SteerTo(i, E[t].M.Pos);
+                    else if (!formation) desired = SteerTo(i, E[t].M.Pos);
+                    if (formation) desired = FormationDesired(i, def);
                 }
                 else if (robot)
                 {
@@ -140,6 +148,7 @@ namespace StarStaker.Sim
                             if (Toward(i, E[i].OrderPos).LenSq > Rules.RobotArriveDist * Rules.RobotArriveDist) desired = SteerTo(i, E[i].OrderPos);
                             break;
                         case RobotOrderKind.Follow:
+                            if (formation) { desired = FormationDesired(i, def); break; }
                             // 跟随的对象没了：原地待命、保持警戒（PVE-123 修正，用户 2026-12-10：“玩家不操作，机器人就在原地待命，保持警戒”）。攻击指令的对象没了也一样（没有这一项就是不动）
                             if (ValidTarget(E[i].OrderTarget) && Toward(i, E[E[i].OrderTarget].M.Pos).LenSq > Rules.RobotFollowDist * Rules.RobotFollowDist)
                                 desired = SteerTo(i, E[E[i].OrderTarget].M.Pos);
@@ -175,6 +184,7 @@ namespace StarStaker.Sim
                     if (E[i].PulledTick >= Tick - 1 && !E[i].Homing) desired = new Vec2(0f, 0f);
                     else if (E[i].Homing || PostDistSq(i, E[i].M.Pos) > Rules.RobotArriveDist * Rules.RobotArriveDist) speed *= Rules.Inner.GuardReturnSpeedMul;   // 离了岗位（或巡逻的那段路）：跑回去；在路上巡逻是平常的速度
                 }
+                if (selfDriven) { carWant[i] = desired; continue; }   // 车按车头开（StepSelfDriven），不按走路的速度
                 E[i].M.Vel = desired * speed;
                 if (robot && desired.LenSq > 0f && E[i].SteerTick == Tick)
                 {

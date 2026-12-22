@@ -54,6 +54,7 @@ namespace StarStaker.P0c
         {
             zoneWant = slot; pvpAbandoned = false; pvpAfterMsg = "";
             LeaveStationQuietly();
+            if (phase == Phase.Playing) { zonePvpOpen = false; SaveStats(); NetClose(); phase = Phase.Menu; status = ""; }   // 从产区指挥室出发（STN-R113：产区 PvP 也挂在产区指挥台上）：先离开这个产区
             BeginTravel(modeKey == "pvp" ? (pvpSide == "def" ? T("transport ship: back to your zone... into the command room: attackers are coming", "运输船：赶回产区……传送进指挥室：进攻方要来了")
                     : T("transport ship: through subspace... landing on the attackers' ground outside the fortress", "运输船：穿过亚空间……降落在堡垒外的进攻方落点"))
                 : modeKey == "pve"
@@ -67,10 +68,10 @@ namespace StarStaker.P0c
         bool travelJoining;   // 去产区：取产区数据的那一小段（取完了开始连，或者没取到回到出错的提示）
         System.Collections.IEnumerator FlyJoin() { travelJoining = true; yield return JoinMyZone(); travelJoining = false; zoneBackNext = -1; }   // 没连上（joinMsg）：别让下一次不相干的连接以为是从游历开的 PvE
 
-        /// <summary>这一局是坐运输船来的（游历产区）：船停在 Terrain.ShipLanding，走回船边或港口才能走（STN-R35）。</summary>
         /// <summary>占领无主产区时站在运输船旁（船边按 G 把背包里的素材都投进去，TPL-R20）。</summary>
         bool AtClaimShip { get { return core.Rules != null && core.Rules.Pve.Ship && core.Rules.Pve.Warehouse /* 产区 PvP 的船不收素材 */ && core.Terrain != null && core.Entity >= 0 && core.Alive && core.Terrain.AtShip(core.Predicted.Pos); } }
         // 占领无主产区的那一局（Pve.Ship）：船是场上一个打得着的单位，照单位画（有血条），不画停着的那艘、也没有上船的菜单
+        /// <summary>这一局是坐运输船来的（游历产区）：船停在 Terrain.ShipLanding，走回船边或港口才能走（STN-R35）。</summary>
         bool CameByShip { get { return core.Rules != null && core.Rules.ArriveByShip && !core.Rules.Pve.Ship && core.Terrain != null && core.Terrain.ShipLandingKind != ShipLandingKind.None; } }
         /// <summary>自己的那艘船停在哪（STN-R51：各有各的船，只看得到自己的）：低空飞行时自己挑了落点就按挑的，否则是产区自动定的那一处。和服务器用的是同一个函数。</summary>
         ShipSpot MyShip
@@ -108,6 +109,11 @@ namespace StarStaker.P0c
             if (zoneDeskHere)   // 管理这个产区的面板（P0cApp.ZoneDesk.cs）：走出指挥室、再按 G、Esc 都关
             {
                 if (!CanStartPveHere || interact || EscPressed(kb)) { zoneDeskHere = false; DeskClosed(); }
+                return;
+            }
+            if (zonePvpOpen)   // 产区 PvP 那一块（P0cApp.Consoles.cs，STN-R113）
+            {
+                if (!CanStartPveHere || interact || EscPressed(kb)) zonePvpOpen = false;
                 return;
             }
             if (zonePveOpen)
@@ -160,17 +166,26 @@ namespace StarStaker.P0c
             StartCoroutine(FlyJoin());
         }
 
+        /// <summary>屏幕上方正中的一行通知（Notice 设的；登记的回答、被别人占领时的提醒、护盾值已满）。</summary>
+        void DrawNotice(float w)
+        {
+            if (zoneNotice.Length == 0 || Time.realtimeSinceStartup >= zoneNoticeUntil) return;
+            var note = new Rect(w * 0.5f - 330f, Mathf.Max(70f, topColumnBottom + 44f), 660f, 34f);   // 在顶部那一栏和它下面的按钮下面（Unity 第二十五次查看：PvE 里被“兑换建筑”按钮挡住）
+            Panel(note); GUI.Label(note, zoneNotice, inkCentre);
+        }
+
         /// <summary>产区里的提示与面板：走到船边、在港口里、站在指挥室里能做什么；指挥室里开 PvE 的选择面板。</summary>
         void ZoneShipHud(float w, float h)
         {
-            if (!CameByShip) return;
+            if (!CameByShip) { ClayStyles(); DrawNotice(w); return; }   // 不是坐船来的（PvE 对局等）也写正中那一行通知（“护盾值已满”，STN-R123.2）
             ClayStyles();
             if (groundPlacer != null) { GroundPlaceHud(w, h); return; }
             FriendBuildHud(w, h);   // 在好友的产区里：“帮好友建造”（STN-R72.1）
             if (zoneDeskHere && CanStartPveHere) { if (ZoneDeskGui(w, h)) zoneDeskHere = false; return; }
+            if (zonePvpOpen && CanStartPveHere) { ZonePvpConsole(w, h); return; }
             if (zonePveOpen && CanStartPveHere)
             {
-                var box = new Rect(w * 0.5f - 230f, h * 0.5f - 120f, 460f, 288f);
+                var box = new Rect(w * 0.5f - 230f, h * 0.5f - 120f, 460f, 336f);
                 Panel(box);
                 GUI.Label(new Rect(box.x, box.y + 8f, box.width, 24f), T("start a PvE match in your zone", "在自己的产区开启主动 PvE 对局"), inkCentre);
                 GUI.Label(new Rect(box.x + 20f, box.y + 40f, 200f, 22f), T("civilisation level (keys 1-5)", "文明等级（按 1 至 5）"), ink);
@@ -184,6 +199,8 @@ namespace StarStaker.P0c
                 if (GUI.Button(new Rect(box.x + 300f, box.y + 180f, 140f, 40f), T("cancel (G / Esc)", "取消（G 或 Esc）"))) zonePveOpen = false;
                 // 管理当前这个产区（STN-R67.2“在产区指挥室里只能管理当前产区”）
                 if (GUI.Button(new Rect(box.x + 20f, box.y + 230f, 420f, 40f), T("MANAGE THIS ZONE (repair, power, build)", "管理这个产区（维修、供电、建造）"))) OpenZoneDeskHere();
+                // 产区 PvP（STN-R113“pve对局和产区PvP 接到……产区指挥台上”）：我守、我攻，和空间站作战台同一块
+                if (GUI.Button(new Rect(box.x + 20f, box.y + 278f, 420f, 40f), T("ZONE PvP (defend this zone, or attack another)", "产区 PvP（守这个产区，或者去攻别人的）"))) { zonePveOpen = false; zonePvpOpen = true; }
                 return;
             }
             if (zoneShipOpen && (AtZoneShip || AtZonePort))
@@ -203,11 +220,7 @@ namespace StarStaker.P0c
                 if (GUI.Button(new Rect(bx, by + (claim ? 192f : 144f), bw, 40f), T("leave the ship (G / Esc)", "下船（G 或 Esc）"))) zoneShipOpen = false;
                 return;
             }
-            if (zoneNotice.Length > 0 && Time.realtimeSinceStartup < zoneNoticeUntil)
-            {
-                var note = new Rect(w * 0.5f - 330f, 70f, 660f, 34f);
-                Panel(note); GUI.Label(note, zoneNotice, inkCentre);
-            }
+            DrawNotice(w);
             var mine = MyShip.Kind;
             string where = mine == ShipLandingKind.Port ? T(" (parked on the port deck)", "（停在港口的高台上）")
                 : mine == ShipLandingKind.Wild ? T(" (the zone is built up: parked in the swamp at its edge)", "（产区建满了：停在边上的沼泽森林里）") : "";

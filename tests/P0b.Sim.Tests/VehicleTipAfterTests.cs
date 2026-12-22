@@ -1,5 +1,5 @@
 // 车会翻第二步：翻了以后（STN-R96.3、R99.2、R102.3、R103、R104；细节设计第二节第 5、7 条）——
-// 没变形的车：倒着时贴地的有移动组件照样能开（车顶装了轮子的四脚朝天照样开）；炮跟着车一起转、照样打；下车推一把（四脚朝天推两下）；
+// 没变形的车：倒着时贴地的有移动组件照样能开（车顶装了轮子的四脚朝天照样开）；炮跟着车一起转、照样打；下车推一把（推一下就正，四脚朝天也是，STN-R107.2）；
 // 变形以后的车：倒着不开，同一个方向按三下方向键往那边爬起来（只往离正着近的那边）；重心出了支撑范围、往正着那边，自己撑起来；
 // 快照里翻倒着的车带倒向（别人看得到）。
 using System;
@@ -79,7 +79,7 @@ namespace StarStaker.Sim.Tests
         }
 
         [Fact]
-        public void AnUpsideDownCarTakesTwoPushesASideLyingOneTakesOne()
+        public void OnePushRightsACarEvenUpsideDown()
         {
             var g = Car(Vehicles.Buggy());
             var s = g.S; int p = g.P; var r = g.R;
@@ -96,10 +96,7 @@ namespace StarStaker.Sim.Tests
             g.Run(hold - 2, InputCmd.Transform); g.Run(1, 0);
             Assert.Equal(Lay.Upside, s.E[car].M.Lay);                         // 没推够 1 秒、松手了：不算
             g.Run(hold, InputCmd.Transform); g.Run(1, 0);
-            Assert.Equal(1, PlayerMotor.Rank(s.E[car].M.Lay));                // 四脚朝天：先推到侧着（STN-R99.2；人在车尾那边往前推：车头着地）
-            Assert.Equal(Lay.Front, s.E[car].M.Lay);
-            g.Run(hold, InputCmd.Transform); g.Run(1, 0);
-            Assert.Equal(Lay.Upright, s.E[car].M.Lay);                        // 再推一下才正着
+            Assert.Equal(Lay.Upright, s.E[car].M.Lay);                        // 四脚朝天推一下也就正着（STN-R107.2，取代 STN-R99.2 的推两下）
             // 离得远推不动
             s.E[car].M.Lay = Lay.Front;
             VehicleArmsTests.Put(s, p, s.E[car].M.Pos.X - rad - r.Vehicles.PushReach - 1f, s.E[car].M.Pos.Z);
@@ -138,6 +135,10 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(Lay.Upright, g.S.E[g.P].M.Lay);                      // 第三下：往右爬起来
             g.Run(g.R.TickHz, 0);
             Assert.Equal(shield, g.S.E[g.P].Shield);                          // 爬起来不扣耐久
+            g.S.E[g.P].M.Lay = Lay.Upside;
+            Taps(g, new Vec2(1f, 0f), 3);
+            g.Run(g.R.TickHz, 0);
+            Assert.Equal(Lay.Upright, g.S.E[g.P].M.Lay);                      // 四脚朝天：按三下也一次站正（STN-R107.2“按3下就站起了”）
             // 没变形的车按方向键不爬（它推一把、靠变形撑起来）
             var b = Car(Vehicles.Buggy());
             var bd = b.R.Units[b.S.E[b.P].Unit];
@@ -167,6 +168,29 @@ namespace StarStaker.Sim.Tests
             def.Lays = def.Lays.Select(l => Copy(l, new[] { 1f, 1f, 1f, -0.5f })).ToArray();
             g.Run(3, 0);
             Assert.Equal(Lay.Upright, g.S.E[g.P].M.Lay);
+        }
+
+        [Fact]
+        public void RollingOnAfterAFallIsTheSameFallAndCostsFivePercentOnce()
+        {
+            // 往左怎么倒都站不住：从正着倒下去以后接着翻（STN-R107.3“不要多段伤害，一次完整倒地扣5%”）
+            var b = Car(Vehicles.Buggy());
+            var bd = b.R.Units[b.S.E[b.P].Unit];
+            bd.Lays = bd.Lays.Select(l => Copy(l, new[] { 1f, -0.5f, 1f, 1f })).ToArray();
+            float full = b.S.MaxShieldOf(b.P), shield = b.S.E[b.P].Shield;
+            var seen = new System.Collections.Generic.HashSet<Lay>();
+            for (int k = 0; k < b.R.TickHz * 3 && !seen.Contains(Lay.Upside); k++) { b.Run(1, 0); seen.Add(b.S.E[b.P].M.Lay); }   // 滚回正着以后再倒是又一次，看到四脚朝天就停
+            Assert.Contains(Lay.Left, seen); Assert.Contains(Lay.Upside, seen);   // 真的连着翻了好几下
+            Assert.Equal(shield - full * b.R.Vehicles.FlipDamage, b.S.E[b.P].Shield, 2);
+            // 倒着又被打翻一下：也是同一次倒地，不扣
+            var g = Car(Vehicles.Walker());
+            var def = g.R.Units[g.S.E[g.P].Unit];
+            g.S.E[g.P].M.Lay = Lay.Right;
+            float s0 = g.S.E[g.P].Shield;
+            int foe = VehicleArmsTests.Target(g.S, g.S.E[g.P].M.Pos.X, g.S.E[g.P].M.Pos.Z + 3f);
+            g.S.TipByImpact(foe, g.P, 100f);
+            Assert.NotEqual(Lay.Right, g.S.E[g.P].M.Lay);
+            Assert.Equal(s0, g.S.E[g.P].Shield, 2);
         }
 
         static VehicleLay Copy(VehicleLay l, float[] margin) { return new VehicleLay { Support = l.Support, Com = l.Com, ComHeight = l.ComHeight, Margin = margin, Reach = l.Reach, Lift = l.Lift, Height = l.Height, CanDrive = l.CanDrive, Gait = l.Gait, Speed = l.Speed, Mobility = l.Mobility }; }

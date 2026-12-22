@@ -1,6 +1,7 @@
 // 设施屋里的家具（ARC-R445、R446）：玩家在蓝图编辑时自己摆；只是画面。另：摞着的建筑落到产区跟着脚下那一栋放、机器人落在空中堡垒底下的地面上（r320）。
 using System;
 using Xunit;
+using static StarStaker.Sim.Tests.FortPieces;
 
 namespace StarStaker.Sim.Tests
 {
@@ -8,7 +9,6 @@ namespace StarStaker.Sim.Tests
     {
         static readonly MatchRuleSet R = MatchRuleSet.Create("pve-zone");
         static readonly Terrain Ground = ZoneFort.Ground(R);
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
         static Vec3 V(float x, float y, float z) { return new Vec3(x, y, z); }
         static float Wall { get { return R.Pve.Fort.Command.WallThick; } }
         static float Scale { get { return R.Pve.Fort.Command.Scale; } }

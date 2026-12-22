@@ -1,5 +1,6 @@
 // 蓝图库（TPL-R60：“一模一样的也是两份蓝图，根本不需要去重”）。
 using System;
+using System.Collections.Generic;
 using StarStaker.Sim;
 using StarStaker.Telemetry;
 using Xunit;
@@ -256,6 +257,47 @@ namespace P2a.Telemetry.Tests
                 zones.KeepVehicle(g1, "car-4", 3);   // 满 3 台：最早的那台去掉
                 Assert.Equal(new[] { "car-2", "car-3", "car-4" }, zones.Kept(g1).Vehicles);
                 Assert.Equal(new[] { "rifle-bot" }, zones.Kept(g1).Robots);
+            }
+        }
+
+        // 产区里现场拼、没粘地的建筑押着的素材（STN-R126.3 第 10 条）：付、退、粘到地上从账上出、收走退给地主；服务器关了再开，还押着的退给地主
+        [Fact]
+        public void UnfinishedBuildingsHoldTheirMaterialsUntilGluedTakenOffOrReturnedToTheLandlord()
+        {
+            string path = TempFile("zones-loose.db"); var names = new[] { "m0", "m1", "m2" }; var none = new Dictionary<string, int[]>();
+            var g1 = ColonyWorld.Of("Ganymede", 1); var g2 = ColonyWorld.Of("Ganymede", 2);
+            using (var zones = new EstateStore(path, names))
+            {
+                zones.Claim(g1, "guest:a"); zones.Claim(g2, "guest:b"); zones.AddMaterials("guest:a", new[] { 5, 5, 0 }); zones.AddMaterials("guest:b", new[] { 4, 1, 0 });
+                Assert.Null(zones.PayLoose(g1, "guest:b", new[] { 3, 1, 0 }, none));   // 好友在地主的产区里拼：好友付
+                Assert.Equal(new[] { 1, 0, 0 }, zones.Get("guest:b").Materials); Assert.Equal(new[] { 3, 1, 0 }, zones.LooseHeld(g1)); Assert.Equal(new[] { 0, 0, 0 }, zones.LooseHeld(g2));
+                Assert.Contains("1 more m0", zones.PayLoose(g1, "guest:b", new[] { 2, 0, 0 }, none));   // 不够：什么都不变
+                Assert.Equal(new[] { 1, 0, 0 }, zones.Get("guest:b").Materials); Assert.Equal(new[] { 3, 1, 0 }, zones.LooseHeld(g1));
+                Assert.Null(zones.PayLoose(g1, "guest:b", new[] { 2, 0, 0 }, new Dictionary<string, int[]> { { "guest:b", new[] { 1, 1, 0 } } }));   // 换一份：退回来的接着用
+                Assert.Equal(new[] { 0, 1, 0 }, zones.Get("guest:b").Materials); Assert.Equal(new[] { 4, 0, 0 }, zones.LooseHeld(g1));
+                Assert.Null(zones.PayLoose(g1, "guest:a", new[] { 0, 0, 0 }, new Dictionary<string, int[]> { { "guest:b", new[] { 1, 0, 0 } } }));   // 地主拿下好友付的：退给好友
+                Assert.Equal(new[] { 1, 1, 0 }, zones.Get("guest:b").Materials);
+                Assert.Throws<InvalidOperationException>(() => zones.PayLoose(g1, "guest:a", new[] { 0, 0, 0 }, new Dictionary<string, int[]> { { "guest:b", new[] { 9, 0, 0 } } }));   // 账上没有那么多：整笔不算
+                Assert.Equal(new[] { 1, 1, 0 }, zones.Get("guest:b").Materials); Assert.Equal(new[] { 3, 0, 0 }, zones.LooseHeld(g1));
+                // 仓库押在对局里：付不了
+                object match = new object(); Assert.True(WarehouseLocks.Hold("guest:a", match) && WarehouseLocks.Hold("guest:b", match));
+                Assert.Contains("in a match", zones.PayLoose(g1, "guest:a", new[] { 1, 0, 0 }, none));
+                // 粘到地上：价钱从账上出，谁的仓库都不动（仓库押着也行）
+                string empty = zones.Get("guest:a", g1).Layout;
+                Assert.Equal(new[] { 1, 0, 0 }, zones.Spend("guest:a", new[] { 4, 0, 0 }, empty, "blueprint zone 1", "", g1, "", "guest:b", true));
+                Assert.Null(zones.Spend("guest:a", new[] { 2, 0, 0 }, empty, "blueprint zone 1", "", g1, "", "guest:b", true));
+                WarehouseLocks.Release("guest:a", match); WarehouseLocks.Release("guest:b", match);
+                Assert.Equal("blueprint zone 1", zones.Get("guest:a", g1).Layout); Assert.Equal(new[] { 1, 0, 0 }, zones.LooseHeld(g1));
+                Assert.Equal(new[] { 5, 5, 0 }, zones.Get("guest:a").Materials); Assert.Equal(new[] { 1, 1, 0 }, zones.Get("guest:b").Materials);
+                // 人都走了：退给地主，不是付的人
+                Assert.Equal("guest:a", zones.ReturnLoose(g1, new[] { 1, 0, 0 }));
+                Assert.Equal(new[] { 6, 5, 0 }, zones.Get("guest:a").Materials); Assert.Equal(new[] { 0, 0, 0 }, zones.LooseHeld(g1));
+                Assert.Null(zones.PayLoose(g2, "guest:a", new[] { 2, 2, 0 }, none));   // 还押着，服务器关了
+            }
+            using (var zones = new EstateStore(path, names))
+            {
+                Assert.Equal(1, zones.ReturnAllLoose()); Assert.Equal(new[] { 3, 3, 0 }, zones.Get("guest:b").Materials); Assert.Equal(new[] { 0, 0, 0 }, zones.LooseHeld(g2));
+                Assert.Equal(0, zones.ReturnAllLoose()); Assert.Equal(new[] { 3, 3, 0 }, zones.Get("guest:b").Materials);   // 只退一次
             }
         }
     }

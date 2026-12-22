@@ -21,6 +21,7 @@ namespace StarStaker.Sim
         public float Scale = 1f / 3f;                 // ARC-R371：在屋里人变成原来的这么多（半径、速度都按它）；画面拉近同样的倍数
         public float WallThick = 0.5f, RoofThick = 0.3f;
         public float DoorPorch = 0.5f;                // 大门外沿往外这么远以内（正对着门洞的那一条）人就已经是小个子：比人的半径大一点，顶到门口的墙就能变小走进去（占位）
+        public float DoorClear = 1f;                  // 大门里侧这么深（与门洞一样宽）要空着，不能摆家具（STN-R129，占位）
         public float DoorHalfWidth = 1.25f;           // 大门的半宽（在 +x 那一面的正中，与墙一样高）
         // 室内几处的位置：指挥室自己的坐标（中心是 0，x 朝大门），单位米
         public float RespawnX = 0.6f, RespawnZ = 0f;    // 复活点
@@ -48,8 +49,9 @@ namespace StarStaker.Sim
         public float InX, InZ;          // 室内净空的半长、半宽（墙里面）
         public float DoorHalf, Porch;   // 大门的半宽；大门外沿往外多远以内算“大门口”
         public Vec2 Door, DoorOut;      // 大门正中（墙厚的中间）、门外一步远
-        /// <summary>屋里画的摆设（只是画面）：玩家给这座设施摆了家具就是那些（ARC-R445、R446），没摆的是种类表里固定的那几件（ARC-R382）。</summary>
+        /// <summary>屋里的摆设（玩家摆的家具有实体，挡人：STN-R129；Blocks 是挡人的那几块）：玩家给这座设施摆了家具就是那些（ARC-R445、R446），没摆的是种类表里固定的那几件（ARC-R382）。</summary>
         public FacilityProp[] Props = new FacilityProp[0];
+        public Solid[] Blocks = new Solid[0];
         /// <summary>这间屋此刻浮在空中（ARC-R398）；浮着的屋子按高度分里外：脚底在地板以下的（从底下走过的人）不算在这间屋里。落在地面上的屋子不看高度（原样）。</summary>
         public bool Aloft; public float FloorY, TopY;
         public bool Level(float y) { return !Aloft || (y > FloorY - 0.6f && y < TopY); }
@@ -68,9 +70,9 @@ namespace StarStaker.Sim
         /// Shell 是台面和斜坡两块；DeckY 是台面的高度；DeckHalfX 是台面沿自己 x 的半长（台面中心在自己坐标的 DeckX 处，斜坡在 +x 那一头）。
         /// </summary>
         public bool Open; public float DeckY, DeckX, DeckHalfX;
-        /// <summary>在不在这座高台上（台面或斜坡上，脚不低于台面往下 below 米）。</summary>
         /// <summary>平面位置在不在台面的正上方（不算斜坡）。</summary>
         public bool OverDeck(Vec2 p) { float lx, lz; Local(p, out lx, out lz); return Open && Math.Abs(lx - DeckX) <= DeckHalfX && Math.Abs(lz) <= Box.Half.Z; }
+        /// <summary>在不在这座高台上（台面或斜坡上，脚不低于台面往下 below 米）。</summary>
         public bool OnDeck(Vec2 p, float y, float below) { float lx, lz; Local(p, out lx, out lz); return Open && Math.Abs(lx) <= Box.Half.X && Math.Abs(lz) <= Box.Half.Z && y >= DeckY - below; }
         /// <summary>半径 r 的身体站在 p 会不会碰到这间屋占的那块地（里面、墙、门洞）。</summary>
         public bool Touches(Vec2 p, float r) { float lx, lz; Local(p, out lx, out lz); return Math.Abs(lx) < Box.Half.X + r && Math.Abs(lz) < Box.Half.Z + r; }
@@ -145,10 +147,27 @@ namespace StarStaker.Sim
                 var own = new System.Collections.Generic.List<FacilityProp>();
                 foreach (var f in Fort.Furniture) if (f.Part == room.Part) own.Add(Furnishings.Prop(f));
                 room.Props = own.Count > 0 ? own.ToArray() : Facilities.Of(room.Kind).Props;
+                if (!room.Open && own.Count > 0) room.Blocks = PropBlocks(room, c);   // 只有玩家摆的挡人；种类表里固定的那几件（操作台、发电芯……）不挡（STN-R130）
             }
             CommandRooms = commands.ToArray();
             commandOfRoom = new int[FortRooms.Length];
             for (int k = 0; k < commandOfRoom.Length; k++) commandOfRoom[k] = commands.IndexOf(k);
+        }
+
+        /// <summary>
+        /// 屋里的摆设挡人的方块（STN-R129“挡人，有实体才有真实感”）：和画出来的一样大、立在地板上。迈得过去的（垫子）不算。
+        /// 堵着门口的不会有：摆不进去，以前存的在服务器启动时移除了（Furnishings.ClearDoorways，STN-R131）。
+        /// </summary>
+        Solid[] PropBlocks(FacilityRoom room, CommandRoomRules c)
+        {
+            var list = new System.Collections.Generic.List<Solid>(); var p = Fort.Parts[room.Part]; var b = room.Box;
+            foreach (var q in room.Props)
+            {
+                if (q.HalfY <= Furnishings.StepOver) continue;
+                Vec3 half, at = Furnishings.Stand(b, q, c.Scale, 0f, out half);
+                list.Add(Sim.Solid.Turned(at, half, p.Yaw, p.Pitch, p.Roll));
+            }
+            return list.ToArray();
         }
 
         /// <summary>

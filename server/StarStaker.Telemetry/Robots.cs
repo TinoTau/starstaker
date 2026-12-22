@@ -56,9 +56,8 @@ namespace StarStaker.Telemetry
         {
             if (pay.Length != materialCount) throw new ArgumentException("materials come as " + materialCount + " counts, got " + pay.Length);
             var z = Read(player, ZoneId.None);
-            var need = new List<string>();
-            for (int m = 0; m < pay.Length; m++) if (z.Materials[m] < pay[m]) need.Add((pay[m] - z.Materials[m]) + " more " + materialNames[m]);
-            if (need.Count > 0) throw new InvalidOperationException("not enough materials in your warehouse: " + string.Join(", ", need.ToArray()));
+            string why = PartCost.Shortage(pay, z.Materials, materialNames);
+            if (why != null) throw new InvalidOperationException(why);
             for (int m = 0; m < pay.Length; m++) z.Materials[m] -= pay[m];
             Write(z);
         }

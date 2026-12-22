@@ -111,6 +111,13 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(1, sim.Pack[qa][0]); Assert.Equal(0, sim.Pack[qb][0]);   // 装备没动
             Assert.Equal(Proto.TradeOpen, a.Core.TradeState); Assert.Equal("one side offers 3 hide but has 1", a.Core.TradeNote); Assert.Equal("one side offers 3 hide but has 1", b.Core.TradeNote);
             Assert.False(a.Core.TradeMineOk); Assert.False(b.Core.TradeMineOk);
+            // 服务器那边出错（数据库被占用之类）：房间照常跑，什么都没动，两边都知道没成、可以再试（审查 12-22 B1、STN-R118.1）
+            string logged = null; room.Host.OnCallFailed = (what, e) => logged = what + ": " + e.Message;
+            room.Host.TradeCommit = (ka, ga, kb, gb) => { throw new InvalidOperationException("database is locked"); };
+            Send(room, ida, a.Core.WriteTradeConfirm(room.Buf, true)); Send(room, idb, b.Core.WriteTradeConfirm(room.Buf, true));
+            Assert.Equal(0, room.Host.TradesDone); Assert.Equal(1, room.Host.CallsFailed); Assert.Equal("the trade: database is locked", logged);
+            Assert.Equal(1, sim.Pack[qa][0]); Assert.Equal(0, sim.Pack[qb][0]);
+            Assert.Equal(Proto.TradeOpen, a.Core.TradeState); Assert.Contains("try again", a.Core.TradeNote); Assert.Contains("try again", b.Core.TradeNote);
             // 放的装备不在背包里（这里：放了两件，只带着一件）：成交不了，服务器都不问
             int asked = 0; room.Host.TradeCommit = (ka, ga, kb, gb) => { asked++; return null; };
             Send(room, ida, a.Core.WriteTradeOffer(room.Buf, Offer(rules, 0, 0, 0, 0)));

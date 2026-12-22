@@ -38,7 +38,7 @@ namespace StarStaker.P0c
                 GUI.Label(new Rect(lx + 340f, y, 100f, rowH), o.Price.ToString(), ink);
                 GUI.Label(new Rect(lx + 450f, y, 90f, rowH), o.Mine ? T("you", "我") : T("someone", "别人"), ink);
                 long order = o.Order;
-                if (!o.Mine && AhTabButton(new Rect(lx + 545f, y + 2f, 90f, rowH - 4f), T("BUY", "购买"), false)) AhPost("/exchange/buy-robot", "&order=" + order, AhSaid);
+                if (!o.Mine && ClayButton(new Rect(lx + 545f, y + 2f, 90f, rowH - 4f), T("BUY", "购买"))) AhPost("/exchange/buy-robot", "&order=" + order, AhSaid);
             }
             if (ahRobots.Count == 0) GUI.Label(new Rect(lx, body.y + 26f, lw, rowH), T("no robots on sale", "没有在卖的机器人"), ink);
         }
@@ -62,7 +62,7 @@ namespace StarStaker.P0c
             if (pick == null) { GUI.Label(new Rect(body.x, fy, 330f, 24f), T("pick a stack above: one robot from it goes on sale", "先在上面点一堆：卖其中一台"), ink); return; }
             ahRobotPrice = AhPieceForm(body.x, fy, ahRobotPrice);
             long id = pick.Ids[pick.Ids.Count - 1];
-            if (AhTabButton(new Rect(body.x, fy + 92f, 200f, 32f), T("SELL ONE ROBOT", "拍卖一台"), false))
+            if (ClayButton(new Rect(body.x, fy + 92f, 200f, 32f), T("SELL ONE ROBOT", "拍卖一台")))
                 AhPost("/exchange/sell-robot", "&id=" + id + "&price=" + ahRobotPrice, text => T("the robot is on sale", "机器人挂上了"));
         }
 

@@ -25,16 +25,14 @@ namespace StarStaker.P0c
         {
             var t = core != null ? core.Terrain : null;
             if (t == null || !t.HasFort || cam == null || core.BuildLeft.Length == 0) return;
-            float scale = Screen.height / Mathf.Max(1f, h);   // 界面是按比例放大画的（GUI.matrix）：屏幕像素要换成界面的单位
             for (int b = 0; b < t.Fort.Units.Length && b < core.BuildLeft.Length; b++)
             {
                 float done = BuildDone01(b);
                 if (done < 0f) continue;
                 var u = t.Fort.Units[b];
-                Vector3 s = cam.WorldToScreenPoint(view.ToWorld(new Vector3((u.Min.X + u.Max.X) * 0.5f, u.Max.Y, (u.Min.Z + u.Max.Z) * 0.5f)) + Vector3.up * 1.2f);
-                if (s.z <= 0f) continue;
-                float x = s.x / scale, y = h - s.y / scale;
-                var bar = new Rect(x - 45f, y - 6f, 90f, 10f);
+                Vector2 g;
+                if (!GuiPointOf(view.ToWorld(new Vector3((u.Min.X + u.Max.X) * 0.5f, u.Max.Y, (u.Min.Z + u.Max.Z) * 0.5f)) + Vector3.up * 1.2f, out g)) continue;
+                var bar = new Rect(g.x - 45f, g.y - 6f, 90f, 10f);
                 Fill(bar, new Color(0.1f, 0.1f, 0.12f, 0.75f));
                 Fill(new Rect(bar.x, bar.y, bar.width * done, bar.height), ClayAmber);
                 int help = core.BuildHelp[b];

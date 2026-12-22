@@ -148,14 +148,14 @@ namespace StarStaker.P0c
             GUILayout.EndHorizontal();
         }
 
-        /// <summary>同上，按坐标摆的面板用（拍卖行）：左上角在 (x, y)，高 height，宽 150。返回翻过以后的页码（夹在 0 到 pages-1）。只有一页不画。别摆在面板右边：画面右边那一块点不到（TPL-R142）。</summary>
+        /// <summary>同上，按坐标摆的面板用（拍卖行、银行、装备界面）：左上角在 (x, y)，高 height，宽 150。返回翻过以后的页码（夹在 0 到 pages-1）。只有一页不画。别摆在面板右边：画面右边那一块点不到（TPL-R142）。</summary>
         int Pager(float x, float y, float height, int page, int pages)
         {
             page = Mathf.Clamp(page, 0, Mathf.Max(0, pages - 1));
             if (pages <= 1) return page;
-            if (GUI.Button(new Rect(x, y, 40f, height), "<") && page > 0) page--;
+            if (ClayButton(new Rect(x, y, 40f, height), "<", page > 0 ? Color.white : ClayOff) && page > 0) page--;
             GUI.Label(new Rect(x + 40f, y, 70f, height), (page + 1) + " / " + pages, inkCentre);
-            if (GUI.Button(new Rect(x + 110f, y, 40f, height), ">") && page < pages - 1) page++;
+            if (ClayButton(new Rect(x + 110f, y, 40f, height), ">", page < pages - 1 ? Color.white : ClayOff) && page < pages - 1) page++;
             return page;
         }
 

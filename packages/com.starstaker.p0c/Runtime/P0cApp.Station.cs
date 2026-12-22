@@ -17,7 +17,7 @@ namespace StarStaker.P0c
             ArenaView.FactionShift = InStation ? 1 : 0;
             if (!InStation) return;
             view.DrawStationStars();
-            view.DrawStationCore();
+            view.DrawStationCore(viewMode == 0);
             view.DrawStationProps();
             DrawStarMap();   // 指挥室头顶的全息星图（P0cApp.StarMap.cs）
             view.DrawStationCageGates();
@@ -45,7 +45,7 @@ namespace StarStaker.P0c
         /// <summary>空间站里开着一块面板：这时点面板上的空白处不出手、鼠标放开（r509：Unity 里看到点空白会开枪）。</summary>
         bool StationPanelOpen { get { return stationPanel != StationUse.None && InStation; } }
         /// <summary>空间站里有要点的界面：开着一块面板，或者在拼装台上拼着（按钮要点得到，鼠标放开、点按钮不出手）。</summary>
-        bool StationUiOpen { get { return StationPanelOpen || Assembling; } }
+        bool StationUiOpen { get { return StationPanelOpen || Assembling || LooseCarrying; } }   // 抬着建筑也算：点地面是挪它，不出手
 
         System.Collections.Generic.Dictionary<StationUse, StationThing> StationThings()
         {
@@ -58,6 +58,8 @@ namespace StarStaker.P0c
                 { StationUse.Bank, new StationThing { Icon = "BANK", Tip = () => T("G: bank teller (open your bank)", "G：银行职员（打开银行）"), Panel = BankPanel, Opened = BankOpened } },   // P0cApp.Bank.cs
                 { StationUse.ZoneDesk, new StationThing { Icon = "ZONE", Tip = () => T("G: zone desk (manage all your zones)", "G：产区管理柜台（管理自己所有的产区）"), Panel = ZoneDeskPanel, Opened = DeskOpened, Closed = DeskClosed } },   // P0cApp.ZoneDesk.cs（STN-R67.2）
                 { StationUse.Auction, new StationThing { Icon = "AH", Tip = () => T("G: auctioneer (open the auction house)", "G：拍卖师（打开拍卖行）"), Panel = AuctionPanel, Opened = AuctionOpened } },   // P0cApp.Auction.cs
+                { StationUse.Ops, new StationThing { Icon = "OPS", Tip = () => T("G: operations console (PvE in your zone, zone PvP, dual ship)", "G：作战台（产区主动 PvE、产区 PvP、双船）"), Panel = OpsPanel } },   // P0cApp.Consoles.cs（STN-R113）
+                { StationUse.Squad, new StationThing { Icon = "SQUAD", Tip = () => T("G: squad terminal (tactical squad)", "G：战术小队报名台"), Panel = SquadPanel, Usable = () => !InStationCage } },   // P0cApp.Consoles.cs（STN-R113）
                 { StationUse.StarMap, new StationThing { Tip = () => T("star map overhead: green = worlds you can colonise, white = this station", "星图在头顶：绿色是能殖民的星球，白色是这座空间站") } },
                 { StationUse.WeaponBench, bench(() => T("G: main weapon bench (make or dismantle main weapons)", "G：主武器台（造、拆主武器）")) },
                 { StationUse.NecklaceBench, bench(() => T("G: necklace bench (make or dismantle necklaces)", "G：项链台（造、拆项链）")) },
@@ -166,7 +168,7 @@ namespace StarStaker.P0c
             if (!gearOpen) gearFromStorage = false;
             string tip = thing != null && thing.Tip != null && !stationLeaveOpen && !gearOpen && !accountPanel && !Assembling ? thing.Tip() : "";   // 装备界面开着时不画提示条（原来压在背包下面的字上）；拼着的时候也不画（压在零件库上，屏幕上有“不拼了”）
             var r = TipRect(440f, h);
-            if (tip.Length > 0) { Panel(r); GUI.Label(r, tip, inkCentre); if (GUI.Button(r, GUIContent.none, GUIStyle.none)) StationInteract(); }   // 提示条点一下等于按 G
+            if (tip.Length > 0 && ClayButton(r, tip)) StationInteract();   // 提示条点一下等于按 G
             return false;
         }
 
@@ -186,16 +188,27 @@ namespace StarStaker.P0c
         /// <summary>被移出笼子的人（访客 + 金边）画大一半（ARE-22）。</summary>
         float StationBodyScale(int faction, bool golden) { return InStation && faction == StationLayout.Visitors && golden ? 1.5f : 1f; }
 
-        /// <summary>界面顶上正中那块面板里写什么：自己在哪一间房（两圈之间的通道里写“通道”）。空间站没有回合，顶上原来写回合的地方写这个。</summary>
         /// <summary>游历产区时顶上写的：哪颗星球的第几号、是谁的（自己的写“我的产区”）。</summary>
         string VisitTop()
         {
             if (!landedSlot.Valid) return T("visiting a zone", "游历产区");
             bool loaded = zone != null && zone.Slot == landedSlot;
             string where = ZoneNaming.Shown(landedSlot, loaded ? zone.Name : "", cjkFont != null);   // 地主起了名字的写“名字（标准名字）”（STN-R70）
-            return (colonyMine.Contains(landedSlot) || (zone != null && zone.Mine && zone.Slot == landedSlot) ? T("my zone: ", "我的产区：") : T("visiting: ", "游历：")) + where;
+            return (colonyMine.Contains(landedSlot) || (zone != null && zone.Mine && zone.Slot == landedSlot) ? T("my zone: ", "我的产区：") : T("visiting: ", "游历：")) + where + VisitPowerNote();
         }
 
+        float powerRestartEnd;   // 收到 PowerRestart（P0cApp.Render.cs）：电力系统重启到这一刻（Time.unscaledTime）
+        /// <summary>游历时电不够（STN-R119.2“电力不足就显现出来”）：顶上跟一句发多少、用多少、几栋断电（地主关着的不算）。够用的时候什么都不写；重启的那几秒写“电力重启中”。</summary>
+        string VisitPowerNote()
+        {
+            if (Time.unscaledTime < powerRestartEnd) return T("   power restarting", "   电力重启中");   // 重启的几秒里建筑都断电，不是电不够（Unity 第二十一次查看：写成“电力不足”让人误会）
+            int dark = 0;
+            foreach (var d in core.VisitDown) if ((d & BuildingDown.Unpowered) != 0 && (d & BuildingDown.SwitchedOff) == 0) dark++;
+            if (dark == 0) return "";
+            return T("   POWER SHORT: " + core.VisitSupply + " for " + core.VisitDemand + ", " + dark + " dark", "   缺电：发 " + core.VisitSupply + " 用 " + core.VisitDemand + "，" + dark + " 栋断电");   // 发电/用电；短一些，不出顶栏（Unity 第二十一次查看：长句溢出、折行）
+        }
+
+        /// <summary>界面顶上正中那块面板里写什么：自己在哪一间房（两圈之间的通道里写“通道”）。空间站没有回合，顶上原来写回合的地方写这个。</summary>
         string StationTop()
         {
             int ring, room;

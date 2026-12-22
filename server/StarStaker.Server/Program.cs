@@ -12,6 +12,7 @@
 //   /vehicles     玩家的载具（ARC-R249）：POST 存一辆（带身份，正文是蓝图文本；验证不过不收），回“ok 编号”；GET 自己存过的（编号、名字）；
 //   /vehicles/编号 GET 这一辆的蓝图文本（客户端登记后用 /ws?mode=vehicleyard&vehicle=编号 进试验场试开）；
 //   /forts、/forts/编号  玩家的堡垒（ARC-R299、R303），用法与 /vehicles 一样（验证用 FortSpec，连建筑挂的关卡一起查）；PvE、产区闲逛、渗透测试的房间用 fort=编号 选它
+//   /looks        玩家的 AI 识别的物体（STN-R128）：能绑在家具上换外观，用法见 LooksApi.cs
 //   /zone         自己的产区（WLD-48；ARC-R314 至 R318）：GET 地貌、种子、地主仓库里的素材、立着的那一座（ZoneState 的写法；第一次来就开一个新产区）
 //   /zone/place   POST 把存过的一座堡垒落到自己的产区：fort=编号&x=&z=&turn=0..3&mode=replace（整座换掉）|add（在原地加建，重合的拆掉）；
 //                 多退少补，素材从仓库扣；回新的产区（ZoneState）。PvE、产区闲逛、渗透测试的房间用 zone=mine 进自己的产区
@@ -107,15 +108,16 @@ static partial class Program
         // 面对面交易（STN-R72.4）：素材和钱两个人的在同一笔里动；被对方屏蔽的人发不了
         host.TradeCommit = (a, giveA, b, giveB) => estates == null ? "this server keeps no warehouses" : estates.Trade(a, giveA.Materials, giveA.Coins, b, giveB.Materials, giveB.Coins);
         host.TradeBlocked = (from, to) => accounts != null && accounts.Blocks(to, from);
-        // 蓝图试验场的拼装台（STN-R61、R86）：每人每种一份草稿存服务器（载具存在载具的库里）；旁观时好友优先
-        host.DraftLoad = (who, kind) => kind == AssemblyKind.Vehicle && vehicles != null ? vehicles.Draft(who) : null;
-        host.DraftSave = (who, kind, text) => { if (kind == AssemblyKind.Vehicle && vehicles != null) vehicles.SetDraft(who, text, DateTime.UtcNow); };
+        // 蓝图试验场的拼装台（STN-R61、R86）：每人每种一份草稿存服务器（载具存在载具的库里、建筑存在堡垒的库里）；旁观时好友优先
+        host.DraftLoad = (who, kind) => DraftStore(kind)?.Draft(who);
+        host.DraftSave = (who, kind, text) => DraftStore(kind)?.SetDraft(who, text, DateTime.UtcNow);
         host.AreFriends = (a, b) => accounts != null && accounts.AreFriends(a, b);
         host.FieldCarPay = (who, cost) => estates == null ? "this server keeps no warehouses" : estates.TakeMaterials(who, cost, rules.Materials);   // 游历里随地拼的车变成车时一次扣（STN-R93.2）
         // 进局时冻结仓库（TPL-R59）：押在别的对局里的带不进来（这一局能花的只有投进船里的）
         host.WarehouseSource = who => estates == null ? null : estates.HoldWarehouse(who, host) ?? new int[rules.Materials.Length];
         host.WarehouseRelease = who => WarehouseLocks.Release(who, host);
         host.WarehouseHold = who => WarehouseLocks.Hold(who, host);
+        host.OnCallFailed = (what, e) => Console.WriteLine("room " + rules.Name + ": " + what + " failed: " + e.GetType().Name + ": " + e.Message);   // 交易、拼车等回调出错：记下来，房间照常（ArenaHost.Calls.cs）
         return host;
     }
 
@@ -190,7 +192,11 @@ static partial class Program
         levels = new LevelStore(Path.Combine(dataDir, "levels.db"));
         vehicles = new BlueprintStore(Path.Combine(dataDir, "vehicles.db"), "vehicle");
         forts = new BlueprintStore(Path.Combine(dataDir, "forts.db"), "fortress");   // 玩家的堡垒（ARC-R299、R303）
+        ClearOldDoorways();   // LooksApi.cs
+        looks = new LookStore(Path.Combine(dataDir, "looks.db"));   // 玩家的 AI 识别的物体（STN-R128，LooksApi.cs）
         estates = new EstateStore(Path.Combine(dataDir, "zones.db"), MatchRuleSet.Create("pve-zone").Materials);   // 每人的产区、地主仓库、钱包与挂单（ARC-R314 至 R318、R339）；库文件沿用原来的名字 zones.db
+        int looseZones = estates.ReturnAllLoose();   // 上次关的时候还没粘在地上的建筑：素材退给地主（STN-R126.2）
+        if (looseZones > 0) Console.WriteLine("materials of unfinished buildings from before the restart went back to the landlords of " + looseZones + " zones");
         telemetry = new Recorder(recordStore);
         StartOutlines();   // 每颗星球一份堡垒轮廓的记录，每 5 分钟更新（TPL-R42、R43）
         gameVersion = typeof(Program).Assembly.GetName().Version.ToString(); recordGroup = group;
@@ -334,7 +340,9 @@ static partial class Program
     static AccountStore accounts; static LoadoutStore loadouts; static LevelStore levels; static BlueprintStore vehicles, forts; static EstateStore estates;
     static string roomFailuresLog = "room-failures.log";   // 算坏了的房间记在这里（数据目录里；Main 里定）
     static Recorder telemetry; static RecordContext activityContext;
-    const int MaxVehicleChars = 48 * 1024;   // 一份载具、堡垒的蓝图文本最长多少字节（占位：几百个零件；对局里要整份发给客户端，一条消息装得下）
+    /// <summary>拼装台上这一种的草稿存在哪个库（STN-R86.2“草稿每种一份存服务器”）。</summary>
+    static BlueprintStore DraftStore(AssemblyKind kind) { return kind == AssemblyKind.Fort ? forts : vehicles; }
+    const int MaxVehicleChars = AssemblyDraft.MaxTextChars;   // 一份载具、堡垒的蓝图文本最长多少字节（占位：几百个零件；对局里要整份发给客户端，一条消息装得下）
     static int telemetryFailedSeen;
 
     /// <summary>读请求体里的 JSON。太大回 413，不是 JSON 回 400，这两种情况返回 null（响应已经写好）。</summary>
@@ -348,7 +356,4 @@ static partial class Program
             catch (System.Text.Json.JsonException) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsync("{\"error\":\"the request body is not JSON\"}"); return null; }
         }
     }
-
-    static int badSeen;
-
 }

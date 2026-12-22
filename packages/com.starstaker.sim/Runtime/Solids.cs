@@ -26,6 +26,9 @@ namespace StarStaker.Sim
         /// <summary>与坐标轴对齐的长方体（内部关卡用的规整几何）。</summary>
         public static Solid Aligned(Vec3 centre, Vec3 half) { return Turned(centre, half, 0f, 0f, 0f); }
 
+        /// <summary>一块零件的方块：位置、大小、三个转角都照它自己的。</summary>
+        public static Solid Of(BlueprintPart p) { return Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll); }
+
         /// <summary>
         /// 任意朝向的长方体。先绕自己的 z 轴滚转 roll，再绕 x 轴俯仰 pitch，最后绕竖直的 y 轴偏航 yaw（角度）。
         /// 三个角都是 0 时与 Aligned 逐位相同。

@@ -7,10 +7,10 @@ namespace StarStaker.Sim
 {
     public sealed partial class Simulation
     {
-        /// <summary>开着蓝图搭的载具、这一下能翻的那个人；否则 null。</summary>
+        /// <summary>开着蓝图搭的载具、这一下能翻的那个人（或者自己开的车）；否则 null。</summary>
         UnitDef TippableCar(int e)
         {
-            if (e < 0 || !E[e].Alive || E[e].Kind != EntityKind.Player) return null;
+            if (e < 0 || !E[e].Alive || (E[e].Kind != EntityKind.Player && !SelfDriven(e))) return null;   // 开着的车、自己开的车（CarBots.cs）
             var def = Rules.Units[E[e].Unit];
             return def.Vehicle != null && def.Lays != null && E[e].M.FlipLeft == 0 ? def : null;
         }
@@ -59,10 +59,9 @@ namespace StarStaker.Sim
         const float MinMass = 0.1f;   // 车重的下限（吨）：不除以 0
 
         /// <summary>
-        /// 下车推一把（STN-R96.3“下车推一把”、细节设计第二节第 5 条、STN-R99.2“需要推两下，微微惩罚玩家乱开车”）：人在车外，站在翻倒的车旁边
-        /// （车身外沿 PushReach 米以内），按住“推一把”（变形键那一位：人在车外时它没有别的用处）PushSec 秒，车往离正着更近的那边翻一次——
-        /// 侧倒、车头车尾着地推一下就正；四脚朝天先推到侧倒，再推一下才正。往哪边翻：能翻正的几个方向里，最顺着人推的方向（人到车）的那一个。
-        /// 推完一下要再按住一会儿才推下一下。
+        /// 下车推一把（STN-R96.3“下车推一把”、细节设计第二节第 5 条）：人在车外，站在翻倒的车旁边（车身外沿 PushReach 米以内），
+        /// 按住“推一把”（变形键那一位：人在车外时它没有别的用处）PushSec 秒，车就翻正——四脚朝天也一下就正
+        /// （STN-R107.2“不需要重复多次这种操作”，取代 STN-R99.2 的推两下）。
         /// </summary>
         void StepPush(int i, int q)
         {
@@ -72,16 +71,7 @@ namespace StarStaker.Sim
             if (car < 0) { pushTicks[q] = 0; return; }
             if (++pushTicks[q] < Math.Max(1, Ticks(Rules.Vehicles.PushSec))) return;
             pushTicks[q] = 0;
-            Vec2 push = E[car].M.Pos - E[i].M.Pos;
-            int best = -1; float bestAlong = float.MinValue; int bestRank = PlayerMotor.Rank(E[car].M.Lay);
-            for (int d = 0; d < 4; d++)
-            {
-                int rank = PlayerMotor.Rank(VehicleLays.Next(E[car].M.Lay, d));
-                float along = Vec2.Dot(VehicleLays.World(E[car].M.Facing, d), push);
-                if (rank < bestRank || (best >= 0 && rank == bestRank && along > bestAlong)) { best = d; bestRank = rank; bestAlong = along; }
-            }
-            if (best < 0) return;
-            E[car].M.Lay = VehicleLays.Next(E[car].M.Lay, best);   // 客户端看倒向变了就补间翻过去（快照里带倒向）
+            E[car].M.Lay = Lay.Upright;   // 停着的车不走翻倒计时；客户端看倒向变了就补间翻过去（快照里带倒向）
         }
         int[] pushTicks;
 
@@ -101,11 +91,10 @@ namespace StarStaker.Sim
         void TipIfOver(int e, UnitDef def, int dir, float hit)
         {
             if (hit <= def.Lays[(int)E[e].M.Lay].Margin[dir]) return;
-            PlayerMotor.Tip(ref E[e].M, dir, Rules);
-            Tipped(e);
+            if (PlayerMotor.Tip(ref E[e].M, dir, Rules)) Tipped(e);
         }
 
-        /// <summary>车翻了一次：掉最大耐久的 FlipDamage（车里的人不受伤，STN-R100 第 4 条；耐久就是开车的人的护盾）。坡、台阶翻的由 PlayerMotor 报上来，也走这里。</summary>
+        /// <summary>车倒地一次（从正着翻倒；接着翻的不算，STN-R107.3）：掉最大耐久的 FlipDamage（车里的人不受伤，STN-R100 第 4 条；耐久就是开车的人的护盾）。坡、台阶翻的由 PlayerMotor 报上来，也走这里。</summary>
         void Tipped(int e) { if (E[e].Alive) FallDamage(e, MaxShieldOf(e) * Rules.Vehicles.FlipDamage); }
     }
 }

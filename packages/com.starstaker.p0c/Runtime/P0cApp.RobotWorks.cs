@@ -64,7 +64,7 @@ namespace StarStaker.P0c
             string head = (r.Usable ? "" : T("[repair] ", "〔要修〕")) + (r.Enhanced ? "★ " : "") + KindZh(r);
             if (!r.Enhanced) return head;
             string affix = r.Enhance.Replace("speed", T("spd", "速")).Replace("flight", T("air", "飞")).Replace("shield", T("shd", "盾")).Replace("regen", T("reg", "回")).Replace("+", " ");
-            return head + "\n" + affix + " · " + T(Rog.Names[r.Rog], RogZh[r.Rog]);
+            return head + "\n" + affix + " · " + RogTitle(r.Rog);
         }
 
         /// <summary>造出来的是什么（认最大编号那台）。</summary>

@@ -54,7 +54,7 @@ namespace StarStaker.P0c
         /// <summary>服务器推来的好友提示：进消息栏；名单跟着变的重取一次。每帧在 Input 里取。</summary>
         void FriendNotices()
         {
-            if (arriveNote.Length > 0 && phase == Phase.Playing && core.Entity >= 0) { Notice(arriveNote, 8f); Feed(arriveNote); arriveNote = ""; }   // 飞到好友的最佳产区：落地后写一句到了哪（Unity 查看 r545）
+            if (arriveNote.Length > 0 && phase == Phase.Playing && core.Entity >= 0) { Notice(arriveNote, 8f); arriveNote = ""; }   // 飞到好友的最佳产区、自己的产区：落地后正中写一句到了哪（Unity 查看 r545）；消息栏不再写同一句（STN-R123.2：两条重复）
             if (core.Notices.Count == 0) return;
             bool reload = false;
             bool levelClosed = false;

@@ -5,12 +5,12 @@ using System.Linq;
 using StarStaker.Sim.Net;
 using Xunit;
 using Room = P0b.Sim.Tests.FortBuildNetTests.Room;
+using static StarStaker.Sim.Tests.FortPieces;
 
 namespace StarStaker.Sim.Tests
 {
     public class ZoneManageTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
         static readonly MatchRuleSet R = MatchRuleSet.Create("pve-zone");
         static readonly Terrain Ground = ZoneFort.Ground(R);
 
@@ -194,6 +194,45 @@ namespace StarStaker.Sim.Tests
             var match = VisitRoom(z, "pve-zone");
             Assert.False(match.Host.SwapZoneFort(placed.Result, null, 0));
             Assert.Throws<InvalidOperationException>(() => match.Host.Sim.SwapFortLayout(placed.Result, null));
+        }
+
+        // STN-R122.3“直接算成一个数”：收着车、有载具车间的产区，面板上的用电算上传送门——开局停到车位上的那一台绑在每间指挥室的传送门上。
+        // 和游历开局时模拟算的一样；没有车的和原来一样。产区的文字带上“cars N”一行，读回来一样
+        [Fact]
+        public void ThePanelPowerCountsThePortalsOfTheCarOnTheParkingSpaceLikeTheVisitDoes()
+        {
+            var e = new VehicleEditor(true) { Name = "cars" };
+            e.PlaceOnGround(Piece("energy facility"), 0f, 0f, 0f, 0f, 0f);
+            e.PlaceOnGround(Piece("energy facility"), 0f, 12f, 0f, 0f, 0f);
+            e.PlaceOnGround(Piece("vehicle workshop"), 14f, 0f, 0f, 0f, 0f);
+            e.PlaceOnGround(Piece("command room"), -12f, 0f, 0f, 0f, 0f);
+            e.PlaceOnGround(Piece("command room"), -12f, 14f, 0f, 0f, 0f);
+            Vec2 sp = Terrain.LandformSpawn(R.Landform, R.ArenaSize, R.TerrainSeed, R.Land);
+            var placed = ZoneFort.Place(new Blueprint { Name = "none", Parts = new BlueprintPart[0] }, e.ToBlueprint(), (float)Math.Round(sp.X), (float)Math.Round(sp.Z) + 30f, 0, true, R, Ground);
+            Assert.True(placed.Result != null && placed.Valid, string.Join("; ", placed.Problems));
+            var z = new ZoneState { Landform = R.Landform, Seed = R.TerrainSeed, Materials = new int[R.Materials.Length], RepairOwed = new float[R.Materials.Length], Layout = placed.Result, Slot = new ZoneId(ColonyWorld.PlanetIndex("Enceladus"), 57) };
+            float plain = ZoneSummary.Of(z, R).Demand;
+            z.Cars = 2;
+            var withCars = ZoneSummary.Of(z, R);
+            Assert.Equal(plain + 2 * R.Pve.Fort.Command.PortalPower, withCars.Demand, 3);   // 两间指挥室，各绑一台
+            // 游历开局：收着的两台进停车场，一台停到车位上——模拟算出来的用电和面板一样
+            var p = new MatchParams { Seed = 1, Landform = z.Landform, TerrainSeed = z.Seed, DynamicJoin = true, Tuning = new[] { "Pve.Fort.Layout=" + Forts.RegisterZone(z.Layout, ZoneState.Rules(z.Landform, z.Seed)) } };
+            var visit = MatchRuleSet.Create("zone-visit", p); var s = new Simulation(visit);
+            int buggy = visit.AddVehicleUnit(Vehicles.Blueprint("buggy")), crawler = visit.AddVehicleUnit(Vehicles.Blueprint("crawler"));
+            s.ParkKept(new[] { buggy, crawler }, 0, true);
+            for (int k = 0; k < 5; k++) s.Step();
+            Assert.Equal(withCars.Demand, s.PowerDemand, 3);
+            // 文字带着车数，读回来一样；没有车的不多那一行
+            var back = ZoneState.Parse(z.ToText());
+            Assert.Equal(2, back.Cars); Assert.Equal(withCars.Demand, ZoneSummary.Of(back, R).Demand, 3);
+            z.Cars = 0; Assert.DoesNotContain("\ncars ", z.ToText()); Assert.Equal(0, ZoneState.Parse(z.ToText()).Cars);
+            // STN-R123.1 用电实时更新：有房间开着时服务器带上那里此刻的电（live 一行），面板就用它；读回来一样
+            z.Cars = 2; z.Live = true; z.LiveSupply = 400f; z.LiveDemand = s.PowerDemand + 37.5f;
+            var live = ZoneState.Parse(z.ToText());
+            Assert.True(live.Live); Assert.Equal(2, live.Cars); Assert.Equal(400f, live.LiveSupply, 3); Assert.Equal(s.PowerDemand + 37.5f, live.LiveDemand, 3);
+            var liveSum = ZoneSummary.Of(live, R);
+            Assert.Equal(400f, liveSum.Supply, 3); Assert.Equal(s.PowerDemand + 37.5f, liveSum.Demand, 3);
+            z.Live = false; Assert.DoesNotContain("\nlive ", z.ToText()); Assert.False(ZoneState.Parse(z.ToText()).Live);
         }
     }
 }

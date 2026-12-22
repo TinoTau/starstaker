@@ -43,6 +43,8 @@ namespace StarStaker.P0c
             return true;
         }
 
+        const float SortieH = 36f;   // 每张模型图下面“出击”那一行多高
+
         void PickParked(int index)
         {
             int n = core.WriteBuildPickVehicle(sendBuf, index); NetSend(sendBuf, n);
@@ -134,12 +136,12 @@ namespace StarStaker.P0c
                 return;
             }
             int n = core.Garage.Length, cols = Mathf.Clamp(n, 1, 4), rows = Mathf.Max(1, (n + cols - 1) / cols);
-            float cw = ThumbW + 12f, ch = ThumbH + 12f;
+            float cw = ThumbW + 12f, ch = ThumbH + 12f + SortieH;
             var box = new Rect(w * 0.5f - (cols * cw + 40f) * 0.5f, h * 0.5f - (rows * ch + 100f) * 0.5f, cols * cw + 40f, rows * ch + 100f);
             if (n == 0) box = new Rect(w * 0.5f - 220f, h * 0.5f - 60f, 440f, 120f);
             Panel(box);
             GUI.Label(new Rect(box.x, box.y + 8f, box.width, 24f), n == 0 ? T("no vehicles in the parking (they are all out)", "停车场里没有车了（都开出去了）")
-                : T("parking: tap a vehicle", "停车场：点一台车"), inkCentre);
+                : T("parking: tap a vehicle to park it here, or SORTIE to send it straight out", "停车场：点车停到车位上；点“出击”直接开到外面"), inkCentre);
             for (int k = 0; k < n; k++)
             {
                 var bp = core.Rules.Units[core.Garage[k]].Vehicle;
@@ -147,6 +149,8 @@ namespace StarStaker.P0c
                 var cell = new Rect(box.x + 20f + (k % cols) * cw, box.y + 40f + (k / cols) * ch, ThumbW, ThumbH);
                 var pic = ThumbReady(core.Garage[k], bp);
                 if (pic != null ? GUI.Button(cell, pic, GUIStyle.none) : GUI.Button(cell, bp.Name)) { PickParked(k); return; }   // 图还没画好（或要重画）的那一帧先写名字
+                // 出击（STN-R99.4、R100）：不停到车位上，直接摆到车位外面；菜单不关，可以接着一台台出击
+                if (ClayButton(new Rect(cell.x, cell.yMax + 2f, cell.width, SortieH - 6f), T("SORTIE", "出击"), new Color(1f, 0.86f, 0.62f))) { int m = core.WriteBuildSortieVehicle(sendBuf, k); NetSend(sendBuf, m); return; }
             }
             if (GUI.Button(new Rect(box.x + box.width * 0.5f - 100f, box.yMax - 44f, 200f, 34f), T("close (G / Esc)", "关上（G 或 Esc）"))) parkingOpen = false;
         }

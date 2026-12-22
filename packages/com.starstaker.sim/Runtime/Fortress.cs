@@ -70,8 +70,8 @@ namespace StarStaker.Sim
             var stand = new System.Collections.Generic.List<Solid>(); var nav = new System.Collections.Generic.List<Solid>();
             for (int i = 0; i < Fort.Solids.Items.Length; i++)
             {
-                // 功能设施（指挥室 ARC-R370，其余 ARC-R358）：挡人的是它的壳（四面墙、屋顶，朝外一面留着大门）；寻路仍当它是实心的一块（土著进不去，不往里找路）
-                if (FortSolidStands(i, false)) { if (FortRoomOfPart[i] >= 0) stand.AddRange(FortRooms[FortRoomOfPart[i]].Shell); else stand.Add(Fort.Solids.Items[i]); }
+                // 功能设施（指挥室 ARC-R370，其余 ARC-R358）：挡人的是它的壳（四面墙、屋顶，朝外一面留着大门）和屋里的摆设（STN-R129）；寻路仍当它是实心的一块（土著进不去，不往里找路）
+                if (FortSolidStands(i, false)) { if (FortRoomOfPart[i] >= 0) { stand.AddRange(FortRooms[FortRoomOfPart[i]].Shell); stand.AddRange(FortRooms[FortRoomOfPart[i]].Blocks); } else stand.Add(Fort.Solids.Items[i]); }
                 if (FortSolidStands(i, true)) nav.Add(Fort.Solids.Items[i]);
             }
             Solids = new SolidSet(stand.ToArray()); NavSolids = new SolidSet(nav.ToArray());
@@ -88,7 +88,8 @@ namespace StarStaker.Sim
         public void PlaceFortress(Vec2 centre, FortRules f)
         {
             centre = new Vec2((float)Math.Round(centre.X), (float)Math.Round(centre.Z)); // 中心落在格子的交点上
-            int half = (int)f.HalfSize;
+            var bp = Blueprints.Fort(f);
+            int half = Math.Max((int)f.HalfSize, (int)Math.Ceiling(ZoneFort.Reach(bp) - 1e-3f));   // 玩家搭得比内置那一座大（STN-R126.1）：整平、清障碍按它占的那一块
             if (centre.X - half < 1 || centre.Z - half < 1 || centre.X + half > N - 1 || centre.Z + half > N - 1)
                 throw new InvalidOperationException("a fortress of half-size " + half + " m does not fit at (" + centre.X + ", " + centre.Z + ") on a " + Size + " m map");
             if (Solids != null) throw new InvalidOperationException("this terrain already has solids; a fortress and a solid level on the same map are not supported yet");
@@ -117,7 +118,7 @@ namespace StarStaker.Sim
                     if ((uint)(cx0 + dx) < (uint)N && (uint)(cz0 + dz) < (uint)N && (solid[c] == 1 || solid[c] == 3)) solid[c] = 0;
                 }
             Obstacles = ClipObstacles(Obstacles, cx0 - clear, cz0 - clear, cx0 + clear, cz0 + clear);
-            AdoptFort(Bake.Run(Blueprints.Fort(f), new Vec3(centre.X, FortBase, centre.Z)), f);
+            AdoptFort(Bake.Run(bp, new Vec3(centre.X, FortBase, centre.Z)), f);
         }
 
         /// <summary>

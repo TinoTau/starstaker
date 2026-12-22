@@ -9,6 +9,10 @@ namespace StarStaker.Sim
     /// <summary>一份堡垒蓝图能不能用、用电够不够（边搭边显示，存的时候再查一次）。</summary>
     public sealed class FortSpec
     {
+        /// <summary>单个堡垒最多几件零件（STN-R126.1“只要给单个堡垒限定部件数量上限就可以了”；数是占位）。产区里可以立好几座，不按这个数。</summary>
+        public const int MaxParts = 600;
+        /// <summary>零件离堡垒中心最远多少米：不是玩法上的限制，是摆在地图上装得下（峡谷里堡垒的中心离地图边最近约 204 米）。</summary>
+        public const float MaxHalf = 200f;
         public bool Valid;
         public readonly List<string> Problems = new List<string>();
         /// <summary>Problems 里“还缺东西”的那几条（没有能源设施、没有指挥室、电不够）：对局里一栋一栋当场建的时候不拦（FortBuild.cs），别处照旧算问题。</summary>
@@ -25,14 +29,14 @@ namespace StarStaker.Sim
 
         /// <summary>
         /// 规矩（ARC-R302“必须有一座能源设施，耗电不能超过发电，先不限制”；ARC-R352 必须有指挥室），再加上对局里放得下所需的几条（Claude 先定，见文档）：
-        /// 只能有外墙段、功能设施、攻击组件、门和机关（R301）；攻击组件、门和机关要粘在一栋建筑上（Bake）；都在堡垒的地块里（HalfSize 以内）；
+        /// 只能有外墙段、功能设施、攻击组件、门和机关（R301）；攻击组件、门和机关要粘在一栋建筑上（Bake）；不超过 MaxParts 件、离中心 MaxHalf 以内（STN-R126.1：原来的 48 米地块不限了）；
         /// 建筑不超过技术上的顶（Terrain.MaxFortBuildings，玩家实际碰不到，TPL-R25、R26）。
         /// </summary>
         /// <param name="findLevel">
         /// 按名字找建筑挂的内部关卡（内置的或玩家上传的）：给了就查“外墙挂横版、功能设施挂箱庭”（ARC-R14）和关卡在不在；不给（对局开局时）不查——存的时候查过了。
         /// </param>
         /// <param name="zone">
-        /// false：编辑器里搭的、存的那一份——原点是堡垒中心，零件都在 HalfSize 的地块里、不低于地面。
+        /// false：编辑器里搭的、存的那一份——原点是堡垒中心，零件离中心 MaxHalf 以内、不低于地面。
         /// true：落在产区里的那一份（ZoneFort，ARC-R314 至 R318）——坐标就是产区里的位置，零件都在产区里（离边 ZoneEdgeMargin 以上）、不碰进攻方落点（WLD-52）；
         /// 每栋按它脚下的地面放（R316），所以不查“不低于零”。
         /// </param>
@@ -58,12 +62,13 @@ namespace StarStaker.Sim
             }
             foreach (var u in baked.Units) if (u.InnerLevel != null) s.WithLevels++;
             if (zone) ZoneFort.CheckInZone(baked, rules, s.Problems);
-            // 地块：每一块都在中心 HalfSize 以内、不低于地面（对局里整平的就是这一块，ARC 现有的 PlaceFortress）
-            float half = f.HalfSize;
+            if (!zone && bp.Parts.Length > MaxParts) s.Problems.Add(bp.Parts.Length + " parts; one fortress holds at most " + MaxParts);
+            // 每一块都离中心 MaxHalf 以内、不低于地面（对局里整平的是它占的那一块，Terrain.PlaceFortress）
+            float half = MaxHalf;
             for (int i = 0; i < baked.Solids.Items.Length && !zone; i++)
             {
                 var b = baked.Solids.Items[i];
-                if (b.Min.X < -half - 1e-3f || b.Max.X > half + 1e-3f || b.Min.Z < -half - 1e-3f || b.Max.Z > half + 1e-3f) { s.Problems.Add("part " + i + " is outside the fortress plot (" + (half * 2f).ToString("0") + " m square around the centre)"); break; }
+                if (b.Min.X < -half - 1e-3f || b.Max.X > half + 1e-3f || b.Min.Z < -half - 1e-3f || b.Max.Z > half + 1e-3f) { s.Problems.Add("part " + i + " is too far from the fortress centre (at most " + half.ToString("0") + " m)"); break; }
                 if (b.Min.Y < -1e-3f) { s.Problems.Add("part " + i + " goes below the ground"); break; }
             }
             Furnishings.Check(bp, f.Command.WallThick, f.Command.Scale, s.Problems);   // 设施屋里的家具（ARC-R446）

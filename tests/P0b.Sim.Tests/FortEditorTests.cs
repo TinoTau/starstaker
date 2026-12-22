@@ -2,12 +2,12 @@
 // 与载具编辑器同一个编辑器（VehicleEditor）：这里把搭一座堡垒、验证、登记、开一局 PvE 的整个过程跑一遍。
 using System;
 using Xunit;
+using static StarStaker.Sim.Tests.FortPieces;
 
 namespace StarStaker.Sim.Tests
 {
     public class FortEditorTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
         static Vec3 V(float x, float y, float z) { return new Vec3(x, y, z); }
         static readonly MatchRuleSet Rules = MatchRuleSet.Create("pve-zone");
 
@@ -84,7 +84,7 @@ namespace StarStaker.Sim.Tests
         }
 
         [Fact]
-        public void FortressPartsMustBeFortressPartsAttachedAndInsideThePlot()
+        public void FortressPartsMustBeFortressPartsAttachedAndWhatLimitsAFortressIsItsNumberOfParts()
         {
             // 载具的零件（轮子）放不上堡垒
             var bp = SmallFort().ToBlueprint();
@@ -95,10 +95,19 @@ namespace StarStaker.Sim.Tests
             parts = new System.Collections.Generic.List<BlueprintPart>(bp.Parts);
             var laser = parts[2]; laser.Pos = V(laser.Pos.X, laser.Pos.Y + 5f, laser.Pos.Z); parts[2] = laser;
             Assert.Contains(FortSpec.Of(new Blueprint { Name = "x", Parts = parts.ToArray() }, Rules).Problems, p => p.Contains("not attached"));
-            // 出了堡垒的地块：不行
+            // 搭出原来的 48 米地块：行（STN-R126.1“让玩家搭出更大的堡垒，只要给单个堡垒限定部件数量上限就可以了”；原来断言不行）
             var e = SmallFort();
             e.PlaceOnGround(Piece("wall 4 m"), Rules.Pve.Fort.HalfSize + 3f, 0f, 0f, 0f, 0f);
-            Assert.Contains(e.FortSpec(Rules).Problems, p => p.Contains("outside the fortress plot"));
+            Assert.DoesNotContain(e.FortSpec(Rules).Problems, p => p.Contains("too far"));
+            // 地图上装不下的那么远：不行
+            e.PlaceOnGround(Piece("wall 4 m"), FortSpec.MaxHalf, 0f, 0f, 0f, 0f);
+            Assert.Contains(e.FortSpec(Rules).Problems, p => p.Contains("too far from the fortress centre"));
+            // 件数：正好 MaxParts 件行，多一件不行
+            e = SmallFort();
+            for (int k = e.Parts.Count; k < FortSpec.MaxParts; k++) e.PlaceOnGround(Piece("wall 8 m"), -80f + k % 20 * 8f, 20f + k / 20 * 4f, 0f, 0f, 0f);
+            Assert.DoesNotContain(e.FortSpec(Rules).Problems, p => p.Contains("holds at most"));
+            e.PlaceOnGround(Piece("wall 8 m"), 0f, -40f, 0f, 0f, 0f);
+            Assert.Contains(e.FortSpec(Rules).Problems, p => p.Contains("one fortress holds at most " + FortSpec.MaxParts));
             // 空的：不行
             Assert.False(new VehicleEditor(true).FortSpec(Rules).Valid);
         }

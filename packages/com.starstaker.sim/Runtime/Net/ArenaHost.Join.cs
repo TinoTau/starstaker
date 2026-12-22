@@ -97,7 +97,9 @@ namespace StarStaker.Sim.Net
             SendTo(s, w.N, nowMs);
             SendTerrain(s, nowMs);
             for (int u = baseUnits; u < Rules.Units.Length; u++) if (Rules.Units[u].Form == 0) SendVehicleDef(s, u, nowMs);   // 这一局里已经造过的载具单位（中途进来的人也要有，ARC-R250）；全开那一种形态由客户端跟着加
-            if (Rules.Pve.Build.Enabled ? Sim.FortLayout != null : fortSwapped) { SendFortLayout(s, nowMs, FortLayoutBytes()); SendBuildPace(nowMs, s); }   // 这一局里已经当场建了东西（中途进来的人也要有，TPL-R15）
+            if (Rules.Pve.Build.Enabled ? Sim.FortLayout != null : fortSwapped) { SendFortLayout(nowMs, s); SendBuildPace(nowMs, s); }   // 这一局里已经当场建了东西（中途进来的人也要有，TPL-R15）
+            SendFortPower(nowMs, s);  // 游历里的供电（STN-R119.2）
+            SendAllLoose(s, nowMs);   // 产区里还没粘在地上的建筑（STN-R126.2）
             SendGearDefs(s, nowMs);   // 此刻地上有的清单之外的装备（中途进来的人也要认得）
             SendNames(s, nowMs);      // 在场玩家的昵称
             SendGear(s, WearResult.Ok, "", true, nowMs); // 入场的玩家：仓库清单与此刻穿着的装备
@@ -138,6 +140,13 @@ namespace StarStaker.Sim.Net
         int baseUnits;   // 开局时规则集里有几种单位；之后加的都是对局里造的载具
 
         void SendTo(Session s, int len, double nowMs) { SendTo(s, len, nowMs, false); }
+
+        /// <summary>buf 里写好的这一条发给在场的每个人；only 不是 null 时只发给他（刚进来的人补发用同一段）。</summary>
+        void SendAll(int len, double nowMs, Session only = null)
+        {
+            if (only != null) SendTo(only, len, nowMs);
+            else for (int k = 0; k < sessionList.Count; k++) if (sessionList[k].Hello) SendTo(sessionList[k], len, nowMs);
+        }
 
         void SendTo(Session s, int len, double nowMs, bool unreliable)
         {
@@ -181,11 +190,11 @@ namespace StarStaker.Sim.Net
             long t1 = Stopwatch.GetTimestamp();
             for (int i = 0; i < controllers.Count; i++) controllers[i].Brain.Think(controllers[i].View, Sim);
             long t2 = Stopwatch.GetTimestamp();
-            tickEvents.Clear();
-            Sim.Step();
+            Sim.Step();   // tickEvents 里还有上一 tick 发完以后、这一步之前发生的（局外改供电计划 RestartPower、处理上行时发的）：跟这一步的一起发
             TrackGear(nowMs);
             TrackTrialKit(nowMs);
             SendBuildPace(nowMs);   // 在建的进度变了快慢（STN-R72）
+            SendFortPower(nowMs);   // 游历里的供电变了（STN-R119.2）
             StepTrades(nowMs);      // 面对面交易：走远了、对方不在了就关掉
             StepAssembly(nowMs);    // 拼装台：拼着的人走开了就不拼了；蓝图试验场里的人挑一个看
             SendNamesIfChanged(nowMs); SendNotices(nowMs);   // 在场的人或昵称变了：整张昵称表重发（ArenaHost.Names.cs）
@@ -233,6 +242,7 @@ namespace StarStaker.Sim.Net
                     s.Snapshots++;
                 }
             }
+            tickEvents.Clear();   // 发完了才清（Unity 第二十一次查看：局外改供电计划发的 PowerRestart 在下一步开头就被清掉，游历里看不到“重启中”）
             Pump(nowMs);
             TicksAi += t2 - t1; TicksSim += t3 - t2; TicksNet += (t1 - t0) + (Stopwatch.GetTimestamp() - t3);
         }

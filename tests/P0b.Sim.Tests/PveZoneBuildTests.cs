@@ -5,12 +5,12 @@ using System;
 using System.Linq;
 using Xunit;
 using FortBuildTests = P0b.Sim.Tests.FortBuildTests;
+using static StarStaker.Sim.Tests.FortPieces;
 
 namespace StarStaker.Sim.Tests
 {
     public class PveZoneBuildTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
         static readonly MatchRuleSet R = MatchRuleSet.Create("pve-zone");
 
         /// <summary>地主存在产区上的一座：一段墙、能源设施、机器人车间、指挥室。</summary>

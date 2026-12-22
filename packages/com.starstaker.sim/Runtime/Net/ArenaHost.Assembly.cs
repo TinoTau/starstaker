@@ -3,7 +3,7 @@
 // 每一步——拼上一件、拆一件、整份换、清空——收下就存回服务器（DraftSave），手上拿着的那一件转了、挪了只发不存；每一步都把台子上此刻的样子发给他自己和看着他的人（SAssembly）。
 // 旁观（STN-R61、R85.3）：在蓝图试验场里（车间门口：离那一块 20 米以内）、自己没在拼的人，每人只看一个正在拼的人——好友优先，都是好友随机一个好友；没有好友在拼，随机一个正在拼的人；没人拼就空着。
 // 看着的那个人还在拼就一直看他；他不拼了、走了，换一个；看着的不是好友、而有好友开始拼了，换成好友。
-// 拼和保存都不收素材（STN-R86.3）：这里不碰仓库。游历里随地拼的（STN-R93）合规了“上车开走”，这时才按价钱表一次扣（Board → Simulation.BuildVehicleHere）。
+// 拼和保存都不收素材（STN-R86.3）：这里不碰仓库；例外是产区里现场拼的建筑，拼一件收一件（STN-R126.3 第 10 条，ArenaHost.Loose.cs）。游历里随地拼的（STN-R93）合规了“上车开走”，这时才按价钱表一次扣（Board → Simulation.BuildVehicleHere）。
 using System;
 using System.Collections.Generic;
 
@@ -20,7 +20,7 @@ namespace StarStaker.Sim.Net
         public static BlueprintPart ReadPart(ref R r)
         {
             int cls = r.U8(), kind = r.U8(), veh = r.U8();
-            if (cls > (int)PartClass.Door || kind > (int)FacilityKind.BlackMarket || veh > (int)VehicleKind.Swing) throw new ProtocolException("a part names class " + cls + ", facility " + kind + ", vehicle part " + veh);
+            if (cls > (int)PartClass.Door || kind > (int)FacilityKind.BlackMarket || veh > (int)VehicleKind.Core) throw new ProtocolException("a part names class " + cls + ", facility " + kind + ", vehicle part " + veh);
             var p = new BlueprintPart { Class = (PartClass)cls, Kind = (FacilityKind)kind, Vehicle = (VehicleKind)veh, Group = -1 };
             p.Pos = new Vec3(r.F32(), r.F32(), r.F32()); p.Half = new Vec3(r.F32(), r.F32(), r.F32());
             p.Yaw = r.F32(); p.Pitch = r.F32(); p.Roll = r.F32(); p.Travel = r.F32();
@@ -45,53 +45,61 @@ namespace StarStaker.Sim.Net
         public Func<string, string, bool> AreFriends;
         readonly Random asmRng = new Random(1);
 
-
         void ReceiveAssembly(Session s, ref R r, double nowMs)
         {
             int action = r.U8();
             if (action == Proto.AsmOpen)
             {
                 int kind = r.U8(); r.Done();
-                if (kind != (int)AssemblyKind.Vehicle) throw new ProtocolException("assembly of kind " + kind + " does not exist yet");
-                AssemblySpot spot = AssemblyPad.Lab;
+                if (kind >= AssemblyDraft.Kinds) throw new ProtocolException("assembly of kind " + kind + " does not exist yet");
+                AssemblySpot spot = AssemblyPad.Lab; LooseFort site = null; bool field = AssemblyPad.Field(Rules);
                 string why = !AssemblyPad.Possible(Rules) ? "there is no assembly pad here"
                     : s.Entity < 0 || !Sim.E[s.Entity].Alive ? "you are not here"
-                    : AssemblyPad.Field(Rules) ? (Sim.Driving != null && Sim.SlotOf[s.Entity] >= 0 && Sim.Driving[Sim.SlotOf[s.Entity]] >= 0 ? "get out of the vehicle first" : AssemblyPad.Here(Sim.Terrain, Sim.E[s.Entity].M.Pos, Sim.E[s.Entity].M.Facing, out spot))   // 游历里：脚前那一块（STN-R93）
-                    : !spot.Near(Sim.E[s.Entity].M.Pos, StationProps.Reach) ? "walk up to the assembly pad in the middle of the blueprint proving ground" : null;
+                    : field && kind == (int)AssemblyKind.Fort ? OpenLoose(s, out site)   // 产区里现场拼建筑（STN-R126.2，ArenaHost.Loose.cs）
+                    : field ? (Sim.IsDriving(s.Entity) ? "get out of the vehicle first" : AssemblyPad.Here(Sim.Terrain, Sim.E[s.Entity].M.Pos, Sim.E[s.Entity].M.Facing, out spot))   // 游历里：脚前那一块（STN-R93）
+                    : !spot.Near(Sim.E[s.Entity].M.Pos, s.Assembling ? AssemblyPad.KeepReach : StationProps.Reach) ? "walk up to the assembly pad in the middle of the blueprint proving ground" : null;
                 if (why != null) { SendAssembly(s, nowMs, why); return; }
-                if (s.Draft == null || s.Draft.Kind != (AssemblyKind)kind)
+                if (s.Loose != site) LetGo(s, nowMs);
+                if (site != null) { s.Loose = site; site.User = s.Id; s.Draft = site.Draft; spot = site.Spot; }   // 现场拼的那一座就是草稿：不从自己存的那一份开始，也不存进去
+                else if ((s.Draft = s.Drafts[kind]) == null)
                 {
-                    s.Draft = new AssemblyDraft((AssemblyKind)kind);
-                    string text = DraftLoad != null && s.Key != null ? DraftLoad(s.Key, s.Draft.Kind) : null;
-                    if (text != null && s.Draft.Set(text) != null) s.Draft.Parts.Clear();   // 存着的读不了（规矩改过）：从空的拼起
+                    s.Draft = s.Drafts[kind] = new AssemblyDraft((AssemblyKind)kind);
+                    string text = DraftLoad != null && s.Key != null ? Fetch("loading the draft", () => DraftLoad(s.Key, s.Draft.Kind)) : null;
+                    if (text != null) s.Draft.Set(text);   // 存着的读不了（规矩改过）：什么都不变，从空的拼起
                 }
                 s.Assembling = true; s.Watching = -1; s.Draft.Held = false; s.AsmAt = spot;
-                AssemblyChanged(s, nowMs, "");
+                AssemblyChanged(s, nowMs);
                 return;
             }
             if (action == Proto.AsmClose) { r.Done(); StopAssembling(s, nowMs, ""); return; }
             if (action == Proto.AsmBoard) { r.Done(); if (s.Assembling) Board(s, nowMs); return; }
-            string note;
+            if (action >= Proto.AsmLift && action <= Proto.AsmGlue) { ReceiveLoose(s, action, ref r, nowMs); return; }   // 抬起整体、挪、放下、粘到地上（ArenaHost.Loose.cs）
+            Func<string> step;   // 这一步怎么改草稿：不收返回原因
             switch (action)
             {
-                case Proto.AsmAdd: { int at = r.U16(); var p = Proto.ReadPart(ref r); r.Done(); if (!s.Assembling) return; note = s.Draft.Add(at, p); if (note == null) s.Draft.Held = false; break; }
-                case Proto.AsmRemove: { int at = r.U16(); r.Done(); if (!s.Assembling) return; note = s.Draft.Remove(at); break; }
-                case Proto.AsmClear: { r.Done(); if (!s.Assembling) return; s.Draft.Parts.Clear(); note = null; break; }
-                case Proto.AsmSet: { string text = r.Text(); r.Done(); if (!s.Assembling) return; note = s.Draft.Set(text); break; }
-                case Proto.AsmHold:
-                {
-                    bool has = r.U8() != 0; var p = has ? Proto.ReadPart(ref r) : new BlueprintPart(); r.Done();
-                    if (!s.Assembling) return;
-                    if (has && s.Draft.PartProblem(p) != null) has = false;   // 拿着的不是目录里的、或者离台子太远：旁观的人看不到它（不算错）
-                    if (has == s.Draft.Held && (!has || Same(p, s.Draft.HeldPart))) return;
-                    s.Draft.Held = has; s.Draft.HeldPart = p;
-                    AssemblyChanged(s, nowMs, null, false);
-                    return;
-                }
+                case Proto.AsmAdd: { int at = r.U16(); var p = Proto.ReadPart(ref r); step = () => s.Draft.Add(at, p); break; }
+                case Proto.AsmRemove: { int at = r.U16(); step = () => s.Draft.Remove(at); break; }
+                case Proto.AsmClear: step = () => { s.Draft.Clear(); return null; }; break;
+                case Proto.AsmSet: { string text = r.Text(); step = () => s.Draft.Set(text); break; }
+                case Proto.AsmExtras: { string text = r.Text(); step = () => s.Draft.SetExtras(text); break; }
+                case Proto.AsmHold: { bool has = r.U8() != 0; var p = has ? Proto.ReadPart(ref r) : new BlueprintPart(); r.Done(); if (s.Assembling) Hold(s, has, p, nowMs); return; }
                 default: throw new ProtocolException("assembly message names action " + action);
             }
+            r.Done();
+            if (!s.Assembling) return;
+            string note = AssemblyStep(s, step);
             if (note != null) { SendAssembly(s, nowMs, note); return; }   // 不收：什么都没变，只告诉他为什么
-            AssemblyChanged(s, nowMs, "", true);
+            if (action == Proto.AsmAdd) s.Draft.Held = false;
+            AssemblyChanged(s, nowMs);
+        }
+
+        /// <summary>s 手上拿着的换了、挪了、放下了（has 是假）。拿着的不是目录里的、或者离台子太远：旁观的人看不到它（不算错）。</summary>
+        void Hold(Session s, bool has, BlueprintPart p, double nowMs)
+        {
+            if (has && s.Draft.PartProblem(p) != null) has = false;
+            if (has == s.Draft.Held && (!has || Same(p, s.Draft.HeldPart))) return;
+            s.Draft.Held = has; s.Draft.HeldPart = p;
+            HeldChanged(s, nowMs);
         }
 
         static bool Same(BlueprintPart a, BlueprintPart b)
@@ -100,11 +108,24 @@ namespace StarStaker.Sim.Net
                 && a.Yaw == b.Yaw && a.Pitch == b.Pitch && a.Roll == b.Roll && a.Travel == b.Travel;
         }
 
-        /// <summary>s 的草稿变了：要存的存回服务器；发给他自己和看着他的人。</summary>
-        void AssemblyChanged(Session s, double nowMs, string note, bool save = true)
+        /// <summary>s 手上那一件挪了、转了、放下了：只把它发给看着他的人（建筑一份几百件，每挪一下重发整份太重），不存。他自己手上的他自己知道。</summary>
+        void HeldChanged(Session s, double nowMs)
         {
-            if (save && DraftSave != null && s.Key != null) DraftSave(s.Key, s.Draft.Kind, s.Draft.ToText());
-            SendAssembly(s, nowMs, note);
+            for (int k = 0; k < sessionList.Count; k++)
+            {
+                if (sessionList[k].Watching != s.Id) continue;
+                var w = new W(buf);
+                w.U8(Proto.SAssemblyHeld); w.U8(s.Draft.Held ? 1 : 0); if (s.Draft.Held) Proto.WritePart(ref w, s.Draft.HeldPart);
+                SendTo(sessionList[k], w.N, nowMs);
+            }
+        }
+
+        /// <summary>s 的草稿变了（零件、关卡、家具，或者换了一种来拼）：要存的存回服务器；发给他自己和看着他的人。</summary>
+        void AssemblyChanged(Session s, double nowMs)
+        {
+            if (s.Loose != null) SendLoose(s.Loose, nowMs, true);   // 产区里现场拼的：在场的人都看得到；不是自己存着的那份草稿，不存
+            else if (DraftSave != null && s.Key != null) { string text = s.Draft.ToText(); Tell("saving the draft", () => DraftSave(s.Key, s.Draft.Kind, text)); }
+            SendAssembly(s, nowMs, "");
             for (int k = 0; k < sessionList.Count; k++) if (sessionList[k].Watching == s.Id) SendAssembly(sessionList[k], nowMs, "");
         }
 
@@ -112,6 +133,7 @@ namespace StarStaker.Sim.Net
         {
             if (!s.Assembling) return;
             s.Assembling = false; if (s.Draft != null) s.Draft.Held = false;
+            LetGo(s, nowMs);
             SendAssembly(s, nowMs, note);
             // 看着他的人：下一步重新挑（StepAssembly）
         }
@@ -120,6 +142,7 @@ namespace StarStaker.Sim.Net
         void StepAssembly(double nowMs)
         {
             if (!AssemblyPad.Possible(Rules)) return;
+            StepLoose(nowMs);
             for (int k = 0; k < sessionList.Count; k++)
             {
                 var s = sessionList[k];
@@ -159,29 +182,40 @@ namespace StarStaker.Sim.Net
         {
             if (AreFriends == null || s.Key == null || c.Key == null) return false;
             bool yes;
-            if (!s.FriendOf.TryGetValue(c.Key, out yes)) { yes = AreFriends(s.Key, c.Key); s.FriendOf[c.Key] = yes; }
+            if (!s.FriendOf.TryGetValue(c.Key, out yes)) { yes = AskYes("asking about friends", () => AreFriends(s.Key, c.Key)); s.FriendOf[c.Key] = yes; }
             return yes;
         }
 
         /// <summary>
         /// “上车开走”（STN-R93.3“拼上驾驶座就能开”）：游历里拼的、合规了的：就在拼的那一块变成一辆真车、人坐进去（Simulation.BuildVehicleHere，素材这时一次扣，STN-R93.2），
-        /// 然后不拼了（草稿还在，接着改再拼一辆）。蓝图试验场不行（那里去试验台试开）。
+        /// 然后不拼了（草稿还在，接着改再拼一辆）。蓝图试验场不行（那里去试验台试开）。只装核心的无人车（STN-R111）：“造出来”就停在那里，人不上车。
         /// </summary>
         void Board(Session s, double nowMs)
         {
             if (s.AsmAt.Lab) { SendAssembly(s, nowMs, "drive it at the test rig at the far end of the room"); return; }
+            if (s.Loose != null) { SendAssembly(s, nowMs, "glue a building to the ground instead"); return; }
             var bp = s.Draft.Editor(AssemblyDraft.DraftName).ToBlueprint();
             var spec = VehicleSpec.Of(bp, Rules.Vehicles);
             if (!spec.Valid) { SendAssembly(s, nowMs, spec.Problems[0]); return; }
-            int unit = VehicleUnitFor(bp, nowMs);
-            string why = unit < 0 ? "this match has too many kinds of vehicles already" : Sim.FieldCarProblem(s.Entity, unit, s.AsmAt.Centre);
+            // 先查、再扣素材、扣成了才登记成这一局的一种车（审查 12-22 B2：原来先登记，素材不够的人反复点能把这一局的车种名额占满）
+            string why = !VehicleDesignFits(bp) ? TooManyDesigns : Sim.FieldCarProblem(s.Entity, spec.Radius, s.AsmAt.Centre);
             // 素材：服务器从他自己的仓库一次扣（STN-R93.2；游历不带仓库进来）。不给（测试、单机）就造不了
-            if (why == null) why = FieldCarPay == null || s.Key == null ? "this server keeps no warehouses" : FieldCarPay(s.Key, Rules.VehicleCost(bp, true));
+            if (why == null) why = FieldCarPay == null || s.Key == null ? "this server keeps no warehouses" : Ask("taking the materials", () => FieldCarPay(s.Key, Rules.VehicleCost(bp, true)));
             if (why != null) { SendAssembly(s, nowMs, why); return; }
+            int unit = VehicleUnitFor(bp, nowMs);   // 上面查过放得下：一定成
             float facing = (float)Math.Atan2(s.AsmAt.Centre.Z - Sim.E[s.Entity].M.Pos.Z, s.AsmAt.Centre.X - Sim.E[s.Entity].M.Pos.X);   // 车头朝人对着它的方向（往前开就是离开人）
             Sim.BuildVehicleHere(s.Entity, unit, s.AsmAt.Centre, facing);
-            if (FieldCarKept != null) FieldCarKept(Rules.Units[unit].Vehicle.ToText());   // 存进这个产区的停车场（STN-R94.1；在别人产区拼的归地主）
-            StopAssembling(s, nowMs, "you are driving what you assembled");
+            if (FieldCarKept != null) { string kept = Rules.Units[unit].Vehicle.ToText(); Tell("keeping the car in the parking", () => FieldCarKept(kept)); }   // 存进这个产区的停车场（STN-R94.1；在别人产区拼的归地主）
+            StopAssembling(s, nowMs, spec.Unmanned ? "it is made: nobody drives it, it waits here for your orders" : "you are driving what you assembled");   // 无人车（STN-R111）：停在这里，人不上车
+        }
+
+        const string TooManyDesigns = "this match has too many kinds of vehicles already";
+        /// <summary>这一份蓝图这一局放得下：已经登记过，或者种数还没到上限（VehicleRules.MaxDesigns）。</summary>
+        bool VehicleDesignFits(Blueprint bp)
+        {
+            string cid = bp.ContentId(); int designs = 0;
+            foreach (var u in Rules.Units) if (u.Vehicle != null && u.Form == 0) { if (u.Vehicle.ContentId() == cid) return true; designs++; }
+            return designs < Rules.Vehicles.MaxDesigns;
         }
 
         /// <summary>
@@ -190,9 +224,7 @@ namespace StarStaker.Sim.Net
         /// </summary>
         int VehicleUnitFor(Blueprint bp, double nowMs)
         {
-            string cid = bp.ContentId(); int designs = 0; bool known = false;
-            foreach (var u in Rules.Units) if (u.Vehicle != null && u.Form == 0) { designs++; if (u.Vehicle.ContentId() == cid) known = true; }
-            if (!known && designs >= Rules.Vehicles.MaxDesigns) return -1;
+            if (!VehicleDesignFits(bp)) return -1;
             int before = Rules.Units.Length;
             int unit = Rules.AddVehicleUnit(bp);
             if (unit >= before) for (int k = 0; k < sessionList.Count; k++) SendVehicleDef(sessionList[k], unit, nowMs);
@@ -215,6 +247,7 @@ namespace StarStaker.Sim.Net
                 w.U8((int)d.Kind); w.U16(d.Parts.Count);
                 foreach (var p in d.Parts) Proto.WritePart(ref w, p);
                 w.U8(d.Held ? 1 : 0); if (d.Held) Proto.WritePart(ref w, d.HeldPart);
+                if (d.Kind == AssemblyKind.Fort) w.Text(d.ExtrasText());
             }
             SendTo(s, w.N, nowMs);
         }

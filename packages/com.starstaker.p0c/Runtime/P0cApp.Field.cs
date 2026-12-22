@@ -71,7 +71,7 @@ namespace StarStaker.P0c
             view.DrawIn(view.Room);
             if (ZonePvpMatch && g.SpawnPoints != null && g.SpawnPoints.Length > 1)
                 for (int k = 0; k < g.SpawnPoints.Length; k++)   // 己方的出生点：地上一个标记，选中的那个更亮（占位的画法）
-                    view.DrawMarker(new Vector3(g.SpawnPoints[k].X, GroundY(g.SpawnPoints[k].X, g.SpawnPoints[k].Z), g.SpawnPoints[k].Z), k == g.SpawnChoice ? new Color(0.4f, 1f, 0.5f) : new Color(0.8f, 0.8f, 0.8f), k == g.SpawnChoice ? 1.2f : 0.8f);
+                    view.DrawMarker(new Vector3(g.SpawnPoints[k].X, GroundY(g.SpawnPoints[k].X, g.SpawnPoints[k].Z), g.SpawnPoints[k].Z), k == g.SpawnChoice ? new Color(0.4f, 1f, 0.5f) : ClayOff, k == g.SpawnChoice ? 1.2f : 0.8f);
             if (SquadMatch && core.Terrain != null)   // 小队：旗在哪是场地定的（Terrain.FlagSpot），谁在占随复活点那一段下发
             {
                 // 中场的旗（SQD-04）：一根柱子和一个标记，谁在占就是谁的颜色，没人占或双方都在是白的。占位的画法

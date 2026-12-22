@@ -16,6 +16,12 @@ namespace StarStaker.Sim
         {
             get { float l = Len; return l > 1e-6f ? new Vec2(X / l, Z / l) : new Vec2(0, 0); }
         }
+        /// <summary>转 rad 弧度（从 +x 往 +z 转，和朝向 Facing 同一个方向）：自己坐标里的 (前, 左) 换到场地里就是 Turned(朝向)，换回去是 Turned(-朝向)。</summary>
+        public Vec2 Turned(float rad)
+        {
+            float c = (float)Math.Cos(rad), s = (float)Math.Sin(rad);
+            return new Vec2(X * c - Z * s, X * s + Z * c);
+        }
         public static float DistSq(Vec2 a, Vec2 b) { float dx = a.X - b.X, dz = a.Z - b.Z; return dx * dx + dz * dz; }
         public static float Dot(Vec2 a, Vec2 b) { return a.X * b.X + a.Z * b.Z; }
     }

@@ -141,12 +141,12 @@ namespace StarStaker.Sim.Net
                 }
                 case Proto.CRobotOrder:
                 {
-                    // 机器人的五种指令（GDD-06-R012.1）。己方参战玩家都能下（R012.2），以服务器最后收到的为准；机器人是不是己方的由模拟判
+                    // 机器人的五种指令（GDD-06-R012.1）和四种阵型（STN-R97.2，Formations.cs：目标是队长）。己方参战玩家都能下（R012.2），以服务器最后收到的为准；机器人是不是己方的由模拟判
                     int kind = r.U8(), count = r.U8();
                     for (int k = 0; k < count; k++) orderIds[k] = r.U16();
                     float x = r.F32(), z = r.F32(); int target = r.U16() - 1;
                     r.Done();
-                    if (kind > (int)RobotOrderKind.Repair) throw new ProtocolException("robot order kind " + kind + " does not exist");
+                    if (kind > (int)RobotOrderKind.Ring) throw new ProtocolException("robot order kind " + kind + " does not exist");
                     if (float.IsNaN(x) || float.IsNaN(z)) throw new ProtocolException("robot order carries a NaN position");
                     if (s.Entity < 0) return;
                     var at = new Vec2(x, z);
@@ -159,7 +159,7 @@ namespace StarStaker.Sim.Net
                 case Proto.CAssembly: ReceiveAssembly(s, ref r, nowMs); break;
                 case Proto.CBuildVehicle:
                 {
-                    // 对局里造载具（ARC-R250）：按编号向宿主要蓝图（服务器存的，VehicleSource），加成这一局的一个单位（新的就把蓝图发给所有人），再让模拟去造
+                    // 对局里造载具（ARC-R250）：按编号向宿主要蓝图（服务器存的，VehicleSource），加成这一局的一个单位（新的就把蓝图发给所有人），再让模拟去造；
                     string id = r.Text();
                     r.Done();
                     if (s.Entity < 0) return;

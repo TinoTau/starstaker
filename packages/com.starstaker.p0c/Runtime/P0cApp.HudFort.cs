@@ -16,7 +16,7 @@ namespace StarStaker.P0c
         float topColumnBottom = 12f;
 
         /// <summary>右边那一列功能键的左边沿（界面坐标）；没有功能键是 w。</summary>
-        float KeysLeft(float w) { return FriendsKeyShown || BagKeyShown || AccountKeyShown ? GearRect.x / Mathf.Max(1f, Screen.height / 720f) - 8f : w; }
+        float KeysLeft(float w) { return FriendsKeyShown || BagKeyShown || AccountKeyShown ? GearRect.x / GuiScale - 8f : w; }
 
         struct FortCell { public string Tag, Short; public float Fill; public Color Colour; public bool Urgent; public int Span; }   // Short：格子窄时下面写的一个字（种类）；Span：占几格宽（外墙那一格占 5 格，Unity 查看 r573：3 格时“外墙 20/20”压到右边的格子）
         sealed class WallGroup { public int Count, Standing, Building, Unpowered, Infiltrated, Off; public float Sum; }

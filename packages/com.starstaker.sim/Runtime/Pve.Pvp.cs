@@ -84,13 +84,13 @@ namespace StarStaker.Sim
             Emit(MatchEventType.Showdown, 0, 0, Terrain.ShipLanding);
         }
 
+        /// <summary>决战还剩几个 tick（到点算守方赢、双船平局，TPL-R99、R125）；还没进决战、不是坐船来打的 PvP 是 0。下发给客户端（不再各自拿本机的钟估）。</summary>
+        public int ShowdownTicksLeft { get { return Showdown && Rules.Pve.Pvp ? Math.Max(0, MatchTotalTicks + Ticks(Rules.Pve.PvpShowdownSec) - MatchTick) : 0; } }
+
         /// <summary>
         /// 胜负每一步判一次（StepPve 的末尾，判的是上一步打完以后的局面）。守方够条件的先判，所以同一步里双方都够条件是守方赢（TPL-R11 第 4 条）；
         /// 船被打掉在 PveDeath 里当场结束，比这里更早，同一步里外墙也全毁了仍是守方赢。
         /// </summary>
-        /// <summary>决战还剩几个 tick（到点算守方赢、双船平局，TPL-R99、R125）；还没进决战、不是坐船来打的 PvP 是 0。下发给客户端（不再各自拿本机的钟估）。</summary>
-        public int ShowdownTicksLeft { get { return Showdown && Rules.Pve.Pvp ? Math.Max(0, MatchTotalTicks + Ticks(Rules.Pve.PvpShowdownSec) - MatchTick) : 0; } }
-
         void PvpVerdict()
         {
             var p = Rules.Pve;

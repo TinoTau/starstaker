@@ -366,7 +366,7 @@ namespace P0b.Sim.Tests
         [Fact]
         public void EachPlacementReplacesTheMatchsOneRegisteredLayout()
         {
-            var room = Open(60, 0);
+            var room = Open(60, 0, new ZoneId(0, 5));   // 用一号别的测试都不用的产区：登记名里只有哪一号，几个测试类并行时会互相顶掉（r613 整套跑时遇到）
             var a = room.Connect(Me, out int ida); room.Connect(Other, out int idb);
             room.Run(0.3);
             PlaceWall(room, a, ida);

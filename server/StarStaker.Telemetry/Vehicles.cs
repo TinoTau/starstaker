@@ -185,6 +185,30 @@ namespace StarStaker.Telemetry
                 }
         }
 
+        /// <summary>规矩改了，把存着的蓝图和草稿改过来（启动时）：change 给原来的文本、回新的；不变就不写，读不了的（FormatException）跳过、原样留着。返回改了几份。编号、名字、时间不动。</summary>
+        public int Rewrite(Func<string, string> change)
+        {
+            int n = 0;
+            lock (gate)
+                foreach (var t in new[] { new[] { "vehicles", "id" }, new[] { "drafts", "owner" } })
+                {
+                    var rows = new List<string[]>();
+                    using (var c = db.CreateCommand()) { c.CommandText = "SELECT " + t[1] + ", blueprint FROM " + t[0]; using (var r = c.ExecuteReader()) while (r.Read()) rows.Add(new[] { r.GetString(0), r.GetString(1) }); }
+                    foreach (var row in rows)
+                    {
+                        string now;
+                        try { now = change(row[1]); } catch (FormatException) { continue; }
+                        if (now == row[1]) continue;
+                        using (var c = db.CreateCommand())
+                        {
+                            c.CommandText = "UPDATE " + t[0] + " SET blueprint = $b WHERE " + t[1] + " = $k";
+                            c.Parameters.AddWithValue("$b", now); c.Parameters.AddWithValue("$k", row[0]); c.ExecuteNonQuery(); n++;
+                        }
+                    }
+                }
+            return n;
+        }
+
         public void Dispose() { db.Dispose(); }
     }
 }

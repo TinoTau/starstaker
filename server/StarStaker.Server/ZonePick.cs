@@ -70,8 +70,8 @@ static partial class Program
                 var per = ZoneRepair.PerBuilding(z.Layout, z.Health);
                 if (per != null) zp.Sets.Add("Pve.Fort.StartHealth=" + ZoneRepair.ListText(per));
             }
-            // 地主的供电计划带进对局（STN-R67 第 3 步）：哪几栋关着、断电的先后。游历里不供电，不带
-            if ((pve || pvp) && z.Layout.Parts.Length > 0 && !string.IsNullOrEmpty(z.Power)) zp.Sets.Add("Pve.Fort.PowerPlan=" + z.Power);
+            // 地主的供电计划带进对局和游历（STN-R67 第 3 步：哪几栋关着、断电的先后；STN-R119.2 游历也供电）
+            if ((pve || pvp || visit) && z.Layout.Parts.Length > 0 && !string.IsNullOrEmpty(z.Power)) zp.Sets.Add("Pve.Fort.PowerPlan=" + z.Power);
             // 游历、守自己产区的 PvE：还在建的照存着的进度接着建（没人在场的时候时间也照走）。产区 PvP 开打时在建的按建成算（PvP 没有仓库、不能建造，TPL-R34）
             if ((visit || pve) && z.Building) zp.Building = z;
             // PvE：仓库带进对局是每个人进场时带自己的（ArenaHost.BringWarehouse，TPL-R34、R35），不再按产区另带一份维修素材

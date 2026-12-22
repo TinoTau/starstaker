@@ -8,29 +8,39 @@ using System.Collections.Generic;
 namespace StarStaker.Sim
 {
     /// <summary>拼的是哪一种蓝图（STN-R85.1：先载具，之后建筑，最后横版关卡）。</summary>
-    public enum AssemblyKind : byte { Vehicle = 0 }
+    public enum AssemblyKind : byte { Vehicle = 0, Fort = 1 }
 
     /// <summary>一个人正在拼的那一份（草稿）：零件按拼上去的先后；手上拿着的那一件（旁观的人也看得到它转成什么样）。</summary>
     public sealed class AssemblyDraft
     {
-        public const int MaxParts = 200;       // 一份草稿最多几件（占位）
-        public const float MaxReach = 10f;     // 零件离台面正中最远多少米（占位：载具没有这么大）
-        public const int MaxTextChars = 40000; // 草稿的文本最长多少（存服务器、整份换的时候查）
+        public const int Kinds = 2;            // AssemblyKind 有几种
+        public const int MaxParts = 200;       // 一份载具草稿最多几件（占位）；建筑是 FortSpec.MaxParts（STN-R126.1）
+        public const float MaxReach = 10f;     // 载具的零件离台面正中最远多少米（占位：载具没有这么大）；建筑是 FortSpec.MaxHalf
+        public const int MaxTextChars = 48 * 1024; // 一份蓝图的文本最长多少：草稿、服务器收上传是同一个数（占位：600 件零件；整份发给客户端时一条消息装得下）
         public const string DraftName = "draft";
 
         public readonly AssemblyKind Kind;
-        public readonly List<BlueprintPart> Parts = new List<BlueprintPart>();
+        /// <summary>零件、挂的内部关卡、屋里的家具都在这一份编辑器里：拆一件时跟着改编号是它做的（VehicleEditor.Remove），不另写。</summary>
+        readonly VehicleEditor ed;
+        public List<BlueprintPart> Parts { get { return ed.Parts; } }
+        /// <summary>建筑：哪几栋挂了内部关卡（ARC-R203、R211）、设施屋里摆的家具（ARC-R445、R446）。载具两样都是空的。</summary>
+        public List<BuildingLevel> Inner { get { return ed.Inner; } }
+        public List<Furnishing> Furniture { get { return ed.Furniture; } }
+        /// <summary>这一种最多几件、零件离台面正中最远多少米。</summary>
+        public int Limit { get { return LimitOf(Kind); } }
+        public static int LimitOf(AssemblyKind kind) { return kind == AssemblyKind.Fort ? FortSpec.MaxParts : MaxParts; }
+        float Reach { get { return Kind == AssemblyKind.Fort ? FortSpec.MaxHalf : MaxReach; } }
         /// <summary>手上拿着一件（Held）时它此刻的样子：粘得上的话是会粘成的样子，粘不上是悬在手上的样子。不存服务器。</summary>
         public bool Held; public BlueprintPart HeldPart;
 
-        public AssemblyDraft(AssemblyKind kind) { Kind = kind; }
+        public AssemblyDraft(AssemblyKind kind) { Kind = kind; ed = new VehicleEditor(kind == AssemblyKind.Fort) { Name = DraftName }; }
 
         /// <summary>这一件能不能进这份草稿：数都是正常的数、离台面正中不太远、是零件目录里的一种（尺寸对、机构的行程在范围里，ARC-R248）。能返回 null。</summary>
         public string PartProblem(BlueprintPart p)
         {
             foreach (float v in new[] { p.Pos.X, p.Pos.Y, p.Pos.Z, p.Half.X, p.Half.Y, p.Half.Z, p.Yaw, p.Pitch, p.Roll, p.Travel })
                 if (float.IsNaN(v) || float.IsInfinity(v)) return "a part with a broken number";
-            if (Math.Abs(p.Pos.X) > MaxReach || Math.Abs(p.Pos.Z) > MaxReach || p.Pos.Y < -1f || p.Pos.Y > 2f * MaxReach) return "too far from the middle of the assembly pad";
+            if (Math.Abs(p.Pos.X) > Reach || Math.Abs(p.Pos.Z) > Reach || p.Pos.Y < -1f || p.Pos.Y > 2f * Reach) return "too far from the middle of the assembly pad";
             var bad = VehicleEditor.CatalogueProblems(new Blueprint { Name = DraftName, Parts = new[] { p } }, Kind != AssemblyKind.Vehicle);
             return bad.Count > 0 ? "not a piece from the parts library" : null;
         }
@@ -38,11 +48,12 @@ namespace StarStaker.Sim
         /// <summary>拼上一件，排在第 index 件（撤销拆掉的那一件时放回原来的位置；平时是最后）。不收返回原因，什么都不变。</summary>
         public string Add(int index, BlueprintPart p)
         {
-            if (Parts.Count >= MaxParts) return "a draft holds at most " + MaxParts + " parts";
+            if (Parts.Count >= Limit) return "a draft holds at most " + Limit + " parts";
             if (index < 0 || index > Parts.Count) return "no such place in the draft";
             string why = PartProblem(p);
             if (why != null) return why;
-            p.Group = -1; Parts.Insert(index, p);
+            p.Group = -1; ed.Insert(index, p);
+            if (ToText().Length > MaxTextChars) { ed.Remove(index); return TooLarge; }   // 存不下、发不下的不收
             return null;
         }
 
@@ -50,33 +61,82 @@ namespace StarStaker.Sim
         public string Remove(int index)
         {
             if (index < 0 || index >= Parts.Count) return "no such part in the draft";
-            Parts.RemoveAt(index);
+            ed.Remove(index);   // 挂在它身上的关卡改指同一栋的别的零件，屋里的家具跟着没了
             return null;
+        }
+
+        public void Clear() { Parts.Clear(); Inner.Clear(); Furniture.Clear(); }
+
+        const string TooLarge = "the draft is too large";
+
+        /// <summary>
+        /// 建筑挂的关卡和屋里的家具整个换成 text 里的（蓝图文本，只有 inner、furn 行，没有零件）：在客户端改好了整份发来，撤销也是它。不收返回原因，什么都不变。
+        /// 只查指的零件对不对；关卡在不在、家具出没出屋，存蓝图时照老规矩查（FortSpec）。
+        /// </summary>
+        public string SetExtras(string text)
+        {
+            if (Kind != AssemblyKind.Fort) return "only buildings have inner levels and furniture";
+            Blueprint bp; string why = Read(text, out bp);
+            if (why != null) return why;
+            if (bp.Parts.Length > 0) return "the levels and furniture come without parts";
+            why = ExtrasProblem(bp, Parts.Count, i => Parts[i]);
+            if (why != null) return why;
+            if (new Blueprint { Name = DraftName, Parts = Parts.ToArray(), Inner = bp.Inner, Furniture = bp.Furniture }.ToText().Length > MaxTextChars) return TooLarge;
+            Inner.Clear(); Inner.AddRange(bp.Inner); Furniture.Clear(); Furniture.AddRange(bp.Furniture);
+            return null;
+        }
+
+        /// <summary>关卡和家具那一半的文本（SetExtras 读的就是它）。</summary>
+        public string ExtrasText() { return ExtrasText(ed); }
+        public static string ExtrasText(VehicleEditor e) { return new Blueprint { Name = DraftName, Inner = e.Inner.ToArray(), Furniture = e.Furniture.ToArray() }.ToText(); }
+
+        static string ExtrasProblem(Blueprint bp, int parts, Func<int, BlueprintPart> part)
+        {
+            foreach (var b in bp.Inner) if (b.Part < 0 || b.Part >= parts || part(b.Part).Class == PartClass.Vehicle) return "an inner level hangs on part " + b.Part + ", which is not a wall or a facility";
+            foreach (var f in bp.Furniture) if (f.Part < 0 || f.Part >= parts || part(f.Part).Class != PartClass.Facility) return "furniture stands in part " + f.Part + ", which is not a facility";
+            return null;
+        }
+
+        static string Read(string text, out Blueprint bp)
+        {
+            bp = null;
+            if (text == null || text.Length > MaxTextChars) return TooLarge;
+            try { bp = Blueprint.Parse(text); return null; }
+            catch (FormatException e) { return "not a blueprint: " + e.Message; }
+            catch (ArgumentException e) { return "not a blueprint: " + e.Message; }
         }
 
         /// <summary>换成一整份（读服务器存着的草稿、打开存过的蓝图接着拼、清空）：文本是蓝图文本；有一件不收就整份不收，什么都不变。</summary>
         public string Set(string text)
         {
-            if (text == null || text.Length > MaxTextChars) return "the draft is too large";
-            Blueprint bp;
-            try { bp = Blueprint.Parse(text); }
-            catch (FormatException e) { return "not a blueprint: " + e.Message; }
-            catch (ArgumentException e) { return "not a blueprint: " + e.Message; }
-            if (bp.Parts.Length > MaxParts) return "a draft holds at most " + MaxParts + " parts";
-            foreach (var p in bp.Parts) { string why = PartProblem(p); if (why != null) return why; }
-            Parts.Clear();
+            Blueprint bp; string why = Read(text, out bp);
+            if (why != null) return why;
+            if (bp.Parts.Length > Limit) return "a draft holds at most " + Limit + " parts";
+            foreach (var p in bp.Parts) { why = PartProblem(p); if (why != null) return why; }
+            if (Kind != AssemblyKind.Fort && bp.Inner.Length + bp.Furniture.Length > 0) return "only buildings have inner levels and furniture";
+            why = ExtrasProblem(bp, bp.Parts.Length, i => bp.Parts[i]);
+            if (why != null) return why;
+            Clear();
             foreach (var p in bp.Parts) { var q = p; q.Group = -1; Parts.Add(q); }
+            Inner.AddRange(bp.Inner); Furniture.AddRange(bp.Furniture);
             return null;
         }
 
         /// <summary>存服务器用的文本（蓝图文本，名字是 draft）。</summary>
-        public string ToText() { return new Blueprint { Name = DraftName, Parts = Parts.ToArray() }.ToText(); }
+        public string ToText() { return ToText(ed); }
+        /// <summary>一份编辑器里的写成草稿的文本（零件的位置原样，不挪到正中）：客户端改了好几件零件（浮空高度）整份发回来用。</summary>
+        public static string ToText(VehicleEditor e) { return new Blueprint { Name = DraftName, Parts = e.Parts.ToArray(), Inner = e.Inner.ToArray(), Furniture = e.Furniture.ToArray() }.ToText(); }
 
-        /// <summary>按这份草稿开一个载具编辑器（算粘在哪、验证、存成蓝图都用它）。</summary>
+        /// <summary>建筑：原点挪到正中（吸到 grid 米的格子上，零件自己不动）；返回原点挪了多少（抬起整体用，LooseFort.Lift）。</summary>
+        public Vec2 Recentre(float grid) { return ed.Recentre(grid); }
+        /// <summary>整个绕原点转 deg 度（抬着的放下时用）。</summary>
+        public void Turn(float deg) { for (int i = 0; i < Parts.Count; i++) Parts[i] = ZoneFort.Turned(Parts[i], deg); }
+
+        /// <summary>按这份草稿开一个编辑器（算粘在哪、验证、存成蓝图都用它）。</summary>
         public VehicleEditor Editor(string name)
         {
             var e = new VehicleEditor(Kind != AssemblyKind.Vehicle) { Name = name ?? DraftName };
-            e.Parts.AddRange(Parts);
+            e.Parts.AddRange(Parts); e.Inner.AddRange(Inner); e.Furniture.AddRange(Furniture);
             return e;
         }
     }
@@ -99,8 +159,52 @@ namespace StarStaker.Sim
         /// <summary>站在 p 的人看不看得到台上的东西：蓝图试验场是整间房（STN-R61“别的玩家走近能看到”）；游历里是 FieldWatch 米以内。</summary>
         public bool Watches(Vec2 p) { return Lab ? AssemblyPad.InLab(p) : Vec2.DistSq(p, Centre) <= AssemblyPad.FieldWatch * AssemblyPad.FieldWatch; }
 
-        /// <summary>地面坐标（x, z）加高度 y：换到拼的东西自己的坐标（原点在台面正中）。</summary>
-        public Vec3 ToDraft(Vec2 p, float y) { return new Vec3(p.X - Centre.X, y - Top, p.Z - Centre.Z); }
+        /// <summary>
+        /// 台上的东西画成多大、哪一点摆在台面正中（STN-R126.1“在用户搭建超过台子边界时把已经搭建的内容进行缩放”）：拼得超出台子，就整个缩小到正好占满、摆在正中。
+        /// 建筑从一半大小（FortScale）起，堆高了也算超出（一段墙就有 6 米高，按原大会挡住整个画面：Unity 第二十八次查看）。
+        /// 只看零件，拼的人和旁观的人算出来一样，不用另发。游历里按真的大小。
+        /// </summary>
+        public AssemblyFit Fit(AssemblyKind kind, List<BlueprintPart> parts)
+        {
+            var f = new AssemblyFit { Spot = this, Scale = 1f };
+            if (!Lab) return f;
+            bool fort = kind == AssemblyKind.Fort;
+            if (fort) f.Scale = FortScale;
+            if (parts.Count == 0 || (!fort && ZoneFort.Reach(parts) <= Half)) return f;
+            Vec3 lo, hi; VehicleEditor.Bounds(parts, out lo, out hi);
+            f.Mid = new Vec2((lo.X + hi.X) * 0.5f, (lo.Z + hi.Z) * 0.5f);
+            float reach = Math.Max(hi.X - lo.X, hi.Z - lo.Z) * 0.5f;
+            if (fort) reach = Math.Max(reach, hi.Y);
+            f.Scale = Math.Min(f.Scale, Half / reach);
+            return f;
+        }
+        public const float FortScale = 0.5f;
+    }
+
+    /// <summary>
+    /// 台上的东西怎么摆（AssemblySpot.Fit）：画成 Scale 倍，拼的东西自己的坐标里 Mid 那一点在台面正中。拼的东西的坐标和地面坐标之间都由它换。
+    /// 手：站在 person 的人朝台子正中的方向往左偏 swing 弧度，伸出去 reach 米（世界里的米），离台面 up 米（拼的东西自己的米）；不跟人的朝向
+    /// （Unity 查看 r567：俯视时朝向跟着鼠标，鼠标一挪到按钮上手就跑了）——绕着台子走到哪一边，手就在哪一边。
+    /// </summary>
+    public struct AssemblyFit
+    {
+        public AssemblySpot Spot; public float Scale; public Vec2 Mid;
+
+        public Vec3 Hand(Vec2 person, float swing, float reach, float up)
+        {
+            float a = Toward(person) + swing;
+            return new Vec3((person.X + (float)Math.Cos(a) * reach - Spot.Centre.X) / Scale + Mid.X, up, (person.Z + (float)Math.Sin(a) * reach - Spot.Centre.Z) / Scale + Mid.Z);
+        }
+
+        /// <summary>Hand 反过来：手要在 at（拼的东西自己的坐标），该偏多少、伸多远。点台面手就过去、拼的东西缩小以后手留在原处都用它。</summary>
+        public void Aim(Vec2 person, Vec3 at, out float swing, out float reach)
+        {
+            float dx = Spot.Centre.X + (at.X - Mid.X) * Scale - person.X, dz = Spot.Centre.Z + (at.Z - Mid.Z) * Scale - person.Z;
+            reach = (float)Math.Sqrt(dx * dx + dz * dz);
+            swing = reach < 1e-4f ? 0f : (float)Math.Atan2(dz, dx) - Toward(person);
+        }
+
+        float Toward(Vec2 person) { return (float)Math.Atan2(Spot.Centre.Z - person.Z, Spot.Centre.X - person.X); }
     }
 
     /// <summary>

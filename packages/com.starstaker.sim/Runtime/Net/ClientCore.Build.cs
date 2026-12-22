@@ -14,6 +14,8 @@ namespace StarStaker.Sim.Net
         /// 画面在收到的那一刻记下时间，之后照 BuildPace.Done01 自己往前推（服务器只在快慢变了的时候再发）。
         /// </summary>
         public int[] BuildLeft = new int[0], BuildHelp = new int[0]; public int BuildPaceSeq;
+        /// <summary>游历里的供电（SFortPower，STN-R119.2）：每栋停摆的原因、发电、用电。对局里看 Pve.FortDown、Pve.PowerSupply。</summary>
+        public BuildingDown[] VisitDown = new BuildingDown[0]; public int VisitSupply, VisitDemand;
         /// <summary>最近一次放、拆的结果：做的是什么（Proto.BuildPlace、BuildRemove）、成没成、没成的原因；每收到一次 BuildSeq 加一。</summary>
         public int BuildAction; public bool BuildOk; public string BuildReason = ""; public int BuildSeq;
         /// <summary>此刻能拿来建造的素材（按素材序号）；没收到过是 null。</summary>
@@ -42,6 +44,13 @@ namespace StarStaker.Sim.Net
         public int WriteBuildPickVehicle(byte[] dst, int index)
         {
             var w = new W(dst); w.U8(Proto.CBuild); w.U8(Proto.BuildPickVehicle); w.U8(index);
+            return w.N;
+        }
+
+        /// <summary>停车场“出击”：收着的第 index 台直接摆到车位外面（STN-R99.4、R100）。结果由 SBuild 回来。</summary>
+        public int WriteBuildSortieVehicle(byte[] dst, int index)
+        {
+            var w = new W(dst); w.U8(Proto.CBuild); w.U8(Proto.BuildSortieVehicle); w.U8(index);
             return w.N;
         }
 
@@ -74,6 +83,7 @@ namespace StarStaker.Sim.Net
                 BuiltFort.Apply(Rules, Terrain, FortLayout, health);   // 和服务器同一个函数：场地、每栋的血量上限两边一样
             }
             catch (Exception e) when (e is FormatException || e is ArgumentException) { throw new ProtocolException("the fortress layout from the server cannot be used: " + e.Message); }
+            VisitDown = new BuildingDown[0];   // 栋的编号变了：供电等紧跟着的 SFortPower
             BuildLeft = new int[0]; BuildHelp = new int[0]; BuildPaceSeq++;   // 栋的编号变了：在建的进度等紧跟着的 SBuildPace
             FortLayoutSeq++; TerrainVersionSeen++;
         }
@@ -92,6 +102,17 @@ namespace StarStaker.Sim.Net
             }
             r.Done();
             BuildLeft = left; BuildHelp = help; BuildPaceSeq++;
+        }
+
+        void ReadFortPower(ref R r)
+        {
+            int n = r.U8();
+            if (!Welcomed || Terrain == null) throw new ProtocolException("power arrived before the terrain");
+            var down = new BuildingDown[n];
+            for (int b = 0; b < n; b++) down[b] = (BuildingDown)r.U8();
+            VisitSupply = r.U16(); VisitDemand = r.U16();
+            r.Done();
+            VisitDown = down;
         }
 
         void ReadBuild(ref R r)

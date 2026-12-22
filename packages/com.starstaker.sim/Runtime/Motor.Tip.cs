@@ -7,10 +7,23 @@ namespace StarStaker.Sim
 {
     public static partial class PlayerMotor
     {
-        /// <summary>往 dir（车头坐标：0 前、1 左、2 后、3 右）翻一次：倒向转 90 度，接着 FlipSec 秒的翻倒（这期间开不了），车速没了。坡、台阶、冲击、撞车都走这里。</summary>
-        public static void Tip(ref MotorState s, int dir, MatchRuleSet rules)
+        /// <summary>
+        /// 往 dir（车头坐标：0 前、1 左、2 后、3 右）翻一次：倒向转 90 度，接着 FlipSec 秒的翻倒（这期间开不了），车速没了。坡、台阶、冲击、撞车都走这里。
+        /// 返回这一下是不是“倒地”——从正着翻倒才算；已经倒着又接着翻（站不住连着翻、倒着又被撞）是同一次倒地，不再扣耐久（STN-R107.3“一次完整倒地扣5%”）。
+        /// </summary>
+        public static bool Tip(ref MotorState s, int dir, MatchRuleSet rules)
         {
+            bool fell = s.Lay == Lay.Upright;
             s.Lay = VehicleLays.Next(s.Lay, dir);
+            Flip(ref s, rules);
+            return fell;
+        }
+
+        /// <summary>直接翻正（爬起来、推一把：STN-R107.2“按3下就站起了，不需要重复多次”）：四脚朝天也一下就正，照样有 FlipSec 秒的翻倒补间。</summary>
+        public static void Right(ref MotorState s, MatchRuleSet rules) { s.Lay = Lay.Upright; Flip(ref s, rules); }
+
+        static void Flip(ref MotorState s, MatchRuleSet rules)
+        {
             s.FlipLeft = (byte)Math.Min(255, Math.Max(1, Ticks(rules.Vehicles.FlipSec, rules.TickHz)));
             s.Speed = 0f;
         }
@@ -23,7 +36,7 @@ namespace StarStaker.Sim
         public static int Rank(Lay l) { return l == Lay.Upright ? 0 : l == Lay.Upside ? 2 : 1; }
 
         /// <summary>
-        /// 走完一步：该翻就往那边翻（正在翻的、在空中的不查）。翻了返回真。
+        /// 走完一步：该翻就往那边翻（正在翻的、在空中的不查）。这一下是倒地（从正着翻倒，要扣耐久）返回真；倒着接着翻返回假（Tip）。
         /// 坡（没变形的车）：站在地面（高度场）上时，车头坐标的四个方向各量 TipProbe 米远的地面高差，往下坡的正切比那个方向的倾翻余量大就往那边倒
         /// （宽、矮的难翻，窄、高的容易翻）。重心在支撑范围外面（余量小于 0，比如车头着地站不稳）：平地上也往那边倒，连着翻到站得住为止。
         /// 变形以后的车（STN-R103）：坡、台阶都不翻；只有重心出了支撑范围、而且往那边翻是离正着更近（靠变形把自己撑起来，STN-R96.3）才翻。
@@ -50,7 +63,7 @@ namespace StarStaker.Sim
             }
             if (worst < 0 && plain)
             {
-                Vec2 com = s.Pos + Local(s.Facing, lay.Com.X, lay.Com.Z);
+                Vec2 com = s.Pos + new Vec2(lay.Com.X, lay.Com.Z).Turned(s.Facing);
                 float under = terrain.Ground(s.Room, com.X, com.Z, TipFoot, s.Y), sag = 0f;
                 for (int a = 0; a < 2; a++)
                 {
@@ -66,13 +79,13 @@ namespace StarStaker.Sim
                 }
             }
             if (worst < 0) return false;
-            Tip(ref s, worst, rules);
-            return true;
+            return Tip(ref s, worst, rules);
         }
 
         /// <summary>
         /// 变形以后翻倒了（这时不开，方向键只管爬起来）：按几下方向键往那边爬起来（STN-R102.3“摔倒之后再爬起需要用户按几下方向键，往对应方向爬起来”）。
-        /// 同一个方向按下 GetUpTaps 次（松开再按算一下；换了方向从头数），往那边翻一次——只往离正着更近的那边（不会越爬越倒）。不扣耐久。
+        /// 同一个方向按下 GetUpTaps 次（松开再按算一下；换了方向从头数）就站正——四脚朝天也一次站正（STN-R107.2“按3下就站起了”）；
+        /// 按的方向要是往正着那边（往那边翻离正着更近），越爬越倒的方向不算。不扣耐久。
         /// 方向相对车头：前后左右。返回爬了没有。
         /// </summary>
         static bool GetUp(ref MotorState s, InputCmd c, UnitDef def, MatchRuleSet rules)
@@ -87,18 +100,11 @@ namespace StarStaker.Sim
             if (Rank(VehicleLays.Next(s.Lay, now)) >= Rank(s.Lay)) { s.UpTaps = 0; return false; }
             if (++s.UpTaps < rules.Vehicles.GetUpTaps) return false;
             s.UpTaps = 0;
-            Tip(ref s, now, rules);
+            Right(ref s, rules);
             return true;
         }
         const byte NoStick = 255;
 
         const float TipFoot = 0.1f;   // 量一点的地面时用多大的脚（米）
-
-        /// <summary>车头坐标里的 (x 前, z 左) 换成地面上的偏移。</summary>
-        static Vec2 Local(float facing, float x, float z)
-        {
-            float c = (float)Math.Cos(facing), sn = (float)Math.Sin(facing);
-            return new Vec2(x * c - z * sn, x * sn + z * c);
-        }
     }
 }

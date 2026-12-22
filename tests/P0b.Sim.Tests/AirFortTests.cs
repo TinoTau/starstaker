@@ -3,13 +3,13 @@
 using System;
 using Xunit;
 using StarStaker.Sim.Net;
+using static StarStaker.Sim.Tests.FortPieces;
 
 namespace StarStaker.Sim.Tests
 {
     public class AirFortTests
     {
         static readonly MatchRuleSet R = MatchRuleSet.Create("pve-zone");
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
         static Vec3 V(float x, float y, float z) { return new Vec3(x, y, z); }
         const string Float = "float component (lifts what it is glued to)";
 

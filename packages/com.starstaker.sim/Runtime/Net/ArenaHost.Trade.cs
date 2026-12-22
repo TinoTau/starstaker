@@ -52,7 +52,7 @@ namespace StarStaker.Sim.Net
                 Session t = null;
                 for (int k = 0; k < sessionList.Count; k++) if (sessionList[k].Entity == target && target >= 0) t = sessionList[k];
                 string why = t == null ? "that player is not here" : TradeProblem(s, t) ?? (s.TradeWith >= 0 || s.TradeAsk >= 0 ? "you are already trading" : t.TradeWith >= 0 || t.TradeAsk >= 0 || t.TradeAskedBy >= 0 ? "that player is busy" : null);
-                if (why == null && TradeBlocked != null && TradeBlocked(s.Key, t.Key)) why = "that player is not taking trade requests from you";
+                if (why == null && TradeBlocked != null && AskYes("asking about blocks", () => TradeBlocked(s.Key, t.Key))) why = "that player is not taking trade requests from you";
                 if (why != null) { SendTrade(s, nowMs, why); return; }
                 s.TradeAsk = t.Id; t.TradeAskedBy = s.Id;
                 SendTrade(s, nowMs, ""); SendTrade(t, nowMs, "");
@@ -113,7 +113,7 @@ namespace StarStaker.Sim.Net
             foreach (int m in a.TradeGive.Materials) goods |= m > 0;
             foreach (int m in b.TradeGive.Materials) goods |= m > 0;
             if (why == null && a.TradeGive.Empty && b.TradeGive.Empty) why = "nothing was offered";
-            if (why == null && goods) why = TradeCommit == null ? "materials and coins cannot be traded here" : TradeCommit(a.Key, a.TradeGive, b.Key, b.TradeGive);
+            if (why == null && goods) why = TradeCommit == null ? "materials and coins cannot be traded here" : Ask("the trade", () => TradeCommit(a.Key, a.TradeGive, b.Key, b.TradeGive));
             if (why != null)
             {
                 a.TradeOk = b.TradeOk = false;   // 没成：窗口留着，确认都取消，告诉两边为什么

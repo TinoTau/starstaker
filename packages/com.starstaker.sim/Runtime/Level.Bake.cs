@@ -17,8 +17,6 @@ namespace StarStaker.Sim
             return BuildUnchecked(tickHz);
         }
 
-        static Solid ToSolid(BlueprintPart p) { return Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll); }
-
         int CrateCount() { int n = 0; foreach (var p in Mech) if (p.Kind == MechKind.Crate) n++; return n; }
 
         SolidLevel BuildUnchecked(int tickHz)
@@ -31,7 +29,7 @@ namespace StarStaker.Sim
             for (int i = 0; i < Solids.Length; i++)
             {
                 int room = table.RoomOfPoint(Solids[i].Pos);
-                if (table.LevelSpace(room)) { index[i] = flat.Count; flat.Add(ToSolid(Solids[i])); continue; }
+                if (table.LevelSpace(room)) { index[i] = flat.Count; flat.Add(Solid.Of(Solids[i])); continue; }
                 index[i] = -1; curvedIndex[i] = curved.Count;
                 curved.Add(new CurvedPart { Room = room, Box = CurvedPart.Bend(table, room, Solids[i]) });
             }
@@ -53,7 +51,7 @@ namespace StarStaker.Sim
                     curvedMovers.Add(CurvedMover.Make(table, mroom, m, Movers[m], anchorA, anchorB));
                 }
                 var parts = new Solid[bent ? 0 : Movers[m].Parts.Length];
-                for (int i = 0; i < parts.Length; i++) parts[i] = ToSolid(Movers[m].Parts[i]);
+                for (int i = 0; i < parts.Length; i++) parts[i] = Solid.Of(Movers[m].Parts[i]);
                 movers[m] = new SolidMover
                 {
                     Water = Movers[m].Water,

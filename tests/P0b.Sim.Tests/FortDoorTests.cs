@@ -4,13 +4,13 @@
 using System;
 using Xunit;
 using StarStaker.Sim.Net;
+using static StarStaker.Sim.Tests.FortPieces;
 
 namespace StarStaker.Sim.Tests
 {
     public class FortDoorTests
     {
         static Vec3 V(float x, float y, float z) { return new Vec3(x, y, z); }
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
         static readonly MatchRuleSet Rules = MatchRuleSet.Create("pve-zone");
 
         /// <summary>南边一道墙，中间留一扇门：墙 A（x -9 到 -1）、门（x -1 到 3，粘在墙 A 的东头）、墙 B（x 3 到 11）；中间一座能源设施。</summary>

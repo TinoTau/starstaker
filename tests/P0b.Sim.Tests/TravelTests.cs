@@ -110,12 +110,12 @@ namespace StarStaker.Sim.Tests
             Assert.True(old.Terrain.AtShip(old.E[b].M.Pos)); Assert.Equal(deck.DeckY, old.E[b].M.Y, 2);
         }
 
-        // NPC-34、WLD-52：四面都放不下（产区建满了）——落在产区边上那片不能建设的沼泽森林的正中
+        // NPC-34、WLD-52：哪里都放不下（产区建满了）——落在产区边上那片不能建设的沼泽森林的正中
         [Fact]
         public void WhenNothingFitsTheShipLandsInTheWildPatchAtTheEdgeOfTheZone()
         {
             int a; var s = Visit(null, out a); var t = s.Terrain;
-            t.FortHalf = t.Size;   // 当作堡垒占满了整张地图：四个方向的空地都在地图外面
+            t.WaterLevel = 1e6f;   // 当作哪里都落不了：整张地图都在水下（原来是把外包范围撑满整张地图；2026-12-22 起外包范围外落不了还会找离建筑最近的空地，撑满不再等于没地方落）
             t.PlaceShip(s.Rules);
             Assert.Equal(ShipLandingKind.Wild, t.ShipLandingKind);
             float x0, z0, x1, z1; ZoneFort.LandingPatch(s.Rules, out x0, out z0, out x1, out z1);

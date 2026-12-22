@@ -130,7 +130,7 @@ namespace StarStaker.P0c
         /// <summary>同上，屏幕上的一点（原点左下；触屏的手指也用它）。</summary>
         static bool OnBuildBar(Vector2 screen)
         {
-            float s = Mathf.Max(1f, Screen.height / 720f), y = (Screen.height - screen.y) / s, x = screen.x / s - Screen.width / s * 0.5f;   // 换成界面坐标（OnGUI 的 GUI.matrix 同一个缩放），y 从上往下，x 从屏幕正中算
+            float s = GuiScale, y = (Screen.height - screen.y) / s, x = screen.x / s - Screen.width / s * 0.5f;   // 换成界面坐标（OnGUI 的 GUI.matrix 同一个缩放），y 从上往下，x 从屏幕正中算
             return y >= 64f && y <= 138f && Mathf.Abs(x) <= BuildBarHalf;   // 只算按钮那一段：两边的地面照样指得到、放得下
         }
 

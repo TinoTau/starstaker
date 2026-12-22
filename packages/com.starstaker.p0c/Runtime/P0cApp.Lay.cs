@@ -1,6 +1,6 @@
 // 车翻倒的画面和操作（STN-R96.3、R99.2、R102.3；细节设计第二节第 5、7 条）：
 // 车按倒向整辆转过去画，翻倒的那 0.6 秒补间（自己的按预测的运动状态，别人的、停着的按快照里的倒向）；驾驶舱视角跟着倒（看出去是歪的）；
-// 下车站在翻倒的车旁：屏幕上“推一把”（按住；键盘按住交互键 G），四脚朝天要推两下；变形以后翻倒了：提示按三下方向键往那边爬起来。
+// 下车站在翻倒的车旁：屏幕上“推一把”（按住；键盘按住交互键 G），推一下就翻正（四脚朝天也是，STN-R107.2）；变形以后翻倒了：提示按三下方向键往那边站起来。
 using System.Collections.Generic;
 using StarStaker.Sim;
 using StarStaker.Sim.Net;
@@ -30,6 +30,13 @@ namespace StarStaker.P0c
         {
             Quaternion rot; float lift;
             LayPose(id, unit, lay, out rot, out lift);
+            // 装了核心、没人开的车翻倒着等起身（STN-R110.5“等1.5秒起身，可以做一个占位的动画效果”；CarBots.cs）：一边晃一边往上撑（占位动画）
+            var def = core.Rules.UnitDefAt(unit); LayTween t;
+            if (lay != Lay.Upright && def.RobotCore && id != core.Entity && layTweens.TryGetValue(id, out t))
+            {
+                float since = Time.unscaledTime - t.At - core.Rules.Vehicles.FlipSec;
+                if (since > 0f) { float k = Mathf.Clamp01(since / core.Rules.Vehicles.SelfRightSec); rot = Quaternion.AngleAxis(Mathf.Sin(since * 14f) * 6f * k, Vector3.forward) * rot; lift += 0.25f * k; }
+            }
             return Matrix4x4.TRS(new Vector3(0f, lift, 0f), rot, Vector3.one);
         }
 
@@ -88,22 +95,22 @@ namespace StarStaker.P0c
             int car = LyingCarBeside();
             if (car >= 0)
             {
-                RemoteEntity e; core.GetRemote(car, clockMs, out e);
                 var r = new Rect(KeysLeft(w) - 130f, h * 0.5f + 20f, 120f, 40f);
                 Panel(r, new Color(1f, 0.92f, 0.7f));
                 GUI.Label(r, T("PUSH (hold G)", "推一把（按住 G）"), inkCentre);
                 if (GUI.RepeatButton(r, GUIContent.none, GUIStyle.none)) pushHeld = true;
                 var tip = new Rect(KeysLeft(w) - 330f, h * 0.5f + 64f, 320f, 24f);
-                GUI.Label(tip, e.Lay == Lay.Upside ? T("upside down: push twice to right it", "四脚朝天：要推两下才翻正") : T("push once to right it", "推一下就翻正"), ink);
+                GUI.Label(tip, T("push once to right it", "推一下就翻正"), ink);
                 return;
             }
             if (AsmDriving && core.Predicted.Lay != Lay.Upright)
             {
                 var def = core.Rules.UnitDefAt(core.Unit);
-                string say = def.Form != 0 ? T("tipped over: tap a direction three times to climb up that way", "翻倒了：同一个方向按三下方向键，往那边爬起来")
+                string say = def.Form != 0 ? T("tipped over: tap a direction three times to stand up that way", "翻倒了：同一个方向按三下方向键，往那边站起来")
                     : def.Lays != null && def.Lays[(int)core.Predicted.Lay].CanDrive ? T("tipped over, but the wheels on this side still touch the ground: you can drive", "翻倒了，这一面的移动组件还着地：照样能开")
                     : T("tipped over: transform (T) to push yourself up, or get out and push", "翻倒了：按变形（T）看能不能撑起来，或者下车推一把");
-                GUI.Label(new Rect(w * 0.5f - 260f, h - 300f, 520f, 26f), say, big);
+                var note = new Rect(w * 0.5f - 300f, 110f, 600f, 30f);   // 顶上正中、游历提示的下面（Unity 查看 r578：在画面正中压着车和名字）
+                Panel(note); GUI.Label(note, say, inkCentre);
             }
         }
     }

@@ -42,19 +42,19 @@ static partial class Program
                         {
                             Console.WriteLine("room " + (room.Key.Length > 0 ? room.Key : "(default)") + " failed and " + (k == 0 ? "was restarted" : "was closed") + ": " + e);
                             try { File.AppendAllText(roomFailuresLog, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " " + room.Key + " : " + e + "\n"); } catch (IOException) { }
-                            if (k == 0) room.Host.Rematch(now); else { rooms.RemoveAt(k); room.Host.ReleaseWarehouses(); }   // 房间关了：押着的仓库放开（TPL-R59）
+                            if (k == 0) room.Host.Rematch(now); else CloseRoom(room);
                             // 房间里的人断开连接（ARC-R349，用户 2026-12-14：“房间出错需要自动退回大厅”）：客户端连接一断就回大厅；原来画面停在那里不动
                             var broken = room.Broken; room.Broken = new CancellationTokenSource(); broken.Cancel();
                             continue;
                         }
                         if (room.Host.BadMessages != room.BadSeen) { room.BadSeen = room.Host.BadMessages; Console.WriteLine("bad client message #" + room.BadSeen + (room.Key.Length > 0 ? " in room " + room.Key : "") + ": " + room.Host.LastBadMessage); }
                         if (k == 0) continue;
-                        if (room.Host.SessionCount > 0 || room.Host.ParkedCount > 0) room.EmptySinceMs = -1;   // 有人在建筑的内部世界里（身体停放着）：外面这一局不关
+                        if (room.Occupied) room.EmptySinceMs = -1;   // 有人在建筑的内部世界里（身体停放着）：外面这一局不关
                         else if (room.EmptySinceMs < 0) room.EmptySinceMs = now;
                         else if (now - room.EmptySinceMs > RoomIdleSec * 1000)
                         {
-                            rooms.RemoveAt(k); Console.WriteLine("room closed: " + room.Key);
-                            room.Host.ReleaseWarehouses();   // 押着的仓库放开（TPL-R59）
+                            Console.WriteLine("room closed: " + room.Key);
+                            CloseRoom(room);
                         }
                     }
                     if (telemetry.Failed != telemetryFailedSeen) { telemetryFailedSeen = telemetry.Failed; Console.WriteLine("telemetry: " + telemetryFailedSeen + " records could not be stored: " + telemetry.LastError); }

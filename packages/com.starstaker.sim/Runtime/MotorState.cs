@@ -97,7 +97,7 @@ namespace StarStaker.Sim
         public int Finisher;   // 这一击是终结技：消耗了几层势能
         public float Charge01; // 这次重击的蓄力程度 0..1
         public bool Flipped; // 本 tick 越过了壳体的轴心
-        public bool Tipped;  // 本 tick 车翻了（坡太陡、台阶太高，STN-R96.2）：模拟扣车的耐久（Motor.Tip.cs）
+        public bool Tipped;  // 本 tick 车倒地了（从正着翻倒，坡太陡、台阶太高，STN-R96.2；接着翻的不算，STN-R107.3）：模拟扣车的耐久（Motor.Tip.cs）
         public float Fell;   // 本 tick 落地时的坠落高度（米）；0 为没有落地
         public bool FlaskHeal; // 这一 tick 血瓶回上血了（前摇走完）
         public bool Spin;      // 这次重击是大风车（蓄够了）；否则蓄力武器的重击是一记横挥

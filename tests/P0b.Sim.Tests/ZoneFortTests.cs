@@ -2,12 +2,12 @@
 using System;
 using System.Linq;
 using Xunit;
+using static StarStaker.Sim.Tests.FortPieces;
 
 namespace StarStaker.Sim.Tests
 {
     public class ZoneFortTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
         static Vec3 V(float x, float y, float z) { return new Vec3(x, y, z); }
         static readonly MatchRuleSet R = MatchRuleSet.Create("pve-zone");   // 平原，种子 1：有山丘
         static readonly Terrain Ground = ZoneFort.Ground(R);

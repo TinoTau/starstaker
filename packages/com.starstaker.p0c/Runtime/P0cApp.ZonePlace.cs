@@ -44,9 +44,8 @@ namespace StarStaker.P0c
             {
                 float a = Rules.ArenaSize;
                 if (Zone.Layout.Parts.Length == 0) { Look(a * 0.5f, a * 0.5f, a); return; }
-                float x0 = float.MaxValue, z0 = float.MaxValue, x1 = float.MinValue, z1 = float.MinValue;
-                foreach (var s in Bake.Run(Zone.Layout, new Vec3(0f, 0f, 0f)).Solids.Items) { x0 = Math.Min(x0, s.Min.X); z0 = Math.Min(z0, s.Min.Z); x1 = Math.Max(x1, s.Max.X); z1 = Math.Max(z1, s.Max.Z); }
-                Look((x0 + x1) * 0.5f, (z0 + z1) * 0.5f, Math.Max(x1 - x0, z1 - z0) * 2f);
+                Vec2 c; float half; ZoneFort.Extent(Bake.Run(Zone.Layout, new Vec3(0f, 0f, 0f)), out c, out half);   // 和对局里堡垒范围同一段
+                Look(c.X, c.Z, half * 4f);
             }
             public bool NoMap;   // 对着地面摆的时候不用小地图：挪一格不重画
 
@@ -60,11 +59,12 @@ namespace StarStaker.P0c
                 Refresh();
             }
 
-            /// <summary>位置吸附到格子上（和服务器落地时同一个数，ZoneFort.Moved）。</summary>
+            /// <summary>位置吸附到格子上（和服务器落地时同一个数，ZoneFort.Moved）；吸附以后还在原来那一格就不重算。</summary>
             public void MoveTo(float x, float z)
             {
                 float snap = Rules.Pve.Fort.PlaceSnap;
                 if (snap > 0f) { x = Mathf.Round(x / snap) * snap; z = Mathf.Round(z / snap) * snap; }
+                if (At.x == x && At.y == z) return;
                 At = new Vector2(x, z); Refresh();
             }
 
@@ -109,7 +109,7 @@ namespace StarStaker.P0c
                     var c = Preview.Valid ? new Color32(80, 230, 240, 255) : new Color32(250, 60, 60, 255);
                     for (int i = Zone.Layout.Parts.Length - Preview.Removed; i < Preview.Result.Parts.Length; i++)
                     {
-                        var p = Preview.Result.Parts[i]; var s = Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll);
+                        var p = Preview.Result.Parts[i]; var s = Solid.Of(p);
                         Fill(o, s.Min.X, s.Min.Z, s.Max.X, s.Max.Z, c, 1f);
                     }
                 }
@@ -158,9 +158,7 @@ namespace StarStaker.P0c
             if (phase != Phase.Playing || !CameByShip || landedSlot != groundPlacer.Zone.Slot) { GroundPlaceEnd(); return; }
             if (pressLanded && !groundBarHover) groundPinned = !groundPinned;
             if (groundPinned || groundBarHover || !aimGroundOk) return;
-            float snap = Mathf.Max(0.01f, groundPlacer.Rules.Pve.Fort.PlaceSnap);
-            float x = Mathf.Round(aimGround.X / snap) * snap, z = Mathf.Round(aimGround.Z / snap) * snap;
-            if (x != groundPlacer.At.x || z != groundPlacer.At.y) groundPlacer.MoveTo(x, z);
+            groundPlacer.MoveTo(aimGround.X, aimGround.Z);   // 换了格才重算
         }
 
         /// <summary>每帧：地上的虚影——要落的那一座新放的每块零件，绿的放得下而且付得起，红的不行。</summary>
@@ -207,21 +205,53 @@ namespace StarStaker.P0c
             GUI.Label(new Rect(bar.x + 12f, bar.y + 6f, bar.width - 24f, 40f), (pl.PickName ?? "") + "  " + price + (placeMsg.Length > 0 ? "   " + placeMsg : ""), ink);
             ink.wordWrap = wrap;
             float x = bar.x + 12f, y = bar.y + 56f;
-            if (DeskButton(new Rect(x, y, 110f, 36f), T("turn 90", "转 90 度") + " " + (pl.Turn * 90) + "°", Color.white)) { pl.Turn = (pl.Turn + 1) % 4; pl.Refresh(); }
+            x = PlacerTurnButtons(pl, x, y, 36f);
+            if (ClayButton(new Rect(x, y, 130f, 36f), groundPinned ? T("pinned: move it", "钉住了：再挪") : T("pin here", "钉在这里"), groundPinned)) groundPinned = !groundPinned;
+            x += 138f;
+            if (ClayButton(new Rect(x, y, 130f, 36f), T("PLACE", "确认落下"), can ? ClayGo : ClayOff) && can)
+                StartCoroutine(PlacerConfirm(pl, text =>
+                {
+                    GroundPlaceEnd();
+                    try { SetZone(text); Notice(T("placed: it takes 20 s to build; stand still beside it for 3 s to speed it up", "落下了：20 秒建成，在旁边站定 3 秒能加快"), 6f); }
+                    catch (Exception e) { Notice(T("placed, but the zone could not be read back: ", "落下了，但读不回产区：") + e.Message, 6f); Debug.LogWarning("[P0c] zone after placing: " + e); }   // 落下了就是落下了：只是本机这份没刷新（审查 12-22 B5，原来悄悄吞掉）
+                }));
+            x += 138f;
+            if (ClayButton(new Rect(x, y, 90f, 36f), T("cancel", "取消"))) GroundPlaceEnd();
+        }
+
+        /// <summary>
+        /// 转 90 度、整座换掉、加建三个按钮（对着地面摆、柜台远程摆同一排）；在好友的产区里只能加建（STN-R72 先定第 3 条），不给“整座换掉”“加建”这一对。
+        /// 从 (x, y) 往右排，高 tall；返回排完以后的 x。
+        /// </summary>
+        float PlacerTurnButtons(ZonePlacer pl, float x, float y, float tall)
+        {
+            if (ClayButton(new Rect(x, y, 110f, tall), T("turn 90", "转 90 度") + " " + (pl.Turn * 90) + "°")) { pl.Turn = (pl.Turn + 1) % 4; pl.Refresh(); }
             x += 118f;
-            if (pl.Zone.Mine)   // 在好友的产区里只能加建（STN-R72 先定第 3 条）：不给“整座换掉”
+            if (!pl.Zone.Mine) return x;
+            if (ClayButton(new Rect(x, y, 100f, tall), T("replace all", "整座换掉"), pl.Replace) && !pl.Replace) { pl.Replace = true; pl.Refresh(); }
+            x += 108f;
+            if (ClayButton(new Rect(x, y, 80f, tall), T("build inside", "加建"), !pl.Replace) && pl.Replace) { pl.Replace = false; pl.Refresh(); }
+            return x + 88f;
+        }
+
+        /// <summary>
+        /// 自己存过的堡垒一行一个（柜台远程摆、帮好友建造同一份列表）：还在取、一个都没有时写一句话。点了哪一行就调 picked（这一行的编号和名字）。
+        /// area：列表放在哪（放不下就滚动，scroll 是滚到哪）；mark：高亮哪一个编号（没有给 null）。
+        /// </summary>
+        void FortPickList(Rect area, ref Vector2 scroll, string mark, Action<string, string> picked)
+        {
+            if (pveForts == null) { GUI.Label(new Rect(area.x, area.y, area.width, 22f), pveFortMsg, ink); return; }
+            if (pveForts.Count == 0) { GUI.Label(new Rect(area.x, area.y, area.width, 40f), T("none saved yet: build one at the blueprint desk first", "还没存过：先到蓝图试验场的蓝图台搭一座存起来"), ink); return; }
+            const float rowH = 32f;
+            bool scrolls = pveForts.Count * rowH > area.height;
+            float rowW = area.width - (scrolls ? 22f : 0f);
+            scroll = GUI.BeginScrollView(area, scroll, new Rect(0f, 0f, rowW, pveForts.Count * rowH));
+            for (int k = 0; k < pveForts.Count; k++)
             {
-                if (DeskButton(new Rect(x, y, 100f, 36f), T("replace all", "整座换掉"), pl.Replace ? ClayAmber : Color.white) && !pl.Replace) { pl.Replace = true; pl.Refresh(); }
-                x += 108f;
-                if (DeskButton(new Rect(x, y, 80f, 36f), T("build inside", "加建"), !pl.Replace ? ClayAmber : Color.white) && pl.Replace) { pl.Replace = false; pl.Refresh(); }
-                x += 88f;
+                var row = pveForts[k];
+                if (ClayButton(new Rect(0f, k * rowH, rowW, rowH - 4f), row[1], mark == row[0]) && mark != row[0]) picked(row[0], row[1]);
             }
-            if (DeskButton(new Rect(x, y, 130f, 36f), groundPinned ? T("pinned: move it", "钉住了：再挪") : T("pin here", "钉在这里"), groundPinned ? ClayAmber : Color.white)) groundPinned = !groundPinned;
-            x += 138f;
-            if (DeskButton(new Rect(x, y, 130f, 36f), T("PLACE", "确认落下"), can ? new Color(0.75f, 0.95f, 0.78f) : new Color(0.8f, 0.8f, 0.8f)) && can)
-                StartCoroutine(PlacerConfirm(pl, text => { try { SetZone(text); } catch (Exception) { } GroundPlaceEnd(); Notice(T("placed: it takes 20 s to build; stand still beside it for 3 s to speed it up", "落下了：20 秒建成，在旁边站定 3 秒能加快"), 6f); }));
-            x += 138f;
-            if (DeskButton(new Rect(x, y, 90f, 36f), T("cancel", "取消"), Color.white)) GroundPlaceEnd();
+            GUI.EndScrollView();
         }
 
         /// <summary>选一座自己存过的堡垒来摆：取回蓝图，重算。</summary>
@@ -257,9 +287,9 @@ namespace StarStaker.P0c
             if (pl.Map != null) GUI.DrawTexture(mr, pl.Map);
             // 图的左上角三个按钮：放大、缩小、整张图（放大了建筑和虚影才看得清；触屏也是点这些）。先画按钮：点在按钮上不算在图上点
             bool full = pl.ViewSpan >= pl.Rules.ArenaSize, closest = pl.ViewSpan <= ZonePlacer.MinSpan;
-            if (DeskButton(new Rect(mr.x + 4f, mr.y + 4f, 30f, 26f), "+", closest ? new Color(0.8f, 0.8f, 0.8f) : Color.white) && !closest) pl.Zoom(0.5f);
-            if (DeskButton(new Rect(mr.x + 38f, mr.y + 4f, 30f, 26f), "-", full ? new Color(0.8f, 0.8f, 0.8f) : Color.white) && !full) pl.Zoom(2f);
-            if (DeskButton(new Rect(mr.x + 72f, mr.y + 4f, 56f, 26f), T("all", "全图"), full ? new Color(0.8f, 0.8f, 0.8f) : Color.white) && !full) pl.Look(0f, 0f, pl.Rules.ArenaSize);
+            if (ClayButton(new Rect(mr.x + 4f, mr.y + 4f, 30f, 26f), "+", closest ? ClayOff : Color.white) && !closest) pl.Zoom(0.5f);
+            if (ClayButton(new Rect(mr.x + 38f, mr.y + 4f, 30f, 26f), "-", full ? ClayOff : Color.white) && !full) pl.Zoom(2f);
+            if (ClayButton(new Rect(mr.x + 72f, mr.y + 4f, 56f, 26f), T("all", "全图"), full ? ClayOff : Color.white) && !full) pl.Look(0f, 0f, pl.Rules.ArenaSize);
             var ev = Event.current;
             if ((ev.type == EventType.MouseDown || ev.type == EventType.MouseDrag) && mr.Contains(ev.mousePosition))
             {
@@ -272,29 +302,15 @@ namespace StarStaker.P0c
             float x = mr.xMax + 14f, wide = area.xMax - x, y = area.y;
             bool wrap = ink.wordWrap; ink.wordWrap = true;
             GUI.Label(new Rect(x, y, wide, 22f), T("1. pick a blueprint (your saved fortresses)", "1. 选一张蓝图（自己存过的堡垒）"), inkBold); y += 24f;
-            if (pveForts == null) GUI.Label(new Rect(x, y, wide, 22f), pveFortMsg, ink);
-            else if (pveForts.Count == 0) GUI.Label(new Rect(x, y, wide, 40f), T("none saved yet: build one at the blueprint desk first", "还没存过：先到蓝图试验场的蓝图台搭一座存下来"), ink);
-            else
-            {
-                var view = new Rect(x, y, wide, 96f);
-                placeScroll = GUI.BeginScrollView(view, placeScroll, new Rect(0f, 0f, wide - 20f, pveForts.Count * 32f));
-                for (int k = 0; k < pveForts.Count; k++)
-                {
-                    var row = pveForts[k];
-                    if (DeskButton(new Rect(0f, k * 32f, wide - 22f, 28f), row[1], pl.Pick == row[0] ? ClayAmber : Color.white) && pl.Pick != row[0]) StartCoroutine(PlacerPick(pl, row[0], row[1]));
-                }
-                GUI.EndScrollView();
-            }
+            FortPickList(new Rect(x, y, wide, 96f), ref placeScroll, pl.Pick, (id, name) => StartCoroutine(PlacerPick(pl, id, name)));
             y += 102f;
             GUI.Label(new Rect(x, y, wide, 22f), T("2. tap or drag on the map (snaps to 1 m)", "2. 在图上点或拖动来挪位置（吸附 1 米）") + (pl.At.x >= 0f ? "  (" + pl.At.x.ToString("0") + ", " + pl.At.y.ToString("0") + ")" : ""), inkBold); y += 26f;
-            if (DeskButton(new Rect(x, y, 96f, 30f), T("turn 90", "转 90 度") + " " + (pl.Turn * 90) + "°", Color.white)) { pl.Turn = (pl.Turn + 1) % 4; pl.Refresh(); }
-            if (DeskButton(new Rect(x + 104f, y, 96f, 30f), T("replace all", "整座换掉"), pl.Replace ? ClayAmber : Color.white) && !pl.Replace) { pl.Replace = true; pl.Refresh(); }
-            if (DeskButton(new Rect(x + 208f, y, 96f, 30f), T("build inside", "加建"), !pl.Replace ? ClayAmber : Color.white) && pl.Replace) { pl.Replace = false; pl.Refresh(); }
+            PlacerTurnButtons(pl, x, y, 30f);
             y += 36f;
             // 价钱：付多少、退多少、仓库够不够（ARC-R317 多退少补）
             bool can; string price = PlacerPrice(pl, out can);
             GUI.Label(new Rect(x, y, wide, 62f), price, ink); y += 66f;
-            if (DeskButton(new Rect(x, y, 150f, 34f), T("3. PLACE", "3. 确认落下"), can ? new Color(0.75f, 0.95f, 0.78f) : new Color(0.8f, 0.8f, 0.8f)) && can) StartCoroutine(PlacerConfirm(pl, placed));
+            if (ClayButton(new Rect(x, y, 150f, 34f), T("3. PLACE", "3. 确认落下"), can ? ClayGo : ClayOff) && can) StartCoroutine(PlacerConfirm(pl, placed));
             GUI.Label(new Rect(x + 160f, y, wide - 160f, 34f), placeMsg, ink);
             ink.wordWrap = wrap;
         }

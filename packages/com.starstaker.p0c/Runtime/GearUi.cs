@@ -28,7 +28,7 @@ namespace StarStaker.P0c
         static readonly string[] SlotTitlesZh = { "头盔", "项链", "护甲", "手套", "护腿", "鞋", "武器" };
         static readonly string[] AttrZh = { "移动速度", "护盾上限", "护盾恢复", "充能速度", "充能次数", "滞空" };
         static readonly string[] SecondaryZh = { "三角雷", "烟雾弹", "真眼", "屏障", "能量站" };
-        static readonly string[] RogZh = { "范围", "速度", "追踪" };
+        static readonly string[] RogZh = { "范围", "攻速", "追踪" }, RogEn = { "range", "attack speed", "track" };   // 第二维是攻速（STN-R120.3：原来写“速度”）；界面上的名字都从这里取
         static readonly string[] UnitEn = { "rifle", "sword", "laser", "grenade", "hammer" }, UnitZh = { "步枪", "单手剑", "激光器", "榴弹炮", "双手锤" };
 
         // ---- 中文：用随包带的字体（Resources/Fonts 里 Noto Sans SC 的子集）；取不到才试系统字体，再没有就显示英文 ----
@@ -38,7 +38,7 @@ namespace StarStaker.P0c
         string[] SlotTitles { get { return Cn ? SlotTitlesZh : SlotTitlesEn; } }
         string AttrTitle(int a) { return Cn ? AttrZh[a] : Attr.Names[a]; }
         string SecondaryTitle(int k) { return Cn ? SecondaryZh[k] : SecondaryNames[k]; }
-        string RogTitle(int d) { return Cn ? RogZh[d] : Rog.Names[d]; }
+        string RogTitle(int d) { return Cn ? RogZh[d] : RogEn[d]; }
 
         void ApplyCjkFont()
         {
@@ -83,7 +83,7 @@ namespace StarStaker.P0c
         string ItemDetail(MatchRuleSet rules, Item it)
         {
             var sb = new System.Text.StringBuilder(SlotTitles[(int)it.Slot]);
-            if (it.Slot == GearSlot.Weapon) sb.Append(": ").Append(UnitTitle(rules, it.Unit)).Append(T(", comes with range ", "，自带 范围 ")).Append(it.RogRange).Append(T(", speed ", "、速度 ")).Append(it.RogSpeed).Append(T(", tracking ", "、追踪 ")).Append(it.RogTrack);
+            if (it.Slot == GearSlot.Weapon) sb.Append(": ").Append(UnitTitle(rules, it.Unit)).Append(T(", comes with ", "，自带 ")).Append(RogTitle(Rog.Range)).Append(' ').Append(it.RogRange).Append(T(", ", "、")).Append(RogTitle(Rog.Speed)).Append(' ').Append(it.RogSpeed).Append(T(", ", "、")).Append(RogTitle(Rog.Track)).Append(' ').Append(it.RogTrack);
             foreach (var a in it.Affixes) sb.Append("   +").Append(a.Level).Append(' ').Append(AttrTitle(a.Attr));
             if (it.SetSecondary >= 0) sb.Append(T("   set: ", "   套装：")).Append(SetTitle(it));
             if (it.Slot == GearSlot.Necklace && !it.SetNecklace) sb.Append(T("   cross trait #", "   交叉特性 #")).Append(it.CrossTrait).Append(T(" (not in the game yet)", "（效果尚未实现）"));
@@ -140,7 +140,6 @@ namespace StarStaker.P0c
         /// <summary>此刻身上穿的这一身（一份新的，改它不动别的）；还没穿过是空的一身、带着现在的副武器。</summary>
         Loadout WornNow() { return core.Worn.Length > 0 ? Loadout.Parse(core.Worn) : new Loadout { Secondary = core.Growth.Own ? core.Growth.SecKind : -1 }; }
 
-        /// <summary>一个可以点的格子：浅色面板、两行字。返回这一帧有没有被点；hover 返回鼠标是不是在上面。</summary>
         /// <summary>背包里的这一件（it，文本 item）是不是“打算穿成的样子”里它那个部位穿着的。</summary>
         bool PackOn(Item it, string item) { var on = pending.Items[(int)it.Slot]; return on != null && EquipRules.TextOf(on) == item; }
 
@@ -153,13 +152,13 @@ namespace StarStaker.P0c
             if (packSel < 0) { GUI.Label(new Rect(bag.x + 14f, bag.y + 456f, 222f, 26f), T("click an item to pick it", "点背包里的一件选中它"), ink); return; }
             string item = core.PackGear[packSel]; var it = OnlyItem(item);
             bool temp = packSel < core.PackTemp.Length && core.PackTemp[packSel], on = PackOn(it, item);
-            if (g.CanSwitch && SmallButton(new Rect(bag.x + 14f, bag.y + 456f, 70f, 26f), on ? T("take off", "脱下") : T("put on", "穿上"))) pending.Items[(int)it.Slot] = on ? null : it;
-            if (CanStoreGear && !temp && !on && SmallButton(new Rect(bag.x + 88f, bag.y + 456f, 78f, 26f), T("to the box", "放回仓库"))) { int nb = core.WriteMoveGear(gearBuf, item, false); sock.Send(gearBuf, nb); packSel = -1; }
-            if (!on && SmallButton(new Rect(bag.x + 170f, bag.y + 456f, 70f, 26f), temp ? T("throw away", "扔掉") : T("drop", "扔在地上"))) { int nb = core.WriteDropGear(gearBuf, item); sock.Send(gearBuf, nb); packSel = -1; }
+            if (g.CanSwitch && ClayButton(new Rect(bag.x + 14f, bag.y + 456f, 70f, 26f), on ? T("take off", "脱下") : T("put on", "穿上"))) pending.Items[(int)it.Slot] = on ? null : it;
+            if (CanStoreGear && !temp && !on && ClayButton(new Rect(bag.x + 88f, bag.y + 456f, 78f, 26f), T("to the box", "放回仓库"))) { int nb = core.WriteMoveGear(gearBuf, item, false); sock.Send(gearBuf, nb); packSel = -1; }
+            if (!on && ClayButton(new Rect(bag.x + 170f, bag.y + 456f, 70f, 26f), temp ? T("throw away", "扔掉") : T("drop", "扔在地上"))) { int nb = core.WriteDropGear(gearBuf, item); sock.Send(gearBuf, nb); packSel = -1; }
         }
 
-        bool SmallButton(Rect r, string text) { Panel(r, Color.white); GUI.Label(r, text, inkCentre); return GUI.Button(r, GUIContent.none, GUIStyle.none); }
 
+        /// <summary>一个可以点的格子：浅色面板、两行字。返回这一帧有没有被点；hover 返回鼠标是不是在上面。</summary>
         bool Cell(Rect r, string top, string bottom, Color tint, out bool hover)
         {
             hover = r.Contains(Event.current.mousePosition);
@@ -230,7 +229,7 @@ namespace StarStaker.P0c
             }
             // 副武器：不占七槽（GDD-05-R001.2），点一下换下一种
             var sr = new Rect(body.x + 204f, body.y + 114f, 80f, 72f);
-            if (Cell(sr, T("secondary", "副武器"), pending.Secondary < 0 ? T("none", "无") : SecondaryTitle(pending.Secondary), new Color(0.82f, 0.9f, 1f), out hover))
+            if (Cell(sr, T("secondary", "副武器"), pending.Secondary < 0 ? T("none", "无") : SecondaryTitle(pending.Secondary), ClayCool, out hover))
                 pending.Secondary = pending.Secondary >= (int)SecondaryKind.Station ? -1 : pending.Secondary + 1;
             if (hover) detail = T("secondary weapon: click to pick the next one. Set effects only count for the secondary you carry.", "副武器：点一下换下一种。套装效果只对当前带的副武器生效。");
 
@@ -262,7 +261,7 @@ namespace StarStaker.P0c
             bool canApply = problem == null && changed && g.CanSwitch && g.SwitchTicks == 0;
             string button = problem != null ? T("not allowed", "不合规") : !changed ? T("nothing to change", "没有改动") : !g.CanSwitch ? (InStation ? T("only at the storage box or a forge bench", "只能在储物箱或制作台旁换") : T("only inside the fortress", "只能在堡垒里换")) : g.SwitchTicks > 0 ? T("wait ", "冷却 ") + Mathf.CeilToInt(g.SwitchTicks / (float)hz) + T(" s", " 秒") : T("APPLY", "换上");
             var ar = new Rect(body.x + 16f, body.y + 478f, 268f, 34f);
-            Panel(ar, canApply ? new Color(0.75f, 0.95f, 0.78f) : new Color(0.85f, 0.85f, 0.85f));
+            Panel(ar, canApply ? ClayGo : new Color(0.85f, 0.85f, 0.85f));
             GUI.Label(ar, button, inkCentre);
             if (GUI.Button(ar, GUIContent.none, GUIStyle.none) && canApply) { int n = core.WriteWear(gearBuf, text); sock.Send(gearBuf, n); }
             string note = problem != null ? problem : core.GearResult != WearResult.Ok ? ServerSays(core.GearReason) : "";
@@ -286,7 +285,7 @@ namespace StarStaker.P0c
                 if (!g.Carry[d]) continue;
                 var r = bagCell(cellIndex++);
                 Cell(r, RogTitle(d), T("key ", "键 ") + (d + 1), Color.Lerp(Color.white, RogColors[d], 0.5f), out hover);
-                if (hover) detail = Cn ? "肉鸽元素（" + RogTitle(d) + "）：按 " + (d + 1) + " 用在主武器上，" + (d + 4) + " 用在副武器上，" + (d + 7) + " 丢在脚下给队友" : "roguelike element (" + Rog.Names[d] + "): key " + (d + 1) + " uses it on the main weapon, " + (d + 4) + " on the secondary, " + (d + 7) + " drops it for a teammate";
+                if (hover) detail = Cn ? "肉鸽元素（" + RogTitle(d) + "）：按 " + (d + 1) + " 用在主武器上，" + (d + 4) + " 用在副武器上，" + (d + 7) + " 丢在脚下给队友" : "roguelike element (" + RogTitle(d) + "): key " + (d + 1) + " uses it on the main weapon, " + (d + 4) + " on the secondary, " + (d + 7) + " drops it for a teammate";
             }
             // 背包里的材料：谁捡归谁，每种占一格（EQP-65）。右键：整堆扔在脚下
             if (g.Materials != null)
@@ -317,7 +316,7 @@ namespace StarStaker.P0c
                     Event.current.Use();
                 }
                 bool temp = k < core.PackTemp.Length && core.PackTemp[k];   // 试验箱领的临时装备：格子颜色不一样、第二行写“临时”，说明里写清楚（TPL-R166）
-                Color tint = packSel == k ? ClayAmber : PackOn(it, item) ? new Color(0.75f, 0.95f, 0.78f) : temp ? TempGearTint : Color.Lerp(Color.white, P0cApp.LootColor(EquipRules.RarityOf(item)), 0.45f);
+                Color tint = packSel == k ? ClayAmber : PackOn(it, item) ? ClayGo : temp ? TempGearTint : Color.Lerp(Color.white, P0cApp.LootColor(EquipRules.RarityOf(item)), 0.45f);
                 if (Cell(r, top, temp ? T("temp", "临时") : bottom, tint, out hover)) packSel = packSel == k ? -1 : k;
                 if (hover) detail = (temp ? T("TEMPORARY gear from the trial box: ", "临时装备（试验箱领的，在背包里，走出装备制造中心就没了，放不进仓库）：") : T("carried: ", "背包里带着：")) + ItemDetail(rules, it) + T("   (click to pick it, then use the buttons below)", "   （点一下选中，再用下面的按钮）");
             }
@@ -335,9 +334,7 @@ namespace StarStaker.P0c
             for (int t = 0; t < tabs.Length; t++)
             {
                 var tr = new Rect(box.x + 12f + t * 55.5f, box.y + 40f, 53f, 26f);
-                Panel(tr, gearTab == tabs[t] ? ClayAmber : Color.white);
-                GUI.Label(tr, SlotTitles[tabs[t]].Substring(0, Mathf.Min(Cn ? 2 : 6, SlotTitles[tabs[t]].Length)), inkCentre);
-                if (GUI.Button(tr, GUIContent.none, GUIStyle.none)) { gearTab = tabs[t]; gearPage = 0; }
+                if (ClayButton(tr, SlotTitles[tabs[t]].Substring(0, Mathf.Min(Cn ? 2 : 6, SlotTitles[tabs[t]].Length)), gearTab == tabs[t])) { gearTab = tabs[t]; gearPage = 0; }
             }
             var shown = new List<int>();
             for (int k = 0; k < invItems.Length; k++) if ((int)invItems[k].Slot == gearTab) shown.Add(k);
@@ -361,13 +358,11 @@ namespace StarStaker.P0c
                     if (!on && CanStoreGear) { int nb = core.WriteMoveGear(gearBuf, invSource[shown[n]], true); sock.Send(gearBuf, nb); }
                     Event.current.Use();
                 }
-                if (Cell(r, top, bottom, on ? new Color(0.75f, 0.95f, 0.78f) : Color.white, out hover)) pending.Items[gearTab] = on ? null : it; // 点一下穿上（已经穿着的再点是脱下）
+                if (Cell(r, top, bottom, on ? ClayGo : Color.white, out hover)) pending.Items[gearTab] = on ? null : it; // 点一下穿上（已经穿着的再点是脱下）
                 if (hover) detail = ItemDetail(rules, it) + (on ? T("   (on you)", "   （已穿上）") : (CanStoreGear ? T("   (click to put on; right-click to take it into the pack)", "   （点一下穿上；右键拿进背包）") : g.CanSwitch ? T("   (click to put on; the storage box is where gear goes into the pack)", "   （点一下穿上；拿进背包要到储物箱）") : InStation ? T("   (go to the storage box to put it on or take it along)", "   （到储物箱跟前才能穿上、拿进背包）") : T("   (go back to the fortress to put it on or take it along)", "   （回堡垒里才能穿上、拿进背包）")));
             }
-            var pr = new Rect(box.x + 12f, box.y + 428f, 60f, 26f); var nr = new Rect(box.x + 338f, box.y + 428f, 60f, 26f);
-            Panel(pr); GUI.Label(pr, "<", inkCentre); if (GUI.Button(pr, GUIContent.none, GUIStyle.none)) gearPage--;
-            Panel(nr); GUI.Label(nr, ">", inkCentre); if (GUI.Button(nr, GUIContent.none, GUIStyle.none)) gearPage++;
-            GUI.Label(new Rect(box.x + 80f, box.y + 431f, 250f, 20f), T("page ", "第 ") + (gearPage + 1) + " / " + pages + T("      ", " 页      ") + shown.Count + T(" items", " 件"), inkCentre);
+            gearPage = Pager(box.x + 12f, box.y + 428f, 26f, gearPage, pages);
+            GUI.Label(new Rect(box.x + 170f, box.y + 431f, 230f, 20f), shown.Count + T(" items", " 件"), ink);
 
             // 底部一条：鼠标指着的那一件的说明
             var dr = new Rect(x0, y0 + 538f, 980f, 30f);
@@ -375,10 +370,7 @@ namespace StarStaker.P0c
             GUI.Label(new Rect(dr.x + 12f, dr.y + 5f, dr.width - 24f, 20f), detail.Length > 0 ? detail : T("C closes this.  Click an item in the box to put it on, click a slot to take it off, then APPLY (where gear can be changed). Right-click an item in the box to take it into the pack; click an item in the pack, then use the buttons under it.", "按 C 关闭。点仓库里的穿上、点身上的脱下，再按“换上”。储物箱旁右键仓库里的拿进背包；点背包里的选中再用下面的按钮。"), ink);
         }
 
-        // ---- 触屏：副武器按钮与装备按钮（屏幕坐标，原点左下）----
-        Rect SecondaryRect { get { float s = Screen.height * 0.16f; return new Rect(Screen.width - s * 3.75f, s * 0.35f, s, s); } }
+        // ---- 触屏：装备按钮（屏幕坐标，原点左下；副武器、血瓶的键在 P0cApp.CombatKeys.cs）----
         Rect GearRect { get { float s = Screen.height * 0.10f; return new Rect(Screen.width - s * 1.3f, Screen.height * 0.5f - s * 0.5f, s, s); } }   // 背包键：贴在屏幕右侧正中（TPL-R171；避开右上角点不到的那一块，TPL-R142）
-        Rect FlaskRect { get { float s = Screen.height * 0.13f; return new Rect(Screen.width - s * 4.6f, s * 1.9f, s, s); } }
-        int secondaryTouch = -1; bool secondarySeen;
     }
 }

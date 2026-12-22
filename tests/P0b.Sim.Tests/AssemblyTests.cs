@@ -83,6 +83,24 @@ namespace StarStaker.Sim.Tests
         }
 
         [Fact]
+        public void AWheelDoesNotStickToAnotherWheel()
+        {
+            // 拼第二个轮子：手在第一个轮子外面，预览不粘到那个轮子上，还是粘车身（Unity 查看 r578：要连按 8 次“推远”才到另一边）
+            var e = new VehicleEditor(); BlueprintPart pose; int t;
+            e.HeldPose(Piece("body plate 2x0.5x2"), new Vec3(0f, 0f, 0f), 0f, 0f, 0f, out pose, out t); e.Parts.Add(pose);
+            Assert.True(e.HeldPose(Wheel, new Vec3(1.4f, 0.1f, 0f), 0f, 0f, 0f, out pose, out t)); e.Parts.Add(pose);
+            int first = e.Parts.Count - 1;
+            Vec3 n, hit; float d;
+            Assert.Equal(first, e.NearestFace(new Vec3(pose.Pos.X + 0.5f, pose.Pos.Y, pose.Pos.Z), out n, out hit, out d));   // 离手最近的确实是那个轮子
+            Assert.True(e.HeldPose(Wheel, new Vec3(pose.Pos.X + 0.5f, pose.Pos.Y, pose.Pos.Z), 0f, 0f, 0f, out pose, out t));
+            Assert.NotEqual(first, t);
+            Assert.Equal(0, t);                                                // 粘在车身上
+            // 方块照旧可以粘在轮子上
+            Assert.True(e.HeldPose(Block, new Vec3(e.Parts[first].Pos.X + 0.5f, e.Parts[first].Pos.Y, e.Parts[first].Pos.Z), 0f, 0f, 0f, out pose, out t));
+            Assert.Equal(first, t);
+        }
+
+        [Fact]
         public void FacingAWallTheFieldSpotGoesToTheOpenSideInstead()
         {
             // 游历里点“拼装”：脚前被墙挡着就在身边空着的那一边拼（Unity 查看 r574：用鼠标点键时人朝着按钮，转不了身）
@@ -146,18 +164,18 @@ namespace StarStaker.Sim.Tests
 
         // ---------------------------------------------------------------- 联网：空间站里的拼装台
 
-        static Room Station()
+        internal static Room Station()
         {
             var p = new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f };
             return new Room { Host = new ArenaHost(MatchRuleSet.Create(StationLayout.Name, p), 0) };
         }
-        static void Put(Room room, Pipe who, float dx, float dz = 0f)
+        internal static void Put(Room room, Pipe who, float dx, float dz = 0f)
         {
             var c = AssemblyPad.Lab.Centre; var sim = room.Host.Sim;
             sim.E[who.Core.Entity].M.Pos = new Vec2(c.X + dx, c.Z + dz); sim.E[who.Core.Entity].M.Vel = new Vec2(0f, 0f);
         }
-        static float Beside { get { return AssemblyPad.Prop.HalfAlong + 1f; } }   // 台边外 1 米
-        static void Send(Room room, int id, int n) { room.Host.Receive(id, room.Buf, n, room.Now); room.Run(0.1); }
+        internal static float Beside { get { return AssemblyPad.Prop.HalfAlong + 1f; } }   // 台边外 1 米
+        internal static void Send(Room room, int id, int n) { room.Host.Receive(id, room.Buf, n, room.Now); room.Run(0.1); }
         static BlueprintPart OnPad(int piece, float x = 0f) { return new VehicleEditor().OnGround(piece, x, 0f, 0f, 0f, 0f); }
 
         [Fact]
@@ -264,7 +282,7 @@ namespace StarStaker.Sim.Tests
         static int FortPiece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
 
         /// <summary>游历一块产区（堡垒有能源设施、指挥室）；more 是多给的规则覆盖。</summary>
-        static Room Visit(params string[] more)
+        internal static Room Visit(params string[] more)
         {
             var e = new VehicleEditor(true) { Name = "visit" };
             e.PlaceOnGround(FortPiece("energy facility"), 0f, 0f, 0f, 0f, 0f);
@@ -280,15 +298,15 @@ namespace StarStaker.Sim.Tests
         }
 
         /// <summary>把人摆到 at、面朝 +x。</summary>
-        static void Face(Simulation sim, Pipe who, Vec2 at) { sim.E[who.Core.Entity].M.Pos = at; sim.E[who.Core.Entity].M.Vel = new Vec2(0f, 0f); sim.E[who.Core.Entity].M.Facing = 0f; }
+        internal static void Face(Simulation sim, Pipe who, Vec2 at) { sim.E[who.Core.Entity].M.Pos = at; sim.E[who.Core.Entity].M.Vel = new Vec2(0f, 0f); sim.E[who.Core.Entity].M.Facing = 0f; }
 
-        /// <summary>一辆合规的车（零件都是零件库里的）：平板车身、上面驾驶座、两侧各两只轮子。</summary>
-        static BlueprintPart[] Car()
+        /// <summary>一辆合规的车（零件都是零件库里的）：平板车身、上面驾驶座（seat 为假：换成机器人核心，STN-R111 的无人车）、两侧各两只轮子。</summary>
+        static BlueprintPart[] Car(bool seat = true)
         {
             var e = new VehicleEditor();
             e.PlaceOnGround(Piece("body plate 2x0.5x2"), 0f, 0f, 0f, 0f, 0f);
             var top = e.Parts[0].Pos.Y + 0.25f;
-            e.Attach(Piece("driver seat"), 0, new Vec3(0f, 1f, 0f), new Vec3(0f, top, 0f), 0f, 0f, 0f);
+            e.Attach(Piece(seat ? "driver seat" : "robot core"), 0, new Vec3(0f, 1f, 0f), new Vec3(0f, top, 0f), 0f, 0f, 0f);
             foreach (float sz in new[] { 1f, -1f }) foreach (float x in new[] { -0.75f, 0.75f })
                 e.Attach(Wheel, 0, new Vec3(0f, 0f, sz), new Vec3(x, e.Parts[0].Pos.Y, sz), 0f, 0f, 0f);
             var spec = e.Spec(new VehicleRules());
@@ -297,7 +315,7 @@ namespace StarStaker.Sim.Tests
         }
 
         /// <summary>一块空地：出生点往 -x 一段（一路往 +x 摆不会碰到堡垒）。</summary>
-        static Vec2 Open(Simulation sim, float dz) { var s = Terrain.LandformSpawn(sim.Rules.Landform, sim.Rules.ArenaSize, sim.Rules.TerrainSeed, sim.Rules.Land); return new Vec2(s.X - 40f, s.Z + dz); }
+        internal static Vec2 Open(Simulation sim, float dz) { var s = Terrain.LandformSpawn(sim.Rules.Landform, sim.Rules.ArenaSize, sim.Rules.TerrainSeed, sim.Rules.Land); return new Vec2(s.X - 40f, s.Z + dz); }
 
         [Fact]
         public void InAVisitAnyoneAssemblesOnTheGroundInFrontOfThemAndPeopleNearbyWatch()
@@ -361,6 +379,28 @@ namespace StarStaker.Sim.Tests
         }
 
         [Fact]
+        public void AnUnmannedCarMadeOnAVisitWaitsRightThereAndNobodyGetsIn()
+        {
+            // 只装核心的无人车（STN-R111）：“造出来”照样一次扣、存进停车场，就停在拼的那一块，人不上车
+            var room = Visit();
+            int[] paid = null; room.Host.FieldCarPay = (who, cost) => { paid = cost; return null; };
+            var kept = new List<string>(); room.Host.FieldCarKept = text => kept.Add(text);
+            var a = room.Connect(NetT.Me, out int ida); room.Run(0.3);
+            var sim = room.Host.Sim; int q = sim.SlotOf[a.Core.Entity];
+            Face(sim, a, Open(sim, 0f)); room.Run(0.1);
+            Send(room, ida, a.Core.WriteAsmOpen(room.Buf, AssemblyKind.Vehicle));
+            var car = Car(false);
+            for (int k = 0; k < car.Length; k++) Send(room, ida, a.Core.WriteAsmAdd(room.Buf, k, car[k]));
+            var spot = a.Core.AsmAt;
+            Send(room, ida, a.Core.WriteAsmBoard(room.Buf));
+            Assert.NotNull(paid); Assert.Single(kept);
+            Assert.True(sim.Driving[q] < 0);                                                     // 人不上车
+            Assert.Contains(Enumerable.Range(0, sim.Count), i => sim.E[i].IsCar && sim.E[i].Alive && Vec2.DistSq(sim.E[i].M.Pos, spot.Centre) < 1f
+                && !sim.Rules.Units[sim.E[i].Unit].Drivable && sim.Rules.Units[sim.E[i].Unit].RobotCore);   // 停在拼的那一块，等指令
+            Assert.Equal(Proto.AsmNone, a.Core.AsmMode); Assert.Contains("nobody drives it", a.Core.AsmNote);
+        }
+
+        [Fact]
         public void WithoutTheMaterialsTheDraftStaysADraft()
         {
             var room = Visit();
@@ -371,9 +411,11 @@ namespace StarStaker.Sim.Tests
             Send(room, ida, a.Core.WriteAsmOpen(room.Buf, AssemblyKind.Vehicle));
             var car = Car();
             for (int k = 0; k < car.Length; k++) Send(room, ida, a.Core.WriteAsmAdd(room.Buf, k, car[k]));
+            int units = room.Host.Rules.Units.Length;
             Send(room, ida, a.Core.WriteAsmBoard(room.Buf));
             Assert.True(sim.Driving[q] < 0);
             Assert.Equal(Proto.AsmOwn, a.Core.AsmMode); Assert.Contains("not enough materials", a.Core.AsmNote);   // 还在拼，告诉他没成
+            Assert.Equal(units, room.Host.Rules.Units.Length);   // 没付成就不登记成这一局的一种车：不占车种名额（审查 12-22 B2）
         }
 
         [Fact]

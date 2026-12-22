@@ -32,7 +32,7 @@ namespace StarStaker.Sim
             return at;
         }
 
-        /// <summary>造这辆要花的素材，按 Materials 的序号（PvE；TPL-R32：每个零件收普通素材，份数是 ARC-R256 的占位数字，另加一根稀有素材做的操纵杆）。PvP 不花（ARC-R257）。客户端拿它显示价钱。</summary>
+        /// <summary>造这辆要花的素材，按 Materials 的序号（PvE；TPL-R32：每个零件收普通素材，份数是 ARC-R256 的占位数字，有驾驶座另加一根稀有素材做的操纵杆；机器人核心收高级素材，PartCost）。PvP 不花（ARC-R257）。客户端拿它显示价钱。</summary>
         public int[] VehicleCost(Blueprint bp, bool always = false)
         {
             var cost = new int[Materials.Length];
@@ -42,7 +42,7 @@ namespace StarStaker.Sim
                 int material, count; PartCost.Of(p, this, out material, out count, true);   // 与堡垒零件同一张价目
                 cost[material] += (int)Math.Ceiling(count * Vehicles.BuildCostScale);
             }
-            cost[Vehicles.CostStickMaterial] += (int)Math.Ceiling(Vehicles.CostStickCount * Vehicles.BuildCostScale);   // 操纵杆：稀有素材做的（TPL-R32）
+            if (VehicleSpec.Count(bp, VehicleKind.Seat) > 0) cost[Vehicles.CostStickMaterial] += (int)Math.Ceiling(Vehicles.CostStickCount * Vehicles.BuildCostScale);   // 操纵杆：稀有素材做的（TPL-R32）；车形机器人没有驾驶座，不收（它的核心按零件收）
             return cost;
         }
     }
@@ -81,7 +81,7 @@ namespace StarStaker.Sim
                     // 车间门口出不了车也什么都不拆（审查 D9：原来先拆了最早那台才发现门口堵着）
                     Vec2 door;
                     if (ZoneCarCount() >= Rules.Vehicles.BuildSlots && CanPayVehicle(player, Rules.Units[unit].Vehicle) && WorkshopDoor(shop, Rules.Units[unit].Radius, out door)) RemoveEarliestCar();
-                    for (int k = 0; k < VehicleSlotCount(Rules) && slot < 0; k++) if (!CarInSlot(k)) slot = VehicleFirst + k;   // 正被人开着的车不在场上，它的位子也不是空的
+                    int free = FreeCarSlot(); if (free >= 0) slot = VehicleFirst + free;   // 正被人开着的车不在场上，它的位子也不是空的
                     if (slot >= 0 && !WorkshopDoor(shop, Rules.Units[unit].Radius, out at)) slot = -1;   // 车间门口都被挡住了：没地方出车
                     if (slot >= 0 && !PayForVehicle(player, Rules.Units[unit].Vehicle)) { why = VehicleRefusal.NoMaterials; slot = -1; }
                 }
@@ -101,10 +101,16 @@ namespace StarStaker.Sim
         /// </summary>
         public string FieldCarProblem(int player, int unit, Vec2 at)
         {
-            if ((uint)player >= (uint)Count || E[player].Kind != EntityKind.Player || !E[player].Alive || !E[player].Deployed || !AssemblyPad.Field(Rules) || VehicleSlotCount(Rules) == 0) return "you cannot make a vehicle here";
             if ((uint)unit >= (uint)Rules.Units.Length || Rules.Units[unit].Vehicle == null) return "that is not a vehicle";
-            if (Driving != null && SlotOf[player] >= 0 && Driving[SlotOf[player]] >= 0) return "get out of the vehicle first";
-            if (Terrain.CircleBlocked(Terrain.MainRoom, at.X, at.Z, Rules.Units[unit].Radius)) return "there is not enough open ground here for this vehicle";
+            return FieldCarProblem(player, Rules.Units[unit].Radius, at);
+        }
+
+        /// <summary>同上，还没登记成这一局的单位时按车的半径问（VehicleSpec.Radius，和登记以后的单位同一个数）：先扣素材、扣成了再登记（审查 12-22 B2）。</summary>
+        public string FieldCarProblem(int player, float radius, Vec2 at)
+        {
+            if ((uint)player >= (uint)Count || E[player].Kind != EntityKind.Player || !E[player].Alive || !E[player].Deployed || !AssemblyPad.Field(Rules) || VehicleSlotCount(Rules) == 0) return "you cannot make a vehicle here";
+            if (IsDriving(player)) return "get out of the vehicle first";
+            if (Terrain.CircleBlocked(Terrain.MainRoom, at.X, at.Z, radius)) return "there is not enough open ground here for this vehicle";
             return null;
         }
 
@@ -115,13 +121,12 @@ namespace StarStaker.Sim
         {
             if (FieldCarProblem(player, unit, at) != null) throw new InvalidOperationException("check FieldCarProblem first");
             if (ZoneCarCount() >= Rules.Vehicles.BuildSlots) RemoveEarliestCar();
-            int slot = -1;
-            for (int k = 0; k < VehicleSlotCount(Rules) && slot < 0; k++) if (!CarInSlot(k)) slot = VehicleFirst + k;
+            int free = FreeCarSlot(), slot = free >= 0 ? VehicleFirst + free : -1;
             if (slot < 0) throw new InvalidOperationException("no vehicle slot after making room");
             ParkVehicle(slot, E[player].Faction, unit, at, new Vec2(at.X - (float)Math.Cos(facing), at.Z - (float)Math.Sin(facing)), Tick);   // 车头朝 facing，马上能坐
             CarBuilt(slot, SlotOf[player]);
             Emit(MatchEventType.VehicleBuilt, slot, unit, at, 0);
-            EnterCar(player, slot);   // 人当场坐进去（拼上驾驶座就能开）
+            if (Rules.Units[unit].Drivable) EnterCar(player, slot);   // 人当场坐进去（拼上驾驶座就能开）；只装核心的无人车停在那里等指令（STN-R111）
             return slot;
         }
 

@@ -345,6 +345,7 @@ namespace StarStaker.P0c
             Application.runInBackground = true;
             QualitySettings.vSyncCount = 0;
             status = view.Init() ?? "";
+            view.LookOf = LookOf;   // 家具绑着的 AI 识别的物体（STN-R128）
             SetupCamera();
             touchUi = WebEnv.IsMobile;
             if (WebEnv.IsWeb)

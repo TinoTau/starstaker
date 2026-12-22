@@ -225,7 +225,7 @@ namespace StarStaker.P0c
         /// <summary>一个零件在车自己的坐标里的摆放（位置、三轴转过的朝向、大小）：朝向与模拟定型用的是同一个 Solid.Turned，画出来和撞上去的是同一个形状。</summary>
         static Matrix4x4 PartMatrix(BlueprintPart part)
         {
-            var s = Solid.Turned(part.Pos, part.Half, part.Yaw, part.Pitch, part.Roll);
+            var s = Solid.Of(part);
             var m = Matrix4x4.identity;
             m.SetColumn(0, new Vector4(s.AxisX.X, s.AxisX.Y, s.AxisX.Z, 0f) * (2f * part.Half.X));
             m.SetColumn(1, new Vector4(s.AxisY.X, s.AxisY.Y, s.AxisY.Z, 0f) * (2f * part.Half.Y));
@@ -277,7 +277,7 @@ namespace StarStaker.P0c
             }
             if (plotHalf > 0f)
             {
-                // 堡垒的地块：零件都要在这个方框里（FortSpec）；中间一个小方块是堡垒的中心
+                // 内置那一座的大小（自己搭的可以更大，STN-R126.1）；中间一个小方块是堡垒的中心
                 Color edge = new Color(0.95f, 0.8f, 0.3f);
                 for (int sgn = -1; sgn <= 1; sgn += 2)
                 {
@@ -297,7 +297,7 @@ namespace StarStaker.P0c
                 var c = PartColor(parts[i]);
                 if (i == selected) c = Color.Lerp(c, new Color(1f, 0.95f, 0.5f), 0.55f);
                 DrawRaw(PartMesh(parts[i]), lit, PartShape(parts[i]), c);
-                if (plotHalf > 0f) DrawDoorSpot(parts[i]);
+                if (plotHalf > 0f) DrawDoorSpot(parts[i], Matrix4x4.identity, DrawRaw);
             }
             if (hasGhost)
             {
@@ -311,23 +311,23 @@ namespace StarStaker.P0c
         static readonly FortRules EditorFort = new FortRules();
 
         /// <summary>
-        /// 编辑器里画出载具车间门口的车位、机器人车间门口的展示位（TPL-R44、R50：别的零件不能压它们，FortParking）：地上一块淡色的方块，四边描黄边。
+        /// 编辑器、拼装台上画出载具车间门口的车位、机器人车间门口的展示位（TPL-R44、R50：别的零件不能压它们，FortParking）：地上一块淡色的方块，四边描黄边。
         /// </summary>
-        void DrawDoorSpot(BlueprintPart p)
+        void DrawDoorSpot(BlueprintPart p, Matrix4x4 at0, System.Action<Mesh, Material, Matrix4x4, Color> draw)
         {
             if (p.Class != PartClass.Facility || (p.Kind != FacilityKind.VehicleWorkshop && p.Kind != FacilityKind.Workshop)) return;
-            var b = Solid.Turned(p.Pos, p.Half, p.Yaw, p.Pitch, p.Roll);
+            var b = Solid.Of(p);
             FortParking.Spot s;
             if (!FortParking.SpotOf(b, -1, FortParking.SizeOf(p.Kind, EditorFort), out s)) return;
             float y = b.Min.Y + 0.02f, yaw = -Mathf.Atan2(s.Out.Z, s.Out.X) * Mathf.Rad2Deg, side = s.Half * 2f;
             var rot = Quaternion.Euler(0f, yaw, 0f);
             var at = new Vector3(s.Centre.X, y, s.Centre.Z);
-            DrawRaw(box, unlit, Matrix4x4.TRS(at, rot, new Vector3(side, 0.01f, side)), p.Kind == FacilityKind.VehicleWorkshop ? new Color(0.42f, 0.5f, 0.56f) : new Color(0.52f, 0.46f, 0.4f));
+            draw(box, unlit, at0 * Matrix4x4.TRS(at, rot, new Vector3(side, 0.01f, side)), p.Kind == FacilityKind.VehicleWorkshop ? new Color(0.42f, 0.5f, 0.56f) : new Color(0.52f, 0.46f, 0.4f));
             Color edge = new Color(0.95f, 0.8f, 0.3f);
             for (int k = 0; k < 4; k++)
             {
                 var r2 = rot * Quaternion.Euler(0f, 90f * k, 0f);
-                DrawRaw(box, unlit, Matrix4x4.TRS(at + r2 * new Vector3(s.Half, 0.005f, 0f), r2, new Vector3(0.12f, 0.012f, side)), edge);
+                draw(box, unlit, at0 * Matrix4x4.TRS(at + r2 * new Vector3(s.Half, 0.005f, 0f), r2, new Vector3(0.12f, 0.012f, side)), edge);
             }
         }
 
@@ -348,26 +348,51 @@ namespace StarStaker.P0c
         }
 
         /// <summary>
-        /// 蓝图试验场拼装台上的东西（STN-R61、R86.1；P0cApp.Assembly.cs）：origin 是台面正中（地面坐标 + 高度），零件按拼的东西自己的坐标摆上去。
+        /// 蓝图试验场拼装台上的东西（STN-R61、R86.1；P0cApp.Assembly.cs）：origin 是台面正中（地面坐标 + 高度），零件按拼的东西自己的坐标摆上去，画成多大、哪一点在正中看 fit（AssemblySpot.Fit）。
         /// 手上拿着的那一件画成半透明的：拼得上是原色，拼不上偏红。lift 是被选中要拿下来的那一件（亮一点；-1 没有）。hand 不是 null 时在手的位置画一个小方块。
         /// </summary>
-        public void DrawAssembly(Vector3 origin, System.Collections.Generic.List<BlueprintPart> parts, bool held, BlueprintPart heldPart, bool heldFits, int lift, Vector3? hand)
+        public void DrawAssembly(Vector3 origin, AssemblyFit fit, System.Collections.Generic.List<BlueprintPart> parts, bool held, BlueprintPart heldPart, bool heldFits, int lift, Vec3? hand)
         {
-            var at = Matrix4x4.Translate(origin);
+            var at = PadMatrix(origin, fit);
             for (int i = 0; i < parts.Count; i++)
             {
                 var c = PartColor(parts[i]);
                 if (i == lift) c = Color.Lerp(c, new Color(1f, 0.95f, 0.5f), 0.55f);
                 Draw(PartMesh(parts[i]), lit, at * PartShape(parts[i]), c);
+                if (parts[i].Class == PartClass.Facility) DrawDoorSpot(parts[i], at, Draw);   // 车位、展示位（建筑）：这里要空着
             }
             if (held)
             {
                 float keep = Alpha; Alpha = 0.5f;
                 var c = PartColor(heldPart); if (!heldFits) c = Color.Lerp(c, new Color(1f, 0.3f, 0.25f), 0.6f);
                 Draw(PartMesh(heldPart), lit, at * PartShape(heldPart), c);
+                DrawDoorSpot(heldPart, at, Draw);
                 Alpha = keep;
             }
-            if (hand.HasValue) Draw(box, unlit, Matrix4x4.TRS(hand.Value, Quaternion.identity, Vector3.one * 0.12f), new Color(0.95f, 0.85f, 0.3f));
+            if (hand.HasValue) Draw(box, unlit, Matrix4x4.TRS(at.MultiplyPoint3x4(V3v(hand.Value)), Quaternion.identity, Vector3.one * 0.12f), new Color(0.95f, 0.85f, 0.3f));
+        }
+
+        /// <summary>产区里还没粘在地上的一座（零件已经在产区的坐标里）：半透明；bad：粘不下去，偏红。</summary>
+        public void DrawLoose(System.Collections.Generic.List<BlueprintPart> parts, AssemblyFit fit, float alpha, bool bad)
+        {
+            float keep = Alpha; Alpha = alpha; var at = PadMatrix(Vector3.zero, fit);
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var c = PartColor(parts[i]); if (bad) c = Color.Lerp(c, new Color(1f, 0.3f, 0.25f), 0.6f);
+                Draw(PartMesh(parts[i]), lit, at * PartShape(parts[i]), c);
+            }
+            Alpha = keep;
+        }
+
+        /// <summary>拼的东西自己的坐标到台面上（AssemblyFit 说缩多少、哪一点在正中）。</summary>
+        static Matrix4x4 PadMatrix(Vector3 origin, AssemblyFit fit) { return Matrix4x4.Translate(origin) * Matrix4x4.Scale(Vector3.one * fit.Scale) * Matrix4x4.Translate(new Vector3(-fit.Mid.X, 0f, -fit.Mid.Z)); }
+
+        /// <summary>台上多画一个方块（一件家具，VehicleEditor.FurnitureBox）。</summary>
+        public void DrawAssemblyBox(Vector3 origin, AssemblyFit fit, BlueprintPart p, Color c, float alpha)
+        {
+            float keep = Alpha; Alpha = alpha;
+            Draw(box, lit, PadMatrix(origin, fit) * PartShape(p), c);
+            Alpha = keep;
         }
     }
 }

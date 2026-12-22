@@ -34,7 +34,7 @@ namespace StarStaker.P0c
                 if (Assembling) return "";   // 拼着的时候：屏幕上有“不拼了”
                 if (parkingOpen || AtParking) return "CARS";
                 if (CameByShip && (zoneShipOpen || AtZoneShip || AtZonePort)) return "SHIP";
-                if (CameByShip && (zonePveOpen || zoneDeskHere || CanStartPveHere)) return "CMD";   // 指挥室菜单：开 PvE、管理这个产区
+                if (CameByShip && (zonePveOpen || zonePvpOpen || zoneDeskHere || CanStartPveHere)) return "CMD";   // 指挥室菜单：开 PvE、管理这个产区
                 if (InCommandRoom) return CommandHint() != null ? "USE" : "";   // 储物箱：投素材；传送门：传送
                 if (AtClaimShip) return "PUT";
                 return "";
@@ -62,7 +62,7 @@ namespace StarStaker.P0c
         Rect KeyRectAt(bool inReach, string icon)
         {
             // 最小放得下两行字（用途、键）：俯视时物件在屏幕上很小，缩得比字还小就看不清了（Unity 查看 r532）。宽度跟着字数
-            float ui = Mathf.Max(1f, Screen.height / 720f), most = Screen.height * (touchUi ? 0.09f : 0.06f), least = 44f * ui;
+            float ui = GuiScale, most = Screen.height * (touchUi ? 0.09f : 0.06f), least = 44f * ui;
             float s = Mathf.Max(least, most);
             Vector3 low, head, foot;
             if (cam == null || view == null || !KeySpot(inReach, out low, out head, out foot)) return BehindRect(s, icon);
@@ -71,9 +71,20 @@ namespace StarStaker.P0c
             if (top.z > 0f && bottom.z > 0f) s = Mathf.Clamp(Mathf.Abs(top.y - bottom.y) * 0.5f, least, s);   // 不盖住那件东西，但不小于两行字
             float wide = Mathf.Max(s, KeyTextWidth(icon) * ui);
             float y = inReach ? a.y - s * 0.5f : a.y;   // 跟前：中心在中间靠下那一点；头顶：底边贴着头顶
-            return new Rect(Mathf.Clamp(a.x - wide * 0.5f, 0f, Screen.width - wide), Mathf.Clamp(y, 0f, Screen.height - s), wide, s);
+            return OffScreenKeys(new Rect(Mathf.Clamp(a.x - wide * 0.5f, 0f, Screen.width - wide), Mathf.Clamp(y, 0f, Screen.height - s), wide, s));
         }
-        Rect BehindRect(float s, string icon) { Rect bag = GearRect; float wide = Mathf.Max(s, KeyTextWidth(icon) * Mathf.Max(1f, Screen.height / 720f)); return new Rect(Screen.width - wide - s * 0.3f, bag.yMax + s * 0.3f, wide, s); }
+        /// <summary>
+        /// 挂在东西上的互动键不压屏幕上常驻的键（STN-R120.4；Unity 第二十一次查看：空间站里“ZONE G”压住了右下的“闪避 Q”）：
+        /// 碰到右下那一行战斗键就抬到那一行上面，碰到右边那一列（账号、背包、好友）就挪到它左边。
+        /// </summary>
+        Rect OffScreenKeys(Rect r)
+        {
+            for (int k = 0; k < CombatKeyCount; k++)
+                if (CombatKeyShown(k) && CombatKeyRect(k).Overlaps(r)) { r.y = CombatKeyRect(k).yMax + 6f * GuiScale; break; }
+            if ((BagKeyShown && GearRect.Overlaps(r)) || (AccountKeyShown && AccountRect.Overlaps(r)) || (FriendsKeyShown && FriendsRect.Overlaps(r))) r.x = GearRect.x - r.width - 6f * GuiScale;
+            return r;
+        }
+        Rect BehindRect(float s, string icon) { Rect bag = GearRect; float wide = Mathf.Max(s, KeyTextWidth(icon) * GuiScale); return new Rect(Screen.width - wide - s * 0.3f, bag.yMax + s * 0.3f, wide, s); }
         static float KeyTextWidth(string text) { return 11f * text.Length + 14f; }   // 界面单位：一个字母约 11（占位的英文短词；换图标以后去掉）
         /// <summary>互动距离内那个互动键的位置（触屏在 ReadTouch 里用它接）。</summary>
         Rect InteractRect { get { return KeyRectAt(true, InteractIcon); } }
@@ -82,7 +93,7 @@ namespace StarStaker.P0c
         /// 互动键这一下画不画、接不接：跟前有东西可用，而且没开着面板（开着面板时键压在面板的按钮上，Unity 查看 r532；关面板用面板自己的关、Esc 或 G）。
         /// </summary>
         bool InteractKeyShown { get { return InteractIcon.Length > 0 && !AnyPanelOpen; } }
-        bool AnyPanelOpen { get { return StationPanelOpen || gearOpen || accountPanel || friendsPanel || stationLeaveOpen || parkingOpen || zoneShipOpen || zonePveOpen || zoneDeskHere; } }
+        bool AnyPanelOpen { get { return StationPanelOpen || gearOpen || accountPanel || friendsPanel || stationLeaveOpen || parkingOpen || zoneShipOpen || zonePveOpen || zonePvpOpen || zoneDeskHere || mapOpen; } }
 
         /// <summary>
         /// 鼠标点屏幕上的功能键（键鼠模式；触屏在 ReadTouch 里接）：OnGUI 一开头、别的界面还没画的时候按鼠标按下的那个事件判断。
@@ -99,6 +110,7 @@ namespace StarStaker.P0c
             else if (BagKeyShown && GearRect.Contains(p)) gearOpen = !gearOpen;
             else if (AccountKeyShown && AccountRect.Contains(p)) accountPanel = !accountPanel;
             else if (FriendsKeyShown && FriendsRect.Contains(p)) { friendsPanel = !friendsPanel; frRefreshAt = 0f; }
+            else if (CombatKeyClick(p)) { }   // 闪避、重击、副武器、血瓶（P0cApp.CombatKeys.cs）：按住期间算按着，不开枪
             else hit = false;
             if (hit) e.Use();
         }
@@ -137,7 +149,7 @@ namespace StarStaker.P0c
         /// </summary>
         void ScreenKeys()
         {
-            float scale = Mathf.Max(1f, Screen.height / 720f);
+            float scale = GuiScale;
             ClayStyles();
             string icon = InteractIcon, key = Pad != null ? "○" : touchUi ? "" : "G";
             if (InteractKeyShown) KeyButton(InteractRect, scale, icon, key);
@@ -153,7 +165,7 @@ namespace StarStaker.P0c
         /// </summary>
         Rect TipRect(float width, float h)
         {
-            float scale = Mathf.Max(1f, Screen.height / 720f), w = Screen.width / scale;
+            float scale = GuiScale, w = Screen.width / scale;
             var r = new Rect(w * 0.5f - width * 0.5f, h - 190f, width, 30f);
             if (!InteractKeyShown) return r;
             Rect k = InteractRect; k = new Rect(k.x / scale, (Screen.height - k.yMax) / scale, k.width / scale, k.height / scale);   // 屏幕坐标（原点左下）换成界面坐标
@@ -165,9 +177,10 @@ namespace StarStaker.P0c
         void KeyButton(Rect screen, float scale, string top, string key)
         {
             var r = new Rect(screen.x / scale, (Screen.height - screen.yMax) / scale, screen.width / scale, screen.height / scale);
-            Panel(r, Color.white);
-            GUI.Label(new Rect(r.x, r.y + r.height * 0.5f - (key.Length > 0 ? 20f : 10f), r.width, 20f), top, inkCentre);
-            if (key.Length > 0) GUI.Label(new Rect(r.x, r.y + r.height * 0.5f + 2f, r.width, 20f), key, inkCentre);
+            Panel(r, GUI.color);   // 底色跟着调用处的 GUI.color（淡键、冷却中变灰、按着涂黄；Unity 第二十三次查看：原来写死白色，变灰、变黄都没画出来）
+            float y = r.y + Mathf.Max(3f, (r.height - (key.Length > 0 ? 38f : 18f)) * 0.5f);   // 两行字在键里居中，不压上边框（Unity 第二十三次查看）
+            GUI.Label(new Rect(r.x, y, r.width, 20f), top, inkCentre);
+            if (key.Length > 0) GUI.Label(new Rect(r.x, y + 19f, r.width, 20f), key, inkCentre);
         }
     }
 }

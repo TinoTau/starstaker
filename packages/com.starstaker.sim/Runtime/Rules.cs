@@ -43,6 +43,7 @@ namespace StarStaker.Sim
         public float RobotRegenFraction = 0.02f; // 机器人的基础护盾恢复：每秒最大护盾的 2%，可以靠“护盾恢复”强化提高（GDD-06-R005.1）
         public float RobotRepairPerSec = 0.04f; // 主动维修每秒恢复最大护盾的 4%（GDD-06“主动维修每秒恢复4%，期间不可移动或攻击，仍可被攻击”）
         public float RobotFollowDist = 3f;         // 跟随指令：离跟随对象超过这么远才动（米）
+        public float FormationGap = 2f;            // 阵型里相邻两台之间（两台的半径之外）空几米（STN-R100 确认的占位，Formations.cs）
         public float PatrolTurnDist = 2f;          // 巡逻指令：离端点这么近就折返（米）
         public float MeleeCapFraction = 0.45f;     // GDD-01-R009.1
         public float RangedCapFraction = 0.375f;   // GDD-01-R009.2

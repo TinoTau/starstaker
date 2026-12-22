@@ -243,7 +243,7 @@ namespace StarStaker.P0c
                 bool on = vedHolding == k;
                 if (GUILayout.Toggle(on, pieces[k].Name, GUI.skin.button) != on) { vedHolding = on ? -1 : k; vedGhostYaw = vedGhostPitch = vedGhostRoll = 0f; }
             }
-            GUILayout.Label("walls and facilities go on the ground or on other parts; doors, weapons, hinges, sliders and swings must stick on a wall or a facility (a door stands on the ground: put it against the end of a wall, in the gap you left). Doors open for your players and robots; they shut when an enemy comes near (a cloaked enemy does not count), but your robots and vehicles still open them to go out and fight. Everything stays inside the yellow square (the fortress plot); its centre is the fortress centre. Walls that touch are one building; each facility is its own building. Shift+click keeps the part in hand.", small);
+            GUILayout.Label("walls and facilities go on the ground or on other parts; doors, weapons, hinges, sliders and swings must stick on a wall or a facility (a door stands on the ground: put it against the end of a wall, in the gap you left). Doors open for your players and robots; they shut when an enemy comes near (a cloaked enemy does not count), but your robots and vehicles still open them to go out and fight. The yellow square is the size of the built-in fortress (yours may be larger, up to 600 parts); its centre is the fortress centre. Walls that touch are one building; each facility is its own building. Shift+click keeps the part in hand.", small);
             GUILayout.EndScrollView();
             GUILayout.EndArea();
 
@@ -310,7 +310,7 @@ namespace StarStaker.P0c
             GUILayout.EndArea();
 
             if (furnOn) FurnishGui(w, h);
-            VehicleEditorEvents(w, h, Mathf.Max(1f, Screen.height / 720f));   // 与关卡编辑器同一个比例（界面按 720 行高放大画）
+            VehicleEditorEvents(w, h, GuiScale);   // 与关卡编辑器同一个比例（界面按 720 行高放大画）
         }
 
         /// <summary>编辑器顶上第一个按钮：关卡 / 堡垒（ARC-R226 同一个入口；R299 堡垒模式）。载具在蓝图试验场大厅中央的拼装台上拼（STN-R85.4：做完后全换掉）。</summary>
@@ -356,11 +356,10 @@ namespace StarStaker.P0c
             GUI.enabled = unit != null;
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("none", GUILayout.Width(50))) { ved.SetInner(vedSel, InnerEntry.HiddenDoor, null); VehicleChanged(); }
-            if (builtInSide == null) { builtInSide = new bool[SolidLevels.BuiltInLevels.Length]; for (int i = 0; i < builtInSide.Length; i++) builtInSide[i] = SolidLevels.Blueprint(SolidLevels.BuiltInLevels[i]).Side; }
             for (int i = 0; i < SolidLevels.BuiltInLevels.Length; i++)
             {
                 string name = SolidLevels.BuiltInLevels[i];
-                if (unit == null || builtInSide[i] != side) continue;
+                if (unit == null || BuiltInSide(i) != side) continue;
                 if (GUILayout.Toggle(k >= 0 && cur.Level == name, name, GUI.skin.button) && !(k >= 0 && cur.Level == name)) { ved.SetInner(vedSel, k >= 0 ? cur.Entry : InnerEntry.HiddenDoor, name); VehicleChanged(); }
             }
             GUILayout.EndHorizontal();
@@ -376,6 +375,11 @@ namespace StarStaker.P0c
             GUI.enabled = true;
         }
 
+        static bool BuiltInSide(int level)
+        {
+            if (builtInSide == null) { builtInSide = new bool[SolidLevels.BuiltInLevels.Length]; for (int i = 0; i < builtInSide.Length; i++) builtInSide[i] = SolidLevels.Blueprint(SolidLevels.BuiltInLevels[i]).Side; }
+            return builtInSide[level];
+        }
         static bool[] builtInSide;   // 内置关卡各是不是横版（造一份关卡要时间：只算一次）
 
         /// <summary>服务器上的玩家关卡（与大厅里那张表同一个来源）：给建筑挂关卡时选。</summary>
@@ -407,6 +411,7 @@ namespace StarStaker.P0c
         void VedSave(Action<string> then)
         {
             if (!VedValid && then != null) { EdSay("not valid: " + string.Join("; ", vedFort.Problems.ToArray())); return; }   // 不合规的照样存、只是不能分享（TPL-R53）；试开要合规
+            ved.Furniture.RemoveAll(f => Furnishings.BlocksDoorway(f, ved.Parts[f.Part], FortRules.Pve.Fort.Command));   // 挡门的家具移除，和服务器收下时一样（STN-R131）
             var bp = ved.ToBlueprint();
             string text = bp.ToText();
             Directory.CreateDirectory(VehicleDir);
@@ -437,10 +442,16 @@ namespace StarStaker.P0c
             {
                 Forts.Register(ved.ToBlueprint(), FortRules);   // 本机登记同一份（名字由内容算，和服务器一样）。原来拿名字去比编号：编号每次随机给（TPL-R60）以后永远对不上，悄悄地不开
                 driveBack = true;
-                string q = "?mode=pve&fort=" + id + "&bots=0";
-                foreach (string s in PveTestCases.Sets[FortTryCase].Split(' ')) if (s.Length > 0) q += "&set=" + System.Uri.EscapeDataString(s);
-                ConnectTo(q, false);
+                ConnectTo(FortTryQuery(id), false);
             });
+        }
+
+        /// <summary>试编号是 id 的那座堡垒的那一局（拼装台的试验台也用它）。</summary>
+        static string FortTryQuery(string id)
+        {
+            string q = "?mode=pve&fort=" + id + "&bots=0";
+            foreach (string s in PveTestCases.Sets[FortTryCase].Split(' ')) if (s.Length > 0) q += "&set=" + System.Uri.EscapeDataString(s);
+            return q;
         }
 
         System.Collections.IEnumerator VedFetchList()

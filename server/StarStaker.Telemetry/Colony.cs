@@ -277,9 +277,9 @@ namespace StarStaker.Telemetry
             Change(player, z =>
             {
                 if (cost.Length != z.Materials.Length) throw new ArgumentException("materials come as " + z.Materials.Length + " counts, got " + cost.Length);
-                var need = new List<string>();
-                for (int m = 0; m < cost.Length; m++) { if (cost[m] < 0) throw new ArgumentException("cannot take a negative amount"); if (z.Materials[m] < cost[m]) need.Add((cost[m] - z.Materials[m]) + " more " + (names != null && m < names.Length ? names[m] : "material " + m)); }
-                if (need.Count > 0) { why = "not enough materials in your warehouse: " + string.Join(", ", need.ToArray()); return false; }
+                if (Array.Exists(cost, c => c < 0)) throw new ArgumentException("cannot take a negative amount");
+                why = PartCost.Shortage(cost, z.Materials, names);
+                if (why != null) return false;
                 for (int m = 0; m < cost.Length; m++) z.Materials[m] -= cost[m];
                 return true;
             });

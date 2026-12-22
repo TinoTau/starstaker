@@ -153,11 +153,11 @@ namespace StarStaker.P0c
             }
         }
 
-        /// <summary>自己此刻在指挥室里（ARC-R370、R371）：人变小，镜头拉近，屋顶不画；屋外照样看得见。</summary>
         /// <summary>自己在哪一间设施的室内（Terrain.FortRooms 里的编号）；不在是 -1。指挥室是其中一间（InCommandRoom）。</summary>
         int IndoorRoom { get { return core.Entity >= 0 && core.Alive && core.Terrain != null ? core.Terrain.FortRoomAt(core.Predicted.Room, core.Predicted.Pos, core.Predicted.Y) : -1; } }
         /// <summary>自己在第几间指挥室里（Terrain.CommandRooms 里的序号；加建出来的每一间都算，全功能，STN-R80）；不在是 -1。</summary>
         int CommandHere { get { return core.Entity >= 0 && core.Alive && core.Terrain != null ? core.Terrain.CommandAt(core.Predicted.Room, core.Predicted.Pos, core.Predicted.Y) : -1; } }
+        /// <summary>自己此刻在指挥室里（ARC-R370、R371）：人变小，镜头拉近，屋顶不画；屋外照样看得见。</summary>
         bool InCommandRoom { get { return CommandHere >= 0; } }
 
         /// <summary>第 room 间指挥室里能用的传送门（位掩码）：服务器发来的是“绑的车在场、至少一间能用”的那几扇（Simulation.PortalMask）；这一间自己断电了就一扇都不能用（Simulation.PortalWorks 同一句）。</summary>
@@ -206,7 +206,7 @@ namespace StarStaker.P0c
 
         float[] visitHealth, visitBuild; BuildingDown[] visitDown;
         Baked visitRigOf; VehicleRig visitRig; readonly VehicleRig.PoseBuffer visitPose = new VehicleRig.PoseBuffer();
-        /// <summary>闲逛时的堡垒（ARC-R216）：没有对局的快照，每栋都是满耐久、没有停摆。</summary>
+        /// <summary>闲逛时的堡垒（ARC-R216）：没有对局的快照——耐久是开局的，在建看 SBuildPace，断电看 SFortPower（STN-R119.2）。</summary>
         void RenderVisitFort()
         {
             var t = core.Terrain;
@@ -219,6 +219,7 @@ namespace StarStaker.P0c
                 // 地主落下的还在建的（STN-R72.2）：画成在建的样子，入口不画（没建成不算数）
                 float done = BuildDone01(k);
                 visitDown[k] = done >= 0f ? BuildingDown.Constructing : BuildingDown.None; visitBuild[k] = done >= 0f ? done : 1f;
+                if (k < core.VisitDown.Length) visitDown[k] |= core.VisitDown[k] & (BuildingDown.Unpowered | BuildingDown.SwitchedOff);   // 游历也供电（STN-R119.2）：断电的画暗
             }
             view.InsideRoom = CloseView ? -1 : IndoorRoom;
             // 闲逛时堡垒上的机关自己来回动（ARC-R389）：只是画面，按 tick 摆，看同一个产区的人看到的一样
@@ -239,10 +240,9 @@ namespace StarStaker.P0c
                 int id = core.InfEntity[k]; Vector3 at;
                 if (id == core.Entity) at = view.ToWorld(SelfRenderPos());
                 else { RemoteEntity e; if (!core.GetRemote(id, clockMs, out e)) continue; at = view.ToWorld(new Vector3(e.Pos.X, e.Y, e.Pos.Z)); }
-                Vector3 s = cam.WorldToScreenPoint(at + Vector3.up * 2.6f);
-                if (s.z <= 0f) continue;
-                float scale = Screen.height / Mathf.Max(1f, h);   // 界面是按比例放大画的（GUI.matrix）：屏幕像素要换成界面的单位
-                float x = s.x / scale, y = h - s.y / scale, r = 15f; const int dots = 20;
+                Vector2 g;
+                if (!GuiPointOf(at + Vector3.up * 2.6f, out g)) continue;
+                float x = g.x, y = g.y, r = 15f; const int dots = 20;
                 var keep = GUI.color;
                 for (int d = 0; d < dots; d++)
                 {
@@ -370,6 +370,6 @@ namespace StarStaker.P0c
             var keep = GUI.color; GUI.color = new Color(1f, 1f, 1f, fl); GUI.DrawTexture(new Rect(0, 0, w, h), Texture2D.whiteTexture); GUI.color = keep;
         }
 
-        void Feed(string s) { if (feed.Count == 0) feedTimer = 3f; feed.Add(s); if (feed.Count > 5) feed.RemoveAt(0); }
+        void Feed(string s) { feed.Remove(s); if (feed.Count == 0) feedTimer = 3f; feed.Add(s); if (feed.Count > 5) feed.RemoveAt(0); }   // 一样的一句只留最新的一条（Unity 第二十三次查看：连改 5 次供电摞了 5 条“电力系统重启中”）
     }
 }

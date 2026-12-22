@@ -205,18 +205,6 @@ namespace StarStaker.P0c
             }
         }
 
-        readonly Dictionary<int, Material> unlitMats = new Dictionary<int, Material>();
-        Material UnlitMat(Color c)
-        {
-            int key = ((int)(c.r * 255f) << 16) | ((int)(c.g * 255f) << 8) | (int)(c.b * 255f);
-            Material m;
-            if (unlitMats.TryGetValue(key, out m)) return m;
-            m = new Material(whiteMat);
-            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
-            if (m.HasProperty("_Color")) m.SetColor("_Color", c);
-            unlitMats[key] = m;
-            return m;
-        }
 
         /// <summary>游戏给的：这一号产区归谁（0 没有主人，1 我占下来的，2 别人占下来的）、是不是正有人在占领（STN-R51）。不给就都当没有。</summary>
         public Func<ZoneId, int> OwnerOf; public Func<ZoneId, bool> BeingClaimed;

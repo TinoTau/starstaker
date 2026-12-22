@@ -1,6 +1,7 @@
 // 空中堡垒第五步：落到产区的空中堡垒；代打的队友从空中堡垒下来。
 using System;
 using Xunit;
+using static StarStaker.Sim.Tests.FortPieces;
 
 namespace StarStaker.Sim.Tests
 {
@@ -8,7 +9,6 @@ namespace StarStaker.Sim.Tests
     {
         static readonly MatchRuleSet R = MatchRuleSet.Create("pve-zone");   // 平原，种子 1：有山丘
         static readonly Terrain Ground = ZoneFort.Ground(R);
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
         static Vec3 V(float x, float y, float z) { return new Vec3(x, y, z); }
         static void Run(Simulation s, double sec) { for (int k = 0; k < (int)Math.Round(sec * s.Rules.TickHz); k++) s.Step(); }
 
@@ -122,7 +122,6 @@ namespace StarStaker.Sim.Tests
     public class AirFortHeightTests
     {
         static readonly MatchRuleSet R = MatchRuleSet.Create("pve-zone");
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
         static Vec3 V(float x, float y, float z) { return new Vec3(x, y, z); }
 
         // ARC-R436、R438：浮空高度由玩家在蓝图里定——给一组定了高度，这一组的浮空组件都记着它，蓝图文本带着这个数、读回来一样；

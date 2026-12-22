@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using Xunit;
+using static StarStaker.Sim.Tests.FortPieces;
 
 namespace StarStaker.Sim.Tests
 {
@@ -10,7 +11,6 @@ namespace StarStaker.Sim.Tests
     {
         static readonly MatchRuleSet R = MatchRuleSet.Create("pve-zone");
         sealed class Log : IEventSink { public readonly List<MatchEvent> All = new List<MatchEvent>(); public void OnEvent(in MatchEvent e) { All.Add(e); } }
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
 
         // ARC-R383、R387：种类表是唯一的一处——每种有自己的存档词、目录里有一件、有价钱；存成文本读回来还是那一种
         [Fact]

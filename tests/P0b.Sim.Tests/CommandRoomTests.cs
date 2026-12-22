@@ -2,6 +2,7 @@
 // 没有指挥室的旧堡垒补建以后才能开局。室内、复活、储物箱、传送门在后面几步。
 using System;
 using Xunit;
+using static StarStaker.Sim.Tests.FortPieces;
 
 namespace StarStaker.Sim.Tests
 {
@@ -33,7 +34,6 @@ namespace StarStaker.Sim.Tests
 
     public class CommandRoomTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
         static readonly MatchRuleSet R = MatchRuleSet.Create("pve-zone");
         static readonly Terrain Ground = ZoneFort.Ground(R);
 

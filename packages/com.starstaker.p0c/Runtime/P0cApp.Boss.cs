@@ -25,7 +25,6 @@ namespace StarStaker.P0c
         {
             var pv = core.Pve;
             if (cam == null || view == null || !pv.Seen || pv.BarId == null) return;
-            float scale = Mathf.Max(1f, Screen.height / 720f);
             ClayStyles();
             for (int k = 0; k < pv.Bars; k++)
             {
@@ -33,9 +32,8 @@ namespace StarStaker.P0c
                 if (!core.GetRemote(pv.BarId[k], clockMs, out e) || !e.Alive || e.Hidden || view.OtherRoom(e.Room)) continue;
                 var def = core.Rules.UnitDefAt(e.Unit);
                 float up = core.Rules.HeightOf(def) + ArenaView.ChiefBarAbove + ArenaView.ChiefNameAbove;   // 血条再往上一点
-                Vector3 sp = cam.WorldToScreenPoint(view.ToWorld(e.Room, new Vector3(e.Pos.X, e.Y + up, e.Pos.Z)));
-                if (sp.z <= 0f) continue;
-                GUI.Label(new Rect(sp.x / scale - 60f, h - sp.y / scale - 10f, 120f, 20f), ChiefName(pv.BarIndex[k]), inkCentre);
+                Vector2 g;
+                if (GuiPointOf(view.ToWorld(e.Room, new Vector3(e.Pos.X, e.Y + up, e.Pos.Z)), out g)) GUI.Label(new Rect(g.x - 60f, g.y - 10f, 120f, 20f), ChiefName(pv.BarIndex[k]), inkCentre);
             }
         }
 

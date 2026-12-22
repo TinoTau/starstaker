@@ -1,13 +1,13 @@
 // 堡垒上的机关在对局外自己来回动（ARC-R389，用户 2026-12-14 19:49：“闲逛时机关自己来回动”）。只是画面：这里测的是“此刻摆成什么样”的算法。
 using System;
 using Xunit;
+using static StarStaker.Sim.Tests.FortPieces;
 
 namespace StarStaker.Sim.Tests
 {
     public class FortMechanismTests
     {
         static readonly MatchRuleSet R = MatchRuleSet.Create("pve-zone");
-        static int Piece(string name) { int k = Array.FindIndex(VehicleEditor.FortCatalogue, p => p.Name == name); Assert.True(k >= 0, name); return k; }
         static Vec3 V(float x, float y, float z) { return new Vec3(x, y, z); }
 
         /// <summary>一段 8 米的墙，东头粘一个转动关节，关节上再粘一根 2 米的墙柱；旁边另有能源设施和指挥室。返回各件的序号。</summary>
