@@ -19,7 +19,7 @@ namespace StarStaker.Telemetry
         public sealed class Entry
         {
             public string Id, Name, Kind, Owner; public DateTime Uploaded;
-            public long Plays, Clears, Likes; public double BestSec = -1; public string BestWho;   // BestSec < 0：还没有人单人通关过
+            public long Plays, Clears, Likes; public double BestSec = -1; public string BestWho; public bool Native;   // BestSec < 0：还没有人单人通关过
         }
 
         public LevelStore(string path)
@@ -34,6 +34,31 @@ namespace StarStaker.Telemetry
                     + "CREATE TABLE IF NOT EXISTS level_likes (level TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (level, who));";
                 c.ExecuteNonQuery();
             }
+            // 给土著堡垒用（STN-R149）：以前的库没有这一列
+            bool have = false;
+            using (var c = db.CreateCommand()) { c.CommandText = "PRAGMA table_info(levels)"; using (var r = c.ExecuteReader()) while (r.Read()) have |= r.GetString(1) == "native"; }
+            if (!have) Exec("ALTER TABLE levels ADD COLUMN native INTEGER NOT NULL DEFAULT 0");
+        }
+
+        /// <summary>标成“给土著堡垒用”，或者收回（STN-R149.1）：只有上传者能标。成功返回 null，否则返回原因。守卫合不合适由服务器先查（NativeLevels.Problem）。</summary>
+        public string SetNative(string id, string who, bool on)
+        {
+            if (string.IsNullOrEmpty(who)) throw new ArgumentException("marking a level needs who you are");
+            lock (gate)
+            {
+                if (!IdOk(id) || !Exists(id)) return "there is no such level";
+                if (OwnerOf(id) != who) return "only the player who uploaded a level can give it to the natives";
+                Exec("UPDATE levels SET native = $n WHERE id = $i", ("$n", on ? 1 : 0), ("$i", id));
+            }
+            return null;
+        }
+
+        /// <summary>给土著堡垒用的那些关卡的编号（kind：side 横版、box 箱庭）。</summary>
+        public List<string> NativePool(string kind) { return List().FindAll(e => e.Native && e.Kind == kind).ConvertAll(e => e.Id); }
+
+        string OwnerOf(string id)
+        {
+            using (var c = db.CreateCommand()) { c.CommandText = "SELECT owner FROM levels WHERE id = $i"; c.Parameters.AddWithValue("$i", id); return c.ExecuteScalar() as string; }
         }
 
         /// <summary>编号的写法：16 位十六进制小写（蓝图指纹）。</summary>
@@ -92,14 +117,14 @@ namespace StarStaker.Telemetry
             lock (gate)
                 using (var c = db.CreateCommand())
                 {
-                    c.CommandText = "SELECT l.id, l.name, l.kind, l.owner, l.uploaded, IFNULL(s.plays, 0), IFNULL(s.clears, 0), (SELECT COUNT(*) FROM level_likes k WHERE k.level = l.id), s.best_sec, s.best_who "
+                    c.CommandText = "SELECT l.id, l.name, l.kind, l.owner, l.uploaded, IFNULL(s.plays, 0), IFNULL(s.clears, 0), (SELECT COUNT(*) FROM level_likes k WHERE k.level = l.id), s.best_sec, s.best_who, l.native "
                         + "FROM levels l LEFT JOIN level_stats s ON s.level = l.id ORDER BY l.uploaded DESC, l.id";
                     using (var r = c.ExecuteReader())
                         while (r.Read())
                             list.Add(new Entry
                             {
                                 Id = r.GetString(0), Name = r.GetString(1), Kind = r.GetString(2), Owner = r.GetString(3), Uploaded = DateTime.Parse(r.GetString(4), null, System.Globalization.DateTimeStyles.RoundtripKind),
-                                Plays = r.GetInt64(5), Clears = r.GetInt64(6), Likes = r.GetInt64(7), BestSec = r.IsDBNull(8) ? -1 : r.GetDouble(8), BestWho = r.IsDBNull(9) ? null : r.GetString(9),
+                                Plays = r.GetInt64(5), Clears = r.GetInt64(6), Likes = r.GetInt64(7), BestSec = r.IsDBNull(8) ? -1 : r.GetDouble(8), BestWho = r.IsDBNull(9) ? null : r.GetString(9), Native = r.GetInt64(10) != 0,
                             });
                 }
             return list;
@@ -200,12 +225,7 @@ namespace StarStaker.Telemetry
             lock (gate)
             {
                 if (!IdOk(id) || !Exists(id)) return "there is no such level";
-                using (var c = db.CreateCommand())
-                {
-                    c.CommandText = "SELECT owner FROM levels WHERE id = $i";
-                    c.Parameters.AddWithValue("$i", id);
-                    if ((string)c.ExecuteScalar() != who) return "only the player who uploaded a level can delete it";
-                }
+                if (OwnerOf(id) != who) return "only the player who uploaded a level can delete it";
                 foreach (string t in new[] { "level_stats", "level_cleared", "level_likes" }) Exec("DELETE FROM " + t + " WHERE level = $i", ("$i", id));
                 Exec("DELETE FROM levels WHERE id = $i", ("$i", id));
             }

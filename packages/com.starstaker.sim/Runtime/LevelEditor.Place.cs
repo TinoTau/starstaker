@@ -18,18 +18,8 @@ namespace StarStaker.Sim
             var d = Catalogue[piece];
             EditItem it = null;
             if (d.Kind == EditKind.Start || d.Kind == EditKind.Goal || d.Kind == EditKind.GoalZone) foreach (var o in Items) if (o.Kind == d.Kind) it = o;   // 一关只有一个：再放就是挪过去
-            if (it == null)
-            {
-                it = new EditItem { Id = nextId++, Piece = piece, Kind = d.Kind, HalfX = d.HalfX, HalfY = d.HalfY, HalfZ = BoxDepth(d), Bottom = d.Bottom, Latch = d.Latch, Sec = d.Sec, Who = d.Who, Power = d.Power, People = d.People, Water = d.Water, Guard = d.Guard, Hidden = d.Hidden, Cloaked = d.Cloaked, Weapon = d.Weapon };
-                if (d.Water) it.Return = true;                 // 水：通了涨上去、断了落回来
-                if (d.Kind == EditKind.Wind) it.Roll = 90f;   // 默认朝上吹
-                if (d.Kind == EditKind.Mirror) { it.Roll = 45f; it.RollOn = -45f; }
-                if (d.Kind == EditKind.Teleporter) it.Return = true;   // 默认两头都能进
-                Items.Add(it);
-                float z0 = Side ? PlaneZ : z;
-                if (TwoEnded(d.Kind)) { it.Pos = new Vec3(x, y, z0); it.PosB = new Vec3(x + 4f, y, z0); }
-            }
-            MoveItem(it, x, y, z, true);
+            if (it == null) { it = Make(piece, x, y, z); MoveItem(it, x, y, z, true); it.Id = nextId++; Items.Add(it); }
+            else MoveItem(it, x, y, z, true);
             if (it.Water) SyncWater(WaterGroup(it)[0].Id);   // 接上了别的水：跟着那一片同升同降（ARC-R178）
             return it;
         }
@@ -39,59 +29,65 @@ namespace StarStaker.Sim
 
         public void Move(int id, float x, float y, float z)
         {
-            var it = Find(id); MoveItem(it, x, y, z, false);
+            var it = Find(id); if (it != null) Carry(it, () => MoveItem(it, x, y, z, false));
             if (it != null && it.Water) SyncWater(WaterGroup(it)[0].Id);
         }
 
-        /// <summary>fresh：刚放下（Place）——在球面房间里贴到 SphereLift，不沿用“原来的高度”。</summary>
-        void MoveItem(EditItem it, float x, float y, float z, bool fresh)
+        /// <summary>fresh：刚放下（Place）——在球面房间里贴到 SphereLift，不沿用“原来的高度”。byHand：拼装台上手举着的——在球面房间里也按手的高度摆，能摞、能悬空、和别的方块对齐（OnSphere）；turned：手上水平转了多少度（没给就看它的 Yaw）。</summary>
+        void MoveItem(EditItem it, float x, float y, float z, bool fresh, bool byHand = false, float turned = float.NaN)
         {
             if (it == null) return;
             if (Side) z = PlaneZ;
             // 星球、壳房间里（ARC-R165，第 5 步）：贴着球面摆——从球心看过去的方向不变，落到球面上（底放在球面上；起点、检查点这些是脚踩在球面上）
             var table = it.Kind == EditKind.Room ? null : CurvedTable();   // 终点区贴着球面摆（ARC-R207），房间不贴
+            Vec3 was = it.Pos;
             if (table != null)
             {
                 var spot = table.ToRoom(new Vec3(x, y, z));
                 if (!table.LevelSpace(spot.Room))
                 {
-                    var on = table.ToLevel(new Spot(spot.Room, spot.Pos, fresh ? (it.Bottom ? 0f : SphereLift(it)) : KeepLift(it, table, spot.Room, it.Pos)));
-                    Vec3 dd = on - it.Pos;
-                    it.Pos = on;
-                    if (TwoEnded(it.Kind)) it.PosB = it.PosB + dd;
+                    if (it.Kind == EditKind.Block) it.Roll = 0f;   // 球面上的方块跟着地面弯，不能歪（STN-R151.2）
+                    if (byHand) { spot = OnSphere(it, table, spot, float.IsNaN(turned) ? it.Yaw : turned); if (it.Bottom) spot.Y -= it.HalfY; }
+                    else spot.Y = fresh ? (it.Bottom ? 0f : SphereLift(it)) : KeepLift(it, table, spot.Room, it.Pos);
+                    it.Pos = table.ToLevel(spot);
+                    if (TwoEnded(it.Kind)) it.PosB = EndAfter(table, was, it.Pos, it.PosB, it.Id == 0);
                     return;
                 }
+                if (!Faces(it.Kind)) it.Yaw = 0f;   // 门在球面上转成和旁边的方块平行（OnSphere）；回到平地上还是只有横平竖直
             }
             var c = new[] { x, y, z };
-            if (!BoxTurns(it.Kind) || it.Roll % 90f == 0f)
+            if (Upright(it))
             {
                 float[] h = Halves(it);
                 var best = new[] { SnapDist, SnapDist, SnapDist }; var snap = new float[3];
                 foreach (var o in Items)
                 {
-                    if (o == it || !(IsSolid(o.Kind) || o.Water) || o.Roll % 90f != 0f) continue;   // 水也吸：几块水拼成一片（ARC-R176）
+                    if (o == it || (it.Id != 0 && o.Id == it.Id) || !(IsSolid(o.Kind) || o.Water) || !Upright(o)) continue;   // 水也吸：几块水拼成一片（ARC-R176）
                     float[] oh = Halves(o); var oc = new[] { o.Pos.X, o.CentreY, o.Pos.Z };
                     for (int a = 0; a < 3; a++)
                     {
                         int b1 = (a + 1) % 3, b2 = (a + 2) % 3;
                         if (Math.Abs(c[b1] - oc[b1]) > h[b1] + oh[b1] + SnapDist || Math.Abs(c[b2] - oc[b2]) > h[b2] + oh[b2] + SnapDist) continue;   // 另外两个方向上挨不着的不吸
-                        foreach (float e in new[] { (oc[a] + oh[a]) - (c[a] - h[a]), (oc[a] - oh[a]) - (c[a] + h[a]), (oc[a] - oh[a]) - (c[a] - h[a]), (oc[a] + oh[a]) - (c[a] + h[a]) })
-                            if (Math.Abs(e) < best[a]) { best[a] = Math.Abs(e); snap[a] = e; }
+                        float e = Edge(c[a], h[a], oc[a], oh[a], ref best[a]); if (e != 0f) snap[a] = e;
                     }
                 }
                 for (int a = 0; a < 3; a++) c[a] += snap[a];
             }
             var to = new Vec3(c[0], it.Bottom ? c[1] - it.HalfY : c[1], c[2]);
-            Vec3 d = to - it.Pos;
             it.Pos = to;
-            if (TwoEnded(it.Kind)) it.PosB = it.PosB + d;
+            if (TwoEnded(it.Kind)) it.PosB = EndAfter(table, was, to, it.PosB, it.Id == 0);
         }
 
-        /// <summary>这一件在横、竖、纵三个方向上的半宽（转了 90 度的方块体横竖对调）。</summary>
-        float[] Halves(EditItem it)
+        /// <summary>外形是正的（没转，或者转了几个直角）：能和别的对齐。斜着的不吸。</summary>
+        static bool Upright(EditItem it) { return !BoxTurns(it.Kind) || (it.Roll % 90f == 0f && it.Yaw % 90f == 0f); }
+
+        /// <summary>这一件在横、竖、纵三个方向上的半宽（歪了 90 度的方块体横竖对调，再水平转了 90 度的横纵对调）。</summary>
+        float[] Halves(EditItem it) { return Halves(it, it.Yaw); }
+        float[] Halves(EditItem it, float yaw)
         {
             bool flip = BoxTurns(it.Kind) && Math.Abs(it.Roll % 180f) == 90f;
-            return new[] { flip ? it.HalfY : it.HalfX, flip ? it.HalfX : it.HalfY, DepthOf(it) };
+            float x = flip ? it.HalfY : it.HalfX, y = flip ? it.HalfX : it.HalfY, z = DepthOf(it);
+            return BoxTurns(it.Kind) && Math.Abs(yaw % 180f) == 90f ? new[] { z, y, x } : new[] { x, y, z };
         }
 
         /// <summary>平台、周期障碍的另一头挪到 x、y。</summary>
@@ -182,43 +178,38 @@ namespace StarStaker.Sim
         public void Turn90(int id)
         {
             var it = Find(id); if (it == null || Side) return;
-            float t = it.HalfX; it.HalfX = it.HalfZ; it.HalfZ = t;
+            SwapWide(it);
         }
 
         /// <summary>
-        /// 一条射线（3D 视角里鼠标指着的方向）最先碰到的那件东西；没有返回 null。每件东西按它的长方体算（太小的按 0.3 米算，好点中）；有两头的东西另一头也算。
-        /// end：碰到的是不是它的另一头。
+        /// 一条射线（3D 视角里鼠标指着的方向）最先碰到的那件东西；没有返回 null。横版里薄的零件（压力板、滑轨、检查点……）先算：它们和地板在同一个平面上，不然总点到地板（Unity 第三十二次查看）。每件东西按它的样子算（斜着的、球面上弯着的都是，Hits；太小的按 0.3 米算，好点中）；有两头的东西另一头也算。
+        /// end：碰到的是不是它的另一头。gone：哪些球挡着手、没有画（InTheWay）。
         /// </summary>
-        public EditItem AtRay(Vec3 from, Vec3 dir, out bool end)
+        public EditItem AtRay(Vec3 from, Vec3 dir, out bool end, bool[] gone = null)
         {
-            EditItem hit = null; float bestT = float.MaxValue; end = false;
-            for (int pass = 0; pass < 2 && hit == null; pass++)   // 房间是一大块范围：先找里面的东西，什么都没碰到才算碰的是房间
+            EditItem hit = null; float bestT = float.MaxValue; end = false; var table = CurvedTable();
+            float behind = NearestBall(from, dir, table, gone);   // 星球、壳的后面看不到：不算（球本身除外）
+            for (int pass = Side ? 0 : 1; pass < 3 && hit == null; pass++)   // 房间是一大块范围：先找里面的东西，什么都没碰到才算碰的是房间
             foreach (var it in Items)
             {
-                if (IsArea(it.Kind) != (pass == 1)) continue;
-                float[] h = Halves(it);
-                for (int a = 0; a < 3; a++) h[a] = Math.Max(h[a], 0.3f);
-                float t;
-                if (RayBox(from, dir, new Vec3(it.Pos.X, it.CentreY, it.Pos.Z), h, out t) && t < bestT) { bestT = t; hit = it; end = false; }
-                if (TwoEnded(it.Kind) && RayBox(from, dir, new Vec3(it.PosB.X, it.PosB.Y + (it.Bottom ? it.HalfY : 0f), it.PosB.Z), h, out t) && t < bestT) { bestT = t; hit = it; end = true; }
+                if (pass == 0 ? !Thin(it) : IsArea(it.Kind) != (pass == 2)) continue;
+                float t, most = pass < 2 ? Math.Min(bestT, behind) : bestT;
+                if (pass == 2 && gone != null && gone[RoomNumber(it)]) continue;   // 没有画的球：点不到
+                if (!Covers(it, table, from, false, gone) && Hits(it, table, 0.3f, false, from, dir, most, out t) && t < bestT) { bestT = t; hit = it; end = false; }
+                if (TwoEnded(it.Kind) && !Covers(it, table, from, true, gone) && Hits(it, table, 0.3f, true, from, dir, Math.Min(most, bestT), out t) && t < bestT) { bestT = t; hit = it; end = true; }
             }
             return hit;
         }
 
-        static bool RayBox(Vec3 from, Vec3 dir, Vec3 centre, float[] half, out float t)
+        /// <summary>这一间房间在房间表里是几号（按摆的先后，从 1 起）；不是房间的是 0。</summary>
+        public int RoomNumber(EditItem room)
         {
-            float t0 = 0f, t1 = float.MaxValue; t = 0f;
-            float[] o = { from.X - centre.X, from.Y - centre.Y, from.Z - centre.Z }, d = { dir.X, dir.Y, dir.Z };
-            for (int a = 0; a < 3; a++)
-            {
-                if (Math.Abs(d[a]) < 1e-6f) { if (Math.Abs(o[a]) > half[a]) return false; continue; }
-                float u = (-half[a] - o[a]) / d[a], v = (half[a] - o[a]) / d[a];
-                if (u > v) { float w = u; u = v; v = w; }
-                t0 = Math.Max(t0, u); t1 = Math.Min(t1, v);
-                if (t0 > t1) return false;
-            }
-            t = t0; return true;
+            if (room == null || room.Kind != EditKind.Room) return 0;
+            int n = 1; foreach (var o in Items) { if (o == room) break; if (o.Kind == EditKind.Room) n++; }
+            return n;
         }
+
+        static bool Thin(EditItem it) { return it.Kind != EditKind.Block && !IsArea(it.Kind) && Math.Min(it.HalfX, it.HalfY) < 0.3f; }
 
         /// <summary>转一下（方块体、发射器、镜子）。on：转的是镜子“通了之后”的那个角度。</summary>
         public void Rotate(int id, bool on = false)
@@ -227,10 +218,10 @@ namespace StarStaker.Sim
             if (!Side && it.Kind == EditKind.Wind) return;   // 箱庭里气流只朝上吹（ARC-R138“气流是纵向方向”）
             if (on && it.Kind == EditKind.Mirror) it.RollOn = Angles.WrapDeg(it.RollOn + RotateStep); else it.Roll = Angles.WrapDeg(it.Roll + RotateStep);
         }
-        /// <summary>箱庭里把发射器、镜子的水平朝向定到任意一个角度（ARC-R138：解谜用的激光发射器和镜子“不限角度”）。on：定的是镜子通了之后的。横版里没有这回事。</summary>
+        /// <summary>箱庭里把发射器、镜子、方块的水平朝向定到任意一个角度（ARC-R138：解谜用的激光发射器和镜子“不限角度”）。on：定的是镜子通了之后的。横版里没有这回事。</summary>
         public void SetYaw(int id, float deg, bool on = false)
         {
-            var it = Find(id); if (it == null || Side || (it.Kind != EditKind.Emitter && it.Kind != EditKind.Mirror)) return;
+            var it = Find(id); if (it == null || !Faces(it.Kind)) return;
             if (on && it.Kind == EditKind.Mirror) it.YawOn = Angles.WrapDeg(deg); else it.Yaw = Angles.WrapDeg(deg);
         }
 
@@ -238,6 +229,12 @@ namespace StarStaker.Sim
         /// <summary>删掉一件；读它的那些线一起断掉。</summary>
         public void Remove(int id)
         {
+            var ball = Find(id);
+            if (ball != null && IsBall(ball))   // 星球、壳没了：里面的东西回到平地上，只能横平竖直的不留着歪的朝向
+            {
+                var table = CurvedTable(); int room = RoomNumber(ball);
+                if (table != null) foreach (var o in Items) if (!Faces(o.Kind) && GroundAt(o.Pos, table).Room == room) o.Yaw = 0f;
+            }
             Items.RemoveAll(it => it.Id == id);
             foreach (var it in Items) it.Inputs.Remove(id);
         }

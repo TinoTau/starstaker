@@ -67,10 +67,11 @@ namespace StarStaker.Sim
                 float pa = a1 - Math.Max(-c.HalfU, Math.Min(c.HalfU, a1)), pb = b1 - Math.Max(-c.HalfV, Math.Min(c.HalfV, b1));
                 if (pa == 0f && pb == 0f) { if (c.HalfU - Math.Abs(a1) < c.HalfV - Math.Abs(b1)) pa = a1 >= 0f ? 1f : -1f; else pb = b1 >= 0f ? 1f : -1f; }
                 float da = a1 - a0, db = b1 - b0;
-                bool uWall = Math.Abs(pa) >= Math.Abs(pb);
-                float into = uWall ? da * Math.Sign(pa) : db * Math.Sign(pb);
+                float far = (float)Math.Sqrt(pa * pa + pb * pb); pa /= far; pb /= far;   // 墙朝外的方向：面上就是那一面，角那里从角指向人（和平地上 Solids.PushOut 一样；原来角上也按一面墙算，会顶死在角上，STN-R151）
+                float into = da * pa + db * pb;
                 if (into >= 0f) return false;
-                if (uWall) da = 0f; else db = 0f;                              // 朝墙里的那一部分去掉，沿墙的那一部分照走
+                if (pa != 0f && pb != 0f) { float push = r + 1e-3f - far; da += pa * push; db += pb * push; }   // 角：照走，再退到刚好挨着角的地方，就绕着角过去了
+                else { da -= pa * into; db -= pb * into; }                     // 面：朝墙里的那一部分去掉，沿墙的那一部分照走
                 V3 t = c.P.ToWorld(a0 + da, h0, b0 + db);
                 float ty; shape.ToChart(t.X, t.Y, t.Z, out to, out ty);
                 return true;

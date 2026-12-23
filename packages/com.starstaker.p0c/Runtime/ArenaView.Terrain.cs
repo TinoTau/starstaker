@@ -131,6 +131,31 @@ namespace StarStaker.P0c
             }
         }
 
+        /// <summary>一个球面的地面（球心在 centre）：摊开后的方格深浅相间，深的一张网、浅的一张；星球只有朝外的面，壳只有朝里的面（从外面看，近的半边自己就不画）。对局和关卡编辑器都用它。</summary>
+        static KeyValuePair<Mesh, Mesh> BallFloor(ArenaShape shape, Vector3 centre)
+        {
+            const int n = 72;
+            var av = new List<Vector3>(); var an = new List<Vector3>(); var ai = new List<int>();
+            var bv = new List<Vector3>(); var bn2 = new List<Vector3>(); var bi = new List<int>();
+            float step = shape.Chart / n;
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++)
+                {
+                    bool dark = ((i + j) & 1) == 0;
+                    var v = dark ? av : bv; var nn = dark ? an : bn2; var idx = dark ? ai : bi;
+                    int b = v.Count;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        float cu = (i + (k == 1 || k == 2 ? 1 : 0)) * step, cv = (j + (k >= 2 ? 1 : 0)) * step;
+                        Vector3 w = centre + U3(shape.World(new Vec2(cu, cv), 0f));
+                        v.Add(w); nn.Add(shape.Outer ? (w - centre).normalized : -(w - centre).normalized);
+                    }
+                    AddTriFacing(v, idx, centre, b, b + 1, b + 2, !shape.Outer);
+                    AddTriFacing(v, idx, centre, b, b + 2, b + 3, !shape.Outer);
+                }
+            return new KeyValuePair<Mesh, Mesh>(ToMesh(null, av, an, ai), ToMesh(null, bv, bn2, bi));
+        }
+
         /// <summary>每个球面房间（PvP 的球场、内部关卡里地板是 planet / shell 的房间）建一份地面：按摊开后的方格分成深浅相间的两张网。</summary>
         void BuildSphereFloors(StarStaker.Sim.Terrain t)
         {
@@ -139,30 +164,12 @@ namespace StarStaker.P0c
             {
                 var shape = t.ShapeOf(r);
                 if (!shape.Sphere) continue;
-                const int n = 72;
-                var av = new List<Vector3>(); var an = new List<Vector3>(); var ai = new List<int>();
-                var bv = new List<Vector3>(); var bn2 = new List<Vector3>(); var bi = new List<int>();
-                float step = shape.Chart / n;
                 Vector3 centre = U3(t.Rooms.World(r, new Vec2(0f, 0f), 0f) - shape.World(new Vec2(0f, 0f), 0f));
-                for (int j = 0; j < n; j++)
-                    for (int i = 0; i < n; i++)
-                    {
-                        bool dark = ((i + j) & 1) == 0;
-                        var v = dark ? av : bv; var nn = dark ? an : bn2; var idx = dark ? ai : bi;
-                        int b = v.Count;
-                        for (int k = 0; k < 4; k++)
-                        {
-                            float cu = (i + (k == 1 || k == 2 ? 1 : 0)) * step, cv = (j + (k >= 2 ? 1 : 0)) * step;
-                            Vector3 w = U3(t.Rooms.World(r, new Vec2(cu, cv), 0f));
-                            v.Add(w); nn.Add(shape.Outer ? (w - centre).normalized : -(w - centre).normalized);
-                        }
-                        AddTriFacing(v, idx, centre, b, b + 1, b + 2, !shape.Outer);
-                        AddTriFacing(v, idx, centre, b, b + 2, b + 3, !shape.Outer);
-                    }
+                var floor = BallFloor(shape, centre);
                 var wv = new List<Vector3>(); var wn = new List<Vector3>(); var wi = new List<int>();
                 var boxes = t.BoxesIn(r); int still = t.StaticBoxCount(r);
                 for (int c = 0; c < still; c++) AddBentBox(wv, wn, wi, boxes[c], shape, centre);   // 会动的方块体每一帧另画（DrawMovers）
-                sphereFloors.Add(new SphereFloor { Room = r, Dark = ToMesh(null, av, an, ai), Light = ToMesh(null, bv, bn2, bi), Blocks = ToMesh(null, wv, wn, wi) });
+                sphereFloors.Add(new SphereFloor { Room = r, Dark = floor.Key, Light = floor.Value, Blocks = ToMesh(null, wv, wn, wi) });
             }
         }
 

@@ -8,7 +8,7 @@
 //   /telemetry    客户端上报对局之外的活动（POST，带令牌；记录种类见 StarStaker.Telemetry/Schema.cs）
 //   /levels       玩家关卡（ARC-R186）：POST 上传（要登录，正文是 LevelUpload.Pack 的写法；核对通关录像后才收）；
 //                 GET 列出全部（纯文本，一关一行，制表符隔开：编号、横版 side 或箱庭 box、是不是自己传的 mine 或 -、名字、
-//                 游玩次数、通关次数、点赞数、单人最快用时秒数（没有为 -）——ARC-R192、R195）
+//                 游玩次数、通关次数、点赞数、单人最快用时秒数（没有为 -）、给不给土著堡垒用 native 或 -（不是测试服务器就空着）——ARC-R192、R195，STN-R149）
 //   /vehicles     玩家的载具（ARC-R249）：POST 存一辆（带身份，正文是蓝图文本；验证不过不收），回“ok 编号”；GET 自己存过的（编号、名字）；
 //   /vehicles/编号 GET 这一辆的蓝图文本（客户端登记后用 /ws?mode=vehicleyard&vehicle=编号 进试验场试开）；
 //   /forts、/forts/编号  玩家的堡垒（ARC-R299、R303），用法与 /vehicles 一样（验证用 FortSpec，连建筑挂的关卡一起查）；PvE、产区闲逛、渗透测试的房间用 fort=编号 选它
@@ -19,9 +19,11 @@
 //   /exchange     全服共用的交易所（ARC-R339、R340）：GET 现在挂着的单（一行一笔：order 编号 素材 份数 单价 mine|other）；POST /exchange/sell?material=&count=&price= 挂单卖（素材从仓库进挂单）；
 //                 POST /exchange/buy?material=&count= 从最低价的开始买；POST /exchange/cancel?id= 撤单；POST /exchange/test-data 测试用：加一些货币、放几笔不同价钱的挂单（ARC-R342）
 //   /zone/repair  POST 用仓库里的素材修自己的堡垒，不够的用货币去交易所买（ARC-R330、R339）；/zone/autorepair?on=1|0 结算后自动修；/zone/power?plan= 供电计划（哪几栋关着、断电的先后，STN-R67 第 3 步）；/zone/test-materials 测试用：每种素材加一批（ARC-R331）；/zone/rename?name= 给自己的产区起名字（STN-R70；空的是不起名）
+//   /side-levels、/box-levels（后面加 /编号）  自己存着的横版关卡（STN-R135）、箱庭关卡（STN-R142），用法与 /forts 一样；都还没上传，只有自己拿得到。通关了上传走 /levels
 //   /vehicles/编号、/forts/编号  DELETE 删掉自己存的一份；同一个人同一个名字再存，新的换掉旧的（ARC-R337）
 //   /levels/编号  GET 这一关的蓝图文本（客户端按它造出同一份规则集，再用 /ws?mode=level&level=编号 进房间）；
 //                 DELETE 删关（只有上传者，带身份；ARC-R194）
+//   /levels/编号/native?on=1、0  POST 自己传的一关给土著堡垒用、收回（只有带 --test-data 的服务器，STN-R149.1）
 //   /levels/编号/like  POST 点赞（带身份；通关过这一关才能点，一人一次；ARC-R16a、R192）
 //   其余路径      托管网页构建（带跨域隔离响应头，支持 Unity 的 .br/.gz 压缩文件）
 using System;
@@ -111,6 +113,7 @@ static partial class Program
         // 蓝图试验场的拼装台（STN-R61、R86）：每人每种一份草稿存服务器（载具存在载具的库里、建筑存在堡垒的库里）；旁观时好友优先
         host.DraftLoad = (who, kind) => DraftStore(kind)?.Draft(who);
         host.DraftSave = (who, kind, text) => DraftStore(kind)?.SetDraft(who, text, DateTime.UtcNow);
+        if (estates != null) host.WarehouseStock = who => estates.Stock(who);
         host.AreFriends = (a, b) => accounts != null && accounts.AreFriends(a, b);
         host.FieldCarPay = (who, cost) => estates == null ? "this server keeps no warehouses" : estates.TakeMaterials(who, cost, rules.Materials);   // 游历里随地拼的车变成车时一次扣（STN-R93.2）
         // 进局时冻结仓库（TPL-R59）：押在别的对局里的带不进来（这一局能花的只有投进船里的）
@@ -191,6 +194,8 @@ static partial class Program
         loadouts = new LoadoutStore(Path.Combine(dataDir, "loadouts.db"));
         levels = new LevelStore(Path.Combine(dataDir, "levels.db"));
         vehicles = new BlueprintStore(Path.Combine(dataDir, "vehicles.db"), "vehicle");
+        sideLevels = new BlueprintStore(Path.Combine(dataDir, "side-levels.db"), "level");   // 自己存着的横版关卡和正在拼的草稿（STN-R135）；通关了上传的在 levels.db
+        boxLevels = new BlueprintStore(Path.Combine(dataDir, "box-levels.db"), "level");   // 箱庭关卡的那一份：另放一处，和横版互不影响（STN-R142）
         forts = new BlueprintStore(Path.Combine(dataDir, "forts.db"), "fortress");   // 玩家的堡垒（ARC-R299、R303）
         ClearOldDoorways();   // LooksApi.cs
         looks = new LookStore(Path.Combine(dataDir, "looks.db"));   // 玩家的 AI 识别的物体（STN-R128，LooksApi.cs）
@@ -337,11 +342,11 @@ static partial class Program
     }
 
     static bool testData;   // --test-data
-    static AccountStore accounts; static LoadoutStore loadouts; static LevelStore levels; static BlueprintStore vehicles, forts; static EstateStore estates;
+    static AccountStore accounts; static LoadoutStore loadouts; static LevelStore levels; static BlueprintStore vehicles, forts, sideLevels, boxLevels; static EstateStore estates;
     static string roomFailuresLog = "room-failures.log";   // 算坏了的房间记在这里（数据目录里；Main 里定）
     static Recorder telemetry; static RecordContext activityContext;
     /// <summary>拼装台上这一种的草稿存在哪个库（STN-R86.2“草稿每种一份存服务器”）。</summary>
-    static BlueprintStore DraftStore(AssemblyKind kind) { return kind == AssemblyKind.Fort ? forts : vehicles; }
+    static BlueprintStore DraftStore(AssemblyKind kind) { return kind == AssemblyKind.Fort ? forts : kind == AssemblyKind.Level ? sideLevels : kind == AssemblyKind.BoxLevel ? boxLevels : vehicles; }
     const int MaxVehicleChars = AssemblyDraft.MaxTextChars;   // 一份载具、堡垒的蓝图文本最长多少字节（占位：几百个零件；对局里要整份发给客户端，一条消息装得下）
     static int telemetryFailedSeen;
 

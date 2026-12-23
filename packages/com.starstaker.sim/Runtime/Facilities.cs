@@ -54,12 +54,12 @@ namespace StarStaker.Sim
             new FacilityInfo { Kind = FacilityKind.VehicleWorkshop, Word = "vehicle-workshop", Name = "vehicle workshop", NameZh = "载具车间", Short = "vehicles", ShortZh = "载具", R = 0.70f, G = 0.40f, B = 0.20f,
                 Props = new[] { P(-1.2f, 0f, 2.4f, 0.15f, 2.0f, 0.30f, 0.30f, 0.32f), P(-2.1f, 1.8f, 0.4f, 1.4f, 1.2f, 0.50f, 0.40f, 0.30f) } },   // 升降台、工具架
             new FacilityInfo { Kind = FacilityKind.Port, Word = "port", Name = "port", NameZh = "港口", Short = "port", ShortZh = "港口", R = 0.30f, G = 0.55f, B = 0.60f },
-            new FacilityInfo { Kind = FacilityKind.Bar, Word = "bar", Name = "bar", NameZh = "酒吧", Short = "bar", ShortZh = "酒吧", R = 0.62f, G = 0.30f, B = 0.30f, Entertainment = true },
+            new FacilityInfo { Kind = FacilityKind.Bar, Word = "bar", Name = "bar", NameZh = "酒吧", Short = "bar", ShortZh = "酒吧", R = 0.60f, G = 0.42f, B = 0.18f, Entertainment = true },
             new FacilityInfo { Kind = FacilityKind.Casino, Word = "casino", Name = "casino", NameZh = "赌场", Short = "casino", ShortZh = "赌场", R = 0.70f, G = 0.20f, B = 0.45f, Entertainment = true },
             new FacilityInfo { Kind = FacilityKind.Gym, Word = "gym", Name = "gym", NameZh = "健身房", Short = "gym", ShortZh = "健身", R = 0.45f, G = 0.70f, B = 0.35f, Entertainment = true },
             new FacilityInfo { Kind = FacilityKind.Cinema, Word = "cinema", Name = "cinema", NameZh = "影院", Short = "cinema", ShortZh = "影院", R = 0.25f, G = 0.25f, B = 0.40f, Entertainment = true },
             new FacilityInfo { Kind = FacilityKind.Courtyard, Word = "courtyard", Name = "courtyard", NameZh = "庭院", Short = "yard", ShortZh = "庭院", R = 0.55f, G = 0.68f, B = 0.45f, Entertainment = true },
-            new FacilityInfo { Kind = FacilityKind.Shrine, Word = "shrine", Name = "shrine", NameZh = "神龛", Short = "shrine", ShortZh = "神龛", R = 0.80f, G = 0.30f, B = 0.20f, Entertainment = true },
+            new FacilityInfo { Kind = FacilityKind.Shrine, Word = "shrine", Name = "shrine", NameZh = "神龛", Short = "shrine", ShortZh = "神龛", R = 0.88f, G = 0.72f, B = 0.32f, Entertainment = true },
             new FacilityInfo { Kind = FacilityKind.BlackMarket, Word = "black-market", Name = "black market", NameZh = "黑市", Short = "market", ShortZh = "黑市", R = 0.30f, G = 0.28f, B = 0.30f, Entertainment = true },
         };
 

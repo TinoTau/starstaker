@@ -134,7 +134,7 @@ namespace P0b.Sim.Tests
             Assert.False(s.IsAway(a));   // 没进内部世界
         }
 
-        // 第四步：土著的建筑挂了内置测试关——外墙横版（side-test）、设施箱庭（box-test），指挥室不挂；玩家建的没有入口。
+        // 第四步：土著的建筑挂了内置测试关——外墙横版、设施箱庭（哪一关见 NativeLevelTests，STN-R149），指挥室不挂；玩家建的没有入口。
         // 开关关着：站满 5 秒进那一栋的内部世界（身体留在外面），在里面按了停止按钮出来，那一栋就被渗透了（ARC-R07、R12）
         [Fact]
         public void NativeBuildingsCarryTheTestLevelsAndClearingOneInfiltratesIt()
@@ -145,7 +145,7 @@ namespace P0b.Sim.Tests
             {
                 var u = t.Fort.Units[b];
                 if (b == command) { Assert.Null(u.InnerLevel); Assert.False(s.EntranceOpen(b)); continue; }
-                Assert.Equal(u.Class == PartClass.Wall ? "side-test" : "box-test", u.InnerLevel);
+                Assert.Contains(u.InnerLevel, NativeLevels.BuiltIn(u.Class == PartClass.Wall));
                 Assert.True(s.EntranceOpen(b));
                 if (u.Class == PartClass.Wall && wall < 0) wall = b;
             }

@@ -26,6 +26,25 @@ namespace StarStaker.Sim.Net
             p.Yaw = r.F32(); p.Pitch = r.F32(); p.Roll = r.F32(); p.Travel = r.F32();
             return p;
         }
+
+        /// <summary>关卡里的一件：u8 目录里第几种、u8 只是选中的（1）还是举着的（0）、f32 位置（横、高）、另一头（横、高）、半宽、半高、转了多少度；箱庭用的：前后位置、另一头的前后位置、前后半宽、水平朝向。</summary>
+        public static void WriteLevelHold(ref W w, LevelHold h) { w.U8(h.Piece); w.U8(h.Picked ? 1 : 0); foreach (float v in new[] { h.At.X, h.At.Z, h.End.X, h.End.Z, h.Half.X, h.Half.Z, h.Roll, h.Depth, h.EndDepth, h.HalfDepth, h.Yaw }) w.F32(v); }
+        public static LevelHold ReadLevelHold(ref R r) { return new LevelHold { Piece = r.U8(), Picked = r.U8() != 0, At = new Vec2(r.F32(), r.F32()), End = new Vec2(r.F32(), r.F32()), Half = new Vec2(r.F32(), r.F32()), Roll = r.F32(), Depth = r.F32(), EndDepth = r.F32(), HalfDepth = r.F32(), Yaw = r.F32() }; }
+
+        /// <summary>草稿手上那一件：u8 0 空着手、1 一件零件、2 关卡里的一件，后面是它。</summary>
+        public static void WriteHeld(ref W w, AssemblyDraft d)
+        {
+            if (!d.Held) { w.U8(0); return; }
+            if (AssemblyDraft.IsLevel(d.Kind)) { w.U8(2); WriteLevelHold(ref w, d.HeldLevel); } else { w.U8(1); WritePart(ref w, d.HeldPart); }
+        }
+        public static void ReadHeld(ref R r, AssemblyDraft d)
+        {
+            int what = r.U8();
+            if (what > 2) throw new ProtocolException("the piece in the hand is of kind " + what);
+            d.Held = what != 0;
+            if (what == 1) d.HeldPart = ReadPart(ref r);
+            else if (what == 2) { d.HeldLevel = ReadLevelHold(ref r); if (!d.HeldLevel.Ok) throw new ProtocolException("the piece in the hand is not in the level catalogue"); }
+        }
     }
 
     public sealed partial class ArenaHost
@@ -39,6 +58,8 @@ namespace StarStaker.Sim.Net
         public Action<string, AssemblyKind, string> DraftSave;
         /// <summary>游历里随地拼的车变成车时，从这个人的仓库扣 cost（按身份；服务器给）：成了返回 null，不够返回原因（什么都不扣）。</summary>
         public Func<string, int[], string> FieldCarPay;
+        /// <summary>这个人仓库里此刻每种素材有几份（按身份；服务器给）：产区里拼的时候写给他看（STN-R135）。</summary>
+        public Func<string, int[]> WarehouseStock;
         /// <summary>游历里随地拼的车变成车以后，存进这个产区留着的车（蓝图文本；服务器给，按这个房间的产区）。</summary>
         public Action<string> FieldCarKept;
         /// <summary>两个人是不是好友（按身份；服务器给）。旁观时好友优先。</summary>
@@ -52,12 +73,13 @@ namespace StarStaker.Sim.Net
             {
                 int kind = r.U8(); r.Done();
                 if (kind >= AssemblyDraft.Kinds) throw new ProtocolException("assembly of kind " + kind + " does not exist yet");
-                AssemblySpot spot = AssemblyPad.Lab; LooseFort site = null; bool field = AssemblyPad.Field(Rules);
+                AssemblySpot spot = AssemblyPad.For((AssemblyKind)kind); LooseFort site = null; bool field = AssemblyPad.Field(Rules);
                 string why = !AssemblyPad.Possible(Rules) ? "there is no assembly pad here"
                     : s.Entity < 0 || !Sim.E[s.Entity].Alive ? "you are not here"
+                    : field && AssemblyDraft.IsLevel((AssemblyKind)kind) ? "levels are assembled only in the inner-world security test room"
                     : field && kind == (int)AssemblyKind.Fort ? OpenLoose(s, out site)   // 产区里现场拼建筑（STN-R126.2，ArenaHost.Loose.cs）
                     : field ? (Sim.IsDriving(s.Entity) ? "get out of the vehicle first" : AssemblyPad.Here(Sim.Terrain, Sim.E[s.Entity].M.Pos, Sim.E[s.Entity].M.Facing, out spot))   // 游历里：脚前那一块（STN-R93）
-                    : !spot.Near(Sim.E[s.Entity].M.Pos, s.Assembling ? AssemblyPad.KeepReach : StationProps.Reach) ? "walk up to the assembly pad in the middle of the blueprint proving ground" : null;
+                    : !spot.Near(Sim.E[s.Entity].M.Pos, s.Assembling ? AssemblyPad.KeepReach : StationProps.Reach) ? "walk up to the assembly pad in the middle of the " + (AssemblyDraft.IsLevel((AssemblyKind)kind) ? "inner-world security test room" : "blueprint proving ground") : null;
                 if (why != null) { SendAssembly(s, nowMs, why); return; }
                 if (s.Loose != site) LetGo(s, nowMs);
                 if (site != null) { s.Loose = site; site.User = s.Id; s.Draft = site.Draft; spot = site.Spot; }   // 现场拼的那一座就是草稿：不从自己存的那一份开始，也不存进去
@@ -83,6 +105,7 @@ namespace StarStaker.Sim.Net
                 case Proto.AsmSet: { string text = r.Text(); step = () => s.Draft.Set(text); break; }
                 case Proto.AsmExtras: { string text = r.Text(); step = () => s.Draft.SetExtras(text); break; }
                 case Proto.AsmHold: { bool has = r.U8() != 0; var p = has ? Proto.ReadPart(ref r) : new BlueprintPart(); r.Done(); if (s.Assembling) Hold(s, has, p, nowMs); return; }
+                case Proto.AsmHoldLevel: { bool has = r.U8() != 0; var h = has ? Proto.ReadLevelHold(ref r) : new LevelHold(); r.Done(); if (s.Assembling) HoldLevel(s, has, h, nowMs); return; }
                 default: throw new ProtocolException("assembly message names action " + action);
             }
             r.Done();
@@ -102,6 +125,15 @@ namespace StarStaker.Sim.Net
             HeldChanged(s, nowMs);
         }
 
+        /// <summary>同上，拼关卡时。</summary>
+        void HoldLevel(Session s, bool has, LevelHold h, double nowMs)
+        {
+            if (!AssemblyDraft.IsLevel(s.Draft.Kind) || !h.Ok) has = false;
+            if (has == s.Draft.Held && (!has || h.Same(s.Draft.HeldLevel))) return;
+            s.Draft.Held = has; s.Draft.HeldLevel = h;
+            HeldChanged(s, nowMs);
+        }
+
         static bool Same(BlueprintPart a, BlueprintPart b)
         {
             return a.Class == b.Class && a.Kind == b.Kind && a.Vehicle == b.Vehicle && a.Pos.X == b.Pos.X && a.Pos.Y == b.Pos.Y && a.Pos.Z == b.Pos.Z
@@ -115,7 +147,7 @@ namespace StarStaker.Sim.Net
             {
                 if (sessionList[k].Watching != s.Id) continue;
                 var w = new W(buf);
-                w.U8(Proto.SAssemblyHeld); w.U8(s.Draft.Held ? 1 : 0); if (s.Draft.Held) Proto.WritePart(ref w, s.Draft.HeldPart);
+                w.U8(Proto.SAssemblyHeld); Proto.WriteHeld(ref w, s.Draft);
                 SendTo(sessionList[k], w.N, nowMs);
             }
         }
@@ -138,7 +170,7 @@ namespace StarStaker.Sim.Net
             // 看着他的人：下一步重新挑（StepAssembly）
         }
 
-        /// <summary>每一步：拼着的人走开了就不拼了；在蓝图试验场里没在拼的人挑一个看（好友优先、随机）。</summary>
+        /// <summary>每一步：拼着的人走开了就不拼了；在台子那一间房里没在拼的人挑一个看（好友优先、随机）。</summary>
         void StepAssembly(double nowMs)
         {
             if (!AssemblyPad.Possible(Rules)) return;
@@ -159,7 +191,7 @@ namespace StarStaker.Sim.Net
             }
         }
 
-        /// <summary>s（站在 at）该看谁（连接编号；-1 没人可看）：只在看得到的那些人里挑（蓝图试验场同一间房，游历里 20 米以内）；现在看的还在拼、而且是好友（或者没有好友在拼）就接着看；否则好友里随机一个，没有好友在拼就随机一个正在拼的人。</summary>
+        /// <summary>s（站在 at）该看谁（连接编号；-1 没人可看）：只在看得到的那些人里挑（空间站里是台子那一间房，游历里 20 米以内）；现在看的还在拼、而且是好友（或者没有好友在拼）就接着看；否则好友里随机一个，没有好友在拼就随机一个正在拼的人。</summary>
         int PickWatch(Session s, Vec2 at)
         {
             var now = s.Watching >= 0 ? GetSession(s.Watching) : null;
@@ -168,7 +200,7 @@ namespace StarStaker.Sim.Net
             for (int k = 0; k < sessionList.Count; k++)
             {
                 var c = sessionList[k];
-                if (c == s || !c.Assembling || !c.AsmAt.Watches(at)) continue;   // 在蓝图试验场里；游历里离他拼的那一块 20 米以内
+                if (c == s || !c.Assembling || !c.AsmAt.Watches(at)) continue;   // 在台子那一间房里；游历里离他拼的那一块 20 米以内
                 all.Add(c);
                 if (Friends(s, c)) friends.Add(c);
             }
@@ -246,8 +278,12 @@ namespace StarStaker.Sim.Net
                 w.F32(owner.AsmAt.Centre.X); w.F32(owner.AsmAt.Centre.Z); w.F32(owner.AsmAt.Top); w.F32(owner.AsmAt.Half); w.U8(owner.AsmAt.Lab ? 1 : 0);   // 那一处在哪（游历里每个人各在各的地方）
                 w.U8((int)d.Kind); w.U16(d.Parts.Count);
                 foreach (var p in d.Parts) Proto.WritePart(ref w, p);
-                w.U8(d.Held ? 1 : 0); if (d.Held) Proto.WritePart(ref w, d.HeldPart);
-                if (d.Kind == AssemblyKind.Fort) w.Text(d.ExtrasText());
+                Proto.WriteHeld(ref w, d);
+                if (d.Kind == AssemblyKind.Fort) w.Text(d.ExtrasText()); else if (AssemblyDraft.IsLevel(d.Kind)) w.Text(d.ToText());
+                // 自己在产区里拼的：仓库还剩多少（别人的不发；取不到就是空的，不写）
+                int[] stock = null;
+                if (owner == s && !s.AsmAt.Lab && WarehouseStock != null && s.Key != null) Tell("reading the warehouse", () => stock = WarehouseStock(s.Key));
+                w.U8(stock != null ? stock.Length : 0); if (stock != null) foreach (int n in stock) w.U32((uint)Math.Max(0, n));
             }
             SendTo(s, w.N, nowMs);
         }

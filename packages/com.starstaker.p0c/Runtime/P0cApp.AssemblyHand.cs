@@ -109,6 +109,7 @@ namespace StarStaker.P0c
         /// <summary>再举起一件和刚才拼上的一样的（同一种、同样的角度和行程）。</summary>
         void AsmAgain()
         {
+            if (AsmLevel) { LevelAgain(); return; }
             if (AsmFurnishing) { AsmFurnitureAgain(); return; }
             if (!asmAgain) return;
             asmLiftedOn = asmTookOff = false;
@@ -123,6 +124,7 @@ namespace StarStaker.P0c
         /// <summary>拼着的时候的镜头（Unity 查看 r567：俯视时台子在人身后被底下的按钮挡住，第三人称背对着台子）：看着台子正中，从人这一侧斜着往下看，台子在画面中间偏上。</summary>
         void AssemblyCamera(ref Vector3 focus, ref float dist, ref float pitch, ref Quaternion frame)
         {
+            if (AsmLevel) { LevelCamera(ref focus, ref dist, ref pitch, ref frame); return; }
             AssemblySpot spot; if (!AsmSpot(out spot)) return;
             var c = spot.Centre; var p = core.Predicted.Pos;
             // 从哪一边看：开始拼（换了一处台子）的那一刻人在哪一边就定下来，之后不跟着人转（Unity 查看 r574：走近台子正中时方向乱转、镜头翻过去）

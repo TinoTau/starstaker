@@ -57,6 +57,16 @@ namespace StarStaker.Sim
             return s;
         }
 
+        /// <summary>写在一片地面坐标（x、up、z 三个方向，互相垂直）里的长方体换到世界里，中心在 centre。</summary>
+        public Solid Stood(Vec3 centre, Vec3 x, Vec3 up, Vec3 z)
+        {
+            var s = this; s.Centre = centre;
+            s.AxisX = x * AxisX.X + up * AxisX.Y + z * AxisX.Z; s.AxisY = x * AxisY.X + up * AxisY.Y + z * AxisY.Z; s.AxisZ = x * AxisZ.X + up * AxisZ.Y + z * AxisZ.Z;
+            var e = new Vec3(Math.Abs(s.AxisX.X) * Half.X + Math.Abs(s.AxisY.X) * Half.Y + Math.Abs(s.AxisZ.X) * Half.Z, Math.Abs(s.AxisX.Y) * Half.X + Math.Abs(s.AxisY.Y) * Half.Y + Math.Abs(s.AxisZ.Y) * Half.Z, Math.Abs(s.AxisX.Z) * Half.X + Math.Abs(s.AxisY.Z) * Half.Y + Math.Abs(s.AxisZ.Z) * Half.Z);
+            s.Min = centre - e; s.Max = centre + e;
+            return s;
+        }
+
         /// <summary>世界里的一点换到长方体自己的坐标（原点在中心）。</summary>
         public Vec3 ToLocal(Vec3 p) { var d = p - Centre; return new Vec3(Vec3.Dot(d, AxisX), Vec3.Dot(d, AxisY), Vec3.Dot(d, AxisZ)); }
         Vec3 DirToLocal(Vec3 d) { return new Vec3(Vec3.Dot(d, AxisX), Vec3.Dot(d, AxisY), Vec3.Dot(d, AxisZ)); }

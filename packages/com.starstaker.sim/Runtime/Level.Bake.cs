@@ -69,7 +69,7 @@ namespace StarStaker.Sim
                     Kind = p.Kind, Pos = p.Pos, Radius = p.Radius, Latch = p.Latch, Solid = p.Solid >= 0 && p.Solid < index.Length ? index[p.Solid] : p.Solid, Mover = p.Mover,
                     Curved = p.Kind == MechKind.Door && p.Solid >= 0 && p.Solid < index.Length && index[p.Solid] < 0 ? curvedIndex[p.Solid] : -1, Mover2 = p.Mover2, Weapon = p.Weapon, Return = p.Return, Half = p.Half,
                     PeriodSec = p.PeriodSec, Who = p.Who, OnSec = p.OnSec, OffSec = p.OffSec, HoldSec = p.HoldSec, Inputs = (int[])p.Inputs.Clone(), All = p.All, Invert = p.Invert,
-                    Turn = p.Turn, TurnOn = p.TurnOn, Power = p.Power, People = p.People,
+                    Turn = p.Turn, TurnOn = p.TurnOn, Face = p.Face, Power = p.Power, People = p.People,
                     Track = new SolidTrack { A = p.Track.A, B = p.Track.B, PeriodTicks = (int)Math.Round(p.PeriodSec * tickHz) },
                 };
             }
@@ -85,7 +85,7 @@ namespace StarStaker.Sim
             }
             var hiddenFlags = new bool[statics.Length];
             foreach (int h in HiddenSolids) hiddenFlags[index[h]] = true;
-            var course = new InnerCourse { Side = Side, PlaneZ = PlaneZ, FailBelowY = FailBelowY, Start = Start, Goal = Goal, HasGoalZone = HasGoalZone, GoalZonePos = GoalZonePos, GoalZoneHalf = GoalZoneHalf, Checkpoints = (Vec3[])Checkpoints.Clone(), Guards = (LevelGuard[])Guards.Clone(), Rooms = (LevelRoom[])Rooms.Clone(), HiddenSolid = hiddenFlags, Cars = (Vec3[])Cars.Clone() };
+            var course = new InnerCourse { Side = Side, PlaneZ = PlaneZ, FailBelowY = FailBelowY, Start = Start, Goal = Goal, HasGoalZone = HasGoalZone, GoalZoneFace = GoalZoneFace, GoalZonePos = GoalZonePos, GoalZoneHalf = GoalZoneHalf, Checkpoints = (Vec3[])Checkpoints.Clone(), Guards = (LevelGuard[])Guards.Clone(), Rooms = (LevelRoom[])Rooms.Clone(), HiddenSolid = hiddenFlags, Cars = (Vec3[])Cars.Clone() };
             return new SolidLevel { Statics = new SolidSet(statics), Movers = movers, Course = course, Mech = mech.Length > 0 ? mech : null, Curved = curved.ToArray(), CurvedMovers = curvedMovers.ToArray() };
         }
 

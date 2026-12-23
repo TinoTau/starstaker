@@ -23,7 +23,7 @@ namespace StarStaker.P0c
             // 不压右边那一列功能键（Unity 第二十四次查看：窗口放大时“好友”键压住了小地图右上角）：放不下就缩小，再不行挪到那一列左边
             float keysBottom = 0f; float sc = GuiScale;
             if (FriendsKeyShown) keysBottom = Mathf.Max(keysBottom, (Screen.height - FriendsRect.y) / sc);
-            if (BagKeyShown) keysBottom = Mathf.Max(keysBottom, (Screen.height - GearRect.y) / sc);
+            if (BagKeyDrawn) keysBottom = Mathf.Max(keysBottom, (Screen.height - GearRect.y) / sc);
             if (AccountKeyShown) keysBottom = Mathf.Max(keysBottom, (Screen.height - AccountRect.y) / sc);
             float right = w - 12f, size = Mathf.Clamp(Mathf.Min(right - barRight, Mathf.Min(most, bottom - keysBottom - 8f)), 90f, 184f);
             if (bottom - size < keysBottom + 8f) right = Mathf.Min(right, KeysLeft(w));   // 还是压着：挪到那一列左边
@@ -33,7 +33,7 @@ namespace StarStaker.P0c
         /// <summary>小地图：以自己为中心。点一下打开大地图。大地图开着、开着别的面板时不画。</summary>
         void DrawMiniMap(float w, float h)
         {
-            if (core.Entity < 0 || core.Terrain == null || mapOpen || AnyPanelOpen) return;
+            if (core.Entity < 0 || core.Terrain == null || mapOpen || AnyPanelOpen || Assembling) return;   // 拼装时不画：压住零件库最右一列（Unity 第三十一次查看）
             var r = MiniMapRect(w, h);
             Panel(r, new Color(0.35f, 0.34f, 0.4f));
             var me = new Vector2(core.Predicted.Pos.X, core.Predicted.Pos.Z);
@@ -107,24 +107,30 @@ namespace StarStaker.P0c
         /// <summary>地图上的一个图标（占位：方块、圆、菱形三种形状，带深色描边）。shape：0 方、1 圆、2 菱形。</summary>
         void MapIcon(Vector2 at, int shape, Color col, float size)
         {
-            if (shape == 2)
-            {
-                var keep = GUI.matrix;
-                GUIUtility.RotateAroundPivot(45f, at);
-                MapIcon(at, 0, col, size * 0.75f);
-                GUI.matrix = keep;
-                return;
-            }
+            // 菱形是一张图，不转 GUI.matrix：转的中心不算界面缩放，窗口小的时候菱形跑到别处（Unity 第三十一次查看）
+            var tex = shape == 1 && bubbleTex != null ? bubbleTex : shape == 2 ? DiamondTex : Texture2D.whiteTexture;
+            if (shape == 2) size *= 1.06f;
             var outer = new Rect(at.x - size * 0.5f - 1.5f, at.y - size * 0.5f - 1.5f, size + 3f, size + 3f);
             var inner = new Rect(at.x - size * 0.5f, at.y - size * 0.5f, size, size);
             var c = GUI.color;
-            if (shape == 1 && bubbleTex != null)
-            {
-                GUI.color = Ink; GUI.DrawTexture(outer, bubbleTex);
-                GUI.color = col; GUI.DrawTexture(inner, bubbleTex);
-            }
-            else { GUI.color = Ink; GUI.DrawTexture(outer, Texture2D.whiteTexture); GUI.color = col; GUI.DrawTexture(inner, Texture2D.whiteTexture); }
+            GUI.color = Ink; GUI.DrawTexture(outer, tex);
+            GUI.color = col; GUI.DrawTexture(inner, tex);
             GUI.color = c;
+        }
+
+        static Texture2D diamondTex;
+        static Texture2D DiamondTex
+        {
+            get
+            {
+                if (diamondTex != null) return diamondTex;
+                const int n = 32; const float half = (n - 1) * 0.5f;
+                diamondTex = new Texture2D(n, n, TextureFormat.RGBA32, false);
+                for (int y = 0; y < n; y++)
+                    for (int x = 0; x < n; x++) diamondTex.SetPixel(x, y, new Color(1f, 1f, 1f, Mathf.Clamp01(half + 0.5f - Mathf.Abs(x - half) - Mathf.Abs(y - half))));
+                diamondTex.Apply();
+                return diamondTex;
+            }
         }
     }
 }

@@ -148,6 +148,8 @@ namespace StarStaker.Sim
         /// <summary>反过来：真实空间里的一点在 room 号房间里是哪一处。</summary>
         public void ToChart(int room, V3 w, out Vec2 p, out float y) { var o = O3(room); shapes[room].ToChart(w.X - o.X, w.Y - o.Y, w.Z - o.Z, out p, out y); }
 
+        /// <summary>房间在关卡里的原点：球面房间是球心。</summary>
+        public Vec3 Origin(int room) { return origins[room]; }
         V3 O3(int room) { var o = origins[room]; return new V3(o.X, o.Y, o.Z); }
     }
 }
@@ -170,6 +172,12 @@ namespace StarStaker.Sim
         public bool Outer;     // 站在球外（星球）；否则站在内壁上（壳），“上”朝球心
 
         public V3 Up { get { return Outer ? N : N * -1f; } }
+
+        /// <summary>长边方向在这一片里水平转 deg 度以后朝哪：绕这里的“上”转，和平地上 Solid.Turned 的水平转同一个方向。</summary>
+        public V3 Turned(float deg) { double a = deg * Math.PI / 180; return E1 * (float)Math.Cos(a) - E2 * (float)Math.Sin(a); }
+
+        /// <summary>这一片里的偏移 off，换成水平转了 deg 度的那一片里的（Turned 那样转）。</summary>
+        public static Vec3 Into(Vec3 off, float deg) { double a = deg * Math.PI / 180; float c = (float)Math.Cos(a), s = (float)Math.Sin(a); return new Vec3(off.X * c - off.Z * s, off.Y, off.X * s + off.Z * c); }
 
         /// <summary>原点 n、长边方向 e1（在切平面里）的一片。宽边方向 = 长边 × 上。</summary>
         public static GroundPatch Make(V3 n, V3 e1, float r, bool outer)
@@ -220,7 +228,8 @@ namespace StarStaker.Sim
     {
         public int Mover, Room;
         public Terrain.BoxObj[] AtA;
-        public Vec2 D; public float Rise;
+        public Vec2 D; public float Rise;   // D 写在第一块的那一片里
+        Vec2[] each;                        // 几块的：同一段位移写在各自那一片里（各块转的角度可以不一样；一起走，不散开）
 
         /// <summary>A 到 B 转过的角度（弧度）。</summary>
         public float Angle { get { return AtA.Length == 0 ? 0f : (float)Math.Sqrt(D.LenSq) / AtA[0].P.R; } }
@@ -228,7 +237,8 @@ namespace StarStaker.Sim
         public Terrain.BoxObj Pose(int part, float u)
         {
             var b = AtA[part];
-            b.P = b.P.Moved(D.X * u, D.Z * u);
+            var d = each != null ? each[part] : D;
+            b.P = b.P.Moved(d.X * u, d.Z * u);
             b.Bottom += Rise * u; b.Top += Rise * u;
             return b;
         }
@@ -256,6 +266,16 @@ namespace StarStaker.Sim
             cm.AtA[0].P.ToFlat(table.Shape(room).World(cb0, 0f), out dx, out dh, out dz);   // B 在 A 那一片地面坐标里的位置
             cm.D = new Vec2(dx, dz);
             cm.Rise = yb0 - ya0;
+            if (lm.Parts.Length > 1 && (dx != 0f || dz != 0f))
+            {
+                cm.each = new Vec2[lm.Parts.Length];
+                for (int i = 0; i < cm.each.Length; i++)
+                {
+                    var p = cm.AtA[i].P; float x, h, z; cm.AtA[0].P.ToFlat(p.N * p.R, out x, out h, out z);
+                    var there = cm.AtA[0].P.Moved(x, z); V3 go = there.E1 * dx + there.E2 * dz;
+                    cm.each[i] = i == 0 ? cm.D : new Vec2(V3.Dot(go, p.E1), V3.Dot(go, p.E2));
+                }
+            }
             return cm;
         }
 
@@ -270,7 +290,7 @@ namespace StarStaker.Sim
 
         /// <summary>
         /// 关卡里写的一块方块体（中心、三个半边长、转角）换成 room 号房间里弯的方块：中心正下方那一点是它的底面中心，
-        /// 离球面的高度上下各 Half.Y；长、宽在那一点的切平面里，长边朝着它在关卡里长边的方向（投到切平面上；几乎竖直时用那里的坐标轴）。
+        /// 离球面的高度上下各 Half.Y；长、宽在那一点的切平面里，长边是那里的地面坐标的 X（LevelX，机关的坐标系也是它）绕那里的“上”转 Yaw 度（STN-R151：原来是先在关卡里转、再压到切平面上，星球侧面怎么转都不动、底下是反的）。
         /// 只认水平的转角（Validate 不让球面房间里的方块体有俯仰、侧倾）。
         /// </summary>
         public static Terrain.BoxObj Bend(RoomTable table, int room, BlueprintPart p)
@@ -283,13 +303,8 @@ namespace StarStaker.Sim
         /// <summary>同 Bend，中心已经换成了地面坐标 chart、离球面 yc（只用 p 的半边长与转角）。</summary>
         public static Terrain.BoxObj BendAt(ArenaShape shape, Vec2 chart, float yc, BlueprintPart p)
         {
-            V3 eu, up, ev;
-            shape.Frame(chart, out eu, out up, out ev);
-            var axis = Solid.Turned(p.Pos, p.Half, p.Yaw, 0f, 0f).AxisX;
-            V3 a = new V3(axis.X, axis.Y, axis.Z);
-            V3 t = a - up * V3.Dot(a, up);
-            V3 e1 = t.Len > 1e-3f ? t.Normalized : eu;
-            return new Terrain.BoxObj { P = shape.PatchAt(chart, e1), HalfU = p.Half.X, HalfV = p.Half.Z, Bottom = yc - p.Half.Y, Top = yc + p.Half.Y };
+            var ground = shape.PatchAt(chart);
+            return new Terrain.BoxObj { P = p.Yaw == 0f ? ground : shape.PatchAt(chart, ground.Turned(p.Yaw)), HalfU = p.Half.X, HalfV = p.Half.Z, Bottom = yc - p.Half.Y, Top = yc + p.Half.Y };
         }
 
         /// <summary>关卡的 X 方向投到“上”为 up 的切平面里（几乎竖直时用 fallback）：弯的方块的长边、锚点坐标系的 X 都按它。</summary>

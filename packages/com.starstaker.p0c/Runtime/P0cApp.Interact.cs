@@ -48,9 +48,13 @@ namespace StarStaker.P0c
             if (!BagKeyShown) return false;
             return (kb != null && kb.cKey.wasPressedThisFrame && !zonePveOpen) || (Pad != null && Pad.startButton.wasPressedThisFrame);
         }
+        /// <summary>窗口窄，开着的大面板（背包加仓库 980 宽、拍卖行这些）伸到右边那一列功能键下面：键先收起来，关面板用面板上的“关上”（Unity 第三十一次查看：键压住了仓库最右一列）。</summary>
+        bool SideKeysAway { get { return LevelBuilding /* 拼关卡时画面就是关卡，键盖着的零件点不到（Unity 第三十二次查看） */ || (gearOpen || StationPanelOpen) && Screen.width * 0.5f + 490f * GuiScale > GearRect.x; } }
+        /// <summary>有没有背包可开（键盘、手柄的键也看它）；屏幕上的键画不画是 BagKeyDrawn。</summary>
+        bool BagKeyDrawn { get { return BagKeyShown && !SideKeysAway; } }
         bool BagKeyShown { get { return phase == Phase.Playing && core.Rules != null && core.Rules.Growth.Enabled && core.Entity >= 0; } }
         /// <summary>账号键（设密码、账号名、改昵称、退出）：屏幕右侧常驻，在背包键下面（TPL-R171“一般就在屏幕右侧常驻”）。</summary>
-        bool AccountKeyShown { get { return phase == Phase.Playing && me != null; } }
+        bool AccountKeyShown { get { return phase == Phase.Playing && me != null && !SideKeysAway; } }
         Rect AccountRect { get { Rect bag = GearRect; return new Rect(bag.x, bag.yMax + bag.height * 0.25f, bag.width, bag.height); } }   // 屏幕坐标原点在左下：往上是加
 
         const float HintReach = StationProps.Reach * 3f;   // 离功能物件多近就看得见它的互动键（挂在头顶、不能按）：Claude 先定 3 倍互动距离
@@ -81,7 +85,7 @@ namespace StarStaker.P0c
         {
             for (int k = 0; k < CombatKeyCount; k++)
                 if (CombatKeyShown(k) && CombatKeyRect(k).Overlaps(r)) { r.y = CombatKeyRect(k).yMax + 6f * GuiScale; break; }
-            if ((BagKeyShown && GearRect.Overlaps(r)) || (AccountKeyShown && AccountRect.Overlaps(r)) || (FriendsKeyShown && FriendsRect.Overlaps(r))) r.x = GearRect.x - r.width - 6f * GuiScale;
+            if ((BagKeyDrawn && GearRect.Overlaps(r)) || (AccountKeyShown && AccountRect.Overlaps(r)) || (FriendsKeyShown && FriendsRect.Overlaps(r))) r.x = GearRect.x - r.width - 6f * GuiScale;
             return r;
         }
         Rect BehindRect(float s, string icon) { Rect bag = GearRect; float wide = Mathf.Max(s, KeyTextWidth(icon) * GuiScale); return new Rect(Screen.width - wide - s * 0.3f, bag.yMax + s * 0.3f, wide, s); }
@@ -90,9 +94,9 @@ namespace StarStaker.P0c
         Rect InteractRect { get { return KeyRectAt(true, InteractIcon); } }
 
         /// <summary>
-        /// 互动键这一下画不画、接不接：跟前有东西可用，而且没开着面板（开着面板时键压在面板的按钮上，Unity 查看 r532；关面板用面板自己的关、Esc 或 G）。
+        /// 互动键这一下画不画、接不接：跟前有东西可用，而且没开着面板（开着面板时键压在面板的按钮上，Unity 查看 r532；关面板用面板自己的关、Esc 或 G）。抬着没粘地的建筑时也不画：键压在“粘到地上”那一排上（Unity 第三十次查看），先放下再上船。
         /// </summary>
-        bool InteractKeyShown { get { return InteractIcon.Length > 0 && !AnyPanelOpen; } }
+        bool InteractKeyShown { get { return InteractIcon.Length > 0 && !AnyPanelOpen && !LooseCarrying; } }
         bool AnyPanelOpen { get { return StationPanelOpen || gearOpen || accountPanel || friendsPanel || stationLeaveOpen || parkingOpen || zoneShipOpen || zonePveOpen || zonePvpOpen || zoneDeskHere || mapOpen; } }
 
         /// <summary>
@@ -107,7 +111,7 @@ namespace StarStaker.P0c
             int hint = InteractKeyShown ? -1 : HintProp();
             if (InteractKeyShown && InteractRect.Contains(p)) interactTap = true;
             else if (hint >= 0 && KeyRectAt(false, HintIcon(hint)).Contains(p)) { }   // 淡键：不能按，也不开枪
-            else if (BagKeyShown && GearRect.Contains(p)) gearOpen = !gearOpen;
+            else if (BagKeyDrawn && GearRect.Contains(p)) gearOpen = !gearOpen;
             else if (AccountKeyShown && AccountRect.Contains(p)) accountPanel = !accountPanel;
             else if (FriendsKeyShown && FriendsRect.Contains(p)) { friendsPanel = !friendsPanel; frRefreshAt = 0f; }
             else if (CombatKeyClick(p)) { }   // 闪避、重击、副武器、血瓶（P0cApp.CombatKeys.cs）：按住期间算按着，不开枪
@@ -154,7 +158,7 @@ namespace StarStaker.P0c
             string icon = InteractIcon, key = Pad != null ? "○" : touchUi ? "" : "G";
             if (InteractKeyShown) KeyButton(InteractRect, scale, icon, key);
             else { int hint = HintProp(); if (hint >= 0) { var old = GUI.color; GUI.color = new Color(1f, 1f, 1f, 0.55f); KeyButton(KeyRectAt(false, HintIcon(hint)), scale, HintIcon(hint), ""); GUI.color = old; } }   // 只看得见、还够不着：淡一些
-            if (BagKeyShown) KeyButton(GearRect, scale, T("BAG", "背包"), Pad != null ? "+" : touchUi ? "" : "C");
+            if (BagKeyDrawn) KeyButton(GearRect, scale, T("BAG", "背包"), Pad != null ? "+" : touchUi ? "" : "C");
             if (AccountKeyShown) KeyButton(AccountRect, scale, T("ACCOUNT", "账号"), "");
             if (FriendsKeyShown) KeyButton(FriendsRect, scale, T("FRIENDS", "好友"), friendsNow.incoming.Length > 0 ? "+" + friendsNow.incoming.Length : "");   // 有人发来请求：下面一行写几个
         }

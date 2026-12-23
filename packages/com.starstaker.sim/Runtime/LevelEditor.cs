@@ -17,6 +17,7 @@ namespace StarStaker.Sim
         public int Weapon = -1;   // 射击装置开的武器（ARC-R177：攻击范围、伤害、几秒一发都取自武器；要别的节奏就在目录里放另一件）
         public bool Latch; public float Sec; public SensorWho Who;
         public float Power; public int People; public bool Water, Hidden, Cloaked; public GuardKind Guard;
+        public RoomFloor Floor;   // 房间：地板的形状（星球、壳各是目录里的一件，STN-R151）
     }
 
     /// <summary>一条连到别的房间的联动（见 LevelEditor.CrossRoomLinks）。</summary>
@@ -32,7 +33,7 @@ namespace StarStaker.Sim
         public Vec3 PosB;                     // 平台、周期障碍：另一头
         public float Roll, RollOn;            // 方块体、发射器、镜子的角度；镜子通了之后的角度
         public RoomFloor Floor;               // 房间：地板的形状（平的、星球、壳）
-        public float Yaw, YawOn;              // 箱庭里发射器、镜子的水平朝向（度，任意角度，ARC-R138“不限角度”）；镜子通了之后的。横版里永远是 0
+        public float Yaw, YawOn;              // 箱庭里方块（STN-R142.3）、发射器、镜子的水平朝向（度；发射器、镜子任意角度，ARC-R138“不限角度”）；镜子通了之后的。横版里永远是 0
         public bool Latch, Return, All, Invert;
         public float Sec = 6f, OnSec, OffSec; public SensorWho Who;
         public int Weapon = -1;               // 射击装置开的武器（ARC-R177）
@@ -41,7 +42,9 @@ namespace StarStaker.Sim
         public GuardKind Guard;                  // 守卫：是哪种单位
         public bool Cloaked;                     // 守卫：隐形的
         public bool Hidden;                      // 方块：隐形的（眼照到才看得见）
-        public readonly List<int> Inputs = new List<int>();   // 它读哪些东西（Id）
+        public List<int> Inputs { get; private set; } = new List<int>();   // 它读哪些东西（Id）
+        /// <summary>抄一件（手上举着的样子用）：编号一样，线不抄。</summary>
+        public EditItem Copy() { var c = (EditItem)MemberwiseClone(); c.Inputs = new List<int>(); return c; }
 
         public float CentreY { get { return Bottom ? Pos.Y + HalfY : Pos.Y; } }
     }
@@ -116,6 +119,8 @@ namespace StarStaker.Sim
             new EditPiece { Name = "spikes (wide)", Kind = EditKind.Spikes, HalfX = 2f, HalfY = 0.2f, Bottom = true, Weapon = MatchRuleSet.WeaponTrapSpikes },
             new EditPiece { Name = "shooter", Kind = EditKind.Shooter, HalfX = 0.4f, HalfY = 0.3f, Weapon = MatchRuleSet.WeaponTrapShooter },
             new EditPiece { Name = "teleporter", Kind = EditKind.Teleporter, HalfX = 0.6f, HalfY = 0.1f, Bottom = true },
+            new EditPiece { Name = "planet room (radius 10)", Kind = EditKind.Room, HalfX = 10f, HalfY = 10f, Floor = RoomFloor.Planet },   // 半径占位；摆上以后能改
+            new EditPiece { Name = "shell room (radius 10)", Kind = EditKind.Room, HalfX = 10f, HalfY = 10f, Floor = RoomFloor.Shell },
         };
 
         public string Name = "my-level";   // 蓝图的名字不能有空格

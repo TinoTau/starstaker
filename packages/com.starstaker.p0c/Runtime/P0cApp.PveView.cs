@@ -43,8 +43,9 @@ namespace StarStaker.P0c
             CineStop(); bool test = localMatch != null;
             if (!test && outerQuery != null) { string back = outerQuery; outerQuery = null; StartTransit(false); NetClose(); ConnectTo(back, false); return; }   // 回外面：也走通道（ARC-R215）
             if (!test && zoneBackMode >= 0) { BackToZoneVisit(); return; }   // 从自己产区的游历里开的 PvE：回那个产区接着游历（STN-R87）
-            bool toStation = !test && !driveBack;   // 联网打完一局：回空间站（STN-R30）；试玩的回它来的地方，从载具编辑器去试开的回编辑器
-            if (!test) SaveStats(); NetClose(); phase = test ? localBack : driveBack ? Phase.Editor : Phase.Menu; status = ""; driveBack = false;
+            if (test) { driveBack = false; LocalLeave(); return; }
+            bool toStation = !driveBack;   // 联网打完一局：回空间站（STN-R30）；试玩的回它来的地方，从载具编辑器去试开的回编辑器
+            SaveStats(); NetClose(); phase = driveBack ? Phase.Editor : Phase.Menu; status = ""; driveBack = false;
             if (toStation)
             {
                 // 回空间站的过场（STN-R38）：运输船从宇宙进机库，下船走进传送装置，传送到指挥室
@@ -261,7 +262,7 @@ namespace StarStaker.P0c
             return false;
         }
 
-        /// <summary>停止按钮已经被按下（快照里带的，中途进来的人也知道）。第一次看到的时刻记下来，红光从那时起闪。</summary>
+        /// <summary>停止按钮已经被按下（快照里带的，中途进来的人也知道）。第一次看到的时刻记下来，金光从那时起闪。</summary>
         bool InnerAlarmOn
         {
             get
@@ -342,14 +343,15 @@ namespace StarStaker.P0c
             else cineArt.Entry(cine.Kind, t, cine.Anchor, cine.F, cine.U, cine.R);
         }
 
-        /// <summary>画面上的那几层：闪白、变黑、按下停止按钮以后一明一暗的红光（ARC-R196；美术做好以后红光改成场景里的灯）。</summary>
+        /// <summary>画面上的那几层：闪白、变黑、按下停止按钮以后一明一暗的金光（ARC-R196；美术做好以后金光改成场景里的灯）。</summary>
         void CineOverlay(float w, float h)
         {
             var keep = GUI.color;
             if (InnerAlarmOn)
             {
                 float a = 0.08f + 0.12f * (0.5f + 0.5f * Mathf.Sin((Time.unscaledTime - innerAlarmAt) * 6f));   // 每秒一明一暗约一次（占位）
-                GUI.color = new Color(1f, 0.05f, 0.05f, a); GUI.DrawTexture(new Rect(0, 0, w, h), Texture2D.whiteTexture);
+                GUI.color = new Color(1f, 0.78f, 0.2f, a);   // 金光（STN-R140.2，原来是红的：看着像失败）
+                GUI.DrawTexture(new Rect(0, 0, w, h), Texture2D.whiteTexture);
             }
             if (cine != null)
             {

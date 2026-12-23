@@ -30,6 +30,14 @@ namespace StarStaker.P0c
         /// </summary>
         Matrix4x4 mechFrame = Matrix4x4.identity;
 
+        /// <summary>第 k 件机关挪到 q（写在它自己的坐标系里）那一处立着：和模拟里它的坐标系同一套轴，带着它自己的水平朝向（STN-R153.3）。</summary>
+        void SetMechFrame(int k, Vec3 q)
+        {
+            mechFrame = Matrix4x4.identity; V3 up, e2; if (!terrain.ViewAxes(k, q, out up, out e2)) return;
+            Vector3 a = V3v(terrain.ViewToLevel(k, q));
+            mechFrame = Matrix4x4.Translate(a) * Matrix4x4.Rotate(Quaternion.LookRotation(U3(e2), U3(up))) * Matrix4x4.Translate(-a);
+        }
+
         void SetMechFrame(Vec3 at)
         {
             mechFrame = Matrix4x4.identity;
@@ -62,6 +70,7 @@ namespace StarStaker.P0c
         void DrawRaw(Mesh m, Material mat, Matrix4x4 trs, Color c)
         {
             if (m == null || mat == null) return;
+            if (modelFrame.HasValue) trs = modelFrame.Value * trs;   // 台子上的缩小模型（DrawLevelModel）
             if (Lensed(m, ref trs, c)) return;
             if (Alpha < 1f && ghost != null) { mat = ghost; c.a *= Alpha; }
             mpb.SetColor(BaseColor, c); mpb.SetColor(ColorId, c);

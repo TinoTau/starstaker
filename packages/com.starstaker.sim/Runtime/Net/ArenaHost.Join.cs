@@ -1,5 +1,6 @@
 // 对局宿主：入场、欢迎消息、下发、代打队友（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Join、SendGear、WriteBag、SendBagIfChanged、SendWelcome、SendTerrain、SendVehicleDef、SendTo、HasUnreliable、Pump……
 using System;
+using System.Text;
 using System.Collections.Generic;
 using System.Diagnostics;
 
@@ -87,6 +88,9 @@ namespace StarStaker.Sim.Net
         /// </summary>
         void SendWelcome(Session s, double nowMs)
         {
+            // 这一局的关卡不是内置的（玩家搭的）：先把蓝图发过去，客户端登记了才认得规则集的名字（STN-R149；建筑上挂的是哪一关，客户端事先不知道）
+            var level = Rules.SolidLevel == null ? null : SolidLevels.Registered(Rules.SolidLevel);
+            if (level != null) SendPieces(Proto.SLevel, Encoding.UTF8.GetBytes(level.ToText()), nowMs, s);
             var w = new W(buf);
             w.U8(Proto.SWelcome); w.U8(Proto.Version); w.U8(s.Epoch & 255);
             w.U16(s.Entity >= 0 ? s.Entity : Proto.NoEntity);

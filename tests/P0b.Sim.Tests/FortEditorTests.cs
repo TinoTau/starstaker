@@ -12,7 +12,7 @@ namespace StarStaker.Sim.Tests
         static readonly MatchRuleSet Rules = MatchRuleSet.Create("pve-zone");
 
         /// <summary>一座最小的堡垒：一段 8 米的墙，墙顶一门激光炮、一个转动关节；墙后面一座能源设施。</summary>
-        static VehicleEditor SmallFort()
+        internal static VehicleEditor SmallFort()
         {
             var e = new VehicleEditor(true) { Name = "small fort" };
             int wall = e.PlaceOnGround(Piece("wall 8 m"), 0f, -10f, 0f, 0f, 0f);

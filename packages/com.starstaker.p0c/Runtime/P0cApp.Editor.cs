@@ -56,7 +56,7 @@ namespace StarStaker.P0c
 
         void EditorOpen()
         {
-            if (ed == null) { ed = new LevelEditor(); EditorChanged(); }
+            if (ed == null) EditorNew();
             phase = Phase.Editor; status = "";
         }
 
@@ -287,11 +287,19 @@ namespace StarStaker.P0c
         }
 
         Phase localBack = Phase.Editor;   // 本机房间退出之后回到哪里：从编辑器试玩的回编辑器，从大厅直接开的回大厅
-        /// <summary>在这个进程里开一个房间玩这张关卡（不用服务器）。编辑器的试玩和大厅里的箱庭测试关走的是这同一条路。</summary>
-        void StartLocal(LevelBlueprint level, Phase back)
+        bool localToLab;                  // 从安保测试房间的操作台来试玩的：退出回那一间（Unity 第三十一次查看：原来回了主菜单）
+        /// <summary>退出本机的试玩，回到来的地方。</summary>
+        void LocalLeave()
+        {
+            NetClose(); phase = localBack; status = "";
+            if (!localToLab) return;
+            localToLab = false; stationRoom = StationRoomKind.Security.ToString(); GoStation();
+        }
+        /// <summary>在这个进程里开一个房间玩这张关卡（不用服务器）。编辑器的试玩和大厅里的箱庭测试关走的是这同一条路。from：从第几个检查点开始（-1 是起点；LocalMatch）。</summary>
+        void StartLocal(LevelBlueprint level, Phase back, int from = -1)
         {
             core = new ClientCore(); terrainSeen = -1; feed.Clear();
-            localMatch = new LocalMatch(level); localBack = back; playingLevel = null;
+            localMatch = new LocalMatch(level, from); localBack = back; localToLab = false; playingLevel = null;
             innerJoinPending = true; CineStop();   // 试玩也先播闯入的镜头（和玩家看到的一样；空格跳过）
             phase = Phase.Connecting; status = "starting the test room"; helloSent = false; rtcPhase = 0;
         }
@@ -299,10 +307,12 @@ namespace StarStaker.P0c
         /// <summary>试玩的时候每帧看一眼：通关了就把录像收起来（回到编辑器再核对、保存）。</summary>
         void PlaytestWatch()
         {
-            if (localMatch.Cleared && (edProof == null || edProof.LevelHash != localMatch.Level.Hash() || !ReferenceEquals(edProofFrom, localMatch))) { edProof = localMatch.Proof(); edProofFrom = localMatch; }
+            if (!localMatch.Cleared || ReferenceEquals(edProofFrom, localMatch)) return;
+            edProofFrom = localMatch; var proof = localMatch.Proof();
+            if (Clears.Keep(localMatch.Level, proof)) edProof = proof;   // 拼装台的“上传”问 Clears（P0cApp.LevelPlay.cs）
         }
         LocalMatch edProofFrom;
-        string edDeleteAsk;   // 本机关卡列表里点过一次“delete”、等再点一次确认的那个文件
+        TwoTap edDeleteAsk;   // 本机关卡列表里点过一次“delete”、等再点一次确认的那个文件
         Vector3 edGrab, edPanFrom; bool edPanning;
         bool edWireMode;
 

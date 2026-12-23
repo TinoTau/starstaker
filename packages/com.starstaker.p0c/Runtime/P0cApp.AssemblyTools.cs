@@ -83,13 +83,16 @@ namespace StarStaker.P0c
 
         static readonly string[] AsmEntryZh = { "暗门", "墙上面板", "炸开" }, AsmEntryEn = { "hidden door", "wall panel", "blast" };
 
+        float asmToolsTop;   // 那一排画到多高（上一次画的）：没有按钮时就是页签的上沿，空着的地方点得到台面
         /// <summary>零件库页签上面那一排：用得上的才出现，从左往右排在正中。</summary>
         void AsmTools(float left, float room, float y)
         {
+            asmToolsTop = y + 28f;
             if (asmOpenList) return;
-            var items = new List<KeyValuePair<string, Action>>(); var on = new List<bool>();
-            Action<string, bool, Action> add = (label, lit, act) => { items.Add(new KeyValuePair<string, Action>(label, act)); on.Add(lit); };
-            if (AsmFurnishing)
+            var items = new List<AsmTool>();
+            Action<string, bool, Action> add = (label, lit, act) => items.Add(new AsmTool(label, lit ? ClayAmber : Color.white, act));
+            if (AsmLevel) LevelTools(items);   // 横版关卡：选中的机关（P0cApp.LevelLinks.cs）
+            else if (AsmFurnishing)
             {
                 bool one = asmFurnKind >= 0 || (asmFurnSel >= 0 && asmFurnSel < asmEd.Furniture.Count);
                 string look = asmFurnKind >= 0 ? asmFurnLook : one ? asmEd.Furniture[asmFurnSel].Look : null;
@@ -110,14 +113,43 @@ namespace StarStaker.P0c
                 }
             }
             if (items.Count == 0) return;
-            // 画面窄、一排放不下时分两排（往上多一排）：字不冒出按钮
-            int per = room / items.Count >= 118f ? items.Count : (items.Count + 1) / 2;
-            float bw = Mathf.Min(150f, room / per);
+            // 画面窄、一排放不下时多分几排（往上加）：字不冒出按钮
+            float least = AsmLevel ? 136f : 118f;   // 关卡的有的带“－”“＋”，字也长一些
+            int rows = Mathf.CeilToInt(items.Count / Mathf.Max(1f, Mathf.Floor(room / least))), per = (items.Count + rows - 1) / rows;
+            asmToolsTop = y - (rows - 1) * 32f - 4f;
+            float bw = Mathf.Min(150f, room / (AsmLevel ? Mathf.Max(1f, Mathf.Floor(room / least)) : per));
             for (int i = 0; i < items.Count; i++)
             {
                 int row = i / per, n = Mathf.Min(per, items.Count - row * per);
-                if (ClayButton(new Rect(left + (room - bw * n) * 0.5f + (i - row * per) * bw, y - row * 32f, bw - 4f, 28f), items[i].Key, on[i])) items[i].Value();
+                var r = new Rect(left + (AsmLevel ? 0f : (room - bw * n) * 0.5f) /* 关卡的靠左排：按钮多了少了，“连线”不挪地方（Unity 第三十二次查看） */ + (i - row * per) * bw, y - row * 32f, bw - 4f, 28f);
+                if (AsmToolButton(r, items[i])) return;   // 点了一个：这一排可能变了，下一遍再画
             }
+        }
+
+        /// <summary>那一排里的一格：一个按钮（Act），中间写着现在多少、两边“－”“＋”（By，按住越来越快），或者一条滑条（Slide：-180 到 180 度）。</summary>
+        struct AsmTool
+        {
+            public readonly string Label; public readonly Color Tint; public readonly Action Act; public readonly Action<int> By; public readonly Action<float> Slide; public readonly float At;
+            public AsmTool(string label, Color tint, Action act) { Label = label; Tint = tint; Act = act; By = null; Slide = null; At = 0f; }
+            public AsmTool(string label, Action<int> by) { Label = label; Tint = Color.white; Act = null; By = by; Slide = null; At = 0f; }
+            public AsmTool(string label, float at, Action<float> slide) { Label = label; Tint = Color.white; Act = null; By = null; Slide = slide; At = at; }
+        }
+
+        bool AsmToolButton(Rect r, AsmTool t)
+        {
+            if (t.Slide != null)
+            {
+                Panel(r); float to = GUI.HorizontalSlider(new Rect(r.x + 8f, r.y + r.height * 0.5f - 6f, r.width - 16f, 14f), t.At, -180f, 180f);
+                if (Mathf.Abs(to - t.At) > 0.01f) t.Slide(to);
+                return false;   // 正拖着：这一排接着画，不然滑条会断
+            }
+            if (t.By == null) { if (!ClayFit(r, t.Label, t.Tint)) return false; t.Act(); return true; }
+            const float s = 30f;
+            Panel(r); InkFit(new Rect(r.x + s, r.y, r.width - s * 2f, r.height), t.Label);
+            string key = r.x.ToString("0") + "," + r.y.ToString("0");   // 按住的时候字会变（数在变），按位置认
+            int n = HoldButton(new Rect(r.xMax - s, r.y, s, r.height), "+", key + "+") - HoldButton(new Rect(r.x, r.y, s, r.height), "-", key + "-");
+            if (n != 0) t.By(n);
+            return false;
         }
 
         // ---- 内部关卡 ----
@@ -132,18 +164,22 @@ namespace StarStaker.P0c
         }
         readonly Dictionary<string, string> asmLevelNames = new Dictionary<string, string>();   // 列过的玩家关卡叫什么
 
-        /// <summary>列出能挂在选中那一栋上的关卡：外墙配横版、设施配箱庭（ARC-R14）；第一行是取下。内置的在前，再是玩家传的。</summary>
+        /// <summary>列出能挂在选中那一栋上的关卡：外墙配横版、设施配箱庭（ARC-R14）；第一行是取下，再是自己传的、内置的、别人传的（SolidLevels.Hangable）。</summary>
         void AsmOpenLevels()
         {
             var unit = AsmUnit(); if (unit == null) return;
             bool side = unit.Class == PartClass.Wall;
-            asmListOf = AsmListLevels; asmListPage = 0; asmListMsg = ""; asmList.Clear();
-            asmList.Add(new[] { "", T("no inner level", "不挂关卡") });
-            for (int i = 0; i < SolidLevels.BuiltInLevels.Length; i++) if (BuiltInSide(i) == side) asmList.Add(new[] { SolidLevels.BuiltInLevels[i], AsmLevelName(SolidLevels.BuiltInLevels[i]) });
-            StartCoroutine(Http("GET", "/levels?", text =>
-            {
-                foreach (var row in Rows(text, 4)) { asmLevelNames[row[0]] = row[3]; if (asmListOf == AsmListLevels && (row[1] == "side") == side) asmList.Add(new[] { row[0], row[3] + (row[2] == "mine" ? T("  (yours)", "（自己的）") : "") }); }
-            }, why => asmMsg = why));
+            asmListOf = AsmListLevels; asmListPage = 0; asmListMsg = T("loading...", "正在取……"); asmList.Clear();
+            StartCoroutine(Http("GET", "/levels?", text => AsmLevelList(side, Rows(text, 4)), why => { asmMsg = why; AsmLevelList(side, null); }));   // 取不到：内置的照样能挂
+        }
+
+        void AsmLevelList(bool side, List<string[]> served)
+        {
+            var mine = new HashSet<string>();
+            if (served != null) foreach (var row in served) { asmLevelNames[row[0]] = row[3]; if (row[2] == "mine") mine.Add(row[0]); }
+            if (asmListOf != AsmListLevels) return;   // 列表关了、换了一张
+            asmList.Clear(); asmListMsg = ""; asmList.Add(new[] { "", T("no inner level", "不挂关卡") });
+            foreach (string id in SolidLevels.Hangable(side, served)) asmList.Add(new[] { id, AsmLevelName(id) + (mine.Contains(id) ? T("  (yours)", "（自己的）") : "") });
         }
 
         void AsmHang(string level, InnerEntry entry)

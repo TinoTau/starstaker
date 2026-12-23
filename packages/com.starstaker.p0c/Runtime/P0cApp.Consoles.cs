@@ -14,7 +14,7 @@ namespace StarStaker.P0c
         Vector2 consoleScroll;
         bool zonePvpOpen;   // 产区指挥室里的“产区 PvP”那一块开着
 
-        /// <summary>操作台面板的底和框（和挑战终端同一种深色不透明底）；返回放内容的那一块。</summary>
+        /// <summary>操作台面板的底和框（深色不透明底）；返回放内容的那一块。</summary>
         Rect ConsoleBox(float w, float h)
         {
             var box = new Rect(w * 0.5f - 300f, 60f, 600f, Mathf.Min(h - 110f, 600f));

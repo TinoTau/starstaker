@@ -1,4 +1,4 @@
-// 大厅里的“我的产区”（ARC-R314 至 R318）：地主仓库里的素材、局外维修、测试用的素材，
+// 大厅里的“我的产区”（ARC-R314 至 R318）：地主仓库里的素材、测试用的素材，
 // 以及用 zone=星球名:编号 进自己的产区打 PvE 或闲逛、进别人的产区游历（TPL-R37）。界面是占位的（美术以后再定）。
 // 落蓝图到产区原来也在这里（占位界面）：搬进游戏了——空间站银行的产区管理柜台里摆（P0cApp.ZonePlace.cs、P0cApp.ZoneDesk.cs，STN-R67 第 2 步）。
 using System;
@@ -15,7 +15,7 @@ namespace StarStaker.P0c
         bool pveZone;                      // 建房时选“我的产区”：地貌、种子、堡垒都按服务器存着的（zone=星球名:编号）
         ZoneState zone; MatchRuleSet zoneRules; string zoneMsg = "";
 
-        /// <summary>FortList 下面：选了“我的产区”时显示仓库和维修；建造到空间站银行的产区管理柜台。</summary>
+        /// <summary>FortList 下面：选了“我的产区”时显示仓库；建造、修理到空间站银行的产区管理柜台。</summary>
         void ZonePanel()
         {
             GUILayout.BeginHorizontal();
@@ -38,44 +38,22 @@ namespace StarStaker.P0c
             for (int m = 0; m < zone.Materials.Length; m++) mats.Add(ShortMaterial(m) + " " + zone.Materials[m]);
             GUILayout.Label("warehouse: " + string.Join(", ", mats.ToArray()), small);
             GUILayout.Label("coins: " + zone.Coins, small);
-            if (!zone.Slot.Valid || !zone.Mine) return;   // 没有产区、别人的产区：没有可落地、可修的
-            RepairRow();
+            if (!zone.Slot.Valid || !zone.Mine) return;   // 没有产区、别人的产区：下面的用不上
+            ZoneTestRow();
             if (zone.Layout.Parts.Length == 0) GUILayout.Label("no fortress yet: fight in your zone to collect materials (a match without a fortress is lost at time up; killing the boss still wins), then place your first one", small);
-            GUILayout.Label(T("to build: the zone desk in the station bank", "建造：到空间站银行的产区管理柜台"), small);
+            GUILayout.Label(T("to build or repair: the zone desk in the station bank", "建造、修理：到空间站银行的产区管理柜台"), small);
         }
 
-        /// <summary>堡垒的损伤与局外维修（ARC-R324、R325、R330、R335）、测试用的素材（ARC-R331）。</summary>
-        void RepairRow()
+        /// <summary>测试用的素材（ARC-R331）、交易所的测试数据（ARC-R342）。修理和自动维修在空间站银行的产区管理柜台（P0cApp.ZoneDesk.cs，STN-R139.8）。</summary>
+        void ZoneTestRow()
         {
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("test: +50 of each material", GUILayout.Width(190))) ZonePost("/zone/test-materials", "");
-            if (GUILayout.Button("test: coins + sell orders", GUILayout.Width(190))) ZonePost("/exchange/test-data", "");   // 交易所的测试数据（ARC-R342）
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();   // 开关另起一行：三个按钮排一行比大厅的面板宽
-            // 开着关着写在字上（按钮样式的开关看不出选没选中，和编辑器的连线开关同一个做法）
-            bool auto = GUILayout.Toggle(zone.AutoRepair, zone.AutoRepair ? "auto repair after matches: ON" : "auto repair after matches: off", GUI.skin.button, GUILayout.Width(230));
-            if (auto != zone.AutoRepair) ZonePost("/zone/autorepair", "&on=" + (auto ? "1" : "0"));
-            GUILayout.EndHorizontal();
-            if (zone.Layout.Parts.Length == 0) return;
-            if (zone.Health == null) { GUILayout.Label("fortress: undamaged", small); return; }
-            float sum = 0f; foreach (float h in zone.Health) sum += h;
-            // 全修好要多少（按比例算，带小数：ARC-R333）；哪种素材不够，用它的零件只修得回一部分（ARC-R335 每种素材各修各的）
-            var need = ZoneRepair.Need(zone.Layout, zone.Health, zoneRules);
-            var cost = new List<string>(); var lacking = new List<string>();
-            for (int m = 0; m < need.Length; m++)
-            {
-                if (need[m] <= 0f) continue;
-                cost.Add(need[m].ToString("0.##") + " " + ShortMaterial(m));
-                if (need[m] > zone.Materials[m] - zone.RepairOwed[m]) lacking.Add(ShortMaterial(m));
-            }
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("fortress " + Mathf.RoundToInt(100f * sum / zone.Health.Length) + "% (damage stays after matches). Full repair: " + string.Join(", ", cost.ToArray())
-                + (lacking.Count == 0 ? "" : "  (short of " + string.Join(", ", lacking.ToArray()) + ": bought from the exchange with your coins, cheapest first; what you cannot afford stays damaged)"), small);
-            if (GUILayout.Button("REPAIR", GUILayout.Width(80))) ZonePost("/zone/repair", "");
+            if (GUILayout.Button("test: coins + sell orders", GUILayout.Width(190))) ZonePost("/exchange/test-data", "");
             GUILayout.EndHorizontal();
         }
 
-        /// <summary>改产区的请求（维修、自动维修、测试素材）：服务器回新的产区。</summary>
+        /// <summary>改产区的请求（测试素材）：服务器回新的产区。</summary>
         void ZonePost(string path, string query) { StartCoroutine(Http("POST", path + "?" + SlotQuery(zone.Slot) + query, SetZone, why => zoneMsg = why)); }
 
         static readonly string[] MaterialNames = MatchRuleSet.Create("pve-zone").Materials;   // 只取一次：这个面板每帧要显示十几个名字

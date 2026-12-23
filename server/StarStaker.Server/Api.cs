@@ -25,6 +25,8 @@ static partial class Program
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/trial", TrialApi),
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/vehicles", BlueprintApi),
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/forts", BlueprintApi),
+        new KeyValuePair<string, Func<HttpContext, string, Task>>("/side-levels", BlueprintApi),
+        new KeyValuePair<string, Func<HttpContext, string, Task>>("/box-levels", BlueprintApi),
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/levels", LevelApi),
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/looks", LooksApi),   // LooksApi.cs
     };
@@ -286,19 +288,35 @@ static partial class Program
 
     // ---- 玩家的载具（ARC-R249）与堡垒（ARC-R299、R303）：同一段存取，只是验证不同（VehicleSpec、FortSpec） ----
 
+    /// <summary>
+    /// 存自己的一份横版关卡（STN-R135）或者箱庭关卡（STN-R142）：读得懂、是这一种的就存，搭了一半也行（ARC-R187）。一律算“没通关”，只有自己拿得到；要给别人玩、挂到建筑上，自己通关了走 /levels 上传（ARC-R72）。
+    /// 回的话和存载具、堡垒一个样：第一行编号，第二行还差什么。
+    /// </summary>
+    static string SaveLevel(AssemblyKind kind, string who, string text)
+    {
+        LevelBlueprint level; string why = AssemblyDraft.ReadLevel(text, kind, out level); var store = DraftStore(kind);
+        if (why != null) throw new ArgumentException("not accepted: " + why);
+        string id = store.NewId(); bool added;
+        string full = store.Add(id, level.Name, who, level.ToText(), DateTime.UtcNow, out added, false);
+        if (full != null) throw new InvalidOperationException("not accepted: " + full);
+        var problems = level.Validate();
+        return "ok " + id + "\nincomplete: " + (problems.Count > 0 ? string.Join("; ", problems) : "clear it yourself, then upload it");
+    }
+
     static async Task BlueprintApi(HttpContext ctx, string path)
     {
-        bool fortress = path.StartsWith("/forts", StringComparison.Ordinal);
-        var store = fortress ? forts : vehicles;
-        string noun = fortress ? "fortress" : "vehicle", root = fortress ? "/forts" : "/vehicles", method = ctx.Request.Method;
+        var kind = (AssemblyKind)Array.FindIndex(AssemblyDraft.Paths, p => path == p || path.StartsWith(p + "/", StringComparison.Ordinal));   // 走到这里的都在表里（Routes）
+        bool fortress = kind == AssemblyKind.Fort, isLevel = AssemblyDraft.IsLevel(kind);
+        var store = DraftStore(kind);
+        string noun = fortress ? "fortress" : isLevel ? "level" : "vehicle", root = AssemblyDraft.Paths[(int)kind], method = ctx.Request.Method;
         ctx.Response.ContentType = "text/plain; charset=utf-8";
         if (path == root && method == "GET")
         {
-            // 自己存过的：一行一份，编号、名字
+            // 自己存过的：一行一份，编号、名字、合不合规、什么时候存的
             string who = await Who(ctx, "listing");
             if (who == null) return;
             var sb = new StringBuilder();
-            foreach (var e in store.ListOf(who)) sb.Append(e.Id).Append('\t').Append(e.Name).Append(e.Complete ? "" : "\tincomplete").Append('\n');   // 不合规的（只有自己用得了，TPL-R53）后面多一列
+            foreach (var e in store.ListOf(who)) sb.Append(e.Id).Append('\t').Append(e.Name).Append(e.Complete ? "\t" : "\tincomplete").Append('\t').Append(e.Uploaded.ToString("o")).Append('\n');   // 第三列：不合规的（只有自己用得了，TPL-R53）写 incomplete；第四列：什么时候存的
             await ctx.Response.WriteAsync(sb.ToString());
             return;
         }
@@ -309,6 +327,7 @@ static partial class Program
             if (who == null) return;
             string text = await Body(ctx, MaxVehicleChars, "the " + noun + " is too large");
             if (text == null) return;
+            if (isLevel) { await ctx.Response.WriteAsync(SaveLevel(kind, who, text)); return; }
             Blueprint bp;
             try { bp = Blueprint.Parse(text); }
             catch (FormatException e) { throw new FormatException("not accepted: " + e.Message); }
@@ -382,17 +401,32 @@ static partial class Program
             // 单人最快用时舍到 0.1 秒（不四舍五入），和对局里顶部的通关用时一样
             foreach (var e in levels.List())
                 sb.Append(e.Id).Append('\t').Append(e.Kind).Append('\t').Append(me != null && e.Owner == me ? "mine" : "-").Append('\t').Append(e.Name)
-                  .Append('\t').Append(e.Plays).Append('\t').Append(e.Clears).Append('\t').Append(e.Likes).Append('\t').Append(e.BestSec < 0 ? "-" : (Math.Floor(e.BestSec * 10.0) / 10.0).ToString("0.0", CultureInfo.InvariantCulture)).Append('\n');
+                  .Append('\t').Append(e.Plays).Append('\t').Append(e.Clears).Append('\t').Append(e.Likes).Append('\t').Append(e.BestSec < 0 ? "-" : (Math.Floor(e.BestSec * 10.0) / 10.0).ToString("0.0", CultureInfo.InvariantCulture))
+                  .Append('\t').Append(!testData ? "" : e.Native ? "native" : "-").Append('\n');   // 给不给土著堡垒用（STN-R149）：不是测试服务器就空着，客户端不出按钮
             await ctx.Response.WriteAsync(sb.ToString());
             return;
         }
-        if (path.Length <= 8) { await Say(ctx, 405, "GET or POST /levels, GET or DELETE /levels/<id>, POST /levels/<id>/like"); return; }
+        if (path.Length <= 8) { await Say(ctx, 405, "GET or POST /levels, GET or DELETE /levels/<id>, POST /levels/<id>/like, POST /levels/<id>/native?on="); return; }
         if (path.EndsWith("/like", StringComparison.Ordinal) && method == "POST")
         {
             string who = await Who(ctx, "liking");
             if (who == null) return;
             string why = levels.Like(path.Substring(8, path.Length - 8 - 5), who);
             if (why != null) { await Say(ctx, 403, why); return; }
+            await ctx.Response.WriteAsync("ok");
+            return;
+        }
+        if (path.EndsWith("/native", StringComparison.Ordinal) && method == "POST")
+        {
+            // 自己传的一关给土著堡垒用、收回（on=1、0；STN-R149.1）：搭正式关卡用的，只有带测试数据开的服务器有
+            NeedTestData();
+            string who = await Who(ctx, "marking a level");
+            if (who == null) return;
+            string id = path.Substring(8, path.Length - 8 - 7); bool on = QueryLong(ctx.Request.Query, "on") != 0;
+            string text = levels.Blueprint(id), why = text == null ? "there is no such level" : on ? NativeLevels.Problem(LevelBlueprint.Parse(text)) : null;
+            why = why ?? levels.SetNative(id, who, on);
+            if (why != null) { await Say(ctx, 403, why); return; }
+            Console.WriteLine("level " + id + (on ? " is now used by native fortresses" : " is no longer used by native fortresses"));
             await ctx.Response.WriteAsync("ok");
             return;
         }
@@ -413,6 +447,6 @@ static partial class Program
             await ctx.Response.WriteAsync(text);
             return;
         }
-        await Say(ctx, 405, "GET or POST /levels, GET or DELETE /levels/<id>, POST /levels/<id>/like");
+        await Say(ctx, 405, "GET or POST /levels, GET or DELETE /levels/<id>, POST /levels/<id>/like, POST /levels/<id>/native?on=");
     }
 }

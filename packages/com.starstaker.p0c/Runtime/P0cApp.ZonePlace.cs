@@ -212,7 +212,7 @@ namespace StarStaker.P0c
                 StartCoroutine(PlacerConfirm(pl, text =>
                 {
                     GroundPlaceEnd();
-                    try { SetZone(text); Notice(T("placed: it takes 20 s to build; stand still beside it for 3 s to speed it up", "落下了：20 秒建成，在旁边站定 3 秒能加快"), 6f); }
+                    try { SetZone(text); Notice(T("placed: it takes 20 s to build; stand still within 3 m of it for 3 s to speed it up", "落下了：20 秒建成。走到墙根（3 米以内）站定 3 秒能加快"), 6f); }
                     catch (Exception e) { Notice(T("placed, but the zone could not be read back: ", "落下了，但读不回产区：") + e.Message, 6f); Debug.LogWarning("[P0c] zone after placing: " + e); }   // 落下了就是落下了：只是本机这份没刷新（审查 12-22 B5，原来悄悄吞掉）
                 }));
             x += 138f;

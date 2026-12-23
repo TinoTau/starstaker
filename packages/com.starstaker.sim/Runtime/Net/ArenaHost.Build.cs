@@ -142,11 +142,17 @@ namespace StarStaker.Sim.Net
         {
             if (!Rules.Pve.Build.Live) return;
             byte[] all = Encoding.UTF8.GetBytes(Sim.FortHealthText() + "\n" + (Sim.FortLayout == null ? "" : Sim.FortLayout.ToText()));   // 整座的文字只算一次（审查第三节）
+            SendPieces(Proto.SFortLayout, all, nowMs, only);
+        }
+
+        /// <summary>一条消息装不下的文字，分片发（SFortLayout、SLevel 同一种写法）：u8 标志（1 第一片、2 最后一片）、u16 长度、这一片的字节。客户端用 ClientCore.TakePiece 拼。</summary>
+        void SendPieces(byte kind, byte[] all, double nowMs, Session only)
+        {
             for (int at = 0; ; )
             {
                 int n = Math.Min(Proto.LayoutChunk, all.Length - at);
                 var w = new W(buf);
-                w.U8(Proto.SFortLayout); w.U8((at == 0 ? 1 : 0) | (at + n >= all.Length ? 2 : 0)); w.U16(n); w.Bytes(all, at, n);
+                w.U8(kind); w.U8((at == 0 ? 1 : 0) | (at + n >= all.Length ? 2 : 0)); w.U16(n); w.Bytes(all, at, n);
                 SendAll(w.N, nowMs, only);
                 at += n;
                 if (at >= all.Length) break;

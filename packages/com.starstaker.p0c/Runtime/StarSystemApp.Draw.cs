@@ -121,7 +121,7 @@ namespace StarStaker.P0c
         // ------------------------------------------------------------------ 界面
         void OnGUI()
         {
-            float s = Mathf.Max(1f, Screen.height / 720f);
+            float s = P0cApp.GuiScale;
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
             float w = Screen.width / s, h = Screen.height / s;
             if (label == null) { label = new GUIStyle(GUI.skin.label) { fontSize = 14, richText = true }; if (TextFont != null) label.font = TextFont; }
@@ -214,7 +214,7 @@ namespace StarStaker.P0c
                     if (Vector3.Dot(d, toCam) < 0.2f) continue;   // 在星球背面
                     Vector3 sp = cam.WorldToScreenPoint(b.Pos + d * (b.R + 3f));
                     if (sp.z <= 0f) continue;
-                    float k = Mathf.Max(1f, Screen.height / 720f);   // 屏幕像素换成界面坐标（OnGUI 里按这个缩放过；高于 720 像素时原来画偏、点偏，审查客户端第 5 条）
+                    float k = P0cApp.GuiScale;   // 屏幕像素换成界面坐标（OnGUI 里按这个缩放过；高于 720 像素时原来画偏、点偏，审查客户端第 5 条）
                     var r = new Rect(sp.x / k - 22f, h - sp.y / k - 52f, 44f, 44f);
                     if (GUI.Button(r, "<b>" + L("ME", "我") + "</b>")) AimAt(b, i);
                 }

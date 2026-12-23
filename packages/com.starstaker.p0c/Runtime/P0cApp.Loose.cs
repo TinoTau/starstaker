@@ -21,7 +21,7 @@ namespace StarStaker.P0c
 
         /// <summary>我能在脚下这个产区里现场拼：地主，或者地主的好友（和“帮好友建造”问的是同一句，P0cApp.FriendBuild.cs）。</summary>
         bool LooseMayBuild { get { return core.Rules != null && AssemblyPad.Field(core.Rules) && CameByShip && landedSlot.Valid && zone != null && zone.Slot == landedSlot && (zone.Mine || builderRole == "friend"); } }
-        bool LooseCarrying { get { return core.Rules != null && core.LooseCarried != null; } }
+        bool LooseCarrying { get { return core != null && core.Rules != null && core.LooseCarried != null; } }
         /// <summary>正在现场拼的是建筑（不是蓝图试验场的台子）。</summary>
         bool AsmOnSite { get { return Assembling && AsmFortress && !core.AsmAt.Lab; } }
 
@@ -132,8 +132,8 @@ namespace StarStaker.P0c
             if (!held) l = LooseBeside();
             if (l == null) return;
             ClayStyles();
-            float bw = Mathf.Min(held ? 760f : 560f, w - 20f);
-            var bar = new Rect((w - bw) * 0.5f, h - 270f, bw, 104f); Panel(bar);
+            float right = KeysLeft(w) - 8f, bw = Mathf.Min(held ? 760f : 560f, right - 8f);   // 不伸到右边那一列功能键下面，下沿在提示条（h - 190）上面（Unity 第三十次查看：“好友”盖住“粘到地上”）
+            var bar = new Rect(Mathf.Min((w - bw) * 0.5f, right - bw), h - 298f, bw, 104f); Panel(bar);
             if (Event.current.type == EventType.MouseDown && bar.Contains(Event.current.mousePosition)) asmTapOnUi = true;
             bool pad = Pad != null;
             string who = !held && l.User >= 0 ? (core.NameOf(l.User) ?? "#" + l.User) + (l.Carried ? T(" is carrying it", " 正抬着") : T(" is assembling it", " 正在拼")) : LooseVerdict(l);
@@ -173,12 +173,13 @@ namespace StarStaker.P0c
             return LooseVerdict(l);
         }
 
-        /// <summary>手上这一件要多少素材（现场拼的才写）。</summary>
+        /// <summary>手上这一件要多少素材、仓库还剩多少（现场拼的才写）。</summary>
         string LoosePrice()
         {
             if (!AsmOnSite || AsmFurnishing || asmPiece < 0) return "";
             int m, n; PartCost.Of(asmPose, core.Rules, out m, out n);
-            return T("   this piece: ", "   这一件 ") + n + T(" ", " 份 ") + ShortMaterial(m);
+            string left = m < core.AsmStock.Length ? T("  (warehouse: ", "（仓库还有 ") + core.AsmStock[m] + T(")", " 份）") : "";   // STN-R135
+            return T("   this piece: ", "   这一件 ") + n + T(" ", " 份 ") + ShortMaterial(m) + left;
         }
     }
 }

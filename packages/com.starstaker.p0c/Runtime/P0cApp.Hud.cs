@@ -55,14 +55,31 @@ namespace StarStaker.P0c
         }
 
         /// <summary>黏土面板、按钮的底色：点不了（灰）、可以做了（绿）、去别处（浅蓝）、建造和提醒（暖黄）。选中的用 ClayAmber。</summary>
-        static readonly Color ClayOff = new Color(0.8f, 0.8f, 0.8f), ClayGo = new Color(0.75f, 0.95f, 0.78f), ClayCool = new Color(0.82f, 0.9f, 1f), ClayWarm = new Color(1f, 0.93f, 0.75f);
-        /// <summary>界面换算的倍数：界面按 720 高画，屏幕更高时整体放大（GUI.matrix）。屏幕像素 ÷ 它 = 界面单位。</summary>
-        static float GuiScale { get { return Mathf.Max(1f, Screen.height / 720f); } }
+        static readonly Color ClayOff = new Color(0.8f, 0.8f, 0.8f), ClayGo = new Color(0.75f, 0.95f, 0.78f), ClayCool = new Color(0.82f, 0.9f, 1f), ClayWarm = new Color(1f, 0.93f, 0.75f), ClayWarn = new Color(1f, 0.85f, 0.8f), ClayDanger = new Color(1f, 0.6f, 0.52f);
+        /// <summary>界面换算的倍数：界面按 720 高画，屏幕更高时整体放大（GUI.matrix）；窗口窄得放不下最宽的面板（背包加仓库 980）时整体缩小（Unity 第三十次查看：拍卖行、背包两边被切掉）。屏幕像素 ÷ 它 = 界面单位。宇宙、休闲街也用它。</summary>
+        internal static float GuiScale { get { return Mathf.Min(Mathf.Max(1f, Screen.height / 720f), Mathf.Max(0.6f, Screen.width / 1000f)); } }
         /// <summary>黏土风格的按钮（面板底、居中的字）：所有面板上的按钮都用这一个。tint：底色（选中的用 ClayAmber，用不上的用 ClayOff）。</summary>
         bool ClayButton(Rect r, string label, Color tint)
         {
             Panel(r, tint); GUI.Label(r, label, inkCentre);
             return GUI.Button(r, GUIContent.none, GUIStyle.none);
+        }
+        /// <summary>同上，字比按钮宽就一行写小一点（最小 9 号）：零件库的格子窄，名字长（Unity 第三十一次查看：折成几行出了框）。</summary>
+        bool ClayFit(Rect r, string label, Color tint)
+        {
+            int keep = inkCentre.fontSize; bool wrap = inkCentre.wordWrap; inkCentre.wordWrap = false;
+            float wide = inkCentre.CalcSize(new GUIContent(label)).x;
+            if (wide > r.width - 6f) inkCentre.fontSize = Mathf.Max(9, Mathf.FloorToInt(keep * (r.width - 6f) / wide));
+            bool hit = ClayButton(r, label, tint);
+            inkCentre.fontSize = keep; inkCentre.wordWrap = wrap;
+            return hit;
+        }
+        /// <summary>居中的一行字，放不下就缩小，不折行。</summary>
+        void InkFit(Rect r, string label)
+        {
+            int keep = inkCentre.fontSize; bool wrap = inkCentre.wordWrap; inkCentre.wordWrap = false; float wide = inkCentre.CalcSize(new GUIContent(label)).x;
+            if (wide > r.width) inkCentre.fontSize = Mathf.Max(9, Mathf.FloorToInt(keep * r.width / wide));
+            GUI.Label(r, label, inkCentre); inkCentre.fontSize = keep; inkCentre.wordWrap = wrap;
         }
         bool ClayButton(Rect r, string label) { return ClayButton(r, label, Color.white); }
         /// <summary>选中的（on）是琥珀色，没选中的是白的：页签、开关、选项都用这个。</summary>
@@ -222,8 +239,10 @@ namespace StarStaker.P0c
                 var r = new Rect(cellX, 42f, slot * cell.Span - 4f, 12f); cellX += slot * cell.Span;
                 Fill(r, ClayGrey);
                 if (cell.Fill > 0f) Fill(new Rect(r.x, r.y, r.width * Mathf.Clamp01(cell.Fill), r.height), cell.Colour);
-                bool roomy = slot >= 40f;
-                if (cell.Tag.Length > 0 && (roomy || cell.Span > 1 || (cell.Urgent && r.x >= tagFree))) { GUI.Label(new Rect(r.x + 2f, 38f, Mathf.Max(r.width + 30f, 96f), 18f), cell.Tag, ink); tagFree = r.x + Mathf.Max(r.width + 4f, roomy ? 0f : 96f); }
+                bool roomy = slot >= 40f, below = roomy && cell.Span == 1;   // below：状态写在格子下面那一行
+                string tag = below || cell.State.Length == 0 ? cell.Tag : cell.Tag + " " + cell.State;
+                if (below && cell.State.Length > 0) GUI.Label(new Rect(r.x + 2f, 56f, slot, 18f), cell.State, ink);
+                if (tag.Length > 0 && (roomy || cell.Span > 1 || (cell.Urgent && r.x >= tagFree))) { GUI.Label(new Rect(r.x + 2f, 38f, below ? slot : Mathf.Max(r.width + 30f, 96f), 18f), tag, ink); tagFree = r.x + Mathf.Max(r.width + 4f, roomy ? 0f : 96f); }
                 if (cell.Span == 1 && !roomy && cell.Short.Length > 0 && r.x >= shortFree) { GUI.Label(new Rect(r.x, 56f, Mathf.Max(r.width + 4f, 16f), 18f), cell.Short, ink); shortFree = r.x + 16f; }   // 格子窄：下面写一个字的种类；放不下的不写，免得一个字压一个字（Unity 第二十五次查看：叠成“能机指载能指”）
             }
             // 在场的每一只首领一条血条，标着它的名字（ARC-R508；名字见 ChiefName）。不显示部位的进度（ARC-R507：按怪物猎人的来，看护甲掉没掉、尾巴断没断）

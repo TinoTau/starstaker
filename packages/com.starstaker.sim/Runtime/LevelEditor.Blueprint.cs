@@ -28,6 +28,9 @@ namespace StarStaker.Sim
             return new Vec3(it.Pos.X, it.CentreY, it.Pos.Z);
         }
 
+        /// <summary>球面上的平台、陷阱、机关、终点区水平转了多少度（蓝图里的 Face、平台那几块的 Yaw）；平地上、有别的写法的（方块、门、发射器、镜子）是 0。</summary>
+        float FaceOf(EditItem it, RoomTable table) { return it.Yaw != 0f && Heads(it.Kind) && !Faces(it.Kind) && !IsSolid(it.Kind) && GroundAt(it.Pos, table).Curved ? it.Yaw : 0f; }
+
         public LevelBlueprint ToBlueprint()
         {
             var table = CurvedTable();
@@ -39,19 +42,19 @@ namespace StarStaker.Sim
             foreach (var it in Items) if (it.Water && !waterOf.ContainsKey(it.Id)) { var g = WaterGroup(it); foreach (var m in g) waterOf[m.Id] = g; }
             foreach (var it in Items)
             {
-                if (IsSolid(it.Kind)) { solidOf[it.Id] = solids.Count; if (it.Hidden) hiddenList.Add(solids.Count); solids.Add(new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = BodyCentre(it, table), Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)), Roll = it.Roll }); }
+                if (IsSolid(it.Kind)) { solidOf[it.Id] = solids.Count; if (it.Hidden) hiddenList.Add(solids.Count); solids.Add(new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = BodyCentre(it, table), Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)), Yaw = it.Yaw, Roll = it.Roll }); }
                 else if (it.Kind == EditKind.Platform)
                 {
                     List<EditItem> g = null;
                     if (it.Water) g = waterOf[it.Id];
                     if (g != null && g[0] != it) continue;   // 一片水里不是最先放的那块：并在那一块的组里（下面）
                     var a = new Vec3(it.Pos.X, it.Pos.Y + it.HalfY, it.Pos.Z);
-                    var parts = new List<BlueprintPart> { new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = new Vec3(0f, -it.HalfY, 0f), Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)) } };
+                    var parts = new List<BlueprintPart> { new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = new Vec3(0f, -it.HalfY, 0f), Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)), Yaw = FaceOf(it, table) } };
                     if (g != null)
                         for (int k = 1; k < g.Count; k++)
                         {
-                            var m = g[k];   // 写在 a 那一片地面坐标里（球面上），平的地方就是关卡里差多少
-                            parts.Add(new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = Mm(table != null ? table.ToAnchor(a, m.Pos) : m.Pos - a), Half = new Vec3(m.HalfX, m.HalfY, DepthOf(m)) });
+                            var m = g[k];   // 写在第一块的中心那一片地面坐标里（对局里按它摆，Level.Bake；STN-R151：原来按关卡里往上半个高的 a 算，星球侧面、底下第二块起会浮起来），平的地方就是关卡里差多少
+                            parts.Add(new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = Mm(table != null ? table.ToAnchor(it.Pos, m.Pos) + parts[0].Pos : m.Pos - a), Half = new Vec3(m.HalfX, m.HalfY, DepthOf(m)), Yaw = FaceOf(m, table) });
                         }
                     int mv = movers.Count;
                     if (g != null) foreach (var m in g) moverOf[m.Id] = mv; else moverOf[it.Id] = mv;
@@ -62,19 +65,23 @@ namespace StarStaker.Sim
                 {
                     // 跷跷板：两块板（各是一组会动的方块体），板顶在 it.Pos.Y + HalfY 上下各 SeesawTravel 之间走（it.Pos 是板的中心）
                     moverOf[it.Id] = movers.Count;
+                    float face = FaceOf(it, table);
                     for (int side = -1; side <= 1; side += 2)
-                        movers.Add(new LevelMover { Parts = new[] { new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = new Vec3(0f, -it.HalfY, 0f), Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)) } },
-                            A = new Vec3(it.Pos.X + side * it.Power, it.Pos.Y + it.HalfY + SeesawTravel, it.Pos.Z), B = new Vec3(it.Pos.X + side * it.Power, it.Pos.Y + it.HalfY - SeesawTravel, it.Pos.Z), PeriodSec = it.Sec * 2f });
+                    {
+                        float yaw; Vec3 mid = SeesawBoard(it, table, side, face, out yaw);
+                        movers.Add(new LevelMover { Parts = new[] { new BlueprintPart { Class = PartClass.Wall, Group = -1, Pos = new Vec3(0f, -it.HalfY, 0f), Half = new Vec3(it.HalfX, it.HalfY, DepthOf(it)), Yaw = yaw } },
+                            A = new Vec3(mid.X, it.Pos.Y + it.HalfY + SeesawTravel, mid.Z), B = new Vec3(mid.X, it.Pos.Y + it.HalfY - SeesawTravel, mid.Z), PeriodSec = it.Sec * 2f });
+                    }
                 }
                 else if (it.Kind == EditKind.Start) { bp.Start = it.Pos; bp.NoStart = false; }
                 else if (it.Kind == EditKind.Goal) { bp.Goal = it.Pos; bp.NoGoal = false; }
-                else if (it.Kind == EditKind.GoalZone) { bp.HasGoalZone = true; bp.GoalZonePos = it.Pos; bp.GoalZoneHalf = new Vec3(it.HalfX, it.HalfY, DepthOf(it)); }   // 底面中心
+                else if (it.Kind == EditKind.GoalZone) { bp.HasGoalZone = true; bp.GoalZonePos = it.Pos; bp.GoalZoneHalf = new Vec3(it.HalfX, it.HalfY, DepthOf(it)); bp.GoalZoneFace = FaceOf(it, table); }   // 底面中心
                 else if (it.Kind == EditKind.Checkpoint) cps.Add(it.Pos);
                 else if (it.Kind == EditKind.Guard) guardList.Add(new LevelGuard { Pos = it.Pos, Kind = it.Guard, Cloaked = it.Cloaked });
                 else if (it.Kind == EditKind.Car) carList.Add(it.Pos);
                 else if (it.Kind == EditKind.GuardPatrol) guardList.Add(new LevelGuard { Pos = it.Pos, Kind = it.Guard, Cloaked = it.Cloaked, Patrols = true, PatrolTo = it.PosB });
             }
-            if (Side) cps.Sort((a, b) => a.X.CompareTo(b.X));   // 横版：检查点按从左到右排。箱庭里没有“从左到右”，按摆放的先后
+            if (Side) cps.Sort(LeftToRight);   // 横版：检查点按从左到右排。箱庭里没有“从左到右”，按摆放的先后
             guardList.Sort((a, b) => a.Pos.X != b.Pos.X ? a.Pos.X.CompareTo(b.Pos.X) : a.Pos.Y != b.Pos.Y ? a.Pos.Y.CompareTo(b.Pos.Y) : a.Pos.Z.CompareTo(b.Pos.Z));
             carList.Sort((a, b) => a.X != b.X ? a.X.CompareTo(b.X) : a.Y.CompareTo(b.Y));
             bp.Guards = guardList.ToArray(); bp.HiddenSolids = hiddenList.ToArray(); bp.Cars = carList.ToArray(); bp.Rooms = RoomList();
@@ -97,7 +104,7 @@ namespace StarStaker.Sim
             foreach (var it in order)
             {
                 var reads = InputsOf(it, waterOf);
-                var p = new MechPart { Pos = it.Pos, All = it.All, Invert = it.Invert, Inputs = new int[reads.Count] };
+                var p = new MechPart { Pos = it.Pos, Face = it.Kind == EditKind.Platform ? 0f : FaceOf(it, table), All = it.All, Invert = it.Invert, Inputs = new int[reads.Count] };
                 for (int k = 0; k < p.Inputs.Length; k++) p.Inputs[k] = index[reads[k]];
                 Array.Sort(p.Inputs);
                 switch (it.Kind)
@@ -141,6 +148,30 @@ namespace StarStaker.Sim
             return bp;
         }
 
+        /// <summary>跷跷板 side（-1、1）那一头的板：中心写在跷跷板那一片地面坐标里（对局里按它摆，CurvedMover.Make）；yaw：那块板在它自己那一处水平转了多少度，和跷跷板平行。</summary>
+        static Vec3 SeesawBoard(EditItem it, RoomTable table, int side, float face, out float yaw)
+        {
+            yaw = 0f; float off = side * it.Power; if (face == 0f) return new Vec3(it.Pos.X + off, it.Pos.Y, it.Pos.Z);
+            var g = GroundAt(it.Pos, table).Patch; double a = face * Math.PI / 180; var turned = GroundPatch.Make(g.N, g.Turned(face), g.R, g.Outer).Moved(off, 0f);
+            var at = GroundAt(it.Pos, table).Point(turned.N, 0f); yaw = (float)Math.Round(YawIn(GroundAt(at, table).Patch, turned.E1), 3) + 0f;
+            return new Vec3(it.Pos.X + off * (float)Math.Cos(a), it.Pos.Y, it.Pos.Z - off * (float)Math.Sin(a));
+        }
+
+        static int LeftToRight(Vec3 a, Vec3 b) { return a.X != b.X ? a.X.CompareTo(b.X) : a.Y.CompareTo(b.Y); }
+
+        /// <summary>这个检查点写成蓝图以后是第几个（下标从 0 起，和 LevelBlueprint.Checkpoints 一样）；不是检查点是 -1。</summary>
+        public int CheckpointIndex(EditItem it)
+        {
+            if (it == null || it.Kind != EditKind.Checkpoint) return -1;
+            int n = 0; bool passed = false;
+            foreach (var o in Items)
+            {
+                if (o == it) { passed = true; continue; }
+                if (o.Kind == EditKind.Checkpoint && (Side ? LeftToRight(o.Pos, it.Pos) < 0 : !passed)) n++;
+            }
+            return n;
+        }
+
         /// <summary>这件东西要不要写成一件机关：门没有线就是一块普通的墙（永远关着，检查会说它没读任何东西）；平台没有线就一直走，不用写。</summary>
         bool IsMech(EditItem it, Dictionary<int, List<EditItem>> waterOf)
         {
@@ -158,7 +189,7 @@ namespace StarStaker.Sim
         {
             for (int c = 0; c < Catalogue.Length; c++)
                 if (Catalogue[c].Kind == it.Kind && SameSize(c, it.HalfX, it.HalfY, it.HalfZ, Side) && Catalogue[c].Water == it.Water && Catalogue[c].Weapon == it.Weapon
-                    && Catalogue[c].Guard == it.Guard && Catalogue[c].Cloaked == it.Cloaked && Catalogue[c].Hidden == it.Hidden) { it.Piece = c; return; }
+                    && Catalogue[c].Guard == it.Guard && Catalogue[c].Cloaked == it.Cloaked && Catalogue[c].Hidden == it.Hidden && Catalogue[c].Floor == it.Floor) { it.Piece = c; return; }
         }
 
         public static LevelEditor FromBlueprint(LevelBlueprint bp)
@@ -176,7 +207,7 @@ namespace StarStaker.Sim
             {
                 var b = bp.Solids[s]; bool door = doorOf.ContainsKey(s);
                 var it = add(door ? EditKind.Door : EditKind.Block, b.Half.X, b.Half.Y, door);
-                it.Roll = b.Roll; it.Pos = new Vec3(b.Pos.X, door ? b.Pos.Y - b.Half.Y : b.Pos.Y, b.Pos.Z); it.HalfZ = b.Half.Z;
+                it.Roll = b.Roll; if (!bp.Side) it.Yaw = b.Yaw; it.Pos = new Vec3(b.Pos.X, door ? b.Pos.Y - b.Half.Y : b.Pos.Y, b.Pos.Z); it.HalfZ = b.Half.Z;
                 // 星球、壳房间里的门：方块体的中心是从底沿球面的“上”升起来的（BodyCentre），倒推不回关卡的上下；门那件机关的位置就是它的底（ARC-R167）
                 if (door) { int r = LevelBlueprint.RoomAt(bp.Rooms, b.Pos); if (r >= 0 && bp.Rooms[r].Floor != RoomFloor.Flat) it.Pos = bp.Mech[doorOf[s]].Pos; }
                 if (door) { idOfMech[doorOf[s]] = it.Id; it.Latch = bp.Mech[doorOf[s]].Latch; }
@@ -192,6 +223,7 @@ namespace StarStaker.Sim
                 var it = add(EditKind.Platform, part.Half.X, part.Half.Y, false);
                 it.Water = mv.Water;
                 it.Pos = new Vec3(mv.A.X, mv.A.Y - part.Half.Y, mv.A.Z); it.PosB = new Vec3(mv.B.X, mv.B.Y - part.Half.Y, mv.B.Z); it.Sec = mv.PeriodSec; it.HalfZ = part.Half.Z;
+                if (GroundAt(it.Pos, rt).Curved) it.Yaw = part.Yaw;
                 if (platOf.ContainsKey(m)) { idOfMech[platOf[m]] = it.Id; it.Return = bp.Mech[platOf[m]].Return; }
                 // 连在一起的水（ARC-R178）：一组里的其余几块各是一块水，跟第一块同升同降
                 if (mv.Water)
@@ -200,8 +232,8 @@ namespace StarStaker.Sim
                         var q = mv.Parts[k];
                         var w = add(EditKind.Platform, q.Half.X, q.Half.Y, false);
                         w.Water = true; w.HalfZ = q.Half.Z; w.Sec = it.Sec; w.Return = it.Return;
-                        w.Pos = rt != null ? rt.FromAnchor(mv.A, q.Pos) : mv.A + q.Pos;
-                        w.PosB = rt != null ? rt.FromAnchor(mv.B, q.Pos) : mv.B + q.Pos;
+                        w.Pos = rt != null ? rt.FromAnchor(it.Pos, q.Pos - part.Pos) : mv.A + q.Pos; if (GroundAt(w.Pos, rt).Curved) w.Yaw = q.Yaw;
+                        w.PosB = rt != null ? rt.FromAnchor(it.PosB, q.Pos - part.Pos) : mv.B + q.Pos;
                     }
             }
             for (int k = 0; k < bp.Mech.Length; k++)
@@ -229,7 +261,7 @@ namespace StarStaker.Sim
                     {
                         var ml = bp.Movers[p.Mover]; var mr = bp.Movers[p.Mover2]; var pad = ml.Parts[0];
                         it = add(EditKind.Seesaw, pad.Half.X, pad.Half.Y, false);
-                        it.Power = Math.Abs(mr.A.X - ml.A.X) * 0.5f; it.Sec = ml.PeriodSec * 0.5f;
+                        it.Power = p.Face == 0f ? Math.Abs(mr.A.X - ml.A.X) * 0.5f : (float)Math.Round(new Vec3(mr.A.X - ml.A.X, 0f, mr.A.Z - ml.A.Z).Len * 0.5f, 3); it.Sec = ml.PeriodSec * 0.5f;
                         it.Pos = new Vec3((ml.A.X + mr.A.X) * 0.5f, (ml.A.Y + ml.B.Y) * 0.5f - pad.Half.Y, ml.A.Z); it.HalfZ = pad.Half.Z;
                         break;
                     }
@@ -245,6 +277,7 @@ namespace StarStaker.Sim
                 {
                     it.Pos = p.Kind == MechKind.Hazard ? p.Track.A : p.Pos;
                     if (it.Kind == EditKind.Spikes) it.Pos = (p.Pos.X != p.Track.A.X || p.Pos.Y != p.Track.A.Y || p.Pos.Z != p.Track.A.Z) ? p.Pos : new Vec3(p.Track.A.X, p.Track.A.Y - p.Half.Y, p.Track.A.Z);   // 球面上的尖刺：Pos 就是它的底
+                    if (p.Face != 0f) it.Yaw = p.Face;
                     idOfMech[k] = it.Id;
                 }
                 var owner = ed.Find(idOfMech[k]);
@@ -253,7 +286,7 @@ namespace StarStaker.Sim
             for (int k = 0; k < bp.Mech.Length; k++) foreach (int src in bp.Mech[k].Inputs) ed.Find(idOfMech[k]).Inputs.Add(idOfMech[src]);
             if (!bp.NoStart) { var st = add(EditKind.Start, 0.45f, 0.9f, true); st.Pos = bp.Start; }   // 草稿可能还没放（ARC-R187）
             if (!bp.NoGoal) { var go = add(EditKind.Goal, 0.45f, 0.9f, true); go.Pos = bp.Goal; }
-            if (bp.HasGoalZone) { var gz = add(EditKind.GoalZone, bp.GoalZoneHalf.X, bp.GoalZoneHalf.Y, true); gz.Pos = bp.GoalZonePos; gz.HalfZ = bp.GoalZoneHalf.Z; }
+            if (bp.HasGoalZone) { var gz = add(EditKind.GoalZone, bp.GoalZoneHalf.X, bp.GoalZoneHalf.Y, true); gz.Pos = bp.GoalZonePos; gz.HalfZ = bp.GoalZoneHalf.Z; gz.Yaw = bp.GoalZoneFace; }
             foreach (var rm in bp.Rooms) { var ri = add(EditKind.Room, rm.Half.X, rm.Half.Y, false); ri.Pos = rm.Pos; ri.HalfZ = rm.Half.Z; ri.Floor = rm.Floor; }
             foreach (var cr in bp.Cars) { var ci = add(EditKind.Car, 0.9f, 0.5f, true); ci.Pos = cr; }
             foreach (var gd in bp.Guards) { var gi = add(gd.Patrols ? EditKind.GuardPatrol : EditKind.Guard, 0.45f, 0.9f, true); gi.Pos = gd.Pos; gi.PosB = gd.PatrolTo; gi.Guard = gd.Kind; gi.Cloaked = gd.Cloaked; }
@@ -271,14 +304,14 @@ namespace StarStaker.Sim
         /// <summary>
         /// 存在本机（ARC-R187：“允许用户建造内部世界以后不提交，暂存草稿，只是自己未通关时不能上传”）：什么时候都能存，缺东西也行。
         /// 通关录像对得上这一份（TrySave 的核对）才一起给出 proofText，否则 proofText 是 null、why 说明为什么还不能上传。
-        /// 只有名字不能乱写（第一行就是名字）：名字是空的或有空格时返回 null，什么也不存。
+        /// 只有名字不能乱写（第一行就是名字，LevelBlueprint.NameOk）：不行时返回 null，什么也不存。
         /// </summary>
         public string SaveDraft(LevelProof proof, out string proofText, out string why)
         {
             string level;
             if (TrySave(proof, out level, out proofText, out why)) return level;
             proofText = null;
-            if (Name.Length == 0 || Name.IndexOf(' ') >= 0) { why = "the level needs a name without spaces"; return null; }   // 名字写在第一行：有空格就读不回来了
+            if (!LevelBlueprint.NameOk(Name)) { why = LevelBlueprint.NeedsName; return null; }
             return ToBlueprint().ToText();
         }
 

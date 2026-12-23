@@ -65,6 +65,7 @@ namespace StarStaker.Sim
         public SensorWho Who;                     // 感应器认谁
         public float OnSec, OffSec, HoldSec;      // 定时器
         public Vec3 Turn, TurnOn;                 // 发射器、镜子的朝向（偏航、俯仰、滚转，度；含义同 Solid.Turned）；镜子通了之后用 TurnOn
+        public float Face;                        // 在星球、壳上时，它的坐标系绕那里的“上”水平转了多少度（STN-R153.3；平地上不用；发射器、镜子用 Turn，门、平台写在方块体的 Yaw 里）
         public int Mover2 = -1;   // 跷跷板的另一头（Mover 是这一头）
         public int Weapon = -1;   // 射击装置、尖刺、横杆的武器（MatchRuleSet.Weapons 的编号，ARC-R177、R180）：伤害、冷却（射击装置还有攻击范围、弹速）都取自它
         public int[] Inputs = new int[0]; public bool All, Invert;
@@ -135,7 +136,7 @@ namespace StarStaker.Sim
         public Vec3 Start;
         public Vec3[] Checkpoints = new Vec3[0];
         public Vec3 Goal;
-        public bool HasGoalZone; public Vec3 GoalZonePos, GoalZoneHalf;   // 终点区（ARC-R206、R207）：底面中心与半边长（见 LevelBlueprint.GoalZonePos）；里面有活着的守卫，停止按钮就碰不到
+        public bool HasGoalZone; public float GoalZoneFace; public Vec3 GoalZonePos, GoalZoneHalf;   // 终点区（ARC-R206、R207）：底面中心与半边长（见 LevelBlueprint.GoalZonePos）；里面有活着的守卫，停止按钮就碰不到
         public float FailBelowY;        // 脚底低于这个高度就算掉下去了
         public LevelGuard[] Guards = new LevelGuard[0];   // 守卫（占位的巡逻单位，ARC-R105）
         public LevelRoom[] Rooms = new LevelRoom[0];      // 房间（见 LevelBlueprint.Rooms）：对局里只画自己所在的那个房间（ARC-R146）

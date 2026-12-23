@@ -45,7 +45,7 @@ namespace StarStaker.P0c
             return http.EndsWith("/ws") ? http.Substring(0, http.Length - 3) : null;
         }
 
-        void Connect() { outerQuery = null; ConnectTo(RoomQuery(), InnerModeKey(ModeKeys[mode])); }
+        void Connect() { outerQuery = null; ConnectTo(RoomQuery(), false); }
 
         /// <summary>连一个房间。innerPending：是内部关卡，先观战、播完闯入的镜头再进场。</summary>
         void ConnectTo(string query, bool innerPending)
@@ -78,7 +78,7 @@ namespace StarStaker.P0c
             if (phase == Phase.Menu || phase == Phase.Lost) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; DrawIdle(); return; }
             if (phase == Phase.Editor) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; EditorUpdate(); return; }
             if (localMatch != null) { localMatch.Pump(clockMs); PlaytestWatch(); }   // 本机试玩：房间就开在这个进程里，按真实时间往前走
-            if (localMatch != null && Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) { NetClose(); phase = localBack; status = ""; return; }   // 试玩里按 Esc 回编辑器
+            if (localMatch != null && Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) { LocalLeave(); return; }   // 试玩里按 Esc 回来的地方
 
             var st = NetStatus;
             if (st == NetSocket.State.Closed)
@@ -142,6 +142,7 @@ namespace StarStaker.P0c
             if (core.Terrain != null && core.TerrainVersionSeen != terrainSeen)
             {
                 terrainSeen = core.TerrainVersionSeen;
+                view.Room = core.Predicted.Room;   // 先换到新场地里的房间再建：从星球那一间离开关卡，回到站里没有那个编号的房间（Unity 第四十一次查看：报空、地面不画）
                 view.BuildTerrain(core.Terrain, core.Rules);
                 smoothOffset = Vector3.zero;
             }
@@ -161,6 +162,7 @@ namespace StarStaker.P0c
                 if (jumpLatch) { b |= InputCmd.Jump; jumpLatch = false; }
                 prevPos = core.Predicted.Pos; prevY = core.Predicted.Y;
                 // MOBA 视角：升降来自 E/Q 键（ARN-20）
+                if (LevelBuilding) { inMove = new Vec2(0f, 0f); inMoveY = 0f; b = 0; }   // 拼关卡：方向键归手用，人站着（P0cApp.AssemblyLevel.cs）
                 int n = core.Tick(clockMs, inMove, inAim, b, sendBuf, inMoveY, inPitch, inAutoPitch);
                 if (n > 0) { if (core.Unreliable) sock.RtcSend(sendBuf, n); else NetSend(sendBuf, n); }
                 currPos = core.Predicted.Pos; currY = core.Predicted.Y;

@@ -27,10 +27,10 @@ namespace StarStaker.P0c
             TrackCombatMouse(mouse);   // 鼠标按在屏幕上的战斗键上（P0cApp.CombatKeys.cs）
             if (accountPanel) { if (EscPressed(kb)) accountPanel = false; return; }   // 账号面板开着人不动（按住 W 也不走，Unity 查看 r537），Esc 关；好友面板一样
             if (friendsPanel) { if (EscPressed(kb)) friendsPanel = false; return; }
-            bool mapKey = kb != null && GUIUtility.keyboardControl == 0 && kb.mKey.wasPressedThisFrame;   // M：开、关大地图（也能点小地图、点大地图左上的 ×，P0cApp.MapView.cs）
+            bool mapKey = kb != null && !Typing && kb.mKey.wasPressedThisFrame;   // M：开、关大地图（也能点小地图、点大地图左上的 ×，P0cApp.MapView.cs）
             if (mapOpen) { if (EscPressed(kb) || mapKey) mapOpen = false; return; }   // 大地图开着人不动
             if (mapKey && core.Entity >= 0 && !AnyPanelOpen) OpenBigMap();
-            if ((podsOpen || deskNaming) && GUIUtility.keyboardControl != 0) return;   // 正在打编队的名字、产区的名字：键盘不当作操作（人不动、G 不关面板）
+            if ((podsOpen || deskNaming || stationPanel == StationUse.Challenge) && Typing) return;   // 正在打编队的名字、产区的名字、操作台搜的字：键盘不当作操作（人不动、G 不关面板）
             if (parkingOpen) PrepareThumbs();   // 停车场菜单的模型图：每帧在这里备好（不靠键盘那一段：手机上没有键盘）
             // 交互键 G、或点屏幕上的“投入”按钮（P0cApp.Hud.cs）：在指挥室里，站在储物箱旁是存素材，站在传送门上是传送；占领时站在船边是把素材投进船（ARC-R375、TPL-R20）
             ZonePvpSend();   // 产区 PvP：屏幕上“投运兵舱”“从车间出兵”的按钮
@@ -272,7 +272,7 @@ namespace StarStaker.P0c
                     if (OnBuildBar(p)) { uiTouch = id; continue; }   // 按在上方那排建造按钮上：这一下是点按钮，不当作摇杆
                     if (InteractKeyShown && InteractRect.Contains(p)) { interactTap = true; continue; }   // 功能键等于 G（TPL-R136；P0cApp.Interact.cs）
                     if (CombatTouchBegan(id, p)) continue;   // 闪避、重击、副武器、血瓶四个键（P0cApp.CombatKeys.cs）
-                    if (GearRect.Contains(p)) { gearOpen = !gearOpen; continue; }
+                    if (BagKeyDrawn && GearRect.Contains(p)) { gearOpen = !gearOpen; continue; }
                     if (AccountKeyShown && AccountRect.Contains(p)) { accountPanel = !accountPanel; continue; }
                     if (FriendsKeyShown && FriendsRect.Contains(p)) { friendsPanel = !friendsPanel; frRefreshAt = 0f; continue; }
                     if (gearOpen) continue; // 装备界面开着：这一下是在点界面，不当作摇杆
@@ -329,5 +329,31 @@ namespace StarStaker.P0c
 
         /// <summary>界面这一帧接走了一次鼠标按下（OnGUI 末尾调）：按钮接了按下的事件会把它标成 Used。</summary>
         void NoteGuiPress(bool mouseDown) { if (mouseDown && Event.current.type == EventType.Used) guiPressAt = Time.unscaledTime; }
+
+        // ---- 输入法（中文）：只在正在打字的输入框里开。2026-12-23 编辑器里的日志：模式是 Auto 时，Game 窗口里点进输入框、按第一个字母就被关掉（变“英”、没有候选框）；
+        // 改成 On 就正常（“你好”能进框）。Keyboard.SetIMEEnabled 不改这个模式，试过没用。
+        static int imeKey; static TextEditor imeBox; static bool typingBox;
+        /// <summary>正在输入框里打字。读输入（Update）时问它：那时 GUIUtility.keyboardControl 靠不住（Unity 第三十八次查看：操作台的搜索框里打 g，面板还是关了，同时输入法是开着的，说明画界面时知道在打字），所以记着上一次画界面时的答案。</summary>
+        static bool Typing { get { return typingBox || GUIUtility.keyboardControl != 0; } }
+
+        /// <summary>每帧一次（OnGUI 末尾，界面都画完了）：在打字就开输入法；没在打字就关，走路的键不弹候选条。</summary>
+        static void ImeFollowsTextBox()
+        {
+            int k = GUIUtility.keyboardControl;
+            if (k != imeKey)
+            {
+                imeKey = k; imeBox = null;
+                if (k != 0) try { imeBox = GUIUtility.QueryStateObject(typeof(TextEditor), k) as TextEditor; } catch (KeyNotFoundException) { }   // 收键盘的不是输入框
+            }
+            // 输入框每次画都会重写 position：上一帧清掉的还是空的，就是这一帧没画（面板关了），键盘还给游戏
+            bool typing = imeBox != null && imeBox.position != default(Rect);
+            typingBox = typing;
+            if (typing) imeBox.position = default(Rect);
+            else if (imeBox != null) GUIUtility.keyboardControl = 0;
+            var want = typing && !imeBox.isPasswordField ? IMECompositionMode.On : IMECompositionMode.Off;   // 密码框不要输入法
+            if (Input.imeCompositionMode != want) Input.imeCompositionMode = want;
+        }
+
+        void OnDisable() { Input.imeCompositionMode = IMECompositionMode.Auto; }   // 退出 Play：还给编辑器自己的输入框
     }
 }

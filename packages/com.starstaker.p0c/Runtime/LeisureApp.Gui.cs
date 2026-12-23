@@ -19,7 +19,7 @@ namespace StarStaker.P0c
 
         void OnGUI()
         {
-            float s = Mathf.Max(1f, Screen.height / 720f);
+            float s = P0cApp.GuiScale;
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
             float w = Screen.width / s, h = Screen.height / s;
             if (label == null)

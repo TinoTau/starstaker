@@ -74,8 +74,10 @@ namespace StarStaker.Sim
         static float Dist3(Vec3 a, Vec3 b) { float dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z; return (float)Math.Sqrt(dx * dx + dy * dy + dz * dz); }
 
         /// <summary>点 p 离守卫 g 的岗位多远：站岗的是一个点，巡逻的是它来回走的那一段路。</summary>
-        static float PostDist(LevelGuard g, Vec3 p)
+        float PostDist(LevelGuard g, Vec3 p)
         {
+            int a = RoomAt(Rooms, g.Pos), b = RoomAt(Rooms, p);   // 隔着星球、壳：守卫追不过去（球面房间只有传送能进出）
+            if (a != b && (a >= 0 && Rooms[a].Floor != RoomFloor.Flat || b >= 0 && Rooms[b].Floor != RoomFloor.Flat)) return float.MaxValue;
             if (!g.Patrols) return Dist3(g.Pos, p);
             Vec3 d = g.PatrolTo - g.Pos; float len2 = Vec3.Dot(d, d);
             if (len2 < 1e-6f) return Dist3(g.Pos, p);
@@ -112,7 +114,7 @@ namespace StarStaker.Sim
             if (NoStart) problems.Add("the level needs a start");
             if (NoGoal) problems.Add("the level needs a goal");
             if (problems.Count > 0) return problems;   // 后面的检查有的要用到起点、终点
-            if (Name.Length == 0 || Name.IndexOf(' ') >= 0) problems.Add("the level needs a name without spaces");
+            if (!NameOk(Name)) problems.Add(NeedsName);
             if (Size < 16f || Size > MaxSize) problems.Add("the level size " + Size + " m is outside 16 to " + MaxSize);
             if (Solids.Length == 0) problems.Add("the level has no solids");
             if (Solids.Length > MaxSolids) problems.Add("the level has " + Solids.Length + " solids; at most " + MaxSolids);

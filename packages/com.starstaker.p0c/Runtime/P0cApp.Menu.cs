@@ -64,6 +64,7 @@ namespace StarStaker.P0c
             if (down) AsmTapCheck(Event.current);   // 拼装台：没被按钮接走的按下是点在画面上的零件（P0cApp.Assembly.cs）
             if (phase == Phase.Playing && Event.current.type != EventType.Used) CmdGuiEvent(Event.current, GuiScale);   // 指挥：框选、点击（RobotCommandUi.cs）
             NoteGuiPress(down);   // 界面接走了这一下按下：不算开火（P0cApp.Input.cs MouseFires）
+            if (Event.current.type == EventType.Repaint) ImeFollowsTextBox();   // 在打字才开输入法（P0cApp.Input.cs）
         }
 
         void DrawGui()
@@ -103,14 +104,12 @@ namespace StarStaker.P0c
         {
             string q = "?mode=" + ModeKeys[mode];
             bool pveMode = PveModeKey(ModeKeys[mode]);
-            if (ModeKeys[mode] == "level") return q + "&level=" + levelPick + "&bots=0";
             string land = landAt.x >= 0f ? "&land=" + landAt.x.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "," + landAt.y.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + (landNear ? "&landnear=1" : "") : "";   // 低空飞行时自己挑的落点（STN-R49）
             if (claimSlot.Valid) return "?mode=claim&planet=" + claimSlot.PlanetName + "&number=" + claimSlot.Number + "&bots=" + pveMates + TestCaseSets();   // 占领这一号无主产区的那一局（STN-R51）：文明等级是星球定的，不带 civ=；进入界面里选的测试情况照带
             if (ModeKeys[mode] == "visit" && colonySlot.Valid) return "?mode=colony&planet=" + colonySlot.PlanetName + "&number=" + colonySlot.Number + "&bots=0" + land;   // 木卫三上的第几号产区（STN-R45）
             if (ModeKeys[mode] == "visit") return q + (pveZone ? "&zone=" + zone.Slot + land : "&landform=" + LandformKeys[pveLandform]) + "&bots=0" + (pveFort != null ? "&fort=" + pveFort : "");   // 在产区里闲逛（ARC-R216）：选地貌，或者自己的产区；也能逛自己搭的堡垒、闯它挂的内部关卡（安保测试）
             if (ModeKeys[mode] == "landruin" || ModeKeys[mode] == "landfull") return q + "&bots=0";   // 运输船落点的测试场景（STN-R44）：地貌、堡垒都是场景自己定的
             if (ModeKeys[mode] == "airfort") return q + "&landform=plain&civ=1&bots=0";   // 空中堡垒的演示场景（ARC-R434）：平原、1 级文明、没有代打
-            if (InnerModeKey(ModeKeys[mode])) return q + "&bots=0";   // 内部关卡：合作闯关，没有代打；成长线由规则集关着，没有别的选项
             if (ModeKeys[mode] == "solidyard" || ModeKeys[mode] == "vehicleyard") return q + "&bots=0";   // 测试场、载具试验场（ARC-R229、R230）：不要代打（进去就被打死，什么也试不了）
             if (ModeKeys[mode] == "station") return q + "&bots=0" + (stationRoom.Length > 0 ? "&room=" + stationRoom : "");   // 进站出现在哪一间（P0cApp.StationRooms.cs）
             if (ModeKeys[mode] == "squad") return q + SquadQuery();   // 战术小队：产区 PvP 那一套（对手档案、每方几个人；15 个升级道具是这个玩法自带的，P0cApp.ZonePvp.cs）
@@ -153,7 +152,7 @@ namespace StarStaker.P0c
             side = Choice(new[] { "auto", "red", "blue", "watch" }, new[] { (int)Proto.SideAuto, 0, 1, (int)Proto.SideSpectator }, side);
             side = Choice(new[] { "yellow (4 teams)", "green (4 teams)" }, new[] { 2, 3 }, side); // 壳中斗和迷你星球有四支队伍
             GUILayout.Label("mode (start the server first: Unity menu StarStaker > 1 Start or restart the game server)");
-            int listed = System.Array.IndexOf(ModeKeys, "station");   // 空间站自己不列；它后面的（产区 PvP）从运输船的面板进，也不列
+            int listed = System.Array.IndexOf(ModeKeys, "station");   // 空间站自己不列；它后面的（产区 PvP）从别处进，也不列
             if (mode >= listed && travelNote == null) mode = 0;   // 正在坐船去产区 PvP（这一帧刚点了按钮，mode 已经是 pvp）：不清掉（r447 的毛病：清成了壳中斗）
             for (int row = 0; row < listed; row += 3)   // 每排三个；以后加玩法只改上面那张表
             {
@@ -182,32 +181,22 @@ namespace StarStaker.P0c
             }
             if (ModeKeys[mode] == "squad") SquadMenu();
             if (ModeKeys[mode] == "dualship") DualShipMenu();
-            if (InnerModeKey(ModeKeys[mode]))
-            {
-                GUILayout.Label("inner world level: A/D walk, Space jump, mouse aims in the plane of the screen. Fall and you return to the last checkpoint. Press the red emergency stop to clear it.");
-                GUILayout.Label("how you break in (test switch; later the fortress decides):", small);
-                innerEntry = (InnerEntry)Choice(new[] { "hidden door", "wall panel", "blast" }, new[] { 0, 1, 2 }, (int)innerEntry);
-            }
-            if (ModeKeys[mode] != "pve" && ModeKeys[mode] != "squad" && ModeKeys[mode] != "dualship" && !InnerModeKey(ModeKeys[mode]))
+            if (ModeKeys[mode] != "pve" && ModeKeys[mode] != "squad" && ModeKeys[mode] != "dualship")
                 pvpGrowth = Choice(new[] { "PvP: no growth", "PvP: with growth (secondary, sets, roguelike, flask)" }, new[] { 0, 1 }, pvpGrowth ? 1 : 0) == 1;
             if (ModeKeys[mode] == "pve" || pvpGrowth)
             {
                 GUILayout.Label("starting roguelike level (test switch). Armour, necklace and sets: wear them in the match (I opens the gear screen)", small);
                 pveRogue = Choice(new[] { "level 0", "3", "5", "6" }, new[] { 0, 3, 5, 6 }, pveRogue);
             }
-            if (ModeKeys[mode] == "level") LevelList();
             if (GUILayout.Button("JOIN  " + ModeNames[mode], GUILayout.Height(40))) // 放在玩法选择下面：选项多的时候不会被挤出屏幕
             {
                 joinMsg = ""; LeaveStationQuietly();
                 if ((PveModeKey(ModeKeys[mode]) || ModeKeys[mode] == "visit") && pveZone) { playingLevel = null; zoneWant = ZoneId.None; StartCoroutine(JoinMyZone()); }   // 先取回自己的产区、本机登记立着的那一座，再进房间
                 else if ((PveModeKey(ModeKeys[mode]) || ModeKeys[mode] == "visit") && pveFort != null) { playingLevel = null; StartCoroutine(JoinWithFort(pveFort)); }   // 先取回那座堡垒、本机登记，再进房间
-                else if (ModeKeys[mode] != "level") { playingLevel = null; Connect(); }
-                else if (levelPick == null) levelMsg = "pick a level first";
-                else StartCoroutine(JoinLevel(levelPick));
+                else { playingLevel = null; Connect(); }   // 玩家的关卡在安保测试房间的操作台上挑（STN-R145）
             }
             if (joinMsg.Length > 0) GUILayout.Label(joinMsg, small);   // 进不去的原因写在 JOIN 下面：写在上面的面板里点的时候看不到（2026-12-14 Unity 里看到的）
             if (!board && GUILayout.Button("EDITOR: inner-world levels and fortresses (levels need no server)", GUILayout.Height(30))) EditorOpen();   // 在空间站里：到蓝图试验场的蓝图台进（TPL-R140）；没连上服务器时这里还留着
-            if (GUILayout.Button("BOX TEST LEVEL (inner world, 3D rooms; no server needed)", GUILayout.Height(30))) { LeaveStationQuietly(); StartLocal(Levels.BoxTest(), Phase.Menu); }
             GUILayout.Label("You enter wearing what you wore at the end of your last match (first time: a one-handed sword). Change it inside the fortress or your safe zone: I opens the gear screen.", small);
             GUILayout.Label("simulated network (server side)");
             tier = Choice(new[] { "none", "T1 20ms", "T2 80ms 0.5%", "T3 150ms 1%" }, new[] { (int)Proto.TierNone, 0, 1, 2 }, tier);
@@ -225,13 +214,15 @@ namespace StarStaker.P0c
             GUILayout.EndArea();
         }
 
+        static GUIStyle choiceWrap;   // 选项的字太长就折行，不把面板撑宽（Unity 第四十次查看：测试情况的长名字把右边的选项、按钮挤到外面）
         static int Choice(string[] names, int[] values, int current)
         {
+            if (choiceWrap == null) choiceWrap = new GUIStyle(GUI.skin.button) { wordWrap = true };
             GUILayout.BeginHorizontal();
             for (int i = 0; i < names.Length; i++)
             {
                 bool on = values[i] == current;
-                if (GUILayout.Toggle(on, names[i], GUI.skin.button, GUILayout.Height(30)) && !on) current = values[i];
+                if (GUILayout.Toggle(on, names[i], choiceWrap, GUILayout.MinHeight(30)) && !on) current = values[i];
             }
             GUILayout.EndHorizontal();
             return current;
@@ -305,7 +296,7 @@ namespace StarStaker.P0c
                 }
                 if (c.Predicted.StaggerLeft > 0) GUI.Label(new Rect(pcx - 60f, pcy + 60f, 160f, 22f), "STAGGERED", small);
             }
-            if (!touchUi && !pve && !Assembling && InteractIcon.Length == 0) GUI.Label(new Rect(w - 252, MiniMapRect(w, h).y - 24, 240, 22), "view: " + (viewMode == 0 ? (BoxView ? "MOBA" : "top-down") : viewMode == 1 ? "third person" : "first person") + "  (V to switch)", smallRight);
+            if (!touchUi && !pve && !Assembling && !SideView /* 横版只有侧视 */ && InteractIcon.Length == 0) GUI.Label(new Rect(Mathf.Min(w - 252f, KeysLeft(w) - 244f), MiniMapRect(w, h).y - 24, 240, 22), "view: " + (viewMode == 0 ? (BoxView ? "MOBA" : "top-down") : viewMode == 1 ? "third person" : "first person") + "  (V to switch)", smallRight);
             // 顶部：回合与地形
             string top = "round " + c.RoundIndex + "   " + Clock(c.RoundTicksLeft / hz);
             if (InStation && !InStationCage && !StationSpectating) top = StationTop();   // 空间站：不在笼子里、不在场边，写自己在哪一间房（V0.27.5）
@@ -316,13 +307,14 @@ namespace StarStaker.P0c
                 int ts = c.TerrainTicksLeft / hz;
                 top += ts <= 30 ? "      TERRAIN CHANGES IN " + ts + " s" : "      terrain " + Clock(ts);
             }
+            float titleLeft = w;   // 顶部标题的左边沿：左上的消息要让开它
             // 顶部居中的黏土面板（UI-05）
             if (!pve)
             {
                 ClayStyles();
                 float tw = Mathf.Min(w - 24f, Mathf.Max(460f, inkCentre.CalcSize(new GUIContent(top)).x + 32f));   // 字长了面板跟着宽（Unity 第二十一次查看：缺电那句溢出、折行）
                 var tr = new Rect(w * 0.5f - tw * 0.5f, 12f, tw, 34f);
-                Panel(tr); GUI.Label(tr, top, inkCentre);
+                Panel(tr); GUI.Label(tr, top, inkCentre); titleLeft = tr.x;
             }
             if (Event.current.type == EventType.Repaint) PlateNumbers(w, h);
             if (!pve) DrawMiniMap(w, h);   // 任何场景都有小地图（STN-R122.7，P0cApp.MapView.cs）；PvE 的在 HudPve 里
@@ -332,7 +324,7 @@ namespace StarStaker.P0c
                 ClayStyles();
                 var cr = new Rect(w * 0.5f - 230f, 52f, 460f, 34f);
                 Panel(cr);
-                GUI.Label(new Rect(cr.x + 10f, cr.y, cr.width - 140f, cr.height), T("LEVEL CLEARED by " + Name(c.InnerClearedBy) + ". Keep playing, or", "已通关（" + Name(c.InnerClearedBy) + "）。可以接着玩，或者"), ink);
+                GUI.Label(new Rect(cr.x + 10f, cr.y, cr.width - 140f, cr.height), LevelTryGoal() ?? T("LEVEL CLEARED by " + Name(c.InnerClearedBy) + ". Keep playing, or", "已通关（" + Name(c.InnerClearedBy) + "）。可以接着玩，或者"), ink);
                 // 黏土按钮（ClayButton）：GUI.Button 自带的字体在网页版里没有中文，字会是空的（2026-12-13 网页版里看到）；指着时亮起来
                 var lr = new Rect(cr.xMax - 128f, cr.y + 4f, 118f, 26f);
                 if (ClayButton(lr, T("leave level", "离开关卡"), lr.Contains(Event.current.mousePosition)) && cine == null) { ExitStart(); return; }   // 破墙离开（ARC-R196）：播完撤离的镜头再走
@@ -351,7 +343,7 @@ namespace StarStaker.P0c
                 for (int k = 0; k < carried.Count; k++) sweptNow |= carried[k].Self;
                 // 指挥室被毁：守方不能复活（ARC-R352）
                 bool noRespawn = c.Terrain != null && c.Terrain.HasCommandRoom && !c.Terrain.CommandRoomOpen && c.Faction == c.Rules.Pve.Defenders && !c.Rules.Pve.Pvp;   // 产区 PvP 里指挥室被毁也能复活（TPL-R82）
-                if (!c.Alive) GUI.Label(new Rect(w * 0.5f - 160, h * 0.4f, 320, 30), sweptNow ? T("swept away...", "被卷走了……") : noRespawn ? T("command room destroyed: no respawn", "指挥室被毁：不能复活") : "respawn in " + (c.RespawnTicks / hz + 1) + " s", big);
+                if (!c.Alive) GUI.Label(new Rect(w * 0.5f - 160, h * 0.4f, 320, 30), sweptNow ? T("swept away...", "被卷走了……") : noRespawn ? T("command room destroyed: no respawn", "指挥室被毁：不能复活") : T("respawn in ", "还有 ") + (c.RespawnTicks / hz + 1) + T(" s", " 秒复活"), big);
                 if (c.Predicted.SafeLeft > 0 && !ZonePvpOver) GUI.Label(new Rect(14, h - 160f, 520, 24), T("protected " + (c.Predicted.SafeLeft / hz + 1) + " s (ends when you attack or leave)", "无敌 " + (c.Predicted.SafeLeft / hz + 1) + " 秒（按攻击或离开就没了）"), small);
                 // 屋里的提示接在顶部正中那一块（和下面那排按钮）下面，不比那一列宽、能折行（Unity 查看 r564：原来固定在 96，和兑换、拆除按钮叠在一起）
                 float cw = TopColumnW(w), cy = Mathf.Max(96f, topColumnBottom + 4f + (BuildButtonsShown ? 38f : 0f));
@@ -396,7 +388,7 @@ namespace StarStaker.P0c
             if (!pve || showScore) GUI.Label(new Rect(w - 250, ny, 244, 150), net, small);
             float by = pve ? 100f : 136f;
             // 装备界面开着的时候不画这两个按钮：它们正好压在仓库的页签上，会把点击吃掉
-            if (!gearOpen && GUI.Button(new Rect(w - 250, by, 116, 26), "save stats")) SaveStats();
+            if (!gearOpen && !Assembling && !StationPanelOpen /* 压在面板的按钮上，抢走点击（Unity 第三十八次查看） */ && GUI.Button(new Rect(w - 250, by, 116, 26), "save stats")) SaveStats();
             if (!gearOpen && !InStation && !CameByShip && GUI.Button(new Rect(w - 128, by, 116, 26), "leave")) { LeaveMatch(); return; }   // 空间站里要走到机库上运输船才能离开（STN-R06）
             if (InStation && StationPanels(w, h)) return;
             ZoneShipHud(w, h);   // 产区里：走到运输船边、站在指挥室里的提示（STN-R35、R37）
@@ -413,8 +405,9 @@ namespace StarStaker.P0c
             if (!pve && feed.Count > 0)
             {
                 ClayStyles();
-                Panel(new Rect(8f, 12f, 420f, 12f + feed.Count * 20f));
-                for (int i = 0; i < feed.Count; i++) GUI.Label(new Rect(18, 18f + i * 20, 400, 22), feed[i], ink);
+                float fy = titleLeft >= 432f || Assembling ? 12f : InnerAlarmOn ? 90f : 50f;   // 画面窄、会盖住顶部标题：放到标题（和“已通关”那一条）下面（Unity 第四十次查看）
+                Panel(new Rect(8f, fy, 420f, 12f + feed.Count * 20f));
+                for (int i = 0; i < feed.Count; i++) GUI.Label(new Rect(18, fy + 6f + i * 20, 400, 22), feed[i], ink);
             }
 
             if (showScore || touchUi) Scoreboard(w, h);

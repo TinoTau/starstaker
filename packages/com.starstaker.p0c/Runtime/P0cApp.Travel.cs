@@ -227,7 +227,7 @@ namespace StarStaker.P0c
             string tip = AtZoneShip ? T("G: board the transport ship", "G：进入运输船") + where
                 : AtZonePort ? T("port: G boards the transport ship", "港口：G 进入运输船")
                 : CanStartPveHere ? T("G: command room menu (start a PvE match, manage this zone)", "G：指挥室菜单（开启主动 PvE 对局、管理这个产区）") : null;
-            if (tip == null) return;
+            if (tip == null || LooseCarrying) return;   // 抬着建筑时下面是它的按钮
             var r = TipRect(520f, h);
             Panel(r); GUI.Label(r, tip, inkCentre);
         }

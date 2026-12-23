@@ -30,6 +30,7 @@ namespace StarStaker.Sim.Net
                     break;
                 }
                 case Proto.SFortLayout: ReadFortLayout(ref r); break;
+                case Proto.SLevel: ReadLevel(ref r); break;
                 case Proto.SBuild: ReadBuild(ref r); break;
                 case Proto.SBuildPace: ReadBuildPace(ref r); break;
                 case Proto.SFortPower: ReadFortPower(ref r); break;

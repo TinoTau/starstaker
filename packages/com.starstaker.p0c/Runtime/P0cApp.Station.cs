@@ -7,7 +7,7 @@ namespace StarStaker.P0c
     public sealed partial class P0cApp
     {
         /// <summary>这一局是不是空间站。</summary>
-        bool InStation { get { return core.Rules != null && core.Rules.Name == StationLayout.Name; } }
+        bool InStation { get { return core != null && core.Rules != null && core.Rules.Name == StationLayout.Name; } }
 
         bool stationLeaveOpen;           // 离站的去向面板开着
 
@@ -30,7 +30,7 @@ namespace StarStaker.P0c
         /// <summary>
         /// 一件功能物件在界面上的那几样（StationThings 这张表，一件一行；代码审查 2026-12-20 B7：原来是八个开关、五处各列一遍）：
         /// 触屏功能键上的字（TPL-R136：图案按实际功能来，先用简单的，以后统一美术风格再换）、屏幕下方的提示、用一下做什么。
-        /// 有面板的（Panel 不是 null）：用一下是开关它的面板；Opened 是刚打开时做的（取数据），Closed 是刚关上时做的（存回去）。
+        /// 有面板的（Panel 不是 null）：用一下是开关它的面板（同时有 Use 的由 Use 决定开不开）；Opened 是刚打开时做的（取数据），Closed 是刚关上时做的（存回去）。
         /// </summary>
         sealed class StationThing
         {
@@ -68,11 +68,11 @@ namespace StarStaker.P0c
                 { StationUse.RobotWorks, new StationThing { Icon = "MAKE", Tip = () => T("G: assembly gantry (make robots, buy repair kits)", "G：装配架（造机器人、买修理包）"), Panel = RobotWorksPanel, Opened = WorksOpened } },   // P0cApp.RobotWorks.cs
                 { StationUse.RobotBox, new StationThing { Icon = "BOX", Tip = () => T("G: robot box (your finished robots)", "G：制造箱（造好的机器人）"), Panel = RobotBoxPanel, Opened = BoxOpened } },   // P0cApp.RobotBox.cs
                 { StationUse.PodBay, new StationThing { Icon = "PODS", Tip = () => T("G: empty drop pod (load your pods)", "G：空的运兵舱（编组运兵舱）"), Panel = PodsPanel, Opened = PodsOpened, Closed = PodsClosed } },   // P0cApp.RobotPods.cs
-                { StationUse.Assembly, new StationThing { Icon = "BUILD", Tip = () => Assembling ? T("G: stop assembling (everything you put together stays saved)", "G：不拼了（拼好的都存着）") : T("G: assembly pad (pick up, turn and stick parts together)", "G：拼装台（举起、旋转、拼上）"), Use = AssemblyToggle } },   // P0cApp.Assembly.cs（STN-R61、R86）
+                { StationUse.Assembly, new StationThing { Icon = "BUILD", Tip = () => Assembling ? T("G: stop assembling (everything you put together stays saved)", "G：不拼了（拼好的都存着）") : InLevelRoom ? T("G: assembly pad (build side and box levels)", "G：拼装台（拼横版、箱庭关卡）") : T("G: assembly pad (pick up, turn and stick parts together)", "G：拼装台（举起、旋转、拼上）"), Use = AssemblyToggle } },   // P0cApp.Assembly.cs（STN-R61、R86）
                 // 下面四件：P0cApp.StationRooms.cs
-                { StationUse.BlueprintEdit, new StationThing { Icon = "EDIT", Tip = () => T("G: blueprint desk (open the blueprint editor)", "G：蓝图台（进蓝图编辑器）"), Use = BlueprintEdit } },
-                { StationUse.BlueprintTest, new StationThing { Icon = "TEST", Tip = () => T("G: test rig (play the blueprint you are editing)", "G：试验台（试玩正在编辑的那份蓝图）"), Use = BlueprintTest } },
-                { StationUse.Challenge, new StationThing { Icon = "PLAY", Tip = () => T("G: challenge terminal (pick an inner-world level)", "G：挑战终端（挑一关内部世界）"), Panel = ChallengePanel, Opened = ChallengeOpened } },
+                { StationUse.BlueprintEdit, new StationThing { Icon = "EDIT", Tip = () => T("G: blueprint desk (planet and shell levels)", "G：蓝图台（做星球、壳形房间的关卡）"), Use = BlueprintEdit } },
+                { StationUse.BlueprintTest, new StationThing { Icon = "TEST", Tip = () => T("G: test rig (try the blueprint you are working on)", "G：试验台（试正在拼、正在编辑的那一份）"), Use = BlueprintTest } },
+                { StationUse.Challenge, /* P0cApp.LevelConsole.cs */ new StationThing { Icon = "PLAY", Tip = () => T("G: level console (test your level, challenge others')", "G：操作台（试玩自己的关卡，挑战别人的）"), Panel = ChallengePanel, Opened = ChallengeOpened, Closed = ChallengeClosed } },
                 { StationUse.Leisure, new StationThing { Icon = "FUN", Tip = () => T("G: leisure street (mini games)", "G：休闲街（小游戏）"), Use = EnterLeisure } },
             };
             return stationThings;
@@ -115,9 +115,9 @@ namespace StarStaker.P0c
         {
             StationUse use; var thing = ThingNear(out use);
             if (thing == null) return;
-            if (thing.Panel == null) { if (thing.Use != null) thing.Use(); }
-            else if (stationPanel == use) CloseStationPanel();
-            else OpenStationPanel(use);
+            if (stationPanel == use) CloseStationPanel();
+            else if (thing.Use != null) thing.Use();
+            else if (thing.Panel != null) OpenStationPanel(use);
         }
 
         /// <summary>触屏上的功能键写什么；跟前没有能用的东西是空的，不画。</summary>

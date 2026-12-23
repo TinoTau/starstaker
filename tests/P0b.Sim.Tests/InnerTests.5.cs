@@ -37,25 +37,25 @@ namespace StarStaker.Sim.Tests
         // ------------------------------------------------------------------ 本机试玩（ARC-09）：客户端 + 开在本进程里的房间，录下通关
 
         /// <summary>一个接在本机房间上的客户端：每个 tick 发一条输入、走一步、收消息。</summary>
-        sealed class LocalPlayer
+        internal sealed class LocalPlayer
         {
             public readonly StarStaker.Sim.Net.LocalMatch Match; public readonly StarStaker.Sim.Net.ClientCore Core = new StarStaker.Sim.Net.ClientCore();
             readonly byte[] buf = new byte[4096]; double now;
-            public LocalPlayer(LevelBlueprint bp)
+            public LocalPlayer(LevelBlueprint bp, int from = -1)
             {
-                Match = new StarStaker.Sim.Net.LocalMatch(bp);
+                Match = new StarStaker.Sim.Net.LocalMatch(bp, from);
                 for (int k = 0; k < 7; k++) { now += 1000.0 / 30; Match.Step(now); }     // 房间先开了一会儿，人才进来
                 Match.FromClient(buf, Core.WriteHello(buf, 0, StarStaker.Sim.Net.Proto.TierNone, "author"), 0);
                 Run(5, 0f, 0);
                 if (Core.Entity < 0) Match.FromClient(buf, Core.WriteJoin(buf, StarStaker.Sim.Net.Proto.SideAuto), now);
                 Run(10, 0f, 0);
             }
-            public void Run(int ticks, float moveX, byte buttons, float aim = 0f)
+            public void Run(int ticks, float moveX, byte buttons, float aim = 0f, float moveZ = 0f)
             {
                 for (int k = 0; k < ticks; k++)
                 {
                     now += 1000.0 / 30;
-                    int n = Core.Tick(now, new Vec2(moveX, 0f), aim, buttons, buf);
+                    int n = Core.Tick(now, new Vec2(moveX, moveZ), aim, buttons, buf);
                     if (n > 0) Match.FromClient(buf, n, now);
                     Match.Step(now);
                     int len; while ((len = Match.ToClient(buf)) > 0) Core.OnMessage(buf, len, now);

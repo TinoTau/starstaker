@@ -169,9 +169,9 @@ namespace StarStaker.Sim.Tests
             var p = new MatchParams { Seed = 1, DynamicJoin = true, LagCompMaxMs = 350f };
             return new Room { Host = new ArenaHost(MatchRuleSet.Create(StationLayout.Name, p), 0) };
         }
-        internal static void Put(Room room, Pipe who, float dx, float dz = 0f)
+        internal static void Put(Room room, Pipe who, float dx, float dz = 0f, bool levels = false)
         {
-            var c = AssemblyPad.Lab.Centre; var sim = room.Host.Sim;
+            var c = (levels ? AssemblyPad.Levels : AssemblyPad.Lab).Centre; var sim = room.Host.Sim;
             sim.E[who.Core.Entity].M.Pos = new Vec2(c.X + dx, c.Z + dz); sim.E[who.Core.Entity].M.Vel = new Vec2(0f, 0f);
         }
         internal static float Beside { get { return AssemblyPad.Prop.HalfAlong + 1f; } }   // 台边外 1 米

@@ -39,10 +39,9 @@ namespace StarStaker.P0c
         public static Color LootColor(int rarity) { return LootColors[Mathf.Clamp(rarity, 0, LootColors.Length - 1)]; }
         // 玩法的表。最后一项“space station”是进游戏就在的地方（STN-R30），不出现在运输船的去向里（Menu 里跳过）；八角笼不在这里——它就在空间站的公共大厅里（STN-R28）。
         // 六种玩法，两排各三个。原来还有一项“server default”（不带玩法、进服务器默认的那个房间）：服务器入口只剩一个之后它就是八角笼，留着只是多一个选项（2026-12-11 清掉）
-        static readonly string[] ModeNames = { "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "inner world: side test", "inner world: puzzle test", "inner world: box test", "player level (co-op)", "zone visit (security test)", "vehicle yard", "air fortress falls (demo)", "landing test: port in ruins", "landing test: zone built full", "space station", "zone PvP (vs bots)" }, ModeKeys = { "shell", "planet", "pve", "squad", "dualship", "solidyard", "innerside", "innerpuzzle", "innerbox", "level", "visit", "vehicleyard", "airfort", "landruin", "landfull", "station", "pvp" };
+        static readonly string[] ModeNames = { "shell arena", "mini planet", "PvE match", "tactical squad", "dual ship", "solid test yard", "zone visit (security test)", "vehicle yard", "air fortress falls (demo)", "landing test: port in ruins", "landing test: zone built full", "space station", "zone PvP (vs bots)" }, ModeKeys = { "shell", "planet", "pve", "squad", "dualship", "solidyard", "visit", "vehicleyard", "airfort", "landruin", "landfull", "station", "pvp" };
         /// <summary>主动 PvE 的那几种（大厅里给地貌、文明等级这些选项）。</summary>
         static bool PveModeKey(string k) { return k == "pve"; }
-        static bool InnerModeKey(string k) { return k == "innerside" || k == "innerpuzzle" || k == "innerbox" || k == "level"; }
         static readonly string[] LandformKeys = { "plain", "desert", "canyon", "archipelago", "ruins" };
         bool wantRtc = NetSocket.RtcSupported; // 网页版默认同时开不可靠通道；编辑器里没有
         int rtcPhase;   // 0 未开始 1 已启动，等 offer 2 offer 已发出
@@ -171,9 +170,9 @@ namespace StarStaker.P0c
         // 三种视角（GDD-01-R002.1）：0 俯视（MOBA），1 第三人称，2 第一人称。V 键切换；触屏只有俯视。切换视角不改变服务器的判定
         int viewMode;
         // 内部关卡的进度（全队开到的检查点、谁按下了停止按钮）以快照里带的为准：core.InnerCheckpoint、core.InnerClearedBy（ARC-R190、R201）
-        float innerAlarmAt; ClientCore innerAlarmCore;   // 这一局里看到停止按钮被按下的时刻：红光从这时起闪（ARC-R196）
+        float innerAlarmAt; ClientCore innerAlarmCore;   // 这一局里看到停止按钮被按下的时刻：金光从这时起闪（ARC-R196、STN-R140.2）
         // 进出内部世界的镜头调度（ARC-R196）：内部关卡先以观战身份连上，播完闯入的那一段（或跳过）再进场；点“离开关卡”时播撤离的那一段再离开
-        InnerEntry innerEntry;                       // 这一次用哪一种方式闯入：从堡垒外面进去时按那一栋的（ARC-R211）；大厅里的测试关由测试开关选
+        InnerEntry innerEntry;                       // 这一次用哪一种方式闯入：从堡垒外面进去时按那一栋的（ARC-R211）；空间站的操作台上都是暗门（STN-R146.3）
         /// <summary>
         /// 人在建筑的内部世界里（ARC-R203、R212）：外面那一局的房间查询串；不在为 null。离开里面（通关后的“离开关卡”或右上角 leave）就连回它，
         /// 服务器把停放着的身体接回来、放到入口处。
@@ -196,11 +195,11 @@ namespace StarStaker.P0c
             if (!ReferenceEquals(innerTimeCore, c) || c.Entity < 0)
             {
                 innerTimeCore = c.Entity >= 0 ? c : null; innerStartAt = c.Entity >= 0 ? Time.unscaledTime : -1f; innerMyTime = -1f;
-                innerName = SolidLevels.Blueprint(c.Rules.SolidLevel).Name;   // 换了局才取一次（内置关卡每取一次都要重新搭）
+                innerName = SolidLevels.Blueprint(c.Rules.SolidLevel).Name + LevelTryFrom();   // 换了局才取一次（内置关卡每取一次都要重新搭）
             }
             string name = innerName;
             float t = innerMyTime >= 0f ? innerMyTime : innerStartAt >= 0f ? Time.unscaledTime - innerStartAt : 0f;
-            return name + "      " + (innerMyTime >= 0f ? T("cleared in ", "通关用时 ") : T("time ", "用时 ")) + Clock((int)t) + "." + ((int)(t * 10f) % 10);
+            return name + "      " + (innerMyTime >= 0f ? localMatch != null && localMatch.From >= 0 ? T("goal in ", "到终点用了 ") : T("cleared in ", "通关用时 ") : T("time ", "用时 ")) + Clock((int)t) + "." + ((int)(t * 10f) % 10);
         }   // 这一局里第一个到终点的人（通关之后一直显示提示和离开按钮，ARC-R188）；换了局就不算
         bool[] unseenSolids;   // 这一刻看不见的隐形方块体（每帧重算）
         const float SideCamDist = 22f, SideCamLift = 2f;   // 横版镜头离平面多远、比人高多少（占位）

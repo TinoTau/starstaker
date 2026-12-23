@@ -1,5 +1,6 @@
 // 星系空间站（V0.27.5）的测试：布局的数、墙与门洞、两圈之间的通道、绕一圈回到原地、全站谁也伤不到谁。
 using System;
+using System.Linq;
 using StarStaker.Sim;
 using Xunit;
 
@@ -178,7 +179,7 @@ namespace StarStaker.Sim.Tests
         }
 
         // TPL-R140、R141：三间新房间里各有能用的东西——蓝图试验场两头一台蓝图台（编辑）、一台试验台（测试），隔开至少 60 米；
-        // 内部世界安保测试房间一台挑战终端；休闲街一道入口。都是固定的功能物件、挡人
+        // 内部世界安保测试房间一台操作台；休闲街一道入口。都是固定的功能物件、挡人
         [Fact]
         public void TheThreeNewRoomsHoldTheirWorkingObjects()
         {
@@ -193,6 +194,24 @@ namespace StarStaker.Sim.Tests
                 Assert.Equal(1, n);
             }
             Assert.True(Math.Abs(at[0].X - at[1].X) >= 60f, "the blueprint desk and the test rig stand at the two ends of the room");
+        }
+
+        // STN-R145：“一个操作台，中间是建造区，和建筑载具的建造区一样”——两间房各一块拼装台，一样大、在房间里一样的位置；安保测试房间里能用的就是台子和操作台；
+        // 站在各自跟前够得着的就是它，中间走得过去；两圈走通、门洞走得过去由别的测试管
+        [Fact]
+        public void TheSecurityRoomHasOneConsoleAndABuildingPadJustLikeTheProvingGrounds()
+        {
+            var pads = StationProps.All.Where(p => p.Use == StationUse.Assembly).ToArray(); Assert.Equal(2, pads.Length);
+            var lab = pads.Single(p => StationLayout.KindOf(p.Ring, p.Room) == StationRoomKind.Blueprint); var sec = pads.Single(p => StationLayout.KindOf(p.Ring, p.Room) == StationRoomKind.Security);
+            Assert.Equal((lab.Along, lab.Back, lab.HalfAlong, lab.HalfBack, lab.Height), (sec.Along, sec.Back, sec.HalfAlong, sec.HalfBack, sec.Height)); Assert.True(sec.Functional && sec.Solid);
+            var use = StationProps.All.Where(p => p.Use != StationUse.None && StationLayout.KindOf(p.Ring, p.Room) == StationRoomKind.Security).Select(p => p.Use).OrderBy(u => u); Assert.Equal(new[] { StationUse.Challenge, StationUse.Assembly }, use);
+            Assert.Equal(sec.Centre, AssemblyPad.Levels.Centre); Assert.Equal(lab.Centre, AssemblyPad.Lab.Centre); Assert.Equal(sec.HalfAlong, AssemblyPad.Levels.Half); Assert.True(AssemblyPad.Levels.Lab);
+            foreach (AssemblyKind k in Enum.GetValues(typeof(AssemblyKind))) Assert.Equal(AssemblyDraft.IsLevel(k) ? sec.Centre : lab.Centre, AssemblyPad.For(k).Centre);
+            var console = StationProps.All.Single(p => p.Use == StationUse.Challenge); var rig = StationProps.All.Single(p => p.Use == StationUse.BlueprintTest); Assert.Equal((rig.Along, rig.Back, rig.HalfAlong, rig.HalfBack, rig.Height), (console.Along, console.Back, console.HalfAlong, console.HalfBack, console.Height));   // 操作台和那边的试验台一样（STN-R146.2）
+            float front = console.Centre.Z + console.HalfBack + 1f, back = sec.Centre.Z - sec.HalfBack - 1f;
+            Assert.Equal(StationUse.Challenge, StationProps.All[StationProps.UsableNear(new Vec2(console.Centre.X, front), StationProps.Reach)].Use); Assert.Equal(StationUse.Assembly, StationProps.All[StationProps.UsableNear(new Vec2(sec.Centre.X, back), StationProps.Reach)].Use);
+            var t = new Simulation(MatchRuleSet.Create(StationLayout.Name)).Terrain; Assert.True(t.CircleBlocked(Terrain.MainRoom, sec.Centre.X, sec.Centre.Z, 0.4f)); for (float f = 0f; f <= 1f; f += 0.02f) Assert.False(t.CircleBlocked(Terrain.MainRoom, sec.Centre.X + (console.Centre.X - sec.Centre.X) * f, front + (back - front) * (1f - f), 0.6f), "the way from the pad to the console is blocked at " + f);
+            Assert.True(AssemblyPad.InLevelRoom(StationLayout.EntryOf(StationRoomKind.Security))); Assert.False(AssemblyPad.InLevelRoom(StationLayout.EntryOf(StationRoomKind.Blueprint)));
         }
 
         // TPL-R141：进站可以指定出现在哪一间（从编辑器、内部关卡、休闲街回来，回到出去的那一间）；每一间的那个位置都在那一间里、没被挡住；不指定还是指挥室

@@ -28,7 +28,7 @@ namespace StarStaker.P0c
         void Entry(InnerEntry kind, float t, Vector3 anchor, Vector3 f, Vector3 u, Vector3 r);
         /// <summary>撤离的这一段：t 是从开始过了几秒。要破的墙在锚点前面 ExitWall 米处、正对着 F。</summary>
         void Exit(float t, Vector3 anchor, Vector3 f, Vector3 u, Vector3 r);
-        /// <summary>按下停止按钮以后整个内部世界闪红光（on：已经按下；t：从按下过了几秒）。</summary>
+        /// <summary>按下停止按钮以后整个内部世界闪金光（STN-R140.2，原来是红光；on：已经按下；t：从按下过了几秒）。</summary>
         void Alarm(bool on, float t);
         /// <summary>穿过墙以后、房间还没开好的那一段：走廊或者爬行的洞（ARC-R215）。t 是从进通道过了几秒。</summary>
         void Transit(InnerTransit tr, float t);
@@ -385,7 +385,7 @@ namespace StarStaker.P0c
             }
         }
 
-        public void Alarm(bool on, float t) { }   // 占位：红光闪烁先画在屏幕上（P0cApp 的提示层）；美术做好以后在这里让场景里的灯一起闪
+        public void Alarm(bool on, float t) { }   // 占位：金光闪烁先画在屏幕上（P0cApp 的提示层）；美术做好以后在这里让场景里的灯一起闪
 
         void Hide(int k) { if (parts[k] != null) parts[k].SetActive(false); }
         public void Clear() { for (int k = 0; k < parts.Length; k++) Hide(k); for (int k = 0; k < tube.Length; k++) HideTube(k); }

@@ -7,13 +7,13 @@ using System.Collections.Generic;
 
 namespace StarStaker.Sim
 {
-    /// <summary>拼的是哪一种蓝图（STN-R85.1：先载具，之后建筑，最后横版关卡）。</summary>
-    public enum AssemblyKind : byte { Vehicle = 0, Fort = 1 }
+    /// <summary>拼的是哪一种蓝图（STN-R85.1：先载具，之后建筑，最后横版关卡；STN-R142：箱庭关卡单独一种、单独一份草稿）。</summary>
+    public enum AssemblyKind : byte { Vehicle = 0, Fort = 1, Level = 2, BoxLevel = 3 }
 
     /// <summary>一个人正在拼的那一份（草稿）：零件按拼上去的先后；手上拿着的那一件（旁观的人也看得到它转成什么样）。</summary>
-    public sealed class AssemblyDraft
+    public sealed partial class AssemblyDraft
     {
-        public const int Kinds = 2;            // AssemblyKind 有几种
+        public const int Kinds = 4;            // AssemblyKind 有几种
         public const int MaxParts = 200;       // 一份载具草稿最多几件（占位）；建筑是 FortSpec.MaxParts（STN-R126.1）
         public const float MaxReach = 10f;     // 载具的零件离台面正中最远多少米（占位：载具没有这么大）；建筑是 FortSpec.MaxHalf
         public const int MaxTextChars = 48 * 1024; // 一份蓝图的文本最长多少：草稿、服务器收上传是同一个数（占位：600 件零件；整份发给客户端时一条消息装得下）
@@ -33,15 +33,16 @@ namespace StarStaker.Sim
         /// <summary>手上拿着一件（Held）时它此刻的样子：粘得上的话是会粘成的样子，粘不上是悬在手上的样子。不存服务器。</summary>
         public bool Held; public BlueprintPart HeldPart;
 
-        public AssemblyDraft(AssemblyKind kind) { Kind = kind; ed = new VehicleEditor(kind == AssemblyKind.Fort) { Name = DraftName }; }
+        public AssemblyDraft(AssemblyKind kind) { Kind = kind; ed = new VehicleEditor(kind == AssemblyKind.Fort) { Name = DraftName }; if (IsLevel(kind)) ClearLevel(); }
 
         /// <summary>这一件能不能进这份草稿：数都是正常的数、离台面正中不太远、是零件目录里的一种（尺寸对、机构的行程在范围里，ARC-R248）。能返回 null。</summary>
         public string PartProblem(BlueprintPart p)
         {
+            if (IsLevel(Kind)) return "a level is changed as a whole";
             foreach (float v in new[] { p.Pos.X, p.Pos.Y, p.Pos.Z, p.Half.X, p.Half.Y, p.Half.Z, p.Yaw, p.Pitch, p.Roll, p.Travel })
                 if (float.IsNaN(v) || float.IsInfinity(v)) return "a part with a broken number";
             if (Math.Abs(p.Pos.X) > Reach || Math.Abs(p.Pos.Z) > Reach || p.Pos.Y < -1f || p.Pos.Y > 2f * Reach) return "too far from the middle of the assembly pad";
-            var bad = VehicleEditor.CatalogueProblems(new Blueprint { Name = DraftName, Parts = new[] { p } }, Kind != AssemblyKind.Vehicle);
+            var bad = VehicleEditor.CatalogueProblems(new Blueprint { Name = DraftName, Parts = new[] { p } }, Kind == AssemblyKind.Fort);
             return bad.Count > 0 ? "not a piece from the parts library" : null;
         }
 
@@ -65,7 +66,7 @@ namespace StarStaker.Sim
             return null;
         }
 
-        public void Clear() { Parts.Clear(); Inner.Clear(); Furniture.Clear(); }
+        public void Clear() { Parts.Clear(); Inner.Clear(); Furniture.Clear(); if (IsLevel(Kind)) ClearLevel(); }
 
         const string TooLarge = "the draft is too large";
 
@@ -109,6 +110,7 @@ namespace StarStaker.Sim
         /// <summary>换成一整份（读服务器存着的草稿、打开存过的蓝图接着拼、清空）：文本是蓝图文本；有一件不收就整份不收，什么都不变。</summary>
         public string Set(string text)
         {
+            if (IsLevel(Kind)) return SetLevel(text);
             Blueprint bp; string why = Read(text, out bp);
             if (why != null) return why;
             if (bp.Parts.Length > Limit) return "a draft holds at most " + Limit + " parts";
@@ -123,7 +125,7 @@ namespace StarStaker.Sim
         }
 
         /// <summary>存服务器用的文本（蓝图文本，名字是 draft）。</summary>
-        public string ToText() { return ToText(ed); }
+        public string ToText() { return IsLevel(Kind) ? Level.ToText() : ToText(ed); }
         /// <summary>一份编辑器里的写成草稿的文本（零件的位置原样，不挪到正中）：客户端改了好几件零件（浮空高度）整份发回来用。</summary>
         public static string ToText(VehicleEditor e) { return new Blueprint { Name = DraftName, Parts = e.Parts.ToArray(), Inner = e.Inner.ToArray(), Furniture = e.Furniture.ToArray() }.ToText(); }
 
@@ -132,17 +134,17 @@ namespace StarStaker.Sim
         /// <summary>整个绕原点转 deg 度（抬着的放下时用）。</summary>
         public void Turn(float deg) { for (int i = 0; i < Parts.Count; i++) Parts[i] = ZoneFort.Turned(Parts[i], deg); }
 
-        /// <summary>按这份草稿开一个编辑器（算粘在哪、验证、存成蓝图都用它）。</summary>
+        /// <summary>按这份草稿开一个编辑器（算粘在哪、验证、存成蓝图都用它）。关卡没有零件：给一个空的（它用 LevelEditor.FromBlueprint(Level)）。</summary>
         public VehicleEditor Editor(string name)
         {
-            var e = new VehicleEditor(Kind != AssemblyKind.Vehicle) { Name = name ?? DraftName };
+            var e = new VehicleEditor(Kind == AssemblyKind.Fort) { Name = name ?? DraftName };
             e.Parts.AddRange(Parts); e.Inner.AddRange(Inner); e.Furniture.AddRange(Furniture);
             return e;
         }
     }
 
     /// <summary>
-    /// 一处拼装台：台面正中（地面坐标）、台面多高、半边长；是不是蓝图试验场的那一处（否则是游历里随地拼的那一块）。
+    /// 一处拼装台：台面正中（地面坐标）、台面多高、半边长；是不是空间站里固定的台子（蓝图试验场、安保测试房间；否则是游历里随地拼的那一块）。
     /// 拼的东西的原点就在台面正中；人离台边多近算站在跟前、谁看得到台上的东西，都由它说。
     /// </summary>
     public struct AssemblySpot
@@ -156,8 +158,8 @@ namespace StarStaker.Sim
             return dx * dx + dz * dz <= reach * reach;
         }
 
-        /// <summary>站在 p 的人看不看得到台上的东西：蓝图试验场是整间房（STN-R61“别的玩家走近能看到”）；游历里是 FieldWatch 米以内。</summary>
-        public bool Watches(Vec2 p) { return Lab ? AssemblyPad.InLab(p) : Vec2.DistSq(p, Centre) <= AssemblyPad.FieldWatch * AssemblyPad.FieldWatch; }
+        /// <summary>站在 p 的人看不看得到台上的东西：空间站里的台子是它那一整间房（STN-R61“别的玩家走近能看到”）；游历里是 FieldWatch 米以内。</summary>
+        public bool Watches(Vec2 p) { return Lab ? StationLayout.SameRoom(p, Centre) : Vec2.DistSq(p, Centre) <= AssemblyPad.FieldWatch * AssemblyPad.FieldWatch; }
 
         /// <summary>
         /// 台上的东西画成多大、哪一点摆在台面正中（STN-R126.1“在用户搭建超过台子边界时把已经搭建的内容进行缩放”）：拼得超出台子，就整个缩小到正好占满、摆在正中。
@@ -208,7 +210,7 @@ namespace StarStaker.Sim
     }
 
     /// <summary>
-    /// 拼装台在哪（STN-R86.1：蓝图试验场只有大厅中央一处；STN-R93：游历里随时随地拼——按“拼装”键时人脚前的那一块空地，拼到不拼为止都在那里）。
+    /// 拼装台在哪（空间站里两处：蓝图试验场正中拼载具、建筑，STN-R86.1；内部世界安保测试房间正中拼横版、箱庭关卡，STN-R145；STN-R93：游历里随时随地拼——按“拼装”键时人脚前的那一块空地，拼到不拼为止都在那里）。
     /// 对局宿主定下每个人的那一处（Here），发给他自己和看着他的人。
     /// </summary>
     public static class AssemblyPad
@@ -218,28 +220,27 @@ namespace StarStaker.Sim
         public const float KeepReach = 6f;    // 拼着的人离台边多远就算走开了（不拼了）：比走到跟前（StationProps.Reach）宽一些，绕着台子走不会断
         public const float FieldHalf = 2.5f;  // 游历里随地拼的那一块半边长（占位：一辆普通的车放得下）
         public const float FieldWatch = 20f;  // 游历里多近的人看得到别人在拼的东西（占位）
-        static int prop = -1;
 
-        /// <summary>蓝图试验场那块台子在空间站摆设表里的哪一项。</summary>
-        public static StationProp Prop
+        /// <summary>空间站 room 这种房间里的那块台子在摆设表里的那一项。</summary>
+        static StationProp PropIn(StationRoomKind room)
         {
-            get
-            {
-                if (prop < 0) prop = Array.FindIndex(StationProps.All, x => x.Use == StationUse.Assembly);
-                if (prop < 0) throw new InvalidOperationException("the station has no assembly pad");
-                return StationProps.All[prop];
-            }
+            int k = Array.FindIndex(StationProps.All, x => x.Use == StationUse.Assembly && StationLayout.KindOf(x.Ring, x.Room) == room);
+            if (k < 0) throw new InvalidOperationException("the " + room + " room has no assembly pad");
+            return StationProps.All[k];
         }
+        static AssemblySpot SpotIn(StationRoomKind room) { var t = PropIn(room); return new AssemblySpot { Centre = t.Centre, Top = Height, Half = t.HalfAlong, Lab = true }; }
 
-        /// <summary>蓝图试验场的那一处。</summary>
-        public static AssemblySpot Lab { get { var t = Prop; return new AssemblySpot { Centre = t.Centre, Top = Height, Half = t.HalfAlong, Lab = true }; } }
+        /// <summary>蓝图试验场那块台子在空间站摆设表里的那一项。</summary>
+        public static StationProp Prop { get { return PropIn(StationRoomKind.Blueprint); } }
+        /// <summary>蓝图试验场的那一处：拼载具、建筑。</summary>
+        public static readonly AssemblySpot Lab = SpotIn(StationRoomKind.Blueprint);
+        /// <summary>内部世界安保测试房间的那一处：拼横版、箱庭关卡（STN-R145）。</summary>
+        public static readonly AssemblySpot Levels = SpotIn(StationRoomKind.Security);
 
-        /// <summary>p 在不在蓝图试验场这间房里。</summary>
-        public static bool InLab(Vec2 p)
-        {
-            int ring, k;
-            return StationLayout.RoomAt(p, out ring, out k) && StationLayout.KindOf(ring, k) == StationRoomKind.Blueprint;
-        }
+        /// <summary>空间站里 kind 这一种在哪一处拼。</summary>
+        public static AssemblySpot For(AssemblyKind kind) { return AssemblyDraft.IsLevel(kind) ? Levels : Lab; }
+        /// <summary>站在 p 的人在不在拼关卡的那间房里。</summary>
+        public static bool InLevelRoom(Vec2 p) { return StationLayout.SameRoom(p, Levels.Centre); }
 
         /// <summary>这一局能拼：空间站（蓝图试验场那一处），或者产区的游历（STN-R93.1：自己的、别人的产区都行；对局里、占领时不行）。</summary>
         public static bool Possible(MatchRuleSet rules) { return rules.Name == StationLayout.Name || Field(rules); }

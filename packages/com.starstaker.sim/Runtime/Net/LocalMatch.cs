@@ -21,13 +21,20 @@ namespace StarStaker.Sim.Net
         readonly List<byte> counts = new List<byte>();
         bool joinedTwice;
 
-        /// <summary>蓝图不合规矩会直接报错（PlayRules 里登记时检查）：先看 Validate。</summary>
-        public LocalMatch(LevelBlueprint level)
+        /// <summary>从第几个检查点开始（LevelBlueprint.Checkpoints 的下标）；-1 是起点。</summary>
+        public readonly int From;
+
+        /// <summary>
+        /// 蓝图不合规矩会直接报错（PlayRules 里登记时检查）：先看 Validate。
+        /// from：从第几个检查点开始试手感（STN-R135）——就当全队已经开到了那里，出现、复活都在那。这样走到终点不算通关（STN-R136.1），没有录像。
+        /// </summary>
+        public LocalMatch(LevelBlueprint level, int from = -1)
         {
-            Level = level;
+            if (from < -1 || from >= level.Checkpoints.Length) throw new ArgumentOutOfRangeException("from", "the level has " + level.Checkpoints.Length + " checkpoints, there is no number " + from);
+            Level = level; From = from;
             var rules = level.PlayRules();
             Host = new ArenaHost(rules, 0);
-            Host.Sim.PlayTap = this;
+            Host.Sim.PlayTap = this; Host.Sim.InnerCheckpoint = from;
             tickMs = 1000.0 / rules.TickHz;
             session = Host.Connect(this);
         }
@@ -84,12 +91,13 @@ namespace StarStaker.Sim.Net
             if (!recordingTick) pending++;       // 在两个 tick 之间交进来的（消息一到就交的那种）：算在下一个 tick 头上
         }
 
-        public bool Cleared { get { return clearedAt >= 0; } }
+        /// <summary>从起点走到了终点。</summary>
+        public bool Cleared { get { return clearedAt >= 0 && From < 0; } }
 
-        /// <summary>通关录像；还没通关返回 null。中途退出重进过的不算（录像只认一次进场）。</summary>
+        /// <summary>通关录像；还没通关、从检查点开始的返回 null。中途退出重进过的不算（录像只认一次进场）。</summary>
         public LevelProof Proof()
         {
-            if (clearedAt < 0 || joinedTwice) return null;
+            if (!Cleared || joinedTwice) return null;
             return new LevelProof { LevelHash = Level.Hash(), Unit = unit, TickHz = Host.Rules.TickHz, JoinTick = joinTick, Inputs = inputs.ToArray(), Counts = counts.ToArray() };
         }
     }

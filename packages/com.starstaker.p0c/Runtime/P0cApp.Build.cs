@@ -144,7 +144,7 @@ namespace StarStaker.P0c
         void BuildKeys(Keyboard kb, Mouse mouse)
         {
             if (!BuildOn) { if (buildPanel || buildPiece != null) BuildReset(); return; }
-            if (kb != null && kb.hKey.wasPressedThisFrame && GUIUtility.keyboardControl == 0) BuildPanelToggle();   // 随时能开（TPL-R30）
+            if (kb != null && kb.hKey.wasPressedThisFrame && !Typing) BuildPanelToggle();   // 随时能开（TPL-R30）
             if (core.BuildSeq != buildSeqSeen)
             {
                 buildSeqSeen = core.BuildSeq;

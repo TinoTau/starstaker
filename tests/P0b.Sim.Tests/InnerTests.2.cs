@@ -291,12 +291,13 @@ namespace StarStaker.Sim.Tests
             string level; LevelProof got;
             Assert.False(back.TrySave(null, out level, out proofText, out why));
             Assert.Null(LevelUpload.Check(LevelUpload.Pack(text, "proof 0 0 0\n"), out got, out why));
-            // 放上起点、终点之后照样读得回来；名字不能有空格（第一行就是名字），这时什么也不存
+            // 放上起点、终点之后照样读得回来；名字中间可以有空格（STN-R135），两头不行，这时什么也不存
             back.Place(Piece("START"), 7f, 5f); back.Place(Piece("GOAL"), 13f, 5f);
             string text2 = back.SaveDraft(null, out proofText, out why);
             Assert.False(LevelBlueprint.Parse(text2).NoStart); Assert.Null(proofText);
-            back.Name = "has space";
-            Assert.Null(back.SaveDraft(null, out proofText, out why)); Assert.Contains("without spaces", why);
+            back.Name = "has  two spaces";
+            Assert.Equal("has  two spaces", LevelBlueprint.Parse(back.SaveDraft(null, out proofText, out why)).Name);
+            foreach (string bad in new[] { "", " front", "back ", "a\tb", "a\nb" }) { back.Name = bad; Assert.Null(back.SaveDraft(null, out proofText, out why)); Assert.Equal(LevelBlueprint.NeedsName, why); }
 
             // 通关过的：存的时候录像一起给出（之后可以上传）；改了一下再存，录像就不给了（要再通关一遍才能上传）
             var side = LevelEditor.FromBlueprint(LevelBlueprint.Parse(Levels.SideTest().ToText()));

@@ -31,7 +31,7 @@ namespace StarStaker.P0c
         float vedYaw = 35f, vedPitch = 30f, vedDist = 70f;
         string vedSavedId;                    // 这一份存上服务器的编号；改过之后为 null（要再存一次）
         bool vedBusy;                         // 正在和服务器说话
-        string vedDeleteAsk;                  // 列表里点了 delete、等再点一次确认的那一份（ARC-R338）
+        TwoTap vedDeleteAsk;                  // 列表里点了 delete、等再点一次确认的那一份（ARC-R338）
         bool vedOpenList; readonly List<string[]> vedList = new List<string[]>(); string vedListMsg = "";
         bool vedHasGhost; BlueprintPart vedGhost; int vedGhostTarget = -1; Vec3 vedGhostNormal, vedGhostHit;
         float vedGhostYaw, vedGhostPitch, vedGhostRoll;   // 拿在手上的那一件的角度（拿着的时候也能按 R、T、F 先转好）
@@ -224,7 +224,7 @@ namespace StarStaker.P0c
             if (name != ved.Name) { ved.Name = name; VehicleChanged(); }
             if (GUILayout.Button("new", EdW(70))) { ved = new VehicleEditor(true); vedSel = -1; VehicleChanged(); VedRefocus(); }
             GUI.enabled = false; GUILayout.Button("", EdW(60)); GUI.enabled = true;
-            if (GUILayout.Button("open...", EdW(64))) { vedOpenList = !vedOpenList; vedDeleteAsk = null; if (vedOpenList) StartCoroutine(VedFetchList()); }
+            if (GUILayout.Button("open...", EdW(64))) { vedOpenList = !vedOpenList; vedDeleteAsk.Reset(); if (vedOpenList) StartCoroutine(VedFetchList()); }
             GUI.enabled = false; GUILayout.Button("", EdW(EdWireW)); GUI.enabled = true;
             GUI.enabled = VedValid && !vedBusy;
             if (GUILayout.Button("TRY IN PVE", EdW(96))) VedTestDrive();
@@ -359,7 +359,7 @@ namespace StarStaker.P0c
             for (int i = 0; i < SolidLevels.BuiltInLevels.Length; i++)
             {
                 string name = SolidLevels.BuiltInLevels[i];
-                if (unit == null || BuiltInSide(i) != side) continue;
+                if (unit == null || SolidLevels.BuiltInSide(i) != side) continue;
                 if (GUILayout.Toggle(k >= 0 && cur.Level == name, name, GUI.skin.button) && !(k >= 0 && cur.Level == name)) { ved.SetInner(vedSel, k >= 0 ? cur.Entry : InnerEntry.HiddenDoor, name); VehicleChanged(); }
             }
             GUILayout.EndHorizontal();
@@ -374,13 +374,6 @@ namespace StarStaker.P0c
                 }
             GUI.enabled = true;
         }
-
-        static bool BuiltInSide(int level)
-        {
-            if (builtInSide == null) { builtInSide = new bool[SolidLevels.BuiltInLevels.Length]; for (int i = 0; i < builtInSide.Length; i++) builtInSide[i] = SolidLevels.Blueprint(SolidLevels.BuiltInLevels[i]).Side; }
-            return builtInSide[level];
-        }
-        static bool[] builtInSide;   // 内置关卡各是不是横版（造一份关卡要时间：只算一次）
 
         /// <summary>服务器上的玩家关卡（与大厅里那张表同一个来源）：给建筑挂关卡时选。</summary>
         System.Collections.IEnumerator VedFetchLevels()

@@ -136,7 +136,7 @@ namespace StarStaker.Sim
                     string armed = ArmedRow().ToText();
                     for (int w = 0; w <= (int)(h % 2u); w++) { bp = Put(bp, armed, at.X, at.Z + 14f + 6f * w, rules, ground); bp = Put(bp, armed, at.X, at.Z - 14f - 6f * w, rules, ground); }
                     if ((h >> 4) % 2u == 0u) bp = Put(bp, Hall, at.X + NativeSpacing(rules) + FacilityWidth + 2f * rules.NavCellSize, at.Z, rules, ground);   // 酒吧和指挥室之间也留同样宽的缝
-                    bp = WithTestLevels(bp);
+                    bp = WithTestLevels(bp, z);
                 }
                 else
                 {
@@ -151,10 +151,10 @@ namespace StarStaker.Sim
         }
 
         /// <summary>
-        /// 土著堡垒的每一栋挂内置测试关（V0.27.6 第六十五节第四步；ARC-R197、TPL-R55“先用内置测试关占位”）。按文明等级（IW-024）：四、五级外墙横版（side-test）、
-        /// 设施箱庭（box-test）——有土著堡垒的都是四、五级。闯入方式占位：外墙裂缝、设施暗门。指挥室不挂（只能打毁，ARC-R354）。
+        /// 土著堡垒的每一栋先挂内置的占位关（NativeLevels：每一栋挂哪一关；真进去时服务器照池子换）。有土著堡垒的都是四、五级文明，外墙横版、设施箱庭（IW-024）；
+        /// 五级的“多阶段”是一关里自己分段，只看关卡怎么搭（STN-R149.2）。闯入方式占位：外墙裂缝、设施暗门。指挥室不挂（只能打毁，ARC-R354）。
         /// </summary>
-        static Blueprint WithTestLevels(Blueprint bp)
+        static Blueprint WithTestLevels(Blueprint bp, ZoneId zone)
         {
             var baked = Bake.Run(bp, new Vec3(0f, 0f, 0f));
             var first = new int[baked.Units.Length];
@@ -165,12 +165,13 @@ namespace StarStaker.Sim
                 if (u >= 0 && first[u] < 0 && (c == PartClass.Wall || c == PartClass.Facility)) first[u] = i;   // 挂在这一栋的墙体或设施那块上（不挂在武器上）
             }
             var inner = new List<BuildingLevel>(bp.Inner);
+            var levels = NativeLevels.For(zone, baked, bp.Parts.Length, null, null);
             for (int u = 0; u < first.Length; u++)
             {
                 var unit = baked.Units[u];
                 if (first[u] < 0 || unit.IsCommand) continue;
                 bool wall = unit.Class == PartClass.Wall;
-                inner.Add(new BuildingLevel { Part = first[u], Entry = wall ? InnerEntry.WallPanel : InnerEntry.HiddenDoor, Level = wall ? "side-test" : "box-test" });
+                inner.Add(new BuildingLevel { Part = first[u], Entry = wall ? InnerEntry.WallPanel : InnerEntry.HiddenDoor, Level = levels[u] });
             }
             return new Blueprint { Name = bp.Name, Version = bp.Version, Parts = bp.Parts, Inner = inner.ToArray(), Furniture = bp.Furniture };
         }

@@ -51,7 +51,7 @@ namespace StarStaker.P0c
         {
             // 终点区（ARC-R206、R207）：在区的底面描一圈细边（占位）；区里有守卫时是红的，没有时是灰的。星球、壳上贴着球面描
             if (c.HasGoalZone && !OtherRoom(c.GoalZonePos) && !AboveFloor(c.GoalZonePos.Y))
-                ZoneOutline(terrain != null ? terrain.Rooms : null, c.GoalZonePos, c.GoalZoneHalf, true, 0.08f, coverUp ? new Color(1f, 0.3f, 0.25f) : new Color(0.6f, 0.6f, 0.6f), LevelToWorld);
+                ZoneOutline(terrain != null ? terrain.Rooms : null, c.GoalZonePos, c.GoalZoneHalf, c.GoalZoneFace, true, 0.08f, coverUp ? new Color(1f, 0.3f, 0.25f) : new Color(0.6f, 0.6f, 0.6f), LevelToWorld);
             for (int k = 0; k < c.Checkpoints.Length; k++)
             {
                 var p = c.Checkpoints[k];
@@ -63,7 +63,7 @@ namespace StarStaker.P0c
                 bool pressed = alarmSec >= 0f;
                 DrawUpright(box, lit, c.Goal, Matrix4x4.TRS(new Vector3(0f, 0.5f, 1.2f), Quaternion.identity, new Vector3(0.7f, 1f, 0.7f)), new Color(0.55f, 0.55f, 0.58f));
                 float glow = pressed ? 0.5f + 0.5f * Mathf.Sin(alarmSec * 6f) : 1f;
-                DrawUpright(box, lit, c.Goal, Matrix4x4.TRS(new Vector3(0f, pressed ? 1.04f : 1.12f, 1.2f), Quaternion.identity, new Vector3(0.55f, pressed ? 0.08f : 0.24f, 0.55f)), Color.Lerp(new Color(0.45f, 0.05f, 0.05f), new Color(1f, 0.12f, 0.1f), glow));
+                DrawUpright(box, lit, c.Goal, Matrix4x4.TRS(new Vector3(0f, pressed ? 1.04f : 1.12f, 1.2f), Quaternion.identity, new Vector3(0.55f, pressed ? 0.08f : 0.24f, 0.55f)), pressed ? Color.Lerp(new Color(0.45f, 0.33f, 0.05f), new Color(1f, 0.82f, 0.2f), glow) : new Color(1f, 0.12f, 0.1f));
                 // 保护罩（ARC-R205、R206）：终点区里有守卫时，按钮外面罩着一个浅蓝的框（占位：四根立柱加一块顶板）
                 if (coverUp)
                 {
@@ -111,7 +111,7 @@ namespace StarStaker.P0c
             {
                 var p = t.Mech[k]; bool on = state[k] != 0;
                 if (AboveFloor(p.Pos.Y) || (p.Kind != MechKind.Teleport && OtherRoom(p.Pos))) continue;   // 上面一层的机关：俯视里不画（ARC-R124）；别的房间里的不画（ARC-R146；传送装置两头可以在不同房间，各头自己看）
-                SetMechFrame(p.Pos);
+                SetMechFrame(k, p.Pos);
                 if (p.Kind == MechKind.Switch)
                 {
                     Color c = MechColors[colourOf[k]];
@@ -238,7 +238,7 @@ namespace StarStaker.P0c
                 {
                     // 箱子本身由 DrawMovers 画（它是一组会动的方块体）；这里只画挨打留下的裂痕：每挨一下多一道深色的斜条（ARC-R77，不给文字）
                     int hits = state[k] & CrateState.HitMask; var at = t.ViewToLevel(k, t.FreePos[p.Mover]);   // 球面上的箱子：它自己坐标系里的位置换成画面里的一点
-                    SetMechFrame(at);
+                    SetMechFrame(k, t.FreePos[p.Mover]);
                     for (int h = 0; h < hits && (state[k] & CrateState.Lost) == 0; h++)
                         DrawLevel(box, lit, Matrix4x4.TRS(new Vector3(at.X + (h - 0.5f) * p.Half.X * 0.6f, at.Y + p.Half.Y, at.Z - p.Half.Z - 0.02f), Quaternion.Euler(0f, 0f, h == 0 ? 55f : -50f), new Vector3(p.Half.X * 1.7f, 0.07f, 0.03f)), new Color(0.08f, 0.1f, 0.15f));
                 }
@@ -272,7 +272,7 @@ namespace StarStaker.P0c
                 {
                     // 周期障碍：红色的长方体，开着的时候一明一暗；位置与会动的方块体用同一个 tick
                     var at = t.ViewToLevel(k, t.HazardCentre(k, t.MoverTick));   // 障碍此刻的中心在画面里的哪一点（与模拟同一个，Terrain.HazardCentre；球面上沿弧走）
-                    SetMechFrame(at);
+                    SetMechFrame(k, t.HazardCentre(k, t.MoverTick));
                     Color hc = on ? new Color(0.95f, 0.2f, 0.15f) * pulse : new Color(0.4f, 0.2f, 0.2f);
                     bool spikes = p.Track.A.X == p.Track.B.X && p.Track.A.Y == p.Track.B.Y && p.Track.A.Z == p.Track.B.Z;
                     if (!spikes) Batch(Matrix4x4.TRS(new Vector3(at.X, at.Y, at.Z), Quaternion.identity, new Vector3(p.Half.X * 2f, p.Half.Y * 2f, p.Half.Z * 2f)), hc);

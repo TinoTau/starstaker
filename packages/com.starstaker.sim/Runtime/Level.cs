@@ -74,7 +74,7 @@ namespace StarStaker.Sim
         /// 写在底面中心那一片地面坐标里（平地上就是普通的长方体；星球、壳上横向按弧长、竖向按离球面的高度，和会动的方块体、水是同一个换算）。
         /// 这块范围里有活着的守卫，按钮就罩着、碰不到；守卫被消灭或被引出去，罩子就消失。蓝图里写成一行 “goalzone x,y,z hx,hy,hz”；没有这一行就没有终点区。
         /// </summary>
-        public bool HasGoalZone; public Vec3 GoalZonePos, GoalZoneHalf;   // 草稿可以还没放起点、终点（ARC-R187：没通关也能暂存）；Validate 把它算成问题，这样的关卡不能试玩、上传、开房间
+        public bool HasGoalZone; public float GoalZoneFace; public Vec3 GoalZonePos, GoalZoneHalf;   // 草稿可以还没放起点、终点（ARC-R187：没通关也能暂存）；Validate 把它算成问题，这样的关卡不能试玩、上传、开房间
         public BlueprintPart[] Solids = new BlueprintPart[0];
         public LevelMover[] Movers = new LevelMover[0];
         public MechPart[] Mech = new MechPart[0];
@@ -106,7 +106,8 @@ namespace StarStaker.Sim
         {
             float dx = p.X - rm.Pos.X, dy = p.Y - rm.Pos.Y, dz = p.Z - rm.Pos.Z;
             if (rm.Floor == RoomFloor.Planet) { float reach = PlanetReach(rm); return dx * dx + dy * dy + dz * dz <= reach * reach; }
-            return Math.Abs(dx) <= rm.Half.X && Math.Abs(dy) <= rm.Half.Y && Math.Abs(dz) <= rm.Half.Z;
+            float skin = rm.Floor == RoomFloor.Shell ? 1e-3f : 0f;   // 壳：正对盒子面的那六处，内壁就贴着盒子的边，差一点点算术误差也算在里面
+            return Math.Abs(dx) <= rm.Half.X + skin && Math.Abs(dy) <= rm.Half.Y + skin && Math.Abs(dz) <= rm.Half.Z + skin;
         }
 
         /// <summary>星球房间的范围离球心多远：半径（盒子最短的半宽）+ 天花板。</summary>
@@ -154,6 +155,10 @@ namespace StarStaker.Sim
             sb.Append(word).Append(' ').Append(V(p.Pos)).Append(' ').Append(V(p.Half)).Append(' ').Append(F(p.Yaw)).Append(' ').Append(F(p.Pitch)).Append(' ').Append(F(p.Roll)).Append('\n');
         }
 
+        public const string NeedsName = "the level needs a name (no spaces at its ends)";
+        /// <summary>名字写在第一行：中间可以有空格（STN-R135），两头不行（读回来就没了），换行、制表符不行。</summary>
+        public static bool NameOk(string name) { return !string.IsNullOrEmpty(name) && name.Trim() == name && name.IndexOfAny(new[] { '\n', '\r', '\t' }) < 0; }
+
         public string ToText()
         {
             var sb = new StringBuilder();
@@ -166,7 +171,7 @@ namespace StarStaker.Sim
             foreach (int h in HiddenSolids) sb.Append("hidden ").Append(h.ToString(CultureInfo.InvariantCulture)).Append('\n');
             foreach (var rm in Rooms) sb.Append("room ").Append(V(rm.Pos)).Append(' ').Append(V(rm.Half)).Append(rm.Floor != RoomFloor.Flat ? " " + RoomFloors.Names[(int)rm.Floor] : "").Append('\n');
             if (!NoGoal) sb.Append("goal ").Append(V(Goal)).Append('\n');
-            if (HasGoalZone) sb.Append("goalzone ").Append(V(GoalZonePos)).Append(' ').Append(V(GoalZoneHalf)).Append('\n');
+            if (HasGoalZone) sb.Append("goalzone ").Append(V(GoalZonePos)).Append(' ').Append(V(GoalZoneHalf)).Append(GoalZoneFace != 0f ? " " + F(GoalZoneFace) : "").Append('\n');
             foreach (var p in Solids) PartText(sb, "solid", p);
             foreach (var m in Movers)
             {
@@ -180,7 +185,7 @@ namespace StarStaker.Sim
                 sb.Append(" solid=").Append(p.Solid.ToString(CultureInfo.InvariantCulture)).Append(" mover=").Append(p.Mover.ToString(CultureInfo.InvariantCulture)).Append(p.Kind == MechKind.Seesaw ? " mover2=" + p.Mover2.ToString(CultureInfo.InvariantCulture) : "").Append(p.Kind == MechKind.Shooter || p.Kind == MechKind.Hazard ? " weapon=" + (p.Weapon >= 0 && p.Weapon < MatchRuleSet.WeaponCount ? MatchRuleSet.DefaultWeapons()[p.Weapon].Name : "?") : "").Append(" return=").Append(B(p.Return));
                 sb.Append(" half=").Append(V(p.Half)).Append(" a=").Append(V(p.Track.A)).Append(" b=").Append(V(p.Track.B)).Append(" period=").Append(F(p.PeriodSec));
                 sb.Append(" who=").Append(p.Who.ToString().ToLowerInvariant()).Append(" on=").Append(F(p.OnSec)).Append(" off=").Append(F(p.OffSec)).Append(" hold=").Append(F(p.HoldSec));
-                sb.Append(" turn=").Append(V(p.Turn)).Append(" turnon=").Append(V(p.TurnOn));
+                sb.Append(" turn=").Append(V(p.Turn)).Append(" turnon=").Append(V(p.TurnOn)).Append(p.Face != 0f ? " face=" + F(p.Face) : "");
                 sb.Append(" power=").Append(F(p.Power)).Append(" people=").Append(p.People.ToString(CultureInfo.InvariantCulture));
                 sb.Append(" all=").Append(B(p.All)).Append(" invert=").Append(B(p.Invert)).Append(" inputs=");
                 for (int k = 0; k < p.Inputs.Length; k++) sb.Append(k > 0 ? "," : "").Append(p.Inputs[k].ToString(CultureInfo.InvariantCulture));
@@ -219,15 +224,17 @@ namespace StarStaker.Sim
                 switch (w[0])
                 {
                     case "level":
-                        if (head || w.Length != 7) throw new FormatException("line " + line + ": expected one 'level <name> <version> <side|box> <planeZ> <failBelowY> <size>' line");
-                        if (w[3] != "side" && w[3] != "box") throw new FormatException("line " + line + ": level kind '" + w[3] + "' is not side or box");
-                        bp.Name = w[1]; bp.Version = int.Parse(w[2], CultureInfo.InvariantCulture); bp.Side = w[3] == "side"; bp.PlaneZ = PF(w[4], line); bp.FailBelowY = PF(w[5], line); bp.Size = PF(w[6], line); head = true;
+                        if (head || w.Length < 7) throw new FormatException("line " + line + ": expected one 'level <name> <version> <side|box> <planeZ> <failBelowY> <size>' line");
+                        int t = w.Length - 5;   // 后五格是定数，前面的都是名字：名字里可以有空格（STN-R135）
+                        if (w[t + 1] != "side" && w[t + 1] != "box") throw new FormatException("line " + line + ": level kind '" + w[t + 1] + "' is not side or box");
+                        bp.Name = string.Join(" ", w, 1, w.Length - 6);
+                        bp.Version = int.Parse(w[t], CultureInfo.InvariantCulture); bp.Side = w[t + 1] == "side"; bp.PlaneZ = PF(w[t + 2], line); bp.FailBelowY = PF(w[t + 3], line); bp.Size = PF(w[t + 4], line); head = true;
                         break;
                     case "start": if (start || w.Length != 2) throw new FormatException("line " + line + ": expected exactly one 'start x,y,z'"); bp.Start = PV(w[1], line); start = true; break;
                     case "goal": if (goal || w.Length != 2) throw new FormatException("line " + line + ": expected exactly one 'goal x,y,z'"); bp.Goal = PV(w[1], line); goal = true; break;
                     case "goalzone":
-                        if (bp.HasGoalZone || w.Length != 3) throw new FormatException("line " + line + ": expected at most one 'goalzone x,y,z hx,hy,hz'");
-                        bp.GoalZonePos = PV(w[1], line); bp.GoalZoneHalf = PV(w[2], line); bp.HasGoalZone = true; break;
+                        if (bp.HasGoalZone || (w.Length != 3 && w.Length != 4)) throw new FormatException("line " + line + ": expected at most one 'goalzone x,y,z hx,hy,hz [face]'");
+                        bp.GoalZonePos = PV(w[1], line); bp.GoalZoneHalf = PV(w[2], line); if (w.Length > 3) bp.GoalZoneFace = PF(w[3], line); bp.HasGoalZone = true; break;
                     case "guard":
                         GuardKind gk = GuardKind.Melee;
                         int gw = 3; bool gCloak = false, gPatrol = false; Vec3 gTo = new Vec3(0f, 0f, 0f);
@@ -290,6 +297,7 @@ namespace StarStaker.Sim
                                 case "power": p.Power = PF(val, line); break;
                                 case "people": p.People = int.Parse(val, CultureInfo.InvariantCulture); break;
                                 case "turn": p.Turn = PV(val, line); break;
+                                case "face": p.Face = PF(val, line); break;
                                 case "turnon": p.TurnOn = PV(val, line); break;
                                 case "all": p.All = PB(val, line); break;
                                 case "invert": p.Invert = PB(val, line); break;
@@ -324,19 +332,29 @@ namespace StarStaker.Sim
             return h;
         }
 
+        /// <summary>换个名字的同一关（拼装台的草稿里名字是 draft，存、试玩、上传的时候才写上自己起的）。两头的空格去掉；空着就叫 my-level。</summary>
+        public LevelBlueprint Named(string name)
+        {
+            var bp = Parse(ToText()); name = (name ?? "").Trim();
+            bp.Name = name.Length > 0 ? name : "my-level"; return bp;
+        }
+
     }
 
     /// <summary>
     /// 玩家把关卡传上服务器（IW-029、ARC-R72、ARC-R186）：蓝图的文本、一行分隔、通关录像的文本拼成一份。
-    /// 服务器收到后用 Check 核对——与编辑器保存（LevelEditor.TrySave）同一个 VerifyClear：用正式的模拟把录像重放一遍，走到终点才收。
+    /// 服务器收到后用 Check 核对——与上传以前（Of）、编辑器保存（LevelEditor.TrySave）同一个 VerifyClear：用正式的模拟把录像重放一遍，走到终点才收。
     /// </summary>
     public static class LevelUpload
     {
         public const string Divider = "=== clear proof ===";
         public const int MaxChars = 2 * 1024 * 1024;   // 一份最多这么多字符（占位：30 分钟的录像约 0.6 MB）
 
-        /// <summary>拼成一份：用 LevelEditor.TrySave 给出的两段文字（保存到本机和传上服务器走同一个核对）。</summary>
+        /// <summary>拼成一份：关卡一段、录像一段。</summary>
         public static string Pack(string level, string proof) { return level + (level.EndsWith("\n", StringComparison.Ordinal) ? "" : "\n") + Divider + "\n" + proof; }
+
+        /// <summary>核对过通关录像，拼成要传的那一份；对不上返回 null，why 说明原因。</summary>
+        public static string Of(LevelBlueprint level, LevelProof proof, out string why) { return level.VerifyClear(proof, out why) ? Pack(level.ToText(), proof.ToText()) : null; }
 
         /// <summary>拆开、读懂、核对。合格返回蓝图（录像在 proof 里）；不合格返回 null，why 说明原因。</summary>
         public static LevelBlueprint Check(string text, out LevelProof proof, out string why)

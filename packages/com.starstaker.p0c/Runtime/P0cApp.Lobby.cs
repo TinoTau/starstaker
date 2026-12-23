@@ -74,29 +74,36 @@ namespace StarStaker.P0c
         // ---- 玩家传上来的关卡（ARC-R186）：大厅里列出来，选一关和别人一起闯 ----
         // 服务器 GET /levels 的每一行：编号、种类、mine 或 -、名字、游玩次数、通关次数、点赞数、单人最快秒数（- 为没有）
         List<string[]> levelRows;
-        string levelPick, levelMsg = "", levelDeleteAsk;   // levelDeleteAsk：点过一次“delete”、等再点一次确认的那一关
+        string levelPick, levelMsg = ""; TwoTap levelDeleteAsk;   // levelDeleteAsk：点过一次“delete”、等再点一次确认的那一关
         int levelSort;   // 0 新传的在前（服务器的次序） 1 点赞多的在前 2 玩的人多的在前（ARC-R194）
 
+        const float LevelRowTall = 46f;   // 一关一行多高（两行字）；不定死的话，关少的时候“删除”会被拉得占满一侧
         void LevelList()
         {
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("refresh list", GUILayout.Width(100))) StartCoroutine(LoadLevelList());
+            if (GUILayout.Button(T("refresh list", "刷新"), GUILayout.Width(100))) StartCoroutine(LoadLevelList());
             GUILayout.Label(levelMsg, small);
             GUILayout.EndHorizontal();
             if (levelRows == null) return;
-            int sort = Choice(new[] { "newest", "most liked", "most played" }, new[] { 0, 1, 2 }, levelSort);
+            int sort = Choice(new[] { T("newest", "最新的"), T("most liked", "点赞最多"), T("most played", "玩的人最多") }, new[] { 0, 1, 2 }, levelSort);
             if (sort != levelSort) { levelSort = sort; SortLevels(); }
+            if (conFilter.Trim().Length > 0) { int hits = levelRows.FindAll(r => LevelSearch.Found(conFilter, r[3], r[0])).Count; GUILayout.Label(hits > 0 ? T("found " + hits, "搜到 " + hits + " 关") : T("nothing matches", "没有搜到"), small); }
             foreach (var row in levelRows)
             {
+                if (!LevelSearch.Found(conFilter, row[3], row[0])) continue;
                 long plays = long.Parse(row[4]), clears = long.Parse(row[5]);
-                string stats = "played " + plays + ", cleared " + (plays > 0 ? (100 * clears / plays) + "%" : "-") + ", likes " + row[6] + (row[7] != "-" ? ", solo best " + row[7] + " s" : "");
+                string rate = plays > 0 ? (100 * clears / plays) + "%" : "-";
+                string stats = T("played " + plays + ", cleared " + rate + ", likes " + row[6], "玩过 " + plays + " 次，通关 " + rate + "，点赞 " + row[6]) + (row[7] != "-" ? T(", solo best " + row[7] + " s", "，单人最快 " + row[7] + " 秒") : "");
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button((row[0] == levelPick ? "> " : "") + row[3] + "  (" + row[1] + (row[2] == "mine" ? ", yours" : "") + ")\n" + stats)) { levelPick = row[0]; levelDeleteAsk = null; }
-                if (row[2] == "mine" && GUILayout.Button(levelDeleteAsk == row[0] ? "sure?" : "delete", GUILayout.Width(60), GUILayout.ExpandHeight(true)))
+                if (GUILayout.Button((row[0] == levelPick ? "> " : "") + row[3] + T("  (", "（") + LevelKindName(row[1] == "side") + (row[2] == "mine" ? T(", yours", "，自己的") : "") + T(")", "）") + "\n" + stats, GUILayout.Height(LevelRowTall))) { string pick = row[0]; panelDo = () => { levelPick = pick; levelDeleteAsk.Reset(); }; }
+                if (row[2] == "mine" && row[8].Length > 0)   // 给土著堡垒用（STN-R149.1）：只有测试服务器列得出这一格
                 {
-                    if (levelDeleteAsk == row[0]) { levelDeleteAsk = null; StartCoroutine(DeleteLevel(row[0])); }
-                    else levelDeleteAsk = row[0];   // 点两次才删：删了就没了（连同点赞和速通记录）
+                    bool native = row[8] == "native"; string id = row[0]; var old = GUI.color; if (native) GUI.color = new Color(1f, 0.9f, 0.5f);
+                    if (GUILayout.Button(native ? T("natives use it\n(take back)", "土著堡垒在用\n（点一下收回）") : T("give to\nnative forts", "给土著\n堡垒用"), GUILayout.Width(120), GUILayout.Height(LevelRowTall))) StartCoroutine(MarkNative(id, !native));
+                    GUI.color = old;
                 }
+                if (row[2] == "mine" && GUILayout.Button(levelDeleteAsk.Armed(row[0]) ? T("sure?", "再点一次") : T("delete", "删除"), GUILayout.Width(80), GUILayout.Height(LevelRowTall)) && levelDeleteAsk.Tap(row[0]))
+                    StartCoroutine(DeleteLevel(row[0]));   // 点两次才删：删了就没了（连同点赞和速通记录）
                 GUILayout.EndHorizontal();
             }
         }
@@ -152,9 +159,18 @@ namespace StarStaker.P0c
 
         System.Collections.IEnumerator DeleteLevel(string id)
         {
-            yield return Http("DELETE", "/levels/" + id + "?", _ => levelMsg = "deleted", why => levelMsg = "not deleted: " + why);
+            yield return Http("DELETE", "/levels/" + id + "?", _ => { levelMsg = T("deleted", "删掉了"); LevelUploaded(""); /* 删了的还能再传 */ }, why => levelMsg = T("not deleted: ", "没删掉：") + why);
             if (levelPick == id) levelPick = null;
             yield return LoadLevelList();
+        }
+
+        /// <summary>自己传的一关给土著堡垒用、收回：正在打的那一局不变，下一局起照新的池子挑。</summary>
+        System.Collections.IEnumerator MarkNative(string id, bool on)
+        {
+            string fail = null;
+            yield return Http("POST", "/levels/" + id + "/native?on=" + (on ? 1 : 0), _ => { }, why => fail = why);
+            yield return LoadLevelList();
+            levelMsg = fail != null ? T("not changed: ", "没改成：") + fail : on ? T("native fortresses use it from the next match on", "下一局起，土著堡垒会用到这一关") : T("taken back: not used from the next match on", "收回了：下一局起不再用");
         }
 
         /// <summary>点赞（ARC-R16a、R192）：通关过这一关才能点，一人一次；结果写进左上角的消息。</summary>
@@ -165,25 +181,25 @@ namespace StarStaker.P0c
 
         System.Collections.IEnumerator LoadLevelList()
         {
-            levelMsg = "loading...";
+            levelMsg = T("loading...", "正在取……");
             return Http("GET", "/levels?",
                 text =>
                 {
                     levelRows = Rows(text, 1);
                     levelRows.RemoveAll(f => f.Length == 1 && f[0].Length == 0);   // 末尾的空行
                     foreach (var f in levelRows)
-                        if (f.Length != 8) { levelMsg = "the server sent a list this client cannot read (" + f.Length + " columns, wanted 8): update the client"; levelRows = null; return; }
+                        if (f.Length != 9) { levelMsg = "the server sent a list this client cannot read (" + f.Length + " columns, wanted 9): update the client"; levelRows = null; return; }
                     SortLevels();
-                    levelMsg = levelRows.Count + " level(s)";
+                    levelMsg = T(levelRows.Count + " level(s)", "一共 " + levelRows.Count + " 关");
                     if (levelPick != null && !levelRows.Exists(r => r[0] == levelPick)) levelPick = null;
                 },
-                why => levelMsg = "list failed: " + why);
+                why => levelMsg = T("list failed: ", "没取到：") + why);
         }
 
         /// <summary>先取蓝图、登记好（欢迎消息里的规则集名字就是它的指纹，客户端得认得），再连进房间。</summary>
         System.Collections.IEnumerator JoinLevel(string id)
         {
-            levelMsg = "fetching the level...";
+            levelMsg = T("fetching the level...", "正在取这一关……");
             bool ready = false;
             yield return Http("GET", "/levels/" + id,
                 text =>
@@ -194,17 +210,14 @@ namespace StarStaker.P0c
                 why => levelMsg = "could not get the level: " + why);
             if (!ready) yield break;
             levelMsg = "";
-            playingLevel = id;
-            Connect();
+            playingLevel = id; outerQuery = null;
+            ConnectTo("?mode=level&level=" + id + "&bots=0", true);   // 不经过玩法表：mode 是运输船去向里选着的那一种（Unity 第三十九次查看：挑战进了壳中斗）
         }
 
         string playingLevel, likedLevel;   // 正在玩的玩家关卡（大厅里选进来的；本机试玩、内置关卡为 null）、点过赞的那一关
 
-        /// <summary>把关卡和通关录像传上服务器（ARC-R186）。结果交给 done。</summary>
-        System.Collections.IEnumerator UploadLevel(string body, Action<string> done)
-        {
-            return Http("POST", "/levels?", said => done("uploaded: anyone can now pick it under 'player level (co-op)' (" + said + ")"), why => done("not uploaded: " + why), body);
-        }
+        /// <summary>把关卡和通关录像传上服务器（ARC-R186）。body 是 LevelUpload.Of 给的。两种编辑器都走这里。</summary>
+        System.Collections.IEnumerator UploadLevel(string body, Action<string> ok, Action<string> fail) { return Http("POST", "/levels?", ok, fail, body); }
 
         void OnDestroy() { TraceClose(); NetClose(); ParkingReset(); }
     }

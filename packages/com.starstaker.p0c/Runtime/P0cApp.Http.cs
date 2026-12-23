@@ -61,6 +61,15 @@ namespace StarStaker.P0c
             new[] { "not enough materials in your warehouse", "仓库里的素材不够" },
             new[] { "temporary gear is handed out at the trial box", "临时装备要在装备制造中心的试验箱跟前领" },
             new[] { "you are not in the station", "你不在空间站里" },
+            // 上传关卡（Api.cs 的 LevelApi、Levels.cs）
+            new[] { "too many uploads", "传得太频繁了，等一分钟" },
+            new[] { "not accepted: you already uploaded", "你传的关卡太多了：先到安保测试房间的操作台删掉几个" },
+            new[] { "the guards of a native fortress are natives", "土著堡垒里的守卫都是土著：先把机器人守卫换成土著、精英或首领" },
+            new[] { "test data is off", "这台服务器没有开测试数据" },
+            new[] { "not accepted: the server already holds", "服务器上的关卡满了，暂时传不了" },
+            new[] { "not accepted: the recording", "服务器重放你的通关录像没走到终点：从起点再通关一遍" },
+            new[] { "no fortress of yours", "你存的里面已经没有这一份了" },
+            new[] { "no vehicle of yours", "你存的里面已经没有这一份了" },
             // 登录（AccountApi.cs、Accounts.cs）
             new[] { "set a password before trading", "设了密码才能交易（屏幕右侧的“账号”键）" },
             new[] { "that name is taken", "这个名字有人用了" },

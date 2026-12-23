@@ -38,6 +38,8 @@ static partial class Program
         public ZoneId ZoneSlot = ZoneId.None;
         /// <summary>占领无主产区的那一局（mode=claim，STN-R51）：占的是第几号、谁登记的。别的房间是 -1、null。</summary>
         public ZoneId ClaimSlot = ZoneId.None; public string ClaimBy;
+        /// <summary>立着土著堡垒的产区（占领、游历）：每一栋这一局挂哪一关（按栋的编号；NativeLevels，STN-R149）。开房间时定下，之后池子变了也不换。别的房间是 null。</summary>
+        public string[] NativeLevels;
         /// <summary>这个房间算坏了（ARC-R349）：取消它，房间里每条连接就断开，客户端自己退回大厅。默认房间坏了以后重开一局，所以取消完换一个新的。</summary>
         public CancellationTokenSource Broken = new CancellationTokenSource();
         /// <summary>房间里有人（有人在建筑的内部关卡里、身体停放着，也算）。</summary>
@@ -82,6 +84,7 @@ static partial class Program
         h.PveSettled = settled =>
         {
             bool claim = room.ClaimBy != null;
+            if (claim && room.NativeLevels != null && settled.BuiltLayout != null) settled.BuiltLayout = NativeLevels.Rehung(Blueprint.Parse(settled.BuiltLayout), room.NativeLevels).ToText();   // 存下来的挂着这一局真的那几关
             bool took = estates.Settle(room.Landlord, room.ZoneLayout, settled, claim ? room.ClaimSlot : room.ZoneSlot, room.ClaimBy);
             if (claim) Console.WriteLine("colony: " + room.ClaimBy + (took ? " took zone " + room.ClaimSlot + ", " + settled.Kept.Robots.Length + " robots and " + settled.Kept.Vehicles.Length + " vehicles kept" : " did not take zone " + room.ClaimSlot));
         };
@@ -255,6 +258,8 @@ static partial class Program
         }
         if (mode == "level") HookLevelStats(room, q["level"].ToString());
         if (mode == "claim") HookClaim(room, ColonyZoneOf(q), who);
+        if ((mode == "claim" || mode == "colony") && ColonyWorld.IsNative(ColonyZoneOf(q)))
+            room.NativeLevels = NativeLevels.For(ColonyZoneOf(q), h.Sim.Terrain.Fort, ColonyWorld.Fort(ColonyZoneOf(q)).Parts.Length, levels.NativePool("side"), levels.NativePool("box"));
         return room;
     }
 
@@ -297,6 +302,9 @@ static partial class Program
         if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
         var unit = outer.Host.Sim.Terrain.Fort.Units[b];
         string levelName = unit.InnerLevel; LevelBlueprint bp; bool uploaded = false;
+        // 土著的建筑：这一局挂的是池子里挑的那一关；开局以后被删掉了的，用占位的那一关
+        var native = outer.NativeLevels;
+        if (native != null && b < native.Length && native[b] != null && FindLevel(native[b]) != null) levelName = native[b];
         try { bp = SolidLevels.Blueprint(levelName); }
         catch (ArgumentException)
         {

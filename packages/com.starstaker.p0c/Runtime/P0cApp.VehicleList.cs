@@ -22,18 +22,14 @@ namespace StarStaker.P0c
             {
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button(f[1] + "  (" + f[0].Substring(0, 6) + ")" + (f.Length > 2 && f[2] == "incomplete" ? T("  not valid, not shared", "  不合规，不能分享") : ""))) StartCoroutine(VedOpen(f[0]));
-                // 删掉存着的这一份（ARC-R337），先问一句（ARC-R338）：点 delete 变成 “sure?”，再点才删；点别的一行或关掉列表就不问了
+                // 删掉存着的这一份（ARC-R337），点两次才删（ARC-R338，TwoTap）
                 string id = f[0];
-                if (vedDeleteAsk != id) { if (GUILayout.Button("delete", GUILayout.Width(60))) vedDeleteAsk = id; }
-                else if (GUILayout.Button("sure?", GUILayout.Width(60)))
-                {
-                    vedDeleteAsk = null;
+                if (GUILayout.Button(vedDeleteAsk.Armed(id) ? "sure?" : "delete", GUILayout.Width(60)) && vedDeleteAsk.Tap(id))
                     StartCoroutine(Http("DELETE", "/" + VedKind + "/" + id + "?", _ => { if (vedSavedId == id) vedSavedId = null; StartCoroutine(VedFetchList()); }, why => vedListMsg = why));   // 删的是正在编辑的那一份：它不再是“存好的”
-                }
                 GUILayout.EndHorizontal();
             }
             GUILayout.EndScrollView();
-            if (GUILayout.Button("close")) { vedOpenList = false; vedDeleteAsk = null; }
+            if (GUILayout.Button("close")) { vedOpenList = false; vedDeleteAsk.Reset(); }
         }
 
         System.Collections.IEnumerator VedOpen(string id)

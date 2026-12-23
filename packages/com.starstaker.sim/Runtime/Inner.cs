@@ -95,6 +95,7 @@ namespace StarStaker.Sim
                 if (!E[i].Posted || !E[i].Alive || !E[i].Deployed) continue;
                 if (Terrain.Rooms.RoomOfPoint(c.GoalZonePos) != E[i].M.Room) continue;   // 别的房间里的守卫不算
                 var off = Terrain.Rooms.ToAnchor(c.GoalZonePos, Terrain.Rooms.ToLevel(new Spot(E[i].M.Room, E[i].M.Pos, E[i].M.Y)));
+                if (c.GoalZoneFace != 0f && !Terrain.LevelSpace(E[i].M.Room)) off = GroundPatch.Into(off, c.GoalZoneFace);
                 if (Math.Abs(off.X) <= c.GoalZoneHalf.X && Math.Abs(off.Z) <= c.GoalZoneHalf.Z && off.Y >= -GoalZoneFloorSlack && off.Y <= 2f * c.GoalZoneHalf.Y) return true;
             }
             return false;

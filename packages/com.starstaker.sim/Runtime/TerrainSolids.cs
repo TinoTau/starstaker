@@ -58,7 +58,7 @@ namespace StarStaker.Sim
             views = new MechView[Mech != null ? Mech.Length : 0]; viewB = new Vec3[views.Length];
             for (int k = 0; k < views.Length; k++)
             {
-                views[k] = ViewAt(Mech[k].Kind == MechKind.Hazard ? Mech[k].Track.A : Mech[k].Pos);   // 障碍、尖刺以轨迹的起点（中心）为原点
+                views[k] = ViewAt(Mech[k].Kind == MechKind.Hazard ? Mech[k].Track.A : Mech[k].Pos, Mech[k].Face);   // 障碍、尖刺以轨迹的起点（中心）为原点
                 viewB[k] = Mech[k].Track.B;
                 if (!views[k].Flat) { var sb = Rooms.ToRoom(Mech[k].Track.B); if (sb.Room == views[k].Room) viewB[k] = ToView(k, sb.Pos, sb.Y); }
             }
@@ -131,14 +131,21 @@ namespace StarStaker.Sim
             e1 = CurvedPart.LevelX(up, eu); e2 = V3.Cross(e1, up);
         }
 
-        MechView ViewAt(Vec3 at)
+        /// <summary>第 k 件机关自己的坐标系挪到 q（写在它自己的坐标系里）那一处，三个方向朝哪：画法和模拟同一套轴（带着它水平转的角度 Face；会走的，朝向跟着平移）。平地上返回 false。</summary>
+        public bool ViewAxes(int k, Vec3 q, out V3 up, out V3 e2)
+        {
+            var v = views[k]; up = new V3(0f, 1f, 0f); e2 = new V3(0f, 0f, 1f); if (v.Flat) return false;
+            var g = v.G.Moved(q.X - v.P.X, q.Z - v.P.Z); up = g.Up; e2 = g.E2; return true;
+        }
+
+        MechView ViewAt(Vec3 at, float face)
         {
             var v = new MechView { P = at };
             V3 e1, up, e2; MechAxes(at, out v.Room, out e1, out up, out e2);
             v.Flat = LevelSpace(v.Room);
             if (v.Flat) return v;
             var spot = Rooms.ToRoom(at);
-            v.G = ShapeOf(v.Room).PatchAt(spot.Pos, e1); v.Alt0 = spot.Y;
+            v.G = ShapeOf(v.Room).PatchAt(spot.Pos, e1); if (face != 0f) v.G = ShapeOf(v.Room).PatchAt(spot.Pos, v.G.Turned(face)); v.Alt0 = spot.Y;
             return v;
         }
 
@@ -275,6 +282,29 @@ namespace StarStaker.Sim
 
         /// <summary>内置关卡的名字（建筑挂关卡时编辑器列出来给建造者选，ARC-R203）。</summary>
         public static readonly string[] BuiltInLevels = { "side-test", "lift-test", "puzzle-test", "showcase", "box-test", "rooms-test" };
+
+        /// <summary>登记进来的那一份（玩家搭的、传上来的）；内置的、手写的、没登记过的是 null。</summary>
+        public static LevelBlueprint Registered(string name) { return registered.Find(name); }
+
+        /// <summary>内置的第几张是不是横版（造一份关卡要时间：只算一次）。</summary>
+        public static bool BuiltInSide(int level)
+        {
+            if (builtInSide == null) { var side = new bool[BuiltInLevels.Length]; for (int i = 0; i < side.Length; i++) side[i] = Blueprint(BuiltInLevels[i]).Side; builtInSide = side; }
+            return builtInSide[level];
+        }
+        static bool[] builtInSide;
+
+        /// <summary>
+        /// 能挂在一栋建筑上的关卡的编号，按列出来的先后（STN-R135 第 4 步）：自己传的在最前，再是内置的，再是别人传的；外墙只列横版、设施只列箱庭（ARC-R14）。
+        /// served：服务器 GET /levels 的每一行（编号、side 或 box、mine 或 -、名字……），同一类里照服务器的先后（新传的在前）；null 是没取到。
+        /// </summary>
+        public static System.Collections.Generic.List<string> Hangable(bool side, System.Collections.Generic.List<string[]> served)
+        {
+            var mine = new System.Collections.Generic.List<string>(); var others = new System.Collections.Generic.List<string>();
+            if (served != null) foreach (var row in served) if ((row[1] == "side") == side) (row[2] == "mine" ? mine : others).Add(row[0]);
+            for (int i = 0; i < BuiltInLevels.Length; i++) if (BuiltInSide(i) == side) mine.Add(BuiltInLevels[i]);
+            mine.AddRange(others); return mine;
+        }
 
         public static LevelBlueprint Blueprint(string name)
         {

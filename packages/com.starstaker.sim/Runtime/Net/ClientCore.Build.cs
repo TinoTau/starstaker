@@ -61,19 +61,37 @@ namespace StarStaker.Sim.Net
             return w.N;
         }
 
-        void ReadFortLayout(ref R r)
+        /// <summary>收一片（ArenaHost.SendPieces 的写法）；到了最后一片返回整段文字，没到返回 null。</summary>
+        static string TakePiece(ref R r, ref MemoryStream sofar, string what)
         {
             int flags = r.U8(), n = r.U16();
             var piece = new byte[n]; r.Bytes(piece, 0, n);
             r.Done();
+            if ((flags & 1) != 0) sofar = new MemoryStream();
+            if (sofar == null) throw new ProtocolException("a later piece of a " + what + " arrived without its first piece");
+            sofar.Write(piece, 0, n);
+            if ((flags & 2) == 0) return null;
+            string all = Encoding.UTF8.GetString(sofar.ToArray());
+            sofar = null;
+            return all;
+        }
+
+        MemoryStream levelBytes;
+        /// <summary>这一局的关卡（玩家搭的，内置的不发）：登记下来，紧跟着的握手里规则集按名字找它（STN-R149）。</summary>
+        void ReadLevel(ref R r)
+        {
+            string text = TakePiece(ref r, ref levelBytes, "level");
+            if (text == null) return;
+            try { SolidLevels.Register(LevelBlueprint.Parse(text)); }
+            catch (Exception e) when (e is FormatException || e is ArgumentException) { throw new ProtocolException("the level from the server cannot be used: " + e.Message); }
+        }
+
+        void ReadFortLayout(ref R r)
+        {
+            string all = TakePiece(ref r, ref layoutBytes, "fortress layout");
             if (!Welcomed || Terrain == null) throw new ProtocolException("a fortress layout arrived before the terrain");
             if (!Rules.Pve.Build.Live) throw new ProtocolException("a fortress layout arrived in rule set '" + Rules.Name + "', where the fortress does not change during the match");
-            if ((flags & 1) != 0) layoutBytes = new MemoryStream();
-            if (layoutBytes == null) throw new ProtocolException("a later piece of a fortress layout arrived without its first piece");
-            layoutBytes.Write(piece, 0, n);
-            if ((flags & 2) == 0) return;
-            string all = Encoding.UTF8.GetString(layoutBytes.ToArray());
-            layoutBytes = null;
+            if (all == null) return;
             int cut = all.IndexOf('\n');
             if (cut < 0) throw new ProtocolException("a fortress layout has no health line");
             string health = all.Substring(0, cut), text = all.Substring(cut + 1);

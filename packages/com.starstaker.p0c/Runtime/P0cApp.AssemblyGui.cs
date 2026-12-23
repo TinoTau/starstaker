@@ -10,22 +10,36 @@ namespace StarStaker.P0c
     public sealed partial class P0cApp
     {
         /// <summary>左边那一列和右边功能键中间，不压住它们。</summary>
-        Rect AsmListBox(float w, float h) { return new Rect(274f, 174f, Mathf.Clamp(KeysLeft(w) - 282f, 180f, 400f), Mathf.Clamp(20f + 38f * Mathf.Max(1, asmList.Count), 60f, h - 350f)); }
+        Rect AsmListBox(float w, float h) { return new Rect(274f, 174f, Mathf.Clamp(KeysLeft(w) - 282f, 180f, 400f), Mathf.Clamp(20f + 38f * (Mathf.Max(1, asmList.Count) + 1), 98f, h - 350f)); }
 
-        /// <summary>列表那一块：“打开存过的”、挂哪张关卡、绑哪个外观（asmListOf）一行一个，点一个就用它；一页放不下时最后一行是翻页。</summary>
+        /// <summary>列表那一块：“打开存过的”、挂哪张关卡、绑哪个外观（asmListOf）一行一个，点一个就用它；最后一行是“关上”，一页放不下时左边是翻页。自己存过的那一张每行右边多一个“删除”，点两次才删（ARC-R338）。</summary>
         void AsmListPanel(float w, float h)
         {
             var box = AsmListBox(w, h);
             Panel(box);
             float y = box.y + 8f;
+            if (ClayButton(new Rect(box.xMax - 98f, box.yMax - 42f, 88f, 34f), T("close", "关上"), ClayCool)) { asmListOf = AsmListNone; return; }
             if (asmListMsg.Length > 0) { GUI.Label(new Rect(box.x + 10f, y, box.width - 20f, 24f), asmListMsg, ink); return; }
-            int fits = Mathf.Max(1, (int)((box.height - 12f) / 38f)), rows = asmList.Count <= fits ? fits : Mathf.Max(1, fits - 1), pages = (asmList.Count + rows - 1) / rows;
+            int rows = Mathf.Max(1, (int)((box.height - 12f) / 38f) - 1), pages = (asmList.Count + rows - 1) / rows;
+            asmListPage = Mathf.Clamp(asmListPage, 0, Mathf.Max(0, pages - 1));   // 最后一页删空了：退回前一页
+            float room = asmListOf == AsmListSaved ? 92f : 0f;   // “删除”那一格多宽（字变成“再点一次”也放得下）
             for (int i = asmListPage * rows; i < asmList.Count && i < (asmListPage + 1) * rows; i++, y += 38f)
             {
-                var row = asmList[i];
-                if (ClayButton(new Rect(box.x + 10f, y, box.width - 20f, 34f), row[1] + (row.Length > 2 && row[2] == "incomplete" ? T("  (not valid)", "（不合规）") : ""))) { AsmListPick(row); return; }
+                var row = asmList[i]; float del = row[0].StartsWith(LevelSample, System.StringComparison.Ordinal) ? 0f : room;   // 内置的样子不能删
+                if (ClayButton(new Rect(box.x + 10f, y, box.width - 20f - del, 34f), row[1] + AsmSavedAt(row) + (row.Length > 2 && row[2] == "incomplete" && !AsmLevel ? T("  (not valid)", "（不合规）") : ""))) { AsmListPick(row); return; }
+                if (del <= 0f) continue;
+                bool sure = asmListDelete.Armed(row[0]);
+                if (ClayButton(new Rect(box.xMax - 6f - del, y, del - 4f, 34f), sure ? T("sure?", "再点一次") : T("delete", "删除"), sure ? ClayDanger : ClayWarn) && asmListDelete.Tap(row[0])) { AsmDelete(row); return; }
             }
-            if (pages > 1 && ClayButton(new Rect(box.x + 10f, y, box.width - 20f, 34f), T("next page  ", "下一页  ") + (asmListPage + 1) + "/" + pages)) asmListPage = (asmListPage + 1) % pages;
+            if (pages > 1 && ClayButton(new Rect(box.x + 10f, box.yMax - 42f, box.width - 112f, 34f), T("next page  ", "下一页  ") + (asmListPage + 1) + "/" + pages)) { asmListPage = (asmListPage + 1) % pages; asmListDelete.Reset(); }
+        }
+
+        /// <summary>有两份同名的（ARC-R337 以前存的）：名字后面写哪天几点存的，分得清要删哪一份。</summary>
+        string AsmSavedAt(string[] row)
+        {
+            System.DateTime at;
+            if (row.Length < 4 || asmList.FindAll(r => r[1] == row[1]).Count < 2 || !System.DateTime.TryParse(row[3], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out at)) return "";
+            return at.ToLocalTime().ToString("  MM-dd HH:mm");
         }
 
         float asmColumnEnd;   // 左边那一列画到哪（上一次画的）
@@ -39,6 +53,77 @@ namespace StarStaker.P0c
 
         /// <summary>开着车：屏幕上的“下车”（等于按住后退再跳，ARC-R95）。</summary>
         void GetOutButton(float w, float y) { if (AsmDriving && phase == Phase.Playing && ClayButton(new Rect(KeysLeft(w) - 110f, y, 100f, 36f), T("GET OUT", "下车"))) exitCarUntil = Time.unscaledTime + 0.2f; }
+
+        static readonly Color ClayPicked = new Color(0.98f, 0.85f, 0.45f);   // 零件库里手上那一件
+
+        /// <summary>零件库一页的格子：排在 left 起、room 宽的一块正中，一共占 92 高；一排放不下三四个字时多分几排、每排矮一些（Unity 第三十次查看）。</summary>
+        struct LibraryGrid
+        {
+            readonly float x0, y0, cw, ch; readonly int per;
+            public LibraryGrid(float left, float room, float y, int n)
+            {
+                int rows = Mathf.Clamp(Mathf.CeilToInt(n / Mathf.Max(1f, Mathf.Floor(room / 64f))), 2, 4);
+                per = Mathf.Max(6, (n + rows - 1) / rows); cw = Mathf.Min(92f, room / per); ch = 92f / rows; x0 = left + (room - cw * per) * 0.5f; y0 = y;
+            }
+            public Rect Cell(int k) { return new Rect(x0 + (k % per) * cw, y0 + (k / per) * ch, cw - 4f, ch - 4f); }
+        }
+
+        string holdKey; HoldRepeat holdRun;   // 正按着的那个按钮
+        /// <summary>按住越来越快的按钮（STN-R135）：这一下该走几步。只在画的那一遍数，一帧数一次。key：字一样的几个按钮（好几个“＋”）靠它分开。</summary>
+        int HoldButton(Rect r, string label, string key = null)
+        {
+            Panel(r); GUI.Label(r, label, inkCentre);
+            key = key ?? label;
+            bool down = GUI.RepeatButton(r, GUIContent.none, GUIStyle.none);
+            if (Event.current.type == EventType.Repaint)
+            {
+                if (!down) { if (holdKey == key) holdKey = null; return 0; }
+                bool first = holdKey != key; holdKey = key;
+                return holdRun.Steps(first, Time.unscaledDeltaTime);
+            }
+            if (!down) return 0;                       // 松开的那一下：按得太短、一遍都没画到的，补一步
+            bool missed = holdKey != key; holdKey = null;
+            return missed ? 1 : 0;
+        }
+
+        /// <summary>台子上方的种类按钮（STN-R126.3 第 2 条）：蓝图试验场、产区里是载具、建筑，安保测试房间里是横版、箱庭关卡（STN-R145）。返回右边接着摆东西的位置。</summary>
+        float AsmKindButtons(float w, float y)
+        {
+            int first = AsmLevel ? (int)AssemblyKind.Level : 0; float x = Mathf.Max(276f, w * 0.5f - 108f);   // 在左边那一列右边
+            for (int k = first; k < first + 2; k++, x += 108f)
+                if (ClayButton(new Rect(x, y, 100f, 28f), k == 0 ? T("VEHICLE", "载具") : k == 1 ? T("BUILDING", "建筑") : k == 2 ? T("SIDE LEVEL", "横版关卡") : T("BOX LEVEL", "箱庭关卡"), (int)AsmKind == k)) AsmSwitch((AssemblyKind)k);
+            return x + 8f;
+        }
+
+        /// <summary>“保存”“打开存过的”一行；返回它的下沿。</summary>
+        float AsmSaveRow(float lx, float y, float bh)
+        {
+            GUI.enabled = !asmBusy;
+            if (ClayButton(new Rect(lx, y, 120f, bh), T("SAVE", "保存"), new Color(0.98f, 0.9f, 0.6f))) AsmSave(AsmKind, null);
+            GUI.enabled = true;
+            if (ClayButton(new Rect(lx + 124f, y, 120f, bh), T("open saved", "打开存过的"))) AsmOpenList();
+            return y + bh;
+        }
+
+        /// <summary>名字一行、“不拼了”一行；返回下沿。</summary>
+        float AsmNameRows(float lx, float y, float bh, float gap, bool pad)
+        {
+            GUI.Label(new Rect(lx, y + bh * 0.5f - 11f, 40f, 22f), T("name", "名字"), ink);
+            var field = new Rect(lx + 44f, y, 200f, bh); int k = (int)AsmKind;
+            AsmRename(AsmKind, GUI.TextField(field, asmNames[k], 24));
+            if (Event.current.type == EventType.MouseDown && !field.Contains(Event.current.mousePosition)) GUIUtility.keyboardControl = 0;   // 点别处：名字那一栏不再收键盘（不然走路的键进了输入法）
+            y += bh + gap;
+            if (ClayButton(new Rect(lx, y, 244f, bh), T("stop assembling", "不拼了") + (pad ? "  ○" : touchUi ? "" : "  G"))) AssemblyToggle();
+            return y + bh;
+        }
+
+        /// <summary>点在界面空着的地方（字上、按钮缝里、libraryTop 往下）不算点台面：不然手会跑过去。</summary>
+        void AsmBlockTaps(float w, float h, Rect bar, float columnEnd, float libraryTop)
+        {
+            var e = Event.current;
+            if (e.type == EventType.MouseDown && (bar.Contains(e.mousePosition) || (e.mousePosition.x < 272f && e.mousePosition.y > 130f && e.mousePosition.y < columnEnd + 6f)
+                || e.mousePosition.y > libraryTop || (asmOpenList && AsmListBox(w, h).Contains(e.mousePosition)))) asmTapOnUi = true;
+        }
 
         void AssemblyHud(float w, float h)
         {
@@ -75,17 +160,19 @@ namespace StarStaker.P0c
             }
             if (core.AsmMode == Proto.AsmWatch)
             {
+                if (AsmLevel) LevelTags(w, h);   // 旁观的人也看得到连线的标签（STN-R135）
                 var top = new Rect(w * 0.5f - 230f, 56f, 460f, 30f); Panel(top);
-                GUI.Label(top, T("watching ", "在看 ") + (core.NameOf(core.AsmOwner) ?? "#" + core.AsmOwner) + T(" assemble (", " 拼（") + core.AsmDraft.Parts.Count + T(" parts)", " 件）"), inkCentre);
+                GUI.Label(top, T("watching ", "在看 ") + (core.NameOf(core.AsmOwner) ?? "#" + core.AsmOwner) + T(" assemble (", " 拼（") + (AsmLevel ? LevelOf(core.AsmDraft).Items.Count : core.AsmDraft.Parts.Count) + T(" parts)", " 件）"), inkCentre);
                 return;
             }
+            if (AsmLevel) { LevelHud(w, h); return; }   // 关卡（P0cApp.AssemblyLevelGui.cs）
             bool pad = Pad != null;
             // 顶上：手上是什么、拼不拼得上、还缺什么、服务器说的话
             string figures = AsmFigures();
             float bw0 = Mathf.Min(660f, w - 20f);   // 画面窄时不出框
             var bar = new Rect((w - bw0) * 0.5f, 52f, bw0, 82f); Panel(bar);   // 总是三行高：下面的按钮不上下跳
             string where = T("  (hand " + asmUp.ToString("0.0#") + " m up)", "（手高 " + asmUp.ToString("0.0#") + " 米）");   // 俯视看不出高低（Unity 查看 r573）；伸出多远看得见，不写（缩小以后写几十米反而糊涂）
-            string hand = AsmFurnishing ? AsmFurnitureLine() : asmPiece >= 0 ? T("holding: ", "举着：") + AsmPieceName(asmPiece) + "  " + Mathf.RoundToInt(asmYaw) + "° / " + Mathf.RoundToInt(asmPitch) + "° / " + Mathf.RoundToInt(asmRoll) + "°   " + (asmBuried ? T("something is already there", "这里已经有一件了") : asmFits ? T("it will go where the ghost is", "会拼在半透明的那个位置") : T("too far: tap a part to bring your hand there", "离零件太远：点一下要粘的零件")) + where
+            string hand = AsmFurnishing ? AsmFurnitureLine() : asmPiece >= 0 ? T("holding: ", "举着：") + AsmPieceName(asmPiece) + "  " + Mathf.RoundToInt(asmYaw) + "° / " + Mathf.RoundToInt(asmPitch) + "° / " + Mathf.RoundToInt(asmRoll) + "°   " + (asmBuried ? T("something is already there", "这里已经有一件了") : asmFits ? (asmTarget >= 0 ? T("it will stick to a part", "会粘在零件上") : T("it will stand on the ground", "会放在地上")) : T("too far: tap a part to bring your hand there", "离零件太远：点一下要粘的零件")) + where
                 : asmLift >= 0 ? T("part picked (lit up): TAKE OFF lifts it back into your hand", "选中了一件（亮着的那件）：“拿下来”就回到手上重举") : T("pick a part from the library below; to take one off, tap it on the screen", "从下面的零件库挑一件举起来；要拿下一件，在画面上点它");
             GUI.Label(new Rect(bar.x + 10f, bar.y + 4f, bar.width - 20f, 24f), hand, ink);
             GUI.Label(new Rect(bar.x + 10f, bar.y + 30f, bar.width - 20f, 24f), AsmState(), ink);   // 用深色的字（Unity 查看 r567：small 的淡字看不清）
@@ -96,12 +183,10 @@ namespace StarStaker.P0c
             bool lab = AsmSpot(out here) && here.Lab;
             if (lab || LooseMayBuild)   // 产区里能建的人也能换（STN-R126.2）
             {
-                float kx = Mathf.Max(276f, w * 0.5f - 104f);   // 在左边那一列右边
-                if (ClayButton(new Rect(kx, bar.yMax + 4f, 100f, 28f), T("VEHICLE", "载具"), !AsmFortress)) AsmSwitch(AssemblyKind.Vehicle);
-                if (ClayButton(new Rect(kx + 108f, bar.yMax + 4f, 100f, 28f), T("BUILDING", "建筑"), AsmFortress)) AsmSwitch(AssemblyKind.Fort);
+                float kx = AsmKindButtons(w, bar.yMax + 4f);
                 if (AsmOnSite && TopPullAllowed)   // 产区里是真的大小：拼大了要退远看（滚轮之外屏幕上也有）
                 {
-                    FarNearButtons(new Rect(kx + 224f, bar.yMax + 4f, 60f, 28f));
+                    FarNearButtons(new Rect(kx, bar.yMax + 4f, 60f, 28f));
                 }
             }
 
@@ -121,12 +206,9 @@ namespace StarStaker.P0c
             }
             GUI.Label(new Rect(lx, y, 260f, 20f), T("hand (or tap the pad)", "手的位置（或者点一下台面）") + (pad ? T("  pad: right stick", "  手柄：右摇杆") : ""), ink); y += 20f;
             float m = AsmStepSize, hw = 40f;   // 一下挪多远：载具 0.25 米、建筑 1 米
-            if (ClayButton(new Rect(lx, y, hw, bh), T("out", "推远"))) AsmMoveHand(m, 0f, 0f);
-            if (ClayButton(new Rect(lx + 41f, y, hw, bh), T("in", "拉近"))) AsmMoveHand(-m, 0f, 0f);
-            if (ClayButton(new Rect(lx + 82f, y, hw, bh), T("left", "左移"))) AsmMoveHand(0f, m, 0f);
-            if (ClayButton(new Rect(lx + 123f, y, hw, bh), T("right", "右移"))) AsmMoveHand(0f, -m, 0f);
-            if (ClayButton(new Rect(lx + 164f, y, hw, bh), T("up", "举高"))) AsmMoveHand(0f, 0f, m);
-            if (ClayButton(new Rect(lx + 205f, y, hw, bh), T("down", "放低"))) AsmMoveHand(0f, 0f, -m);
+            System.Func<int, string, int> hold = (k, label) => HoldButton(new Rect(lx + 41f * k, y, hw, bh), label);   // 按住越来越快（STN-R135）
+            float outward = hold(0, T("out", "推远")) - hold(1, T("in", "拉近")), leftward = hold(2, T("left", "左移")) - hold(3, T("right", "右移")), upward = hold(4, T("up", "举高")) - hold(5, T("down", "放低"));
+            if (outward != 0f || leftward != 0f || upward != 0f) AsmMoveHand(outward * m, leftward * m, upward * m);
             y += bh + gap;
             // 机构（转动关节、伸缩、摆动）：开着时转多少、伸多少（ARC-R270）；手上不是机构时灰着
             float lo, hi; bool mech = AsmMech(out lo, out hi);
@@ -143,13 +225,9 @@ namespace StarStaker.P0c
             if (AsmHolding ? ClayButton(new Rect(lx, y, 100f, bh), asmTookOff ? T("discard", "不要了") : T("put down", "放下")) : ClayButton(new Rect(lx, y, 100f, bh), T("ONE MORE", "再来一件") + (pad ? " R3" : ""), AsmCanAgain ? ClayGo : ClayOff))
             { if (AsmHolding) AsmDrop(); else AsmAgain(); }
             if (ClayButton(new Rect(lx + 104f, y, 68f, bh), T("undo", "撤销") + (pad ? " □" : ""))) AsmUndoStep();
-            if (ClayButton(new Rect(lx + 176f, y, 68f, bh), T("clear", "清空"), new Color(1f, 0.85f, 0.8f))) AsmClear();
+            if (ClayButton(new Rect(lx + 176f, y, 68f, bh), T("clear", "清空"), ClayWarn)) AsmClear();
             y += bh + gap;
-            GUI.enabled = !asmBusy;
-            if (ClayButton(new Rect(lx, y, 120f, bh), T("SAVE", "保存"), new Color(0.98f, 0.9f, 0.6f))) AsmSave(AsmKind, null);
-            GUI.enabled = true;
-            if (ClayButton(new Rect(lx + 124f, y, 120f, bh), T("open saved", "打开存过的"))) AsmOpenList();
-            y += bh + gap;
+            y = AsmSaveRow(lx, y, bh) + gap;
             if (AsmOnSite)
             {
                 // 现场拼的建筑（STN-R126.2）：抬起整体、粘到地上
@@ -165,12 +243,9 @@ namespace StarStaker.P0c
                 GUI.enabled = true;
                 y += bh + 6f + gap;
             }
-            GUI.Label(new Rect(lx, y + bh * 0.5f - 11f, 40f, 22f), T("name", "名字"), ink);
-            asmNames[(int)AsmKind] = VehicleEditor.SafeName(GUI.TextField(new Rect(lx + 44f, y, 200f, bh), asmNames[(int)AsmKind], 24));
-            y += bh + gap;
-            if (ClayButton(new Rect(lx, y, 244f, bh), T("stop assembling", "不拼了") + (pad ? "  ○" : touchUi ? "" : "  G"))) AssemblyToggle();
+            y = AsmNameRows(lx, y, bh, gap, pad);
 
-            float columnEnd = asmColumnEnd = y + bh;
+            float columnEnd = asmColumnEnd = y;
 
             // 底部两排零件库（技能栏上面）：在左边那一列和右边功能键中间
             // 建筑的零件多，分四页（外墙、设施、武器和机关、家具），页签在零件库上面，再上面一排是用得上的几样（AsmTools）；载具只有一页
@@ -184,18 +259,16 @@ namespace StarStaker.P0c
                 for (int p = 0; p <= AsmFurniturePage; p++) if (ClayButton(new Rect(left + room * 0.5f + (p - 2) * tw, h - 294f, tw - 4f, 28f), AsmPageName(p), asmPage == p)) AsmSetPage(p);
                 AsmTools(left, room, h - 326f);
             }
+            var grid = new LibraryGrid(left, room, h - 262f, Furnishings.All.Length);
             for (int k = 0; AsmFurnishing && k < Furnishings.All.Length && !asmOpenList; k++)
-                if (ClayButton(new Rect(x0 + (k % perRow) * bw, h - 262f + (k / perRow) * 46f, bw - 4f, 42f), AsmFurnitureName(k), asmFurnKind == k ? new Color(0.98f, 0.85f, 0.45f) : Color.white)) AsmPickFurniture(k);
+                if (ClayFit(grid.Cell(k), AsmFurnitureName(k), asmFurnKind == k ? ClayPicked : Color.white)) AsmPickFurniture(k);
             for (int k = 0; k < pieces.Length && !asmOpenList; k++)   // 开着“打开存过的”时不画零件库：两样叠在一起
             {
                 if (AsmFortress && AsmPageOf(pieces[k]) != asmPage) continue;
                 var r = new Rect(x0 + (at % perRow) * bw, h - 262f + (at / perRow) * 46f, bw - 4f, 42f); at++;
-                if (ClayButton(r, AsmPieceName(k), asmPiece == k ? new Color(0.98f, 0.85f, 0.45f) : Color.white)) AsmPick(k);
+                if (ClayFit(r, AsmPieceName(k), asmPiece == k ? ClayPicked : Color.white)) AsmPick(k);
             }
-            // 点在界面空着的地方（字上、按钮缝里、零件库往下）不算点台面：不然手会跑过去
-            var e = Event.current;
-            if (e.type == EventType.MouseDown && (bar.Contains(e.mousePosition) || (e.mousePosition.x < lx + 258f && e.mousePosition.y > 130f && e.mousePosition.y < columnEnd + 6f)
-                || e.mousePosition.y > h - (AsmFortress ? 332f : 266f) || (asmOpenList && AsmListBox(w, h).Contains(e.mousePosition)))) asmTapOnUi = true;
+            AsmBlockTaps(w, h, bar, columnEnd, AsmFortress ? asmToolsTop : h - 266f);
             if (asmOpenList) AsmListPanel(w, h);   // 最后画：在左边那一列和零件库上面（Unity 查看 r569：原来被左边的按钮压着）
         }
     }

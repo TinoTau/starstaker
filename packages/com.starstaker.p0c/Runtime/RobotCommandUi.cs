@@ -363,7 +363,7 @@ namespace StarStaker.P0c
             if (!CanCommand) return;
             if (!cmdMode)
             {
-                if (!touchUi && !SquadMatch && !AnyPanelOpen && !buildPanel) GUI.Label(new Rect(Mathf.Min(w - 184f, KeysLeft(w) - 172f), h - 322f, 170f, 20f), T("drag / dbl-click: robots", "拖框、双击：选机器人"), ink);   // 小队没有机器人：不提示。让开右边那一列功能键（Unity 查看 r564：被背包键、好友键压住）；开着面板不写（STN-R123.2：和指挥室菜单叠在一起）
+                if (!touchUi && !SquadMatch && !SideView /* 横版关卡里没有机器人可选 */ && !AnyPanelOpen && !buildPanel && !Assembling && !LooseCarrying && !(TopPullAllowed && h - 302f > h * 0.5f - 80f && h - 322f < h * 0.5f)) GUI.Label(new Rect(Mathf.Min(w - 184f, KeysLeft(w) - 172f), h - 322f, 170f, 20f), T("drag / dbl-click: robots", "拖框、双击：选机器人"), ink);   // 小队没有机器人：不提示。让开右边那一列功能键（Unity 查看 r564：被背包键、好友键压住）；开着面板不写（STN-R123.2：和指挥室菜单叠在一起）；拼装时不写，矮窗口里和“拉远”“拉近”撞上也不写（Unity 第三十次查看）
                 DragBox(scale);
                 return;
             }

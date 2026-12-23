@@ -21,7 +21,7 @@ namespace StarStaker.P0c
         /// <summary>好友的昵称（头顶金色用；名单取回来时更新）。</summary>
         readonly HashSet<string> friendNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool friendsPanel, friendsLoading;
-        string frNick = "", frMsg = "", frNoteFor = "", frNote = "", frArmed = "";   // frArmed：再点一次才删、才屏蔽的那一个（"remove:昵称"）
+        string frNick = "", frMsg = "", frNoteFor = "", frNote = ""; TwoTap frArmed;   // frArmed：再点一次才删、才屏蔽的那一个（"remove:昵称"）
         Vector2 frScroll;
         string arriveNote = "";   // 飞去好友的最佳产区：落地以后写的那一句（SpaceToFriend 设）
         float frRefreshAt;
@@ -47,7 +47,7 @@ namespace StarStaker.P0c
 
         void FriendPost(string action, string nickname, string extra = "")
         {
-            frMsg = T("...", "……"); frArmed = "";
+            frMsg = T("...", "……"); frArmed.Reset();
             StartCoroutine(Http("POST", "/friends/" + action, text => { frMsg = ""; LoadFriends(); }, why => frMsg = Reason(why), "{\"nickname\":" + J(nickname) + extra + "}"));
         }
 
@@ -257,9 +257,9 @@ namespace StarStaker.P0c
         void ArmedButton(string action, string nickname, string label)
         {
             string key = action + ":" + nickname;
-            bool armed = frArmed == key;
+            bool armed = frArmed.Armed(key);
             if (!GUILayout.Button(armed ? T("again to confirm", "再点一次确认") : label, GUILayout.Width(armed ? 120f : 70f), GUILayout.Height(30))) return;
-            if (armed) FriendPost(action, nickname); else frArmed = key;
+            if (frArmed.Tap(key)) FriendPost(action, nickname);
         }
     }
 }

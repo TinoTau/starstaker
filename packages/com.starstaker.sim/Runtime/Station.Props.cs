@@ -13,8 +13,8 @@ namespace StarStaker.Sim
     // TrialBox：装备制造中心试验区边上的试验箱——领临时装备、点肉鸽等级、收藏一身（TPL-R149、R156）；也是能换装的地方（TPL-R158：连着仓库，直接拿自己的装备配装）
     // ZoneDesk：银行里单独的一个产区管理柜台（STN-R67.2“在银行，单独一个柜台，可以管理所有自己的产区”）
     // Ops：指挥室指挥席前面的两个操作台（STN-R113“pve对局和产区PvP……双船接到空间站指挥台上”）：开主动 PvE、产区 PvP、双船。Squad：公共大厅八角笼旁的战术小队报名台（STN-R113）
-    // Assembly：蓝图试验场大厅中央的拼装台（STN-R61、R85、R86）：站在它跟前举起、旋转、拼上，拼的东西摆在台子正中（Assembly.cs）
-    // BlueprintEdit、BlueprintTest：蓝图试验场两头的蓝图台（编辑）和试验台（测试）；Challenge：内部世界安保测试房间的挑战终端；Leisure：休闲街的入口（TPL-R140、R141）
+    // Assembly：蓝图试验场、内部世界安保测试房间（STN-R145）正中的拼装台（STN-R61、R85、R86）：站在它跟前举起、旋转、拼上，拼的东西摆在台子正中（Assembly.cs）
+    // BlueprintEdit、BlueprintTest：蓝图试验场两头的蓝图台（编辑）和试验台（测试）；Challenge：内部世界安保测试房间的操作台；Leisure：休闲街的入口（TPL-R140、R141）
 
     /// <summary>一件摆设：在哪一圈哪一间；中心相对房间中心的位置（Along 沿圆环、Back 朝“背墙”——背离另一个圆环的那一面）；半长、半宽、高；颜色；挡不挡人；是不是功能物件。</summary>
     public struct StationProp
@@ -77,6 +77,9 @@ namespace StarStaker.Sim
         public const string TellerName = "bank teller", AuctioneerName = "auctioneer", ZoneDeskName = "zone desk";
         /// <summary>左右对称的一对（沿圆环的方向一正一负）。</summary>
         static void Pair(Action<float> one, float along) { one(along); one(-along); }
+
+        /// <summary>房间正中的拼装台：两间房一样大、一样的位置（STN-R145）。</summary>
+        static void Pad() { Fixed(AssemblyPad.Name, StationUse.Assembly, 0f, 6f, 3f, 3f, AssemblyPad.Height, 0.40f, 0.45f, 0.55f); }
 
         static StationProp[] Build()
         {
@@ -182,9 +185,10 @@ namespace StarStaker.Sim
             Pair(a => Block("conveyor", a, 10f, 1.2f, 7f, 0.9f, 0.30f, 0.32f, 0.36f), 24f);
             Pair(a => Block("parts crates", a, -18f, 2.5f, 2f, 1.8f, 0.60f, 0.45f, 0.28f), 30f);
 
-            // ---- 内部世界安保测试房间（TPL-R140：内部世界的快速挑战）：一台挑战终端，两侧各一排看关卡的屏幕 ----
+            // ---- 内部世界安保测试房间（TPL-R140；STN-R145“一个操作台，中间是建造区，和建筑载具的建造区一样”）：正中的拼装台拼横版、箱庭关卡，房间一头一台操作台试玩自己的、挑战别人的，两侧各一排看关卡的屏幕 ----
             In(0, 2); exact = true;
-            Fixed("challenge terminal", StationUse.Challenge, 0f, 20f, 2f, 1f, 2.2f, 0.30f, 0.75f, 0.85f);
+            Fixed("level console", StationUse.Challenge, 40f, 14f, 3f, 3f, 2.6f, 0.30f, 0.75f, 0.85f);   // 和蓝图试验场的试验台一样大、一样的位置（STN-R146.2“尽量使用蓝图拼装建筑的房间的设定”）
+            Pad();
             Pair(a => Block("level screen", a, 34f, 7f, 0.6f, 5f, 0.20f, 0.45f, 0.60f), 18f);
 
             // ---- 蓝图试验场（TPL-R141“把蓝图编辑器的编辑和测试放在房间两头”）：一头是蓝图台（编辑），另一头是试验台（测试），中间空着 ----
@@ -192,7 +196,7 @@ namespace StarStaker.Sim
             Fixed("blueprint desk", StationUse.BlueprintEdit, -40f, 14f, 3f, 1.5f, 1.2f, 0.25f, 0.50f, 0.90f);
             Fixed("blueprint test rig", StationUse.BlueprintTest, 40f, 14f, 3f, 3f, 2.6f, 0.90f, 0.60f, 0.25f);
             // 拼装台（STN-R86.1“只拼在大厅中央”）：大厅正中稍往里的一块矮台子（往通道那一侧的路空着，EntryOf）；人围着它拼，拼的东西摆在台面正中。挡人：人走不进正在拼的东西里
-            Fixed(AssemblyPad.Name, StationUse.Assembly, 0f, 6f, 3f, 3f, AssemblyPad.Height, 0.40f, 0.45f, 0.55f);
+            Pad();
 
             // ---- 休闲街（TPL-R140：休闲街小游戏）：正中靠背墙一道入口，两侧是六个场所的门面（占位：只是色块，进去以后才是小游戏） ----
             In(1, 1); exact = true;

@@ -276,6 +276,7 @@ namespace StarStaker.P0c
             var bag = new Rect(x0 + 310f, y0, 250f, 530f);
             Panel(bag);
             GUI.Label(new Rect(bag.x + 14f, bag.y + 8f, 200f, 24f), T("BACKPACK", "背包"), inkBig);
+            if (ClayButton(new Rect(bag.xMax - 82f, bag.y + 7f, 68f, 28f), T("close", "关上"))) { gearOpen = false; return; }
             const float cw = 54f, ch = 54f, cg = 4f;
             int cellIndex = 0;
             Func<int, Rect> bagCell = i => new Rect(bag.x + 14f + (i % 4) * (cw + cg), bag.y + 42f + (i / 4) * (ch + cg), cw, ch);
@@ -329,7 +330,7 @@ namespace StarStaker.P0c
             var box = new Rect(x0 + 570f, y0, 410f, 530f);
             Panel(box);
             GUI.Label(new Rect(box.x + 14f, box.y + 8f, 200f, 24f), T("ITEM BOX", "仓库"), inkBig);
-            GUI.Label(new Rect(box.x + 200f, box.y + 12f, 200f, 20f), InStation ? (g.CanSwitch ? T("gear can be changed here", "这里能换装备") : T("change gear at a storage box, a forge bench or the trial box", "到储物箱、制作台或试验箱旁才能换装备")) : g.CanSwitch ? T("in the fortress", "在堡垒里") : T("not activated out here: equip inside the fortress", "野外未充能激活：回堡垒才能装备"), ink);
+            GUI.Label(new Rect(box.x + 112f, box.y + 12f, 290f, 20f), InStation ? (g.CanSwitch ? T("gear can be changed here", "这里能换装备") : T("change gear at a storage box, a forge bench or the trial box", "到储物箱、制作台或试验箱旁才能换装备")) : g.CanSwitch ? T("in the fortress", "在堡垒里") : T("not activated out here: equip inside the fortress", "野外未充能激活：回堡垒才能装备"), ink);
             int[] tabs = { (int)GearSlot.Weapon, (int)GearSlot.Helmet, (int)GearSlot.Necklace, (int)GearSlot.Armor, (int)GearSlot.Gloves, (int)GearSlot.Legs, (int)GearSlot.Shoes };
             for (int t = 0; t < tabs.Length; t++)
             {

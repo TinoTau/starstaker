@@ -95,7 +95,7 @@ namespace StarStaker.P0c
         /// 闪避是按下那一下；重击、副武器、血瓶按住就一直按着。正在往输入框里打字时字母不算。</summary>
         void ReadCombatKeys(Keyboard kb, bool commanding, bool choosing)
         {
-            bool typing = GUIUtility.keyboardControl != 0;
+            bool typing = Typing;
             for (int k = 0; k < CombatKeyCount; k++)
             {
                 bool held = (kb != null && !typing && CombatKeyControl(kb, k)) || ckMouse == k || ckTouch[k] >= 0;

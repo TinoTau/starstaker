@@ -9,29 +9,47 @@ namespace StarStaker.P0c
     public sealed partial class P0cApp
     {
         // 自己的草稿、名字：每种一份（最后一次收到的；走到试验台试、不拼了以后摆在台子上都用它）
-        readonly AssemblyDraft[] asmMine = { new AssemblyDraft(AssemblyKind.Vehicle), new AssemblyDraft(AssemblyKind.Fort) };
-        readonly string[] asmNames = { "my-vehicle", "my-building" };   // 建筑不叫 my-fortress：同名保存会换掉旧编辑器存的那一份（ARC-R337）
+        readonly AssemblyDraft[] asmMine = { new AssemblyDraft(AssemblyKind.Vehicle), new AssemblyDraft(AssemblyKind.Fort), new AssemblyDraft(AssemblyKind.Level), new AssemblyDraft(AssemblyKind.BoxLevel) };
+        static readonly string[] AsmFirstNames = { "my-vehicle", "my-building", "my-level", "my-box-level" };   // 建筑不叫 my-fortress：同名保存会换掉旧编辑器存的那一份（ARC-R337）
+        readonly string[] asmNames = (string[])AsmFirstNames.Clone();
         int asmPage;   // 建筑的零件库翻到第几页
 
-        const string AsmKindKey = "assembly_kind";
-        /// <summary>蓝图试验场的台子上拼哪一种：默认是上次拼的那一种（STN-R126.3 第 2 条），记在这台设备上。</summary>
-        static AssemblyKind AsmLabKind
+        const string AsmKindKey = "assembly_kind", AsmLevelKindKey = "assembly_level_kind";
+        /// <summary>人在拼关卡的那间房里（内部世界安保测试房间，STN-R145）。</summary>
+        bool InLevelRoom { get { return InStation && core.Entity >= 0 && AssemblyPad.InLevelRoom(core.Predicted.Pos); } }
+        /// <summary>这间房的台子上拼哪一种：默认是上次在这里拼的那一种（STN-R126.3 第 2 条），记在这台设备上。蓝图试验场是载具、建筑，安保测试房间是横版、箱庭关卡，各记各的。</summary>
+        AssemblyKind AsmLabKind
         {
-            get { return PlayerPrefs.GetInt(AsmKindKey, 0) == (int)AssemblyKind.Fort ? AssemblyKind.Fort : AssemblyKind.Vehicle; }
-            set { if (value == AsmLabKind) return; PlayerPrefs.SetInt(AsmKindKey, (int)value); PlayerPrefs.Save(); }
+            get
+            {
+                if (InLevelRoom) return PlayerPrefs.GetInt(AsmLevelKindKey, 0) == (int)AssemblyKind.BoxLevel ? AssemblyKind.BoxLevel : AssemblyKind.Level;
+                return PlayerPrefs.GetInt(AsmKindKey, 0) == (int)AssemblyKind.Fort ? AssemblyKind.Fort : AssemblyKind.Vehicle;
+            }
+            set { string key = AssemblyDraft.IsLevel(value) ? AsmLevelKindKey : AsmKindKey; if (PlayerPrefs.GetInt(key, 0) == (int)value) return; PlayerPrefs.SetInt(key, (int)value); PlayerPrefs.Save(); }
         }
 
         // 跟着 asmEd（收到新的一份时和手上的一起换），不直接看 core.AsmDraft：消息到了、这一帧还没处理的时候两边不会对不上
         bool AsmFortress { get { return asmEd != null && asmEd.Fortress; } }
-        AssemblyKind AsmKind { get { return AsmFortress ? AssemblyKind.Fort : AssemblyKind.Vehicle; } }
+        AssemblyKind AsmKind { get { return asmKindNow; } }
         /// <summary>正在拼的这一种的零件库。</summary>
         VehiclePiece[] AsmPieces { get { return AsmFortress ? VehicleEditor.FortCatalogue : VehicleEditor.Catalogue; } }
         /// <summary>手一下挪多远（拼的东西自己的米）：建筑 1 米（STN-R126.3 第 4 条）。</summary>
         float AsmStepSize { get { return AsmFortress ? 1f : 0.25f; } }
         string AsmPath { get { return AsmPathOf(AsmKind); } }
-        static string AsmPathOf(AssemblyKind kind) { return kind == AssemblyKind.Fort ? "/forts" : "/vehicles"; }
+        static string AsmPathOf(AssemblyKind kind) { return AssemblyDraft.Paths[(int)kind]; }
+        /// <summary>名字能写成什么样：关卡的可以有空格（STN-R135；两头的存的时候去掉），载具、建筑照旧。</summary>
+        static string AsmNameOf(AssemblyKind kind, string name) { return AssemblyDraft.IsLevel(kind) ? name.Replace("\n", "").Replace("\r", "").Replace("\t", " ") : VehicleEditor.SafeName(name); }
 
-        /// <summary>台子上方的“载具”“建筑”：换一种来拼（各有各的草稿，都存着）。</summary>
+        // 起的名字记在这台设备上（草稿里没有名字）：关了游戏再开，还是那个名字（Unity 第三十二次查看：变回 my-level，再传会多出一份）
+        readonly bool[] asmNameRead = new bool[AssemblyDraft.Kinds]; const string AsmNameKey = "assembly_name_";
+        void AsmNameLoad(int k) { if (asmNameRead[k]) return; asmNameRead[k] = true; asmNames[k] = PlayerPrefs.GetString(AsmNameKey + k, asmNames[k]); }
+        void AsmRename(AssemblyKind kind, string name)
+        {
+            int k = (int)kind; name = AsmNameOf(kind, name); if (name == asmNames[k]) return;
+            asmNames[k] = name; PlayerPrefs.SetString(AsmNameKey + k, name);
+        }
+
+        /// <summary>台子上方的“载具”“建筑”“横版关卡”“箱庭关卡”：换一种来拼（各有各的草稿，都存着）。</summary>
         void AsmSwitch(AssemblyKind kind)
         {
             if (kind == AsmKind) return;
@@ -43,8 +61,10 @@ namespace StarStaker.P0c
         void AsmReceived()
         {
             var d = core.AsmDraft; int k = (int)d.Kind;
+            asmKindNow = d.Kind; if (AsmLevel) LevelReceived(d); else { lv = null; lvPending = 0; }
+            if (core.AsmMode == Proto.AsmOwn) AsmNameLoad(k);
             asmEd = d.Editor(asmNames[k]);
-            asmSpec = AsmFortress ? null : asmEd.Spec(new VehicleRules());
+            asmSpec = AsmFortress || AsmLevel ? null : asmEd.Spec(new VehicleRules());
             asmFort = AsmFortress ? asmEd.FortSpec(FortRules) : null;   // 挂的关卡在不在只有服务器认得：存的时候查
             if (core.AsmMode != Proto.AsmOwn) { asmFurnKind = -1; asmListOf = AsmListNone; asmWasOwn = false; return; }
             bool onSite = AsmFortress && !core.AsmAt.Lab;
@@ -97,13 +117,18 @@ namespace StarStaker.P0c
 
         string asmMsgSeen = ""; float asmMsgUntil;
 
+        /// <summary>服务器说的话、刚做的事：写 5 秒就让开，换回“还差什么”（Unity 第二十八次查看：“没有可以撤销的”一直占着这一行）。没有是空的。</summary>
+        string AsmSaying()
+        {
+            if (asmMsg != asmMsgSeen) { asmMsgSeen = asmMsg; asmMsgUntil = Time.unscaledTime + 5f; }
+            if (asmMsg.Length > 0 && !asmBusy && Time.unscaledTime > asmMsgUntil) asmMsg = asmMsgSeen = "";
+            return asmMsg;
+        }
+
         /// <summary>第二行：服务器说的话；合规了接着做什么；还差什么。</summary>
         string AsmState()
         {
-            // 一句话写 5 秒就让开，换回“还差什么”（Unity 第二十八次查看：“没有可以撤销的”一直占着这一行）
-            if (asmMsg != asmMsgSeen) { asmMsgSeen = asmMsg; asmMsgUntil = Time.unscaledTime + 5f; }
-            if (asmMsg.Length > 0 && !asmBusy && Time.unscaledTime > asmMsgUntil) asmMsg = asmMsgSeen = "";
-            if (asmMsg.Length > 0) return asmMsg;
+            string said = AsmSaying(); if (said.Length > 0) return said;
             if (AsmOnSite) return LooseState();
             var problems = asmFort != null ? asmFort.Problems : asmSpec != null ? asmSpec.Problems : null;
             if (problems != null && problems.Count > 0) return T("still missing: ", "还差：") + AsmProblem(problems[0]);
@@ -121,7 +146,7 @@ namespace StarStaker.P0c
             {
                 int walls = 0; foreach (var p in asmEd.Parts) if (p.Class == PartClass.Wall) walls++;
                 // 连着的墙算一栋（ARC-R39）：两个数都写，免得以为少了几段
-                return asmEd.Parts.Count == 0 ? "" : T("walls ", "外墙 ") + walls + (walls > asmFort.Walls && asmFort.Walls > 0 ? T(" (" + asmFort.Walls + " joined)", " 段（连成 " + asmFort.Walls + " 栋）") : T("", " 段")) + T("   facilities ", "   设施 ") + asmFort.Facilities + T("   doors ", " 座   门 ") + asmFort.Doors
+                return asmEd.Parts.Count == 0 ? LoosePrice().TrimStart() : T("walls ", "外墙 ") + walls + (walls > asmFort.Walls && asmFort.Walls > 0 ? T(" (" + asmFort.Walls + " joined)", " 段（连成 " + asmFort.Walls + " 栋）") : T("", " 段")) + T("   facilities ", "   设施 ") + asmFort.Facilities + T("   doors ", " 座   门 ") + asmFort.Doors
                     + T("   power ", " 扇   发电 ") + asmFort.Supply.ToString("0") + T(" / needs ", "   用电 ") + asmFort.Demand.ToString("0") + T("   parts ", "   零件 ") + asmEd.Parts.Count + "/" + FortSpec.MaxParts + LoosePrice();
             }
             if (asmSpec == null || !asmSpec.Valid) return "";
@@ -176,7 +201,7 @@ namespace StarStaker.P0c
 
         // ---- 试验台 ----
 
-        /// <summary>试验台（房间另一头，TPL-R141）：试台子上最后拼的那一种。只收合规的，不合规说还差什么（STN-R126.3 第 8 条）。</summary>
+        /// <summary>试验台（房间另一头，TPL-R141）：试台子上最后拼的那一种（关卡在安保测试房间的操作台上试，P0cApp.LevelPlay.cs）。只收合规的，不合规说还差什么（STN-R126.3 第 8 条）。</summary>
         void AssemblyTestDrive() { if (AsmLabKind == AssemblyKind.Fort) AsmTryFort(); else AsmTryVehicle(); }
 
         /// <summary>试建筑：存上去、本机登记同一份，进一局没有怪的 PvE 走进去看（和旧编辑器的 TRY IN PVE 同一局）；离开回蓝图试验场。</summary>

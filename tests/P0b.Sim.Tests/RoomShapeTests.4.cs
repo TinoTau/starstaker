@@ -237,5 +237,28 @@ namespace StarStaker.Sim.Tests
             foreach (var kind in (MechKind[])Enum.GetValues(typeof(MechKind)))
                 Assert.True(LevelBlueprint.OnCurvedNow(kind), kind + " is still refused in curved rooms");
         }
+
+        // STN-R151：贴着弯方块走到墙角，绕着角过去（和平地一样按圆角算）；原来方块真的转过角度时会顶死在角上
+        [Theory]
+        [InlineData(0f)] [InlineData(10f)] [InlineData(30f)] [InlineData(45f)] [InlineData(60f)]
+        public void WalkingAlongACurvedBlockGoesRoundItsCorner(float yaw)
+        {
+            foreach (float lean in new[] { 0.35f, -0.35f })
+            {
+                var bp = BlockOnPlanet(); bp.Solids[bp.Solids.Length - 1].Yaw = yaw; int p; var s = Open(bp, out p);
+                var shape = s.Terrain.ShapeOf(2); var centre = s.Terrain.Rooms.ToRoom(new Vec3(60f, 6f, 10f)); var box = s.Terrain.BoxesIn(2)[0];
+                V3 eu, up, ev; shape.Frame(centre.Pos, out eu, out up, out ev); Vec2 from; float y;
+                shape.FromLocal(centre.Pos, 0f, new Vec2(V3.Dot(box.Eu, eu), V3.Dot(box.Eu, ev)) * -2.2f, 0f, out from, out y);
+                PutAt(s, p, new Spot(2, from, 0f)); Idle(s, p, 0.3);
+                Vec2 to; shape.Local(s.E[p].M.Pos, s.E[p].M.Y, centre.Pos, 0f, out to, out y); float a = (float)Math.Atan2(to.Z, to.X) + lean;
+                for (int k = 0; k < 75; k++)
+                {
+                    Step(s, p, (float)Math.Cos(a), (float)Math.Sin(a));
+                    float x, h, z; box.P.ToFlat(shape.World(s.E[p].M.Pos, 0f), out x, out h, out z); float dx = Math.Max(0f, Math.Abs(x) - box.HalfU), dz = Math.Max(0f, Math.Abs(z) - box.HalfV);
+                    Assert.True(dx * dx + dz * dz > 0.44f * 0.44f, yaw + ": walked into the block");
+                }
+                Assert.True(shape.GroundDist(s.E[p].M.Pos, centre.Pos) > 3f, yaw + " " + lean + ": stuck on the corner");   // 2.5 秒：早就绕过去了
+            }
+        }
     }
 }

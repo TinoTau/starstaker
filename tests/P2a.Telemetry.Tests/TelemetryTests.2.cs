@@ -200,6 +200,30 @@ namespace StarStaker.Telemetry.Tests
             }
         }
     
+        // STN-R149：自己传的关卡给土著堡垒用、收回；只有上传者能标；以前的库（没有这一列）打开就补上，原来的关卡都不给
+        [Fact]
+        public void AnUploaderCanGiveALevelToTheNativesAndTakeItBackAndOldFilesGetTheColumn()
+        {
+            string file = TempFile("levels.db"); var now = new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc); bool added; const string side = "00000000000000aa", box = "00000000000000bb";
+            using (var db = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + file))
+            {
+                db.Open();
+                using (var c = db.CreateCommand()) { c.CommandText = "CREATE TABLE levels (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, owner TEXT NOT NULL, blueprint TEXT NOT NULL, proof TEXT NOT NULL, uploaded TEXT NOT NULL); INSERT INTO levels VALUES ('" + side + "', 'old', 'side', 'guest:a', 'text', 'proof', '2026-12-13T00:00:00.0000000Z')"; c.ExecuteNonQuery(); }
+            }
+            for (int open = 0; open < 2; open++)
+                using (var store = new LevelStore(file))
+                {
+                    if (open == 0)
+                    {
+                        Assert.False(store.List()[0].Native); Assert.Empty(store.NativePool("side")); Assert.Null(store.Add(box, "new", "box", "guest:a", "text 2", "proof", now, out added));
+                        Assert.Equal("there is no such level", store.SetNative("00000000000000cc", "guest:a", true)); Assert.StartsWith("only the player who uploaded", store.SetNative(side, "guest:b", true)); Assert.Empty(store.NativePool("side"));
+                        Assert.Null(store.SetNative(side, "guest:a", true)); Assert.Null(store.SetNative(box, "guest:a", true));
+                    }
+                    Assert.Equal(new[] { side }, store.NativePool("side")); Assert.Equal(new[] { box }, store.NativePool("box"));   // 重启以后还在
+                    if (open == 1) { Assert.Null(store.SetNative(side, "guest:a", false)); Assert.Empty(store.NativePool("side")); Assert.Null(store.Delete(box, "guest:a")); Assert.Empty(store.NativePool("box")); }
+                }
+        }
+
         // STN-R51：殖民星球上哪个产区（星球 + 编号，TPL-R06）归谁——没有主人是 null；占下来以后归他；已经有主人的不换主人；一个人可以有好几个
         [Fact]
         public void ColonySlotsBelongToWhoeverTookThemFirst()

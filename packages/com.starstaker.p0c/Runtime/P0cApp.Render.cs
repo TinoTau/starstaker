@@ -87,6 +87,7 @@ namespace StarStaker.P0c
             if (core.Terrain == null || !core.Terrain.HasCommandRoom) commandZoom = 0f;
             float bodyScale = commandZoom > 0f ? Mathf.Lerp(1f, core.Terrain.CommandScale, Mathf.SmoothStep(0f, 1f, commandZoom)) : 1f;
             cam.nearClipPlane = Mathf.Lerp(0.3f, 0.05f, commandZoom);
+            if (LevelBuilding) cam.nearClipPlane = 0.05f;   // 台子上的缩小模型：凑得近
             if (BoxView && viewMode == 2) viewMode = 1;   // 从别的玩法带着第一人称进了箱庭：换成第三人称
             bool asmCam = Assembling && core.Entity >= 0;   // 在拼装台上拼着：不管哪种视角，都从人这一侧斜着看台子正中（P0cApp.Assembly.cs）
             if (CloseView && !asmCam)
@@ -137,7 +138,8 @@ namespace StarStaker.P0c
 
             cam.transform.position += HitCamShake();   // 卡肉时镜头震一下（ARC-R456）
             ArrivalShot();   // 飞到好友的最佳产区：落地的镜头（P0cApp.SpaceArrive.cs）
-            CineCamera();
+            var here = core; CineCamera();
+            if (!ReferenceEquals(core, here) || phase != Phase.Playing) return;   // 撤离的镜头播完已经离开这一局：下面的规则、房间都没了（Unity 第三十二次查看：点“离开关卡”报空引用）
             if (CloseView && viewMode == 2 && Driving && transit == null && cine == null) view.DrawCockpit(cam, CockpitPose());   // 驾驶舱的窗框（ARC-R234、R238）
             DrawCommandMarkers();
 
@@ -193,7 +195,7 @@ namespace StarStaker.P0c
                     LeapFor(id, sp, core.Unit, e.Faction);   // 在车旁跳起：一跃入舱的动画（ARC-R241）
                     float sg = GroundY(sp.x, sp.z);
                     if (sp.y > sg + 0.05f) view.DrawMarker(new Vector3(sp.x, sg, sp.z), new Color(0.15f, 0.15f, 0.18f), radius * 1.6f); // 离地时在地面画影子，俯视时好判断高度
-                    if (viewMode == 2 && CloseView) continue; // 第一人称不画自己的身体
+                    if ((viewMode == 2 && CloseView) || LevelBuilding) continue; // 第一人称不画自己的身体；拼关卡时人站在镜头和模型之间，也不画
                     view.DrawOccluded(sp, e.Faction, radius); // 自己被掩体挡住时的提示（ARN-31）
                     var sw = core.Rules.Weapons[core.Rules.UnitDefAt(e.Unit).Weapon];
                     int shz = core.Rules.TickHz;
@@ -346,7 +348,7 @@ namespace StarStaker.P0c
                         if (core.GetRemote(e.B, clockMs, out dead) && dead.Kind == EntityKind.Player) Feed(Name(e.A) + " killed " + Name(e.B));
                         break;
                     }
-                    case MatchEventType.RoundStart: Feed("round " + e.A + " started"); break;
+                    case MatchEventType.RoundStart: if (!InStation || InStationCage) Feed(T("round " + e.A + " started", "第 " + e.A + " 回合开始")); break;   // 空间站里只有在笼子里的人才提示（Unity 第三十一次查看）
                     // ---- PvE 对局（占位文字）----
                     case MatchEventType.PvePhase:
                         if (e.A == (int)PvePhase.Boss) Feed("THE CHIEF HAS ARRIVED: kill it before the match ends");
@@ -363,6 +365,7 @@ namespace StarStaker.P0c
                         break;
                     case MatchEventType.InnerCleared:   // 每个人第一次到终点各一条；第一个到的那一下关卡通关，之后照常玩（ARC-R188）
                         if (e.A == core.Entity) innerMyTime = e.V;   // 自己的通关用时（服务器算的）：顶部的用时停在这里
+                        if (e.A == core.Entity && LevelTryGoal() != null) break;   // 自己的关卡试玩：顶上“离开关卡”那一条一直写着，不再弹一遍
                         Feed(e.C == 1 ? (e.A == core.Entity ? T("you reached the goal: level cleared", "你到达终点：通关") : T(Name(e.A) + " reached the goal: level cleared", Name(e.A) + " 到达终点：通关"))
                                       : (e.A == core.Entity ? T("you reached the goal too", "你也到达了终点") : T(Name(e.A) + " reached the goal too", Name(e.A) + " 也到达了终点")));
                         break;

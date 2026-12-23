@@ -73,6 +73,13 @@ namespace StarStaker.Sim
             ring = -1; return false;
         }
 
+        /// <summary>两点在同一间房里（有一点在通道里就不算）。</summary>
+        public static bool SameRoom(Vec2 a, Vec2 b)
+        {
+            int r1, k1, r2, k2;
+            return RoomAt(a, out r1, out k1) && RoomAt(b, out r2, out k2) && r1 == r2 && k1 == k2;
+        }
+
         /// <summary>轴向位置 z（格子）在不在两圈之间的那一段里。</summary>
         public static bool InGap(int z)
         {

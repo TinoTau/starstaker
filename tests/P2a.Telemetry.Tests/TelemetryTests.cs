@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.IO;
 using System.Text;
 using StarStaker.Sim;
@@ -344,6 +345,11 @@ namespace StarStaker.Telemetry.Tests
                 var need = ZoneRepair.Need(layout, health, rules);
                 int total = 0; for (int m = 0; m < mats; m++) { int n = (int)Math.Ceiling(need[m] - 1e-4f); if (n > 0) { zones.SeedOrder(market, m, n, 10); total += n; } }
                 Assert.True(total > 1);
+                // 只看不押（STN-R135）：给的是一份抄件，改它不动仓库；对局押着的时候照样看得到
+                zones.AddMaterials(landlord, new int[mats].Select((_, m) => m == 0 ? 3 : 0).ToArray());
+                var seen = zones.Stock(landlord); Assert.Equal(3, seen[0]); Assert.Equal(mats, seen.Length); seen[0] = 99;
+                var match = new object(); Assert.NotNull(zones.HoldWarehouse(landlord, match)); Assert.Equal(3, zones.Stock(landlord)[0]); WarehouseLocks.Release(landlord, match);
+                zones.Change(landlord, z => { z.Materials[0] = 0; return true; });
                 // 仓库是空的、也没钱：修不动
                 zones.Change(landlord, z => zones.Repair(z));
                 Assert.NotEqual("", zones.Get(landlord).Health);
@@ -374,7 +380,10 @@ namespace StarStaker.Telemetry.Tests
                 Assert.Single(store.ListOf("guest:a")); Assert.Null(store.Blueprint("00000000000000a1")); Assert.Equal("two", store.Blueprint("00000000000000a2"));
                 Assert.Null(store.Add("00000000000000b1", "my-fortress", "guest:b", "theirs", DateTime.UtcNow, out added));   // 别人的同名不受影响
                 Assert.NotNull(store.Delete("00000000000000a2", "guest:b"));   // 不是你的：删不了
+                store.SetDraft("guest:a", "on the pad", DateTime.UtcNow);
                 Assert.Null(store.Delete("00000000000000a2", "guest:a"));
+                Assert.Equal("on the pad", store.Draft("guest:a"));   // 删的只是存着的那一份：拼装台上正拼着的还在（r615）
+                Assert.NotNull(store.Delete("00000000000000a2", "guest:a"));   // 已经没有了：说一声，不算删成
                 Assert.Empty(store.ListOf("guest:a")); Assert.Single(store.ListOf("guest:b"));
             }
         }

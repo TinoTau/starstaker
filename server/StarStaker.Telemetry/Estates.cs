@@ -133,6 +133,9 @@ namespace StarStaker.Telemetry
             lock (gate) return WarehouseLocks.Hold(player, match) ? (int[])Read(player, default(ZoneId)).Materials.Clone() : null;
         }
 
+        /// <summary>这个人仓库里此刻每种素材有几份（只看，不押）。</summary>
+        public int[] Stock(string player) { CheckKey(player); lock (gate) return (int[])Read(player, default(ZoneId)).Materials.Clone(); }
+
         static void Fill(Estate z, ColonyZone c) { z.Slot = c.Slot; z.Landform = c.Landform; z.Seed = c.Seed; z.Layout = c.Layout; z.Health = c.Health; z.AutoRepair = c.AutoRepair; z.Name = c.Name; z.BuiltAt = c.BuiltAt; z.Power = c.Power; }
 
         /// <summary>

@@ -16,6 +16,7 @@ namespace StarStaker.Sim
             if (a == b) return "a part cannot read itself";
             if (!IsSource(a.Kind)) return a.Kind + " gives no on/off to read";
             if (!TakesInputs(b.Kind)) return b.Kind + " is not controlled by anything";
+            if (!Takes(b)) return "a wall that blasts break is not wired";
             if (a.Kind == EditKind.Key && b.Kind != EditKind.Door) return "a key only opens doors";
             if (b.Inputs.Contains(from)) return null;
             if (Reads(a, to, 0)) return "that would make a loop";
@@ -27,7 +28,7 @@ namespace StarStaker.Sim
 
         /// <summary>
         /// 联动的标签（ARC-R130：“连线画法用颜色+数字标签来辨识，选中对应开关或机关时才显示”）：每一件被别的东西读着的触发器有一个编号，
-        /// 按摆放的先后从 1 起排；颜色跟着编号走。读它的那些件标同一个编号。没有被读着的触发器没有编号。
+        /// 从 1 起排（横版从左到右，箱庭按摆放的先后，CountOrder）；颜色跟着编号走。读它的那些件标同一个编号。没有被读着的触发器没有编号。
         /// </summary>
         public const float RoomStep = 1f, RoomMinHalf = 2f;   // 占位：房间一次放大、缩小多少（半宽），最小多大
 
@@ -42,24 +43,26 @@ namespace StarStaker.Sim
         {
             var it = Find(id); if (it == null || !IsArea(it.Kind)) return;
             float max = Size * 0.5f, d = steps * RoomStep;
+            Carry(it, () => {
             if (axis == 0) it.HalfX = Math.Min(max, Math.Max(RoomMinHalf, it.HalfX + d));
             else if (axis == 1) it.HalfY = Math.Min(max, Math.Max(RoomMinHalf, it.HalfY + d));
             else if (axis == 2 && !Side) it.HalfZ = Math.Min(max, Math.Max(RoomMinHalf, it.HalfZ + d));
             it.Piece = -1; Repiece(it);
+            });
         }
 
         /// <summary>把房间的地板换成下一种：平的 → 星球 → 壳 → 平的（ARC-R144、R153）。横版关卡里的房间只有平的。</summary>
         public void NextFloor(int id)
         {
             var it = Find(id); if (it == null || it.Kind != EditKind.Room || Side) return;
-            it.Floor = (RoomFloor)(((int)it.Floor + 1) % RoomFloors.Names.Length);
+            Carry(it, () => { it.Floor = (RoomFloor)(((int)it.Floor + 1) % RoomFloors.Names.Length); it.Piece = -1; Repiece(it); });
         }
 
         /// <summary>房间自己的名字：room-编号（从 1 起）。</summary>
         public static string RoomName(int room) { return room >= 0 ? "room-" + (room + 1) : "outside"; }
 
         /// <summary>
-        /// 连接开关在提示里的名字（ARC-R147：“room-1_1 是指第一个房间的第一个连接开关”）：room-房间编号_它是这个房间里第几个连接开关，都从 1 起，按摆放的先后数。
+        /// 连接开关在提示里的名字（ARC-R147：“room-1_1 是指第一个房间的第一个连接开关”）：room-房间编号_它是这个房间里第几个连接开关，都从 1 起；横版从左到右数，箱庭按摆放的先后（CountOrder）。
         /// 连接开关 = 被别的东西读着的触发器。不在任何房间里的叫 outside_N。
         /// 提示写在数字标签旁边（ARC-R151：“开关的名字加为 to，受控机关的名字加 from”）：开关这一头写 “to 开关的名字”，受它控制的机关那一头写 “from 开关的名字”——两头是同一个名字，对得上。
         /// </summary>
@@ -68,7 +71,7 @@ namespace StarStaker.Sim
             var read = new HashSet<int>();
             foreach (var it in Items) foreach (int src in it.Inputs) read.Add(src);
             var count = new Dictionary<int, int>(); var names = new Dictionary<int, string>();
-            foreach (var it in Items)
+            foreach (var it in CountOrder())
             {
                 if (!read.Contains(it.Id)) continue;
                 int room = RoomOf(it), n;
@@ -82,7 +85,7 @@ namespace StarStaker.Sim
         public int RoomOf(EditItem it)
         {
             if (it.Kind == EditKind.Room) return -1;
-            return LevelBlueprint.RoomAt(RoomList(), new Vec3(it.Pos.X, it.CentreY, it.Pos.Z));   // 与蓝图、对局同一条（星球房间是一个球，ARC-R168）
+            return LevelBlueprint.RoomAt(RoomList(), Middle(it));   // 与蓝图、对局同一条（星球房间是一个球，ARC-R168）
         }
 
         /// <summary>
@@ -117,7 +120,7 @@ namespace StarStaker.Sim
             var read = new HashSet<int>();
             foreach (var it in Items) foreach (int src in it.Inputs) read.Add(src);
             var numbers = new Dictionary<int, int>();
-            foreach (var it in Items) if (read.Contains(it.Id)) numbers[it.Id] = numbers.Count + 1;
+            foreach (var it in CountOrder()) if (read.Contains(it.Id)) numbers[it.Id] = numbers.Count + 1;
             return numbers;
         }
 
@@ -141,7 +144,7 @@ namespace StarStaker.Sim
             {
                 int ra = table.RoomOfPoint(ca);
                 if (table.RoomOfPoint(cb) != ra) return false;
-                if (!table.LevelSpace(ra)) d = table.ToAnchor(ca, cb);
+                if (!table.LevelSpace(ra)) d = GroundPatch.Into(table.ToAnchor(ca, cb), a.Yaw);
             }
             float[] ha = Halves(a), hb = Halves(b);
             return Math.Abs(d.X) <= ha[0] + hb[0] + SnapDist && Math.Abs(d.Y) <= ha[1] + hb[1] + SnapDist && Math.Abs(d.Z) <= ha[2] + hb[2] + SnapDist;
@@ -176,7 +179,7 @@ namespace StarStaker.Sim
         }
 
         /// <summary>取到毫米：球面上的偏移是换算出来的，读回来再写出去末几位会差一点；取整之后蓝图写出来一字不差。</summary>
-        static Vec3 Mm(Vec3 v) { return new Vec3((float)Math.Round(v.X, 3), (float)Math.Round(v.Y, 3), (float)Math.Round(v.Z, 3)); }
+        static Vec3 Mm(Vec3 v) { return new Vec3((float)Math.Round(v.X, 3) + 0f, (float)Math.Round(v.Y, 3) + 0f, (float)Math.Round(v.Z, 3) + 0f); }   // + 0：-0 写成 0
 
         /// <summary>一片水变成蓝图时读哪些线：这一片里每一块连的线合在一起（谁连了线都算这一片的）。</summary>
         List<int> InputsOf(EditItem it, Dictionary<int, List<EditItem>> waterOf)

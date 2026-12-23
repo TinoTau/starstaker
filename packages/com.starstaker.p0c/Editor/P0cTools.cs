@@ -196,6 +196,14 @@ namespace StarStaker.P0c.EditorTools
             Build(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64, "Builds/P0c-Win/StarStakerArena.exe");
         }
 
+        /// <summary>只把构建目标切回网页，不打包（打过 Windows 版以后用；STN-R147）。真的打网页版会覆盖 Builds/P0c-Web。</summary>
+        [MenuItem("StarStaker/Build/Switch the build target to Web (no build)", false, 22)]
+        public static void SwitchToWeb()
+        {
+            if (EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.WebGL, BuildTarget.WebGL)) Debug.Log("[P0c] build target is now " + EditorUserBuildSettings.activeBuildTarget + " (nothing was built)");
+            else Debug.LogError("[P0c] cannot switch to WebGL: install the module in Unity Hub.");
+        }
+
         static void Build(BuildTargetGroup group, BuildTarget target, string path)
         {
             if (!EditorUserBuildSettings.SwitchActiveBuildTarget(group, target))
