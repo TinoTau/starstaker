@@ -76,6 +76,8 @@ namespace StarStaker.Sim.Net
         public readonly System.Collections.Generic.Dictionary<int, string> Names = new System.Collections.Generic.Dictionary<int, string>();
         /// <summary>服务器发来、界面还没取走的好友提示（SNotice，STN-R63）：种类（Proto.Notice*）、说的是谁。界面取走后清掉。</summary>
         public readonly System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<byte, string>> Notices = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<byte, string>>();
+        /// <summary>服务器推来、界面还没取走的聊天（SChat，STN-R170）。界面取走后清掉。</summary>
+        public readonly System.Collections.Generic.List<ChatWords> Chats = new System.Collections.Generic.List<ChatWords>();
         /// <summary>这个实体的昵称；不是登录的玩家是 null。</summary>
         public string NameOf(int entity) { string n; return Names.TryGetValue(entity, out n) ? n : null; }
         /// <summary>这一局装备表里第 item 件的文本（地上的装备、事件里的装备都是序号）：清单上的两端都有；清单之外的要等服务器发来定义（SGearDef），还没到返回 null。</summary>
@@ -97,6 +99,8 @@ namespace StarStaker.Sim.Net
         public int ServerTick, RoundIndex, RoundTicksLeft, TerrainTicksLeft;
         /// <summary>内部关卡（快照里带的，ARC-R190、R201）：全队开到的检查点（-1 起点）、按下停止按钮的人（-1 还没有）。中途进来的人也一样知道。</summary>
         public int InnerCheckpoint = -1, InnerClearedBy = -1;
+        /// <summary>按下停止按钮的是不是我、是谁（昵称）。看着他按下的那一刻记住：他走了以后名字就不在昵称表里了，席位还可能换了人。中途进来的人没看到那一刻，不知道是谁（null）。</summary>
+        public bool InnerClearedByMe; public string InnerClearedName; bool innerSawRunning;
         public bool InnerCoverUp;   // 停止按钮的保护罩还在（终点区里有守卫，ARC-R206）
         /// <summary>从外面闯进内部世界（ARC-R210、R212、R214）：正在入口旁边倒计时、或此刻在里面的人——实体、饼图几成、在哪一栋里面（-1 不在）。画饼图和半透明的身体用。</summary>
         public int[] InfEntity = new int[0]; public float[] InfProgress = new float[0]; public int[] InfBuilding = new int[0];

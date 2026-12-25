@@ -132,7 +132,7 @@ namespace StarStaker.Sim.Tests
         /// </summary>
         static LevelBlueprint CurvedRooms(string onPlanet = null, float y = 6f, float z = 10f)
         {
-            var bp = Levels.CurvedRoomsTest();
+            var bp = TestLevels.CurvedRoomsTest();
             if (onPlanet == null) return bp;
             var ed = LevelEditor.FromBlueprint(bp);
             int k = 0; while (LevelEditor.Catalogue[k].Name != onPlanet) k++;

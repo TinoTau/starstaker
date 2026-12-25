@@ -257,20 +257,6 @@ namespace StarStaker.P0c
         }
 
         /// <summary>
-        /// 编辑器里画一件家具（ARC-R446）：room 是那座设施的外形，位置是它自己的坐标；与对局里画摆设是同一种画法（半边长乘屋里的比例）。
-        /// mark：0 平常，1 选中的（亮一些），2 拿在手上还没摆下的（偏绿）。
-        /// </summary>
-        public void DrawFurnishing(StarStaker.Sim.Solid room, Furnishing f, float scale, int mark)
-        {
-            var q = Dressed(Furnishings.Prop(f));
-            var rot = Quaternion.LookRotation(new Vector3(room.AxisZ.X, room.AxisZ.Y, room.AxisZ.Z), new Vector3(room.AxisY.X, room.AxisY.Y, room.AxisY.Z));
-            float px = room.Centre.X + room.AxisX.X * q.X + room.AxisZ.X * q.Z, pz = room.Centre.Z + room.AxisX.Z * q.X + room.AxisZ.Z * q.Z, h = q.HalfY * scale;
-            var c = new Color(q.R, q.G, q.B);
-            if (mark == 1) c = Color.Lerp(c, Color.white, 0.45f); else if (mark == 2) c = Color.Lerp(c, new Color(0.4f, 1f, 0.5f), 0.5f);
-            DrawRaw(box, lit, Matrix4x4.TRS(new Vector3(px, room.Centre.Y - room.Half.Y + 0.06f + h, pz), rot, new Vector3(q.HalfX * 2f * scale, h * 2f, q.HalfZ * 2f * scale)), c);
-        }
-
-        /// <summary>
         /// 每件还在的浮空组件头上一条耐久条（ARC-R416“浮空组件的耐久应该能被看到”；与单位头顶的护盾条同一个画法，己方绿、敌方红）。
         /// float01 是快照里带的每件剩几成；没有（闲逛、没有对局）不画。
         /// </summary>

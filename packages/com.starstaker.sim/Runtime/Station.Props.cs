@@ -7,14 +7,14 @@ using System.Collections.Generic;
 namespace StarStaker.Sim
 {
     /// <summary>走到功能物件跟前能做什么。只有 Ship（上运输船离站，STN-R06）现在接了；银行、拍卖行到后面几步接；其余先没有功能。</summary>
-    public enum StationUse : byte { None = 0, Ship = 1, Bank = 2, Auction = 3, StarMap = 4, RobotWorks = 6, Storage = 7, RobotBox = 8, PodBay = 9, BlueprintEdit = 10, BlueprintTest = 11, Challenge = 12, Leisure = 13, WeaponBench = 14, NecklaceBench = 15, GearBench = 16, TrialBox = 17, ZoneDesk = 18, Assembly = 19, Ops = 20, Squad = 21 }
+    public enum StationUse : byte { None = 0, Ship = 1, Bank = 2, Auction = 3, StarMap = 4, RobotWorks = 6, Storage = 7, RobotBox = 8, PodBay = 9, BlueprintTest = 11, Challenge = 12, Leisure = 13, WeaponBench = 14, NecklaceBench = 15, GearBench = 16, TrialBox = 17, ZoneDesk = 18, Assembly = 19, Ops = 20, Squad = 21 }
     // Storage：公共大厅的储物箱，站在旁边才能换装备（STN-R25；只管换装备，TPL-R136）。RobotBox：机器人制造中心里的制造箱，造好的机器人放在里面；PodBay：旁边一只空的运兵舱，编组用（TPL-R136、R137）
     // WeaponBench、NecklaceBench、GearBench：装备制造中心制作区的三张台子——主武器台、项链台、装备台（TPL-R147）；站在哪一张跟前造哪一类，也能在那里换装（“做完以后选择直接穿上”）；存取仓库不行，只在储物箱（TPL-R158）
     // TrialBox：装备制造中心试验区边上的试验箱——领临时装备、点肉鸽等级、收藏一身（TPL-R149、R156）；也是能换装的地方（TPL-R158：连着仓库，直接拿自己的装备配装）
     // ZoneDesk：银行里单独的一个产区管理柜台（STN-R67.2“在银行，单独一个柜台，可以管理所有自己的产区”）
     // Ops：指挥室指挥席前面的两个操作台（STN-R113“pve对局和产区PvP……双船接到空间站指挥台上”）：开主动 PvE、产区 PvP、双船。Squad：公共大厅八角笼旁的战术小队报名台（STN-R113）
     // Assembly：蓝图试验场、内部世界安保测试房间（STN-R145）正中的拼装台（STN-R61、R85、R86）：站在它跟前举起、旋转、拼上，拼的东西摆在台子正中（Assembly.cs）
-    // BlueprintEdit、BlueprintTest：蓝图试验场两头的蓝图台（编辑）和试验台（测试）；Challenge：内部世界安保测试房间的操作台；Leisure：休闲街的入口（TPL-R140、R141）
+    // BlueprintTest：蓝图试验场一头的试验台（10 号原来是蓝图台，旧编辑器删掉时一起拿走了，STN-R156）；Challenge：内部世界安保测试房间的操作台；Leisure：休闲街的入口（TPL-R140、R141）
 
     /// <summary>一件摆设：在哪一圈哪一间；中心相对房间中心的位置（Along 沿圆环、Back 朝“背墙”——背离另一个圆环的那一面）；半长、半宽、高；颜色；挡不挡人；是不是功能物件。</summary>
     public struct StationProp
@@ -191,9 +191,8 @@ namespace StarStaker.Sim
             Pad();
             Pair(a => Block("level screen", a, 34f, 7f, 0.6f, 5f, 0.20f, 0.45f, 0.60f), 18f);
 
-            // ---- 蓝图试验场（TPL-R141“把蓝图编辑器的编辑和测试放在房间两头”）：一头是蓝图台（编辑），另一头是试验台（测试），中间空着 ----
+            // ---- 蓝图试验场（TPL-R141；STN-R156）：正中的拼装台拼载具、建筑，一头是试验台 ----
             In(0, 3); exact = true;
-            Fixed("blueprint desk", StationUse.BlueprintEdit, -40f, 14f, 3f, 1.5f, 1.2f, 0.25f, 0.50f, 0.90f);
             Fixed("blueprint test rig", StationUse.BlueprintTest, 40f, 14f, 3f, 3f, 2.6f, 0.90f, 0.60f, 0.25f);
             // 拼装台（STN-R86.1“只拼在大厅中央”）：大厅正中稍往里的一块矮台子（往通道那一侧的路空着，EntryOf）；人围着它拼，拼的东西摆在台面正中。挡人：人走不进正在拼的东西里
             Pad();

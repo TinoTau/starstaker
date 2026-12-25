@@ -68,7 +68,7 @@ namespace StarStaker.P0c
                 if (levelPick != null && GUILayout.Button(T("CHALLENGE THE PICKED LEVEL", "挑战选中的这一关"), GUILayout.Height(40)))
                 {
                     string pick = levelPick;
-                    panelDo = () => { CloseStationPanel(); LeaveStationQuietly(); stationRoom = StationRoomKind.Security.ToString(); joinMsg = ""; innerEntry = InnerEntry.HiddenDoor; StartCoroutine(JoinLevel(pick)); };
+                    panelDo = () => ChallengeLevel(pick);   // P0cApp.LevelChallenge.cs
                 }
                 if (levelPick == null) GUILayout.Label(T("pick a level below", "在下面挑一关"), small);
                 LevelList();

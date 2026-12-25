@@ -61,14 +61,15 @@ namespace StarStaker.P0c
         void AsmReceived()
         {
             var d = core.AsmDraft; int k = (int)d.Kind;
-            asmKindNow = d.Kind; if (AsmLevel) LevelReceived(d); else { lv = null; lvPending = 0; }
+            if (core.AsmMode != Proto.AsmNone || !AsmLevel) asmKindNow = d.Kind;   // 不拼了、去试玩：服务器没有给哪一份（空的，写着载具），拼关卡的还记得是关卡，撤销不清（Unity 第四十二次查看）
+            if (AsmLevel) LevelReceived(d); else { lv = null; lvPending = 0; }
             if (core.AsmMode == Proto.AsmOwn) AsmNameLoad(k);
             asmEd = d.Editor(asmNames[k]);
             asmSpec = AsmFortress || AsmLevel ? null : asmEd.Spec(new VehicleRules());
             asmFort = AsmFortress ? asmEd.FortSpec(FortRules) : null;   // 挂的关卡在不在只有服务器认得：存的时候查
             if (core.AsmMode != Proto.AsmOwn) { asmFurnKind = -1; asmListOf = AsmListNone; asmWasOwn = false; return; }
             bool onSite = AsmFortress && !core.AsmAt.Lab;
-            if (!onSite) asmMine[k] = d;   // 现场拼的那一座不是自己存着的草稿：台子上摆的、试验台试的还是原来那份
+            if (!onSite) { asmMine[k] = d; asmGot[k] = true; }   // 现场拼的那一座不是自己存着的草稿：台子上摆的、试验台试的还是原来那份
             AsmFurnitureReceived();
             if (!core.AsmAt.Lab && LooseMayBuild) PlayerPrefs.SetInt(LooseKindKey, k);   // 产区里上次拼的是哪一种（P0cApp.Loose.cs）
             if (onSite && !asmWasOwn) AsmHandStart();   // 接着拼一座大的：手按离它正中多远伸，不是固定的脚前
@@ -76,6 +77,23 @@ namespace StarStaker.P0c
             if (asmOwnKind == k) return;
             asmOwnKind = k; asmPiece = -1; asmUndo.Clear(); asmAgain = false; asmPage = 0; asmListOf = AsmListNone; asmShow = AsmShowParts; asmFurnKind = asmFurnSel = -1; asmFurnAgain = false; AsmHandStart();
             if (core.AsmAt.Lab) AsmLabKind = d.Kind;
+        }
+        // 自己上次拼的：走进那间房时先向服务器要一次（每种一次），不用先打开拼装台——原来没打开过时台子是空的，试验台说“还没有零件”（Unity 第四十三次查看）
+        readonly bool[] asmGot = new bool[AssemblyDraft.Kinds]; readonly float[] asmGetAt = new float[AssemblyDraft.Kinds]; const float AsmGetAgainSec = 15f;
+        void AsmFetchMine()
+        {
+            bool levels = InLevelRoom;
+            for (int i = 0; i < AssemblyDraft.Kinds; i++)
+            {
+                int k = i; if (asmGot[k] || AssemblyDraft.IsLevel((AssemblyKind)k) != levels || Time.unscaledTime < asmGetAt[k]) continue;
+                asmGetAt[k] = Time.unscaledTime + AsmGetAgainSec;   // 没取到的隔一会儿再要
+                StartCoroutine(Http("GET", AsmPathOf((AssemblyKind)k) + "/draft", text =>
+                {
+                    if (asmGot[k]) return;   // 等的时候已经打开拼装台收到了
+                    asmGot[k] = true; AsmNameLoad(k); var d = new AssemblyDraft((AssemblyKind)k);
+                    if (text.Length > 0 && d.Set(text) == null) asmMine[k] = d;
+                }, why => { }));
+            }
         }
         int asmOwnKind; bool asmWasOwn;   // 上一次收到时是不是自己在拼
         /// <summary>要存、要试的是哪一份：正在拼的就是它（现场拼的也是），不然是自己上次拼的那一份。</summary>
@@ -204,7 +222,19 @@ namespace StarStaker.P0c
         /// <summary>试验台（房间另一头，TPL-R141）：试台子上最后拼的那一种（关卡在安保测试房间的操作台上试，P0cApp.LevelPlay.cs）。只收合规的，不合规说还差什么（STN-R126.3 第 8 条）。</summary>
         void AssemblyTestDrive() { if (AsmLabKind == AssemblyKind.Fort) AsmTryFort(); else AsmTryVehicle(); }
 
-        /// <summary>试建筑：存上去、本机登记同一份，进一局没有怪的 PvE 走进去看（和旧编辑器的 TRY IN PVE 同一局）；离开回蓝图试验场。</summary>
+        static MatchRuleSet fortRules;        // 验证堡垒用的规则集（PvE 的，与服务器收上传时同一个）
+        static MatchRuleSet FortRules { get { if (fortRules == null) fortRules = MatchRuleSet.Create("pve-zone"); return fortRules; } }
+        static int FortTryCase { get { int k = System.Array.IndexOf(PveTestCases.Names, "free vehicles, no monsters"); if (k < 0) throw new System.InvalidOperationException("the PvE test case 'free vehicles, no monsters' is gone"); return k; } }   // 试堡垒用大厅里的哪一种测试情况
+
+        /// <summary>试编号是 id 的那座堡垒的那一局（拼装台的试验台也用它）。</summary>
+        static string FortTryQuery(string id)
+        {
+            string q = "?mode=pve&fort=" + id + "&bots=0";
+            foreach (string s in PveTestCases.Sets[FortTryCase].Split(' ')) if (s.Length > 0) q += "&set=" + System.Uri.EscapeDataString(s);
+            return q;
+        }
+
+        /// <summary>试建筑：存上去、本机登记同一份，进一局没有怪的 PvE 走进去看；离开回蓝图试验场。</summary>
         void AsmTryFort()
         {
             var bp = AsmBlueprint(AssemblyKind.Fort);
@@ -213,7 +243,7 @@ namespace StarStaker.P0c
             AsmSave(AssemblyKind.Fort, id =>
             {
                 Forts.Register(bp, FortRules);
-                LeaveStationQuietly(); stationRoom = StationRoomKind.Blueprint.ToString(); driveBack = false;
+                LeaveStationQuietly(); stationRoom = StationRoomKind.Blueprint.ToString();
                 ConnectTo(FortTryQuery(id), false);
             });
         }
@@ -230,7 +260,7 @@ namespace StarStaker.P0c
                 // 本机登记同一份（服务器按编号取出存的那一份、照同一个函数登记，名字由内容算，两边一样）。原来拿这个名字去比编号：
                 // 自从编号每次随机给（TPL-R60）就永远对不上，悄悄地不开（Unity 查看 r567：试验台按 G 没反应；旧编辑器的试开也是这样）
                 Vehicles.Register(draft.Editor(name).ToBlueprint(), new VehicleRules());
-                LeaveStationQuietly(); stationRoom = StationRoomKind.Blueprint.ToString(); driveBack = false; asmTesting = true;
+                LeaveStationQuietly(); stationRoom = StationRoomKind.Blueprint.ToString(); asmTesting = true;
                 ConnectTo("?mode=vehicleyard&vehicle=" + id + "&bots=0", false);
             });
         }

@@ -27,7 +27,6 @@ namespace StarStaker.P0c
         VehicleSpec asmSpec; FortSpec asmFort;   // 台子上那一份合不合规：拼载具时是 asmSpec，拼建筑时是 asmFort，另一个是 null
         bool asmHeldSent; BlueprintPart asmHeldWas; float asmHoldAt;       // 发给旁观的人的“手上拿着的”：变了才发，最快 0.15 秒一次
         string asmMsg = "", asmSavedId; bool asmBusy;
-        bool lastBlueprintWasAssembly;           // 试验台试的是哪一份：最后一次碰的是拼装台（是），还是蓝图台的编辑器（否）
         readonly byte[] asmBuf = new byte[Proto.MaxMessage];
 
         bool Assembling { get { return core != null && core.Rules != null && AssemblyPad.Possible(core.Rules) && core.AsmMode == Proto.AsmOwn; } }
@@ -58,7 +57,7 @@ namespace StarStaker.P0c
 
         void AsmBegin(AssemblyKind kind)
         {
-            asmMsg = ""; if (InStation && !AssemblyDraft.IsLevel(kind)) lastBlueprintWasAssembly = true;
+            asmMsg = "";
             AsmHandStart();
             NetSend(asmBuf, core.WriteAsmOpen(asmBuf, kind));
         }
@@ -84,6 +83,7 @@ namespace StarStaker.P0c
             var origin = new Vector3(spot.Centre.X, spot.Top, spot.Centre.Z);
             if (core.AsmMode == Proto.AsmNone)
             {
+                if (spot.Lab && core.Entity >= 0 && spot.Watches(core.Predicted.Pos)) AsmFetchMine();
                 // 自己没在拼、也没人可看：在蓝图试验场里时台子上摆着自己上次拼的（Unity 查看 r567：松手以后台子是空的）。车间门口不摆（那里是真的场地）
                 if (AssemblyDraft.IsLevel(AsmLabKind))
                 {
@@ -279,16 +279,16 @@ namespace StarStaker.P0c
             AsmRename(kind, name); asmMsg = AsmOnSite ? T("paid from your warehouse; undo gives it back", "素材从你的仓库扣了；“撤销”就退回") : "";
             lvOpened = true; NetSend(asmBuf, core.WriteAsmSet(asmBuf, text)); LevelDrop();
         }
-        // 内置的关卡：列在自己存过的后面，打开了照着改（旧编辑器里也有这几张）
+        // 内置的关卡：列在自己存过的后面，打开了照着改
         const string LevelSample = "sample:";
-        static readonly System.Func<LevelBlueprint>[] SideSamples = { Levels.SideTest, Levels.PuzzleTest, Levels.LiftTest, Levels.Showcase }, BoxSamples = { Levels.BoxTest, Levels.RoomsTest, Levels.PlanetsTest, Levels.CurvedMechsTest };
-        static readonly string[] SideSampleZh = { "样子：横版测试", "样子：解谜测试", "样子：升降测试", "样子：展示关" }, BoxSampleZh = { "样子：箱庭测试", "样子：两个房间", "样子：三个星球穿梭", "样子：星球上的机关" };
+        static readonly System.Func<LevelBlueprint>[] SideSamples = { Levels.SideTest, Levels.PuzzleTest, Levels.LiftTest, Levels.Showcase }, BoxSamples = { Levels.BoxTest, Levels.RoomsTest, Levels.PlanetsTest, Levels.CurvedMechsTest, Levels.ThreeWorlds };
+        static readonly string[] SideSampleZh = { "样子：横版测试", "样子：解谜测试", "样子：升降测试", "样子：展示关" }, BoxSampleZh = { "样子：箱庭测试", "样子：两个房间", "样子：三个星球穿梭", "样子：星球上的机关", "样子：平地、星球、壳连成一关" };
         System.Func<LevelBlueprint>[] LevelSamples { get { return AsmKind == AssemblyKind.BoxLevel ? BoxSamples : SideSamples; } }
         string[] LevelSampleZh { get { return AsmKind == AssemblyKind.BoxLevel ? BoxSampleZh : SideSampleZh; } }
 
         // ---- 保存、试开 ----
 
-        /// <summary>“保存”：存成自己的蓝图（和原来的编辑器同一个接口；不合规的照样存，只是不能分享，TPL-R53）。then：存好以后拿编号做什么（试开）。拼和保存都不收素材（STN-R86.3）。</summary>
+        /// <summary>“保存”：存成自己的蓝图（不合规的照样存，只是不能分享，TPL-R53）。then：存好以后拿编号做什么（试开）。拼和保存都不收素材（STN-R86.3）。</summary>
         void AsmSave(AssemblyKind kind, System.Action<string> then)
         {
             if (asmBusy) return;

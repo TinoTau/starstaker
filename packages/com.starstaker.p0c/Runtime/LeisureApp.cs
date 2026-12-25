@@ -85,7 +85,7 @@ namespace StarStaker.P0c
         readonly List<Walker> walkers = new List<Walker>();
 
         // ---- 由游戏挂起来时（Hosted；P0cApp.StationRooms.cs）：用游戏的镜头，出去时把镜头和环境光还原，街上多一个“回空间站”的按钮
-        public bool Hosted; public Action OnLeave; public Camera UseCamera;
+        public bool Hosted; public Func<bool> HostTyping; public Action OnLeave; public Camera UseCamera;
         CameraKeep keep;
         void OnDestroy()
         {

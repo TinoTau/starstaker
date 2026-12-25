@@ -16,7 +16,8 @@ namespace StarStaker.P0c
 
         Pad ReadPad()
         {
-            var kb = Keyboard.current; var gp = Gamepad.current; var p = new Pad();
+            var kb = HostTyping != null && HostTyping() ? null : Keyboard.current;   // 在聊天框里打字：键盘不归这里
+            var gp = Gamepad.current; var p = new Pad();
             Vector2 stick = gp != null ? gp.leftStick.ReadValue() : Vector2.zero;
             const float Edge = 0.6f;   // 摇杆推过这么多算“按了一下方向”
             bool sl = stick.x < -Edge && lastStick.x >= -Edge, sr = stick.x > Edge && lastStick.x <= Edge, su = stick.y > Edge && lastStick.y <= Edge, sd = stick.y < -Edge && lastStick.y >= -Edge;

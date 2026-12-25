@@ -56,6 +56,8 @@ namespace StarStaker.Telemetry
         public AccountInfo Info(long account) { lock (gate) return InfoLocked("id = $0", account); }
         /// <summary>按家当的键找账号（交易时看他有没有密码）；游客标识、没有这个账号是 null。</summary>
         public AccountInfo InfoOf(string identity) { lock (gate) return InfoLocked("identity = $0", identity); }
+        /// <summary>按昵称找账号（组队邀请按昵称找人）；没有是 null。</summary>
+        public AccountInfo ByNickname(string nickname) { if (string.IsNullOrEmpty(nickname)) return null; lock (gate) return InfoLocked("nickname = $0", nickname); }
 
         AccountInfo InfoLocked(string where, object arg)
         {

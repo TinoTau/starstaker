@@ -48,14 +48,14 @@ static partial class Program
         bool was = liveConnection.TryGetValue(who, out old);
         if (was && old != cts) { Console.WriteLine(who + " joined again elsewhere: the older connection is closed"); old.Cancel(); }
         liveConnection[who] = cts; liveAt[who] = new KeyValuePair<Room, int>(room, id);
-        if (!was) CameOnline(who);   // FriendsApi.cs：好友那边提示上线（换房间的那一下不算）
+        presence.Connected(who); PresenceNews();   // FriendsApi.cs：好友那边提示上线（换房间的那一下、从宇宙里回来不算）
     }
     static void LetGo(string who, CancellationTokenSource cts)
     {
         CancellationTokenSource now;
         if (!liveConnection.TryGetValue(who, out now) || now != cts) return;
         liveConnection.Remove(who); liveAt.Remove(who);
-        WentAway(who);
+        presence.Disconnected(who, DateTime.UtcNow);   // 过 Presence.OfflineGrace 还没回来才算下线（LobbyUpkeep，PartyApi.cs）
     }
 
     // ---- /account ----

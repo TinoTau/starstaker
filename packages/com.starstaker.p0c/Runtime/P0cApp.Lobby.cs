@@ -1,4 +1,4 @@
-// 客户端：结果导出、大厅里的堡垒与关卡列表（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：N、SaveStats、Post、LevelList、FortList、LoadFortList、JoinWithFort、SortLevels、DeleteLevel、LikeLevel……
+// 客户端：结果导出、大厅里的堡垒与关卡列表（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：N、SaveStats、Post、LevelList、FortList、LoadFortList、JoinWithFort、SortLevels、DeleteLevel……
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -108,7 +108,7 @@ namespace StarStaker.P0c
             }
         }
 
-        /// <summary>建 PvE、产区闲逛的房间时选堡垒（ARC-R303）：内置的，或者自己存在服务器上的（编辑器的堡垒模式存的）。</summary>
+        /// <summary>建 PvE、产区闲逛的房间时选堡垒（ARC-R303）：内置的，或者自己存在服务器上的（拼装台上存的）。</summary>
         void FortList()
         {
             GUILayout.BeginHorizontal();
@@ -129,7 +129,7 @@ namespace StarStaker.P0c
         {
             pveFortMsg = "loading...";
             return Http("GET", "/forts?",
-                text => { pveForts = Rows(text, 2); pveFortMsg = pveForts.Count == 0 ? "none yet: build one in the editor (fortress mode)" : ""; },
+                text => { pveForts = Rows(text, 2); pveFortMsg = pveForts.Count == 0 ? T("none yet: assemble one at the pad in the blueprint lab", "还没有：先到蓝图试验场的拼装台拼一座") : ""; },
                 why => pveFortMsg = "list failed: " + why);
         }
 
@@ -173,12 +173,6 @@ namespace StarStaker.P0c
             levelMsg = fail != null ? T("not changed: ", "没改成：") + fail : on ? T("native fortresses use it from the next match on", "下一局起，土著堡垒会用到这一关") : T("taken back: not used from the next match on", "收回了：下一局起不再用");
         }
 
-        /// <summary>点赞（ARC-R16a、R192）：通关过这一关才能点，一人一次；结果写进左上角的消息。</summary>
-        System.Collections.IEnumerator LikeLevel(string id)
-        {
-            return Http("POST", "/levels/" + id + "/like?", _ => { Feed(T("liked", "已点赞")); likedLevel = id; }, why => Feed(T("not liked: ", "没点上：") + why));
-        }
-
         System.Collections.IEnumerator LoadLevelList()
         {
             levelMsg = T("loading...", "正在取……");
@@ -196,27 +190,9 @@ namespace StarStaker.P0c
                 why => levelMsg = T("list failed: ", "没取到：") + why);
         }
 
-        /// <summary>先取蓝图、登记好（欢迎消息里的规则集名字就是它的指纹，客户端得认得），再连进房间。</summary>
-        System.Collections.IEnumerator JoinLevel(string id)
-        {
-            levelMsg = T("fetching the level...", "正在取这一关……");
-            bool ready = false;
-            yield return Http("GET", "/levels/" + id,
-                text =>
-                {
-                    try { SolidLevels.Register(LevelBlueprint.Parse(text)); ready = true; }
-                    catch (Exception e) { levelMsg = "the level could not be read: " + e.Message; }
-                },
-                why => levelMsg = "could not get the level: " + why);
-            if (!ready) yield break;
-            levelMsg = "";
-            playingLevel = id; outerQuery = null;
-            ConnectTo("?mode=level&level=" + id + "&bots=0", true);   // 不经过玩法表：mode 是运输船去向里选着的那一种（Unity 第三十九次查看：挑战进了壳中斗）
-        }
+        string playingLevel, likedLevel;   // 正在玩的玩家关卡（操作台上挑来挑战的；试玩自己的、内置关卡为 null）、点过赞的那一关
 
-        string playingLevel, likedLevel;   // 正在玩的玩家关卡（大厅里选进来的；本机试玩、内置关卡为 null）、点过赞的那一关
-
-        /// <summary>把关卡和通关录像传上服务器（ARC-R186）。body 是 LevelUpload.Of 给的。两种编辑器都走这里。</summary>
+        /// <summary>把关卡和通关录像传上服务器（ARC-R186）。body 是 LevelUpload.Of 给的。</summary>
         System.Collections.IEnumerator UploadLevel(string body, Action<string> ok, Action<string> fail) { return Http("POST", "/levels?", ok, fail, body); }
 
         void OnDestroy() { TraceClose(); NetClose(); ParkingReset(); }

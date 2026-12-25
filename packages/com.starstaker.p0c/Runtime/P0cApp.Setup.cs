@@ -45,7 +45,7 @@ namespace StarStaker.P0c
             return http.EndsWith("/ws") ? http.Substring(0, http.Length - 3) : null;
         }
 
-        void Connect() { outerQuery = null; ConnectTo(RoomQuery(), false); }
+        void Connect() { outerQuery = null; ConnectTo(summonGoing ? SummonedQuery : RoomQuery(), false); }
 
         /// <summary>连一个房间。innerPending：是内部关卡，先观战、播完闯入的镜头再进场。</summary>
         void ConnectTo(string query, bool innerPending)
@@ -56,12 +56,13 @@ namespace StarStaker.P0c
             feed.Clear();
             ResetVehicleViews(); BuildReset(); ParkingReset(); pressFrame = -1; pressOnGui = pressLanded = false; guiPressAt = float.NegativeInfinity;   // 换一局：上一局留下的画面、建造、停车场、按键状态都作废
             lastQuery = query;
+            backToVisit = backNext; backNext = false;
             zoneBackMode = zoneBackNext; zoneBackNext = -1;   // 这一局是不是从自己产区的游历里开的 PvE（离开时回游历，STN-R87）：只有 StartZonePve 刚说过的那一次连接算
             string target = url + query;
             innerJoinPending = innerPending; CineStop();
             sock.Connect(target, SessionToken);   // 我是谁：客户端的令牌放在请求头里；网页版浏览器自己带 cookie（P0cApp.Account.cs）
             phase = Phase.Connecting;
-            status = "connecting " + target;
+            status = T("connecting " + target, "正在连接……");
             helloSent = false;
             rtcPhase = 0;
         }
@@ -72,18 +73,22 @@ namespace StarStaker.P0c
         {
             float dtf = Time.unscaledDeltaTime;
             clockMs += dtf * 1000.0;
+            ChallengeRuns();   // 还没交上去的挑战成绩（P0cApp.LevelChallenge.cs）
+            ChatStep();    // 聊天：也是（P0cApp.Chat.cs）
+            PartyStep();   // 队伍：在宇宙里、休闲街里也要隔几秒问一次（P0cApp.Party.cs）
             if (InLeisure) return;   // 休闲街里：每帧和画面都是它自己的（P0cApp.StationRooms.cs）
             if (SpaceFrameOnly()) return;   // 宇宙、行星轨道上也是（P0cApp.Space.cs）；只有飞去好友产区时后台在连，往下收消息（P0cApp.SpaceArrive.cs）
             TransitStep();   // 进出建筑的通道（ARC-R215）：连接中也要走，镜头在这里摆
             if (phase == Phase.Menu || phase == Phase.Lost) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; DrawIdle(); return; }
-            if (phase == Phase.Editor) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; EditorUpdate(); return; }
             if (localMatch != null) { localMatch.Pump(clockMs); PlaytestWatch(); }   // 本机试玩：房间就开在这个进程里，按真实时间往前走
-            if (localMatch != null && Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) { LocalLeave(); return; }   // 试玩里按 Esc 回来的地方
+            if (localMatch != null && Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame && !ChatTyping) { LocalLeave(); return; }   // 试玩里按 Esc 回来的地方
 
             var st = NetStatus;
             if (st == NetSocket.State.Closed)
             {
-                status = phase == Phase.Connecting ? "cannot join " + url + ": the server is not running, or it refused this room (the reason is in the server window)" : "connection closed: the match was closed on the server (if it stopped mid-match, the server hit an error; see room-failures.log in its data folder)";
+                if (JoinRefused()) return;
+                status = phase == Phase.Connecting ? T("cannot join " + url + ": the server is not running, or it refused this room (the reason is in the server window)", "连不上 " + url + "：服务器没开，或者不让进这一局（原因写在服务器的窗口里）")
+                    : T("connection closed: the match was closed on the server (if it stopped mid-match, the server hit an error; see room-failures.log in its data folder)", "连接断了：这一局在服务器上关掉了（打到一半断的，是服务器出了错，见数据目录里的 room-failures.log）");
                 phase = Phase.Lost;
                 return;
             }
@@ -113,6 +118,7 @@ namespace StarStaker.P0c
             if (core.Rejected != 0 && !core.Welcomed)
             {
                 // 服务器拒绝了握手（协议版本不符、单位或阵营无效）：它不会再发别的，停下来把原因显示出来
+                if (core.Rejected == Proto.RejectInProgress && JoinRefused()) return;
                 status = core.RejectText; NetClose(); phase = Phase.Lost;
                 return;
             }

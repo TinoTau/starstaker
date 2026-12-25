@@ -54,7 +54,7 @@ namespace StarStaker.P0c
             buildMsg = T("loading your fortresses...", "正在取你存的堡垒……");
             yield return LoadFortList();
             if (pveForts == null) { buildMsg = pveFortMsg; yield break; }
-            buildMsg = pveForts.Count == 0 ? T("you have not saved a fortress yet: build one in the editor (fortress mode) first", "你还没有存过堡垒：先在编辑器（堡垒模式）里搭一座存下来") : "";
+            buildMsg = pveForts.Count == 0 ? T("you have not saved a fortress yet: assemble one at the pad in the blueprint lab first", "你还没有存过堡垒：先到蓝图试验场的拼装台拼一座存下来") : "";
             foreach (var f in pveForts.ToArray())
             {
                 string id = f[0];
@@ -100,17 +100,8 @@ namespace StarStaker.P0c
         string BuildCostText(int[] cost)
         {
             var sb = new StringBuilder();
-            for (int m = 0; m < cost.Length; m++) if (cost[m] != 0) sb.Append(cost[m]).Append(' ').Append(MaterialZh(m)).Append("  ");
+            for (int m = 0; m < cost.Length; m++) if (cost[m] != 0) sb.Append(cost[m]).Append(' ').Append(ShortMaterial(m)).Append("  ");
             return sb.Length == 0 ? T("free", "不花素材") : sb.ToString();
-        }
-
-        /// <summary>素材的叫法（TPL-R19：普通、高级、稀有；其余是首领部位材料，写它的名字）。</summary>
-        string MaterialZh(int m)
-        {
-            if (m == MatchRuleSet.MatHide) return T("common", "普通素材");
-            if (m == MatchRuleSet.MatCore) return T("advanced", "高级素材");
-            if (m == MatchRuleSet.MatHeart) return T("rare", "稀有素材");
-            return ShortMaterial(m);
         }
 
         bool BuildAffordable(int[] cost)
@@ -297,7 +288,7 @@ namespace StarStaker.P0c
             GUILayout.BeginArea(r, boxStyle);
             GUILayout.Label(BuildForts ? T("exchange a building (paid from your warehouse; " + core.Rules.Pve.Build.Seconds.ToString("0") + " s to build)", "兑换建筑（从你的仓库扣；放下后 " + core.Rules.Pve.Build.Seconds.ToString("0") + " 秒建成）") : T("place robots (paid from your warehouse)", "摆机器人（从你的仓库扣）"), big);
             var have = core.BuildFunds; var fs = new StringBuilder(T("you can spend: ", "能花的素材："));
-            if (have != null) for (int m = 0; m < have.Length; m++) if (m == MatchRuleSet.MatHide || m == MatchRuleSet.MatCore || m == MatchRuleSet.MatHeart) fs.Append(MaterialZh(m)).Append(' ').Append(have[m]).Append("  ");
+            if (have != null) for (int m = 0; m < have.Length; m++) if (m == MatchRuleSet.MatHide || m == MatchRuleSet.MatCore || m == MatchRuleSet.MatHeart) fs.Append(ShortMaterial(m)).Append(' ').Append(have[m]).Append("  ");
             GUILayout.Label(fs.ToString(), small);
             GUILayout.Label(buildMsg.Length > 0 ? buildMsg : " ", small);   // 这一行一直占着：有没有话，下面的按钮都不挪位置
             buildScroll = GUILayout.BeginScrollView(buildScroll);

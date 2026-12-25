@@ -174,12 +174,17 @@ namespace StarStaker.Sim
             if (Covers(it, table, eye, false, gone)) return true;
             return Behind(Middle(it, table, false), table, eye, gone);
         }
-        /// <summary>从 eye 看 p，中间隔着一个星球。</summary>
+        /// <summary>从 eye 看 p，中间隔着一个星球，或者一个壳画着的那一半（离镜头远的内壁）。</summary>
         public static bool Behind(Vec3 p, RoomTable table, Vec3 eye, bool[] gone = null)
         {
             if (table == null) return false;
             var to = p - eye;
-            for (int r = 1; r < table.Count; r++) if (!table.LevelSpace(r) && !(gone != null && gone[r]) && table.Shape(r).Outer && BallRay(table.Origin(r), table.Shape(r).Radius - 0.1f, true, eye, to) < 1f) return true;
+            for (int r = 1; r < table.Count; r++)
+            {
+                if (table.LevelSpace(r) || (gone != null && gone[r])) continue;
+                var s = table.Shape(r);   // 贴着球面的东西不算被自己脚下的球挡住：星球算小 0.1 米，壳算大 0.1 米
+                if (BallRay(table.Origin(r), s.Outer ? s.Radius - 0.1f : s.Radius + 0.1f, s.Outer, eye, to) < 1f) return true;
+            }
             return false;
         }
 

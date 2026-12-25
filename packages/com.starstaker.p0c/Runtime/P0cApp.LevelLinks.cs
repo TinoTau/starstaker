@@ -1,5 +1,5 @@
 // 拼装台上横版关卡的机关（第 3 步，STN-R85.1、R135）：连线（先点“连线”再点另一件，或者按住一件拖过去，ARC-R80）、剪线、两头的东西单独挪一头、改设置；颜色和数字的标签（ARC-R130），旁观的人也看得到。
-// 规矩全在 LevelEditor.Settings.cs、LevelEditor.Wires.cs（有测试）；按钮排在零件库上面那一排（AsmToolRows）。标签和旧编辑器是同一段（LinkLabels）。
+// 规矩全在 LevelEditor.Settings.cs、LevelEditor.Wires.cs（有测试）；按钮排在零件库上面那一排（AsmToolRows）。
 using System;
 using System.Collections.Generic;
 using StarStaker.Sim;
@@ -146,7 +146,7 @@ namespace StarStaker.P0c
 
         /// <summary>
         /// 联动的标签（ARC-R130）：触发器上一个带底色的编号；读它的每一件上是它读的那些编号（同样的颜色）。
-        /// at：关卡坐标换到画面里（旧编辑器里就是原样，台子上的缩小模型是 ArenaView.LevelModelMatrix）；selected：选中的那一件；numbered：写不写编号（不写就只有颜色，名字里也没有“第几个”）。
+        /// at：关卡坐标换到画面里（ArenaView.LevelModelMatrix）；selected：选中的那一件；numbered：写不写编号（不写就只有颜色，名字里也没有“第几个”）。
         /// </summary>
         void LinkLabels(LevelEditor of, int selected, Matrix4x4 at, float w, float h, bool numbered)
         {

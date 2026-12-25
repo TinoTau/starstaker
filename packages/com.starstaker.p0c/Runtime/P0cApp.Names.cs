@@ -1,7 +1,8 @@
 // 玩家头顶的昵称（TPL-R177“游戏里应该在玩家角色头顶显示昵称，三种视角都需要”）：俯视、第三人称、第一人称都画，
 // 写在头顶护盾条再往上一点（ArenaView.Draw.cs 的护盾条在 2.25 倍身高处）；自己的在俯视、第三人称画，第一人称看不到自己的身体就不画。
-// 颜色跟护盾条一样分己方（绿）、敌方（红），好友是金色（STN-R63；对面阵营的好友仍是红的）；昵称表由服务器发（ClientCore.Names，SNames）。没登录的（代打）不画。
+// 颜色跟护盾条一样分己方（绿）、敌方（红），队友是蓝色、好友是金色（STN-R159、R63；队友优先，对面阵营的仍是红的）；昵称表由服务器发（ClientCore.Names，SNames）。没登录的（代打）不画。
 // 己方装了机器人核心、没人开的车（无人车，STN-R111）头顶写它的蓝图名（停车场菜单里那个名字，比如 bot1），好认哪台是哪台（CarNames）。
+// 别人头顶的名字什么时候都能点（STN-R162）：出小菜单（邀请组队、加好友、屏蔽；P0cApp.PartyGui.cs 的 NameClick）。这里画的时候记下每个名字的框。
 using UnityEngine;
 using StarStaker.Sim;
 using StarStaker.Sim.Net;
@@ -37,7 +38,11 @@ namespace StarStaker.P0c
                 Vector2 g;
                 if (!GuiPointOf(at, out g)) continue;
                 bool hostile = core.Rules != null && core.Rules.IsHostile(core.Faction, faction);
-                NameLabel(g, kv.Value, hostile ? NameHostile : kv.Key != core.Entity && friendNames.Contains(kv.Value) ? NameOfFriend : NameFriendly);   // 好友金色（STN-R63）；对面阵营的好友仍是红的
+                bool other = kv.Key != core.Entity;
+                NameLabel(g, kv.Value, hostile ? NameHostile : other && IsTeammate(kv.Value) ? NameOfTeammate : other && friendNames.Contains(kv.Value) ? NameOfFriend : NameFriendly);
+                if (!other) continue;
+                float wide = nameStyle.CalcSize(new GUIContent(kv.Value)).x + 12f;
+                nameHits.Add(new NameHit { At = new Rect(g.x - wide * 0.5f, g.y - 13f, wide, 26f), Nickname = kv.Value });
             }
             CarNames();
         }

@@ -1,7 +1,7 @@
 // 客户端：地图上画什么（小地图、大地图共用，P0cApp.MapView.cs）。全是占位（Claude 先定；STN-R122.7“具体细节等美术资产到位”）：
 //   背景：空间站是两个圆环摊平的十间房；别的场景是一张按地形算的底图（高低、水、挡路的东西），地形变了重算。
 //   建筑：每栋一块深色（PvE 里按耐久变色）；功能设施画一个图标（STN-R122.7 产区里每个功能设施的图标）。
-//   空间站里每个操作台一个图标（STN-R122.7）。人：自己蓝、队友浅蓝、敌人红、首领大红点、能源动物黄。
+//   空间站里每个操作台一个图标（STN-R122.7）。人：自己蓝、队友蓝菱形带白边、己方别的人浅蓝、敌人红、首领大红点、能源动物黄。
 // 另外指挥室头上挂同一个图标（STN-R122.2“不要用文字，有必要的话给小地图和建筑头上挂图标”）。
 using StarStaker.Sim;
 using StarStaker.Sim.Net;
@@ -35,7 +35,7 @@ namespace StarStaker.P0c
                 case StationUse.StarMap: case StationUse.Ops: case StationUse.Squad: shape = 1; col = new Color(0.7f, 0.5f, 1f); return;
                 case StationUse.RobotWorks: case StationUse.RobotBox: case StationUse.PodBay: shape = 1; col = new Color(1f, 0.6f, 0.25f); return;
                 case StationUse.Storage: case StationUse.TrialBox: shape = 0; col = new Color(0.65f, 0.5f, 0.35f); return;
-                case StationUse.BlueprintEdit: case StationUse.BlueprintTest: case StationUse.Assembly: shape = 2; col = new Color(0.4f, 0.85f, 0.45f); return;
+                case StationUse.BlueprintTest: case StationUse.Assembly: shape = 2; col = new Color(0.4f, 0.85f, 0.45f); return;
                 case StationUse.Challenge: shape = 1; col = new Color(1f, 0.35f, 0.3f); return;
                 case StationUse.Leisure: shape = 1; col = new Color(1f, 0.55f, 0.75f); return;
                 default: shape = StationProps.IsGearBench(u) ? 2 : 1; col = new Color(0.95f, 0.75f, 0.35f); return;
@@ -169,6 +169,7 @@ namespace StarStaker.P0c
                 if (p.x < -10f || p.y < -10f || p.x > a.width + 10f || p.y > a.height + 10f) continue;
                 bool chief = rules.Pve.IsBoss(e.Unit), elite = e.Unit == rules.Pve.NativeElite, animal = e.Unit == MatchRuleSet.UnitAnimalLow || e.Unit == MatchRuleSet.UnitAnimalHigh;
                 if (animal) MapIcon(p, 1, new Color(1f, 0.81f, 0.29f), 6f);
+                else if (e.Kind == EntityKind.Player && IsTeammate(core.NameOf(id) ?? "")) { MapIcon(p, 2, Color.white, 12f); MapIcon(p, 2, NameOfTeammate, 9f); }   // 队友：蓝菱形带白边（STN-R159“小地图上标出队友”）
                 else if (e.Faction == core.Faction) { if (e.Kind == EntityKind.Player || e.Kind == EntityKind.Robot) MapIcon(p, 1, new Color(0.6f, 0.8f, 1f), e.Kind == EntityKind.Player ? 6f : 4f); }
                 else if (e.Kind != EntityKind.Monster || chief || elite || core.Pve.Seen) MapIcon(p, 1, new Color(1f, 0.42f, 0.36f), chief ? 10f : elite ? 7f : 4f);
             }

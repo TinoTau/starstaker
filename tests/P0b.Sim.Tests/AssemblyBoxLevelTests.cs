@@ -47,7 +47,7 @@ namespace StarStaker.Sim.Tests
             AssemblyDraft side = new AssemblyDraft(AssemblyKind.Level), box = new AssemblyDraft(AssemblyKind.BoxLevel);
             Assert.Null(side.Set(Levels.SideTest().ToText())); Assert.Null(box.Set(HalfText()));
             Assert.Equal(AssemblyDraft.NotSide, side.Set(HalfText())); Assert.Equal(AssemblyDraft.NotBox, box.Set(Levels.SideTest().ToText()));
-            foreach (var f in new Func<LevelBlueprint>[] { Levels.CurvedRoomsTest, Levels.CurvedBlocksTest, Levels.CurvedMechsTest, Levels.PlanetsTest })
+            foreach (var f in new Func<LevelBlueprint>[] { TestLevels.CurvedRoomsTest, TestLevels.CurvedBlocksTest, Levels.CurvedMechsTest, Levels.PlanetsTest })
             {
                 var curved = new AssemblyDraft(AssemblyKind.BoxLevel); string t = f().ToText(); Assert.Null(curved.Set(t)); Assert.Equal(t, curved.ToText());   // 有星球、有壳的：收，一字不差
                 Assert.Equal(t, LevelEditor.FromBlueprint(curved.Level).ToBlueprint().ToText());
@@ -142,7 +142,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void ABlockKeepsTheWayItFacesWhenTheLevelIsOpened()
         {
-            var bp = Levels.CurvedBlocksTest(); Assert.Equal(new[] { -45f, 45f }, bp.Solids.Select(s => s.Yaw).Where(y => y != 0f).OrderBy(y => y));   // “弯方块测试”：原来一打开就变正
+            var bp = TestLevels.CurvedBlocksTest(); Assert.Equal(new[] { -45f, 45f }, bp.Solids.Select(s => s.Yaw).Where(y => y != 0f).OrderBy(y => y));   // “弯方块测试”：原来一打开就变正
             Assert.Equal(bp.Solids.Select(s => s.Yaw), LevelEditor.FromBlueprint(bp).ToBlueprint().Solids.Select(s => s.Yaw));
             var turned = LevelEditor.FromBlueprint(LevelBlueprint.Parse(HalfText())).Items.Single(i => i.Yaw != 0f); Assert.Equal(45f, turned.Yaw); Assert.Equal(5f, turned.Roll);
         }

@@ -214,7 +214,7 @@ namespace StarStaker.Sim.Tests
         {
             var bp = PlanetZone("swing point", (ed, it) =>
             {
-                ed.Raise(it.Id, 4f, true);
+                ed.Put(ed.HeldAgain(it.Id, ed.AtHeight(it.Pos, 4.3f, false), 0f, 0f)); it = ed.Find(it.Id);   // 拼装台上举高 4 米
                 Assert.Equal(4.3f, ed.CurvedTable().ToRoom(it.Pos).Y, 2);
                 var drag = OnPlanetDir(1f, 1f, 0.02f, 20f); ed.Move(it.Id, drag.X, drag.Y, drag.Z);   // 拖着走：高度不变
                 Assert.Equal(4.3f, ed.CurvedTable().ToRoom(it.Pos).Y, 2);

@@ -3,8 +3,10 @@
 //                                         还有自己的产区（mine）和自己标的最佳产区（best）
 //   POST /friends/request|accept|decline|cancel|remove|note|block|unblock   JSON：nickname（对方的昵称）、note（备注）
 //   POST /friends/best-zone               JSON：zone（"星球:号"，必须是自己的产区；空的是不标了）（STN-R64）
-//   在线 = 此刻有一条对局连接（空间站也是一局）。“在哪儿”：空间站写到哪一间，游历写到哪个产区，对局里只写“在对局中”（免得 PvP 被人盯上）。
-//   上线、下线、收到请求、成为好友：服务器在对局连接上推一条提示（SNotice）。换房间时连接会断一下再连：断开后 OfflineGraceSec 内又连上的不算下线、也不算上线。
+//   在线（StarStaker.Telemetry/Presence.cs，一处）= 此刻有一条对局连接（空间站也是一局），或者没连着对局但隔几秒来问一次（GET /party?at=…：在宇宙里、休闲街、本机玩关卡，STN-R160）。
+//   “在哪儿”：空间站写到哪一间，游历写到哪个产区，对局里只写“在对局中”（免得 PvP 被人盯上）；没连着对局的写他自己说的（space、leisure、level、away）。
+//   上线、下线、收到请求、成为好友：服务器在对局连接上推一条提示（SNotice）；没连着对局的人先替他收着，他来问 GET /party 时带回去。
+//   换房间时连接会断一下再连：不在线以后 Presence.OfflineGrace 内又在线的不算下线、也不算上线。
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -16,34 +18,15 @@ using StarStaker.Telemetry;
 
 static partial class Program
 {
-    const double OfflineGraceSec = 20;
-    /// <summary>此刻在线的人在哪一局、哪条连接（由 gate 保护；TakeOver、LetGo 维护）。</summary>
+    /// <summary>此刻连着对局的人在哪一局、哪条连接（由 gate 保护；TakeOver、LetGo 维护）。</summary>
     static readonly Dictionary<string, KeyValuePair<Room, int>> liveAt = new Dictionary<string, KeyValuePair<Room, int>>();
-    /// <summary>刚断开、还没算下线的人：断开的那一刻（由 gate 保护）。</summary>
-    static readonly Dictionary<string, DateTime> leftAt = new Dictionary<string, DateTime>();
+    /// <summary>谁在线（由 gate 保护）：TakeOver、LetGo、GET /party?at= 告诉它，LobbyUpkeep 每秒清理一次（PartyApi.cs）。</summary>
+    static readonly Presence presence = new Presence();
 
-    /// <summary>有了对局连接（调用方拿着 gate）：刚断开又连上的是换房间，不提示；否则告诉他在线的好友。</summary>
-    static void CameOnline(string who)
+    /// <summary>在线状态变了以后（调用方拿着 gate）：刚上线、刚算下线的人，告诉他们在线的好友。</summary>
+    static void PresenceNews()
     {
-        if (leftAt.Remove(who)) return;
-        TellFriends(who, Proto.NoticeOnline);
-    }
-
-    /// <summary>对局连接断了（调用方拿着 gate）：过 OfflineGraceSec 还没连回来才告诉好友下线了。</summary>
-    static void WentAway(string who)
-    {
-        DateTime at = DateTime.UtcNow; leftAt[who] = at;
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(TimeSpan.FromSeconds(OfflineGraceSec));
-            lock (gate)
-            {
-                DateTime still;
-                if (!leftAt.TryGetValue(who, out still) || still != at || liveConnection.ContainsKey(who)) return;
-                leftAt.Remove(who);
-                TellFriends(who, Proto.NoticeOffline);
-            }
-        });
+        foreach (var c in presence.TakeChanges()) TellFriends(c.Key, c.Value ? Proto.NoticeOnline : Proto.NoticeOffline);
     }
 
     /// <summary>告诉 who 的每个在线好友一件关于 who 的事（调用方拿着 gate）。</summary>
@@ -53,18 +36,23 @@ static partial class Program
         if (me == null || me.Nickname == null) return;
         foreach (string f in accounts.FriendIdentities(me.Id)) Tell(f, kind, me.Nickname);
     }
-    /// <summary>给一个在线的人推一条提示（调用方拿着 gate）；不在线就算了（下次打开名单看得到）。</summary>
+    /// <summary>
+    /// 给一个在线的人一条提示（调用方拿着 gate）：连着对局的当场推；没连着的（在宇宙里、换房间的那一下）替他收着，他来问 GET /party 时带回去；
+    /// 不在线就算了（下次打开名单看得到）。
+    /// </summary>
     static void Tell(string who, byte kind, string about)
     {
         KeyValuePair<Room, int> at;
-        if (who != null && liveAt.TryGetValue(who, out at)) at.Key.Host.Notice(at.Value, kind, about);
+        if (who == null) return;
+        if (liveAt.TryGetValue(who, out at)) at.Key.Host.Notice(at.Value, kind, about);
+        else presence.Hold(who, kind, about, DateTime.UtcNow);
     }
 
-    /// <summary>这个人此刻在哪儿（调用方拿着 gate）：null 不在线；"station:房间"、"station"、"zone:星球:号"、"zone"、"match"。</summary>
+    /// <summary>这个人此刻在哪儿（调用方拿着 gate）：null 不在线；"station:房间"、"station"、"zone:星球:号"、"zone"、"match"；没连着对局的是 Presence.AwayPlaces 里的词或 "away"。</summary>
     static string WhereIs(string who)
     {
         KeyValuePair<Room, int> at;
-        if (!liveAt.TryGetValue(who, out at)) return null;
+        if (!liveAt.TryGetValue(who, out at)) return presence.AwayWhere(who);
         return RoomWhere(at.Key, at.Value);
     }
     static string RoomWhere(Room room, int id)
@@ -76,6 +64,7 @@ static partial class Program
             Vec2 p; int ring, k;
             return id >= 0 && room.Host.PlaceOf(id, out p) && StationLayout.RoomAt(p, out ring, out k) ? "station:" + StationLayout.KindOf(ring, k) : "station";
         }
+        if (mode == "level") return "level";   // 几个人一起挑战关卡：和一个人在本机玩时写的一样
         if (room.Key.Contains(MatchRuleSet.InnerLevelPrefix) || room.Key.Contains(MatchRuleSet.VehicleYardPrefix)) return "station";   // 从空间站进的试玩关卡、载具试驾场
         if (mode == "visit" || mode == "colony") return room.ZoneSlot.Valid ? "zone:" + room.ZoneSlot : "zone";
         return "match";

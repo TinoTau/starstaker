@@ -31,6 +31,7 @@ namespace StarStaker.Telemetry
                 c.CommandText = "CREATE TABLE IF NOT EXISTS levels (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, owner TEXT NOT NULL, blueprint TEXT NOT NULL, proof TEXT NOT NULL, uploaded TEXT NOT NULL);"
                     + "CREATE TABLE IF NOT EXISTS level_stats (level TEXT PRIMARY KEY, plays INTEGER NOT NULL DEFAULT 0, clears INTEGER NOT NULL DEFAULT 0, best_sec REAL, best_who TEXT);"
                     + "CREATE TABLE IF NOT EXISTS level_cleared (level TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (level, who));"
+                    + "CREATE TABLE IF NOT EXISTS level_runs (level TEXT NOT NULL, run TEXT NOT NULL, PRIMARY KEY (level, run));"   // 本机挑战交上来的录像（指纹）：同一份只记一次（STN-R157）
                     + "CREATE TABLE IF NOT EXISTS level_likes (level TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (level, who));";
                 c.ExecuteNonQuery();
             }
@@ -195,6 +196,26 @@ namespace StarStaker.Telemetry
             }
         }
 
+        /// <summary>
+        /// 在本机单人通关、录像已经重放核对过的（STN-R157）：和 AddClear 单人的一样记。run 是录像的指纹：同一份录像（网络断了重发、拿来刷次数）只记第一次。
+        /// 返回 true：刷新了速通记录。
+        /// </summary>
+        public bool AddRun(string id, string who, string run, double sec)
+        {
+            if (string.IsNullOrEmpty(who) || string.IsNullOrEmpty(run)) throw new ArgumentException("a run needs who played it and its fingerprint");
+            lock (gate)
+            {
+                if (!Exists(id)) return false;
+                using (var c = db.CreateCommand())
+                {
+                    c.CommandText = "INSERT OR IGNORE INTO level_runs (level, run) VALUES ($i, $r)";
+                    c.Parameters.AddWithValue("$i", id); c.Parameters.AddWithValue("$r", run);
+                    if (c.ExecuteNonQuery() == 0) return false;
+                }
+                return AddClear(id, who, sec, true);
+            }
+        }
+
         /// <summary>点赞：通关过这一关的人才能点，一人一次（ARC-R16a）。成功返回 null，否则返回原因。</summary>
         public string Like(string id, string who)
         {
@@ -226,7 +247,7 @@ namespace StarStaker.Telemetry
             {
                 if (!IdOk(id) || !Exists(id)) return "there is no such level";
                 if (OwnerOf(id) != who) return "only the player who uploaded a level can delete it";
-                foreach (string t in new[] { "level_stats", "level_cleared", "level_likes" }) Exec("DELETE FROM " + t + " WHERE level = $i", ("$i", id));
+                foreach (string t in new[] { "level_stats", "level_cleared", "level_likes", "level_runs" }) Exec("DELETE FROM " + t + " WHERE level = $i", ("$i", id));
                 Exec("DELETE FROM levels WHERE id = $i", ("$i", id));
             }
             return null;

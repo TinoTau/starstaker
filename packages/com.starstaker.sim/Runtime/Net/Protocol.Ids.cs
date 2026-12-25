@@ -100,19 +100,36 @@ namespace StarStaker.Sim.Net
         //   v158 安保测试房间的操作台挪到试验台的位置、一样大（站里挡人的格子两边要一样，STN-R146）；消息没变
         //   v157 关卡在内部世界安保测试房间里拼，那里多一块台子（站里挡人的格子两边要一样，STN-R145）；消息没变
         //   v161 星球、壳上的平台、陷阱、机关、终点区有了自己的水平朝向（关卡文本多了 face，STN-R153），两边要一样；消息没变
-        public const byte Version = 161;
+        //   v162 蓝图试验场的蓝图台拿走了（旧编辑器删掉，STN-R156）：站里挡人的东西少一件，两边要一样；消息没变
+        //   v163 组队的召集（STN-R160）：mode=summoned、SNotice 多了 15 到 21；老客户端被召集了进不去，所以升一版
+        //   v164 聊天 SChat（STN-R170）：有人在你听得到的频道里说了一句
+        //   v165 SChat 多了话里夹着的物品（STN-R171）
+        public const byte Version = 165;
         // 客户端 -> 服务器
         public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CSpawn = 13 /* 选出生点（SQD-11）：u8 己方出生点的序号 */, CBag = 12 /* 背包里的东西：u8 做什么——0 把带着的一件装备扔在脚下、2 在储物箱跟前把一件装备从仓库拿进背包、3 从背包放回仓库（这三种后面是 Str 这件装备的文本）；1 把一种素材整堆扔在脚下（后面是 u16 素材的序号） */, CInteract = 15 /* 交互键（ARC-R375）：没有内容 */, CColumnChoice = 16 /* 游历时在光柱图案里选一样（ARC-R425）：u8 1 进堡垒内部、2 渗透 */, CBuild = 17, CAssembly = 19 /* 拼装台（STN-R61）：u8 Asm*，后面看是哪一种（ArenaHost.Assembly.cs） */, CTrade = 18 /* 面对面交易（STN-R72.4）：u8 Trade*，后面看是哪一种（ArenaHost.Trade.cs） */ /* 当场建造（TPL-R15）：u8 做什么——1 放一栋（Text 自己存的堡垒的编号、u8 第几栋、f32 X、f32 Z、u8 转几个直角），2 拆一栋（u8 第几栋），3 摆一台机器人（u8 这一局能出的第几种机器人——Pods.PodUnitDefs 的下标、f32 X、f32 Z）。结果用 SBuild 回给他 */, CBuildVehicle = 14 /* 造一辆自己存过的载具（ARC-R250）：Text 载具的编号（16 位十六进制） */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本
         public const byte CRtcOffer = 6, SRtcAnswer = 8;
         // 服务器 -> 客户端
         public const byte SWelcome = 1, SSnapshot = 2, STerrain = 3, SPong = 4, SRemoved = 5, SFull = 6, SEvents = 7, SReject = 9, SLandform = 10, SGear = 11, SBag = 12 /* 背包里的装备变了（扔了、捡了）：u16 件数、各一段装备文本 */, SFortLayout = 14 /* 产区里的建筑换了一座（当场建造，TPL-R15）：u8 标志（1 第一片、2 最后一片）、u16 长度、这一片的字节；拼起来是 UTF-8 文本：第一行每栋的血，后面是蓝图文本（空的是一栋都没有了）。客户端用 BuiltFort.Apply 照着放 */, SBuild = 15 /* 放、拆的结果：u8 做的是什么、u8 成没成、Text 没成的原因 */, SFunds = 16, SGarage = 17 /* 停车场里收着的车（产区的载具，TPL-R44）：u8 台数、各一个 u16 单位编号（单位由 SVehicleDef 先发过）；再一个 u16 机器人车间展示位上模特的单位（0xFFFF 没有，TPL-R50） */ /* 他此刻能拿来建造的素材：u8 种数、各 u32 */, SGearDef = 18, SNames = 19 /* 在场玩家的昵称（TPL-R177：头顶显示）：u8 人数、各一个 u16 实体编号 + Str 昵称；整张表，变了就重发 */, SNotice = 20 /* 好友的提示（STN-R63）：u8 Notice*、Str 说的是谁的昵称 */, SAssemblyHeld = 25 /* 看着的那个人手上那一件（STN-R126）：u8 有没有、有就一件零件 */, SLoose = 26, SLevel = 27 /* 这一局的关卡蓝图（不是内置的才发，在 SWelcome 之前）：分片，写法同 SFortLayout */ /* 产区里还没粘在地上的一座（STN-R126.2）：u8 Loose*、u16 编号；没了的到此为止；别的接着 u16 谁在用（实体）、u8 抬着没有、f32 原点 X、Z、地面高、转了几度；LooseParts 再加 u16 几件、各一件零件 */, SFortPower = 24 /* 游历里的供电变了（STN-R119.2）：u8 几栋，每栋 u8 停摆的原因（BuildingDown）；u16 发电、u16 用电。对局里这些在快照的 PvE 段里 */, SAssembly = 23 /* 拼装台上此刻摆着的（自己的或正在看的那个人的；ArenaHost.Assembly.cs 的 SendAssembly） */, STrade = 22 /* 交易窗口此刻的样子（ArenaHost.Trade.cs 的 SendTrade） */, SBuildPace = 21 /* 在建的进度变了快慢（STN-R72）：u8 几栋在建，每栋 u8 第几栋、u16 还要多少步（没人帮的速度）、u8 旁边站定了几个人。客户端照 BuildPace.Done01 自己往前推着画 */ /* SGearDef 18：地上出现了一件清单之外的装备（别人自己造的）：u16 它在这一局装备表里的序号、Str 文本。自己仓库和背包里的本来就是按文本发的，不用它 */, SVehicleDef = 13 /* 这一局多了一种载具单位（ARC-R250）：u16 单位编号、Text 蓝图文本；客户端用同一个 AddVehicleUnit 加，编号必须一样 */;
+        /// <summary>有人在你听得到的频道里说了一句（STN-R170，服务器的 ChatApi.cs）：u32 编号（越大越晚）、Str 频道的键、Str 谁说的（昵称）、Text 话、u8 几件物品、各一个 Str（ChatItems.cs）。以前说的、没连着对局时说的走 GET /chat。</summary>
+        public const byte SChat = 28;
         /// <summary>SReject 的原因：握手或入场请求被拒绝，服务器不会再回别的。消息体是 u8 原因 + u8 服务器的协议版本（这两个字节的位置不随版本变）。</summary>
         public const byte RejectVersion = 1, RejectSide = 3, RejectMalformed = 4, RejectInProgress = 5; // 2 原来是“机体不合法”：机体不再由客户端指定（v42）
         /// <summary>SNotice 的种类（STN-R63）。</summary>
         public const byte NoticeOnline = 1, NoticeOffline = 2, NoticeRequest = 3, NoticeFriends = 4;
         /// <summary>SNotice：你所在的内部关卡结束了，回外面去——它所在的建筑被地主换了（STN-R73“在内部关卡时建筑发生变化应该直接结束关卡，把人传送出去”）。</summary>
         public const byte NoticeLevelClosed = 5;
+        /// <summary>
+        /// SNotice：队伍里的事（STN-R159，照魔兽世界；规矩在服务器的 Parties.cs）。about 是说的谁的昵称。消息的写法没变，所以协议版本没动：老客户端不认得的种类只当“名单变了”。
+        /// Invited 有人邀请你；Declined 你邀请的人拒绝了；Expired 你邀请的人没接（过期、他进了别的队）；Withdrawn 发给你的那份邀请不算了；
+        /// Joined 有人进队（about 是自己：你进了队）；Left 有人退队；Kicked 有人被请出（about 是自己：你被请出了）；Leader 队长换成了 about；Disbanded 队伍解散了。
+        /// </summary>
+        public const byte NoticePartyInvited = 6, NoticePartyDeclined = 7, NoticePartyExpired = 8, NoticePartyWithdrawn = 9, NoticePartyJoined = 10, NoticePartyLeft = 11, NoticePartyKicked = 12, NoticePartyLeader = 13, NoticePartyDisbanded = 14;
+        /// <summary>
+        /// SNotice：召集（STN-R160，规矩在服务器的 Parties.Summons.cs）。about 是说的谁的昵称（Failed 是没开成的原因）。
+        /// Summoned 队友召集你；Go、Stay 你召集的人答了去、不去；Depart 出发了，该连进去了；Off 召集取消了；Missed 没答，他们先走了；Failed 你召集的那一局没开成。
+        /// </summary>
+        public const byte NoticeSummoned = 15, NoticeSummonGo = 16, NoticeSummonStay = 17, NoticeSummonDepart = 18, NoticeSummonOff = 19, NoticeSummonMissed = 20, NoticeSummonFailed = 21;
         public const byte SideAuto = 255, SideSpectator = 254;
         public const byte TierNone = 255;
         /// <summary>实体编号在线上是 u16。最后两个值有专门的含义，所以一场对局最多 65534 个实体。</summary>

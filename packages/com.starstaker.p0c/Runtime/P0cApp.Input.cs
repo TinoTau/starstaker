@@ -27,6 +27,7 @@ namespace StarStaker.P0c
             TrackCombatMouse(mouse);   // 鼠标按在屏幕上的战斗键上（P0cApp.CombatKeys.cs）
             if (accountPanel) { if (EscPressed(kb)) accountPanel = false; return; }   // 账号面板开着人不动（按住 W 也不走，Unity 查看 r537），Esc 关；好友面板一样
             if (friendsPanel) { if (EscPressed(kb)) friendsPanel = false; return; }
+            if (ChatTyping) { showScore = false; Cursor.lockState = CursorLockMode.None; return; }   // 在聊天框里打字：人不动，字母不当作键（P0cApp.ChatGui.cs）
             bool mapKey = kb != null && !Typing && kb.mKey.wasPressedThisFrame;   // M：开、关大地图（也能点小地图、点大地图左上的 ×，P0cApp.MapView.cs）
             if (mapOpen) { if (EscPressed(kb) || mapKey) mapOpen = false; return; }   // 大地图开着人不动
             if (mapKey && core.Entity >= 0 && !AnyPanelOpen) OpenBigMap();
@@ -269,6 +270,7 @@ namespace StarStaker.P0c
                 bool began = t.press.wasPressedThisFrame;
                 if (began)
                 {
+                    if (OnPartyUi(p)) { uiTouch = id; continue; }   // 队伍框、菜单、邀请弹窗、能点的名字（P0cApp.PartyGui.cs）
                     if (OnBuildBar(p)) { uiTouch = id; continue; }   // 按在上方那排建造按钮上：这一下是点按钮，不当作摇杆
                     if (InteractKeyShown && InteractRect.Contains(p)) { interactTap = true; continue; }   // 功能键等于 G（TPL-R136；P0cApp.Interact.cs）
                     if (CombatTouchBegan(id, p)) continue;   // 闪避、重击、副武器、血瓶四个键（P0cApp.CombatKeys.cs）

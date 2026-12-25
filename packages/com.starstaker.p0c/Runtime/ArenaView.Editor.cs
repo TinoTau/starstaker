@@ -221,23 +221,21 @@ namespace StarStaker.P0c
                     Vec3 h = hand.Value; bool room = held != null && held.Kind == EditKind.Room; float land = ed.Under(h, held, top); var amber = new Color(1f, 0.75f, 0.2f);
                     Vector3 foot = V3v(ed.AtHeight(h, land, room)), up = V3v(ed.UpAt(h, room)); var flat = room ? Quaternion.identity : GroundRot(balls, h);
                     EditLine(V3v(h), foot, 0.05f, amber);
-                    float r = 0.35f * editLines; foot += up * 0.03f;   // 落点：一个平放的十字
-                    EditLine(foot - flat * Vector3.right * r, foot + flat * Vector3.right * r, 0.05f, amber); EditLine(foot - flat * Vector3.forward * r, foot + flat * Vector3.forward * r, 0.05f, amber);
+                    float r = 0.35f * editLines; foot += up * 0.05f;   // 落点：一个平放的十字，每一臂的外端贴着那里的地面（在壳里照平的画，外端会伸到壳外面去）
+                    foreach (var arm in new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back })
+                    {
+                        Vector3 e = foot + flat * arm * r;
+                        EditLine(foot, V3v(ed.AtHeight(new Vec3(e.x, e.y, e.z), land + 0.05f, room)), 0.05f, amber);
+                    }
                 }
                 if (held == null) return;
                 modelHand.Items.Clear(); modelHand.Items.Add(held); modelHand.PlaneZ = ed.PlaneZ; modelHand.Side = ed.Side;
-                float keep = Alpha; Alpha = 0.55f; DrawEditorItems(modelHand, held.Id, -1, Vector3.zero, balls, null, farEnd); Alpha = keep;
+                float keep = Alpha; Alpha = 0.55f; DrawEditorItems(modelHand, held.Id, -1, Vector3.zero, balls, held.Kind == EditKind.Room ? eye : null, farEnd); Alpha = keep;
             }
             finally { modelFrame = null; editLines = 1f; }
         }
 
-        /// <summary>旧编辑器里的整张关卡：框和里面的东西。</summary>
-        public void DrawEditor(LevelEditor ed, int selected, int wiring, Vector3 wireTo, float layerY)
-        {
-            EditFrame(ed, 0f, ed.Size, 0f, ed.Size, layerY); DrawEditorItems(ed, selected, wiring, wireTo, ed.CurvedTable());
-        }
-
-        /// <summary>横版：失败线，从左右 x0 画到 x1；箱庭：高 y 那一层的边框（旧编辑器里是工作高度、关卡的范围，台子上是沙盘的边）。</summary>
+        /// <summary>横版：失败线，从左右 x0 画到 x1；箱庭：高 y 那一层的边框（沙盘的边）。</summary>
         void EditFrame(LevelEditor ed, float x0, float x1, float z0, float z1, float y)
         {
             if (ed.Side) { if (ed.FailBelowY > -1000f) EditLine(new Vector3(x0, ed.FailBelowY, ed.PlaneZ), new Vector3(x1, ed.FailBelowY, ed.PlaneZ), 0.05f, new Color(0.8f, 0.2f, 0.2f, 1f)); return; }
@@ -265,7 +263,8 @@ namespace StarStaker.P0c
                 bool covers = eye.HasValue && ed.Covers(it, curved, eye.Value, false, gone), coversFar = eye.HasValue && LevelEditor.TwoEnded(it.Kind) && ed.Covers(it, curved, eye.Value, true, gone);   // 在壳朝着镜头的那半边墙上：不画
                 if (!ed.Side && it.Kind == EditKind.Block) c *= 0.8f + 0.4f * Mathf.PingPong(it.CentreY * 0.3f, 1f);   // 高低不同的方块深浅不一样：从上往下看，摆在地板上的那块才看得出来（同上）
                 bool solid = it.Kind == EditKind.Block || it.Kind == EditKind.Door || it.Kind == EditKind.Platform || it.Kind == EditKind.Crate || it.Kind == EditKind.Hazard || it.Kind == EditKind.Spikes;
-                var size = new Vector3(it.HalfX * 2f, it.HalfY * 2f, solid ? depth : 0.3f);
+                bool pad = !ed.Side && (it.Kind == EditKind.Plate || it.Kind == EditKind.Bounce || it.Kind == EditKind.Teleporter);   // 踩的垫子：前后和左右一样宽，和对局里画的一样（原来只有 0.3 米的一条，Unity 第四十二次查看）
+                var size = new Vector3(it.HalfX * 2f, it.HalfY * 2f, solid || it.Kind == EditKind.Seesaw ? depth : pad ? it.HalfX * 2f : 0.3f);
                 if (it.Kind == EditKind.Sensor) size.z = 0.05f;
                 if (covers) { }
                 else if (it.Kind == EditKind.GoalZone)
@@ -340,7 +339,7 @@ namespace StarStaker.P0c
                         Vector3 q = sg == segs ? b : V3v(curved.Along(pa, pb, sg / (float)segs));
                         EditLine(last, q, 0.05f, c * 0.7f); last = q;
                     }
-                    if (!coversFar) DrawRaw(box, lit, Matrix4x4.TRS(b, upB, new Vector3(size.x, size.y, ed.Side || !solid ? 0.2f : size.z)), c * 0.45f);     // 另一头：暗一点的影子，可以拖
+                    if (!coversFar) DrawRaw(box, lit, Matrix4x4.TRS(b, upB, new Vector3(size.x, size.y, ed.Side || !(solid || pad) ? 0.2f : size.z)), c * 0.45f);     // 另一头：暗一点的影子，可以拖
                 }
                 bool end2 = farEnd && LevelEditor.TwoEnded(it.Kind);   // 白边描在另一头
                 if (it.Id == selected && (end2 ? coversFar : covers)) { }

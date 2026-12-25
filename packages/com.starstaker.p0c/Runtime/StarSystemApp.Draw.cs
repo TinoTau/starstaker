@@ -124,7 +124,7 @@ namespace StarStaker.P0c
             float s = P0cApp.GuiScale;
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
             float w = Screen.width / s, h = Screen.height / s;
-            if (label == null) { label = new GUIStyle(GUI.skin.label) { fontSize = 14, richText = true }; if (TextFont != null) label.font = TextFont; }
+            if (label == null) { label = new GUIStyle(GUI.skin.label) { fontSize = 14, richText = true, clipping = TextClipping.Overflow }; if (TextFont != null) label.font = TextFont; }
             GUI.Box(new Rect(8f, 8f, 560f, 132f), "");
             float y = 12f;
             string modeName = mode == Mode.Space ? L("flying", "飞行中") : mode == Mode.Low ? L("low altitude", "低空") : mode == Mode.Orbit ? L("in orbit", "在轨道上") : mode == Mode.Cruise ? L("cruising", "亚光速航行") : mode == Mode.Warp ? L("SUBSPACE", "亚空间") : L("crossing the wilderness", "飞越荒野");

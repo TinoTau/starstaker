@@ -241,7 +241,7 @@ namespace StarStaker.P0c
         void FortPickList(Rect area, ref Vector2 scroll, string mark, Action<string, string> picked)
         {
             if (pveForts == null) { GUI.Label(new Rect(area.x, area.y, area.width, 22f), pveFortMsg, ink); return; }
-            if (pveForts.Count == 0) { GUI.Label(new Rect(area.x, area.y, area.width, 40f), T("none saved yet: build one at the blueprint desk first", "还没存过：先到蓝图试验场的蓝图台搭一座存起来"), ink); return; }
+            if (pveForts.Count == 0) { GUI.Label(new Rect(area.x, area.y, area.width, 40f), T("none saved yet: assemble one at the pad in the blueprint lab first", "还没存过：先到蓝图试验场的拼装台拼一座存起来"), ink); return; }
             const float rowH = 32f;
             bool scrolls = pveForts.Count * rowH > area.height;
             float rowW = area.width - (scrolls ? 22f : 0f);

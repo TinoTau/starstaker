@@ -96,6 +96,7 @@ namespace StarStaker.P0c
             }
             if (landedSlot != slot || phase != Phase.Playing) yield break;   // 等回答的时候人已经走了
             zoneShipOpen = false;
+            if (SummonFirst(ClaimQuery(slot))) { Notice(T("registered with the station: waiting for your party", "登记通过：等队友答复"), 6f); yield break; }   // 有队友：先召集（P0cApp.Summon.cs）
             SaveStats(); NetClose(); phase = Phase.Menu; status = "";
             BeginTravel(ColonyWorld.IsNative(slot) ? T("registered with the station: the fight for this zone begins (destroy or infiltrate every native building to take it)", "登记通过：占领对局开始（土著的建筑全部打掉或渗透，这个产区就归你）")
                 : T("registered with the station: the fight for this zone begins (kill the chieftain to take it)", "登记通过：占领对局开始（打死首领，这个产区就归你）"));
@@ -133,6 +134,8 @@ namespace StarStaker.P0c
             bool mine = zone != null && zone.Slot.Valid && zone.Mine;
             space.MyZone = mine ? zone.Slot : ZoneId.None;
             space.OwnedOutline = slot => { byte[] o; return colonyOutlines.TryGetValue(slot, out o) ? o : null; };
+            space.OnHostUi = OnPartyUi;   // 点队伍框、邀请弹窗：不锁鼠标、不转星球
+            space.HostTyping = () => ChatTyping;
             space.StartAtColony = orbit; space.StartZone = landedSlot;
             space.OnLand = SpaceLand; space.OnDock = SpaceDock; space.OnLandAt = SpaceLandAt;
             space.StartLow = low && landedSlot.Valid; space.StartX = lowX; space.StartZ = lowZ;

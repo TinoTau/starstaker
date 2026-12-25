@@ -1,4 +1,4 @@
-// 关卡编辑器：放置、移动、吸附、删除（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Place、Move、MoveItem、Halves、MoveEnd、Raise、KeepLift、SphereLift、RoomList、CurvedTable……
+// 关卡编辑器：放置、移动、吸附、删除（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Place、Move、MoveItem、Halves、MoveEnd、KeepLift、SphereLift、RoomList、CurvedTable……
 using System;
 using System.Collections.Generic;
 
@@ -93,34 +93,6 @@ namespace StarStaker.Sim
         /// <summary>平台、周期障碍的另一头挪到 x、y。</summary>
         public void MoveEnd(int id, float x, float y) { MoveEnd(id, x, y, PlaneZ); }
         /// <summary>
-        /// 把一件东西升高、降低 step 米（编辑器的“工作高度升降一档”；both：有两头的另一头也跟着）。平的房间里是关卡的上下；
-        /// 星球、壳房间里是那里的“上”（底贴着球面的东西不动，别的最低到 SphereLift）。
-        /// </summary>
-        public void Raise(int id, float step, bool both)
-        {
-            var it = Find(id); if (it == null) return;
-            var table = it.Kind == EditKind.Room ? null : CurvedTable();   // 终点区贴着球面摆（ARC-R207），房间不贴
-            Func<Vec3, float, Vec3> up = (p, add) =>
-            {
-                if (table != null) { var sp = table.ToRoom(p); if (!table.LevelSpace(sp.Room)) return table.ToLevel(new Spot(sp.Room, sp.Pos, sp.Y + add)); }
-                return new Vec3(p.X, p.Y + add, p.Z);
-            };
-            if (table != null && !table.LevelSpace(table.ToRoom(it.Pos).Room))
-            {
-                // 星球、壳房间里：沿那里的“上”直接挪（Move 会贴回原来的高度）；底贴着球面的不动，别的最低到 SphereLift
-                if (it.Bottom) return;
-                Func<Vec3, Vec3> lift = p => { var sp = table.ToRoom(p); return table.ToLevel(new Spot(sp.Room, sp.Pos, Math.Max(SphereLift(it), sp.Y + step))); };
-                it.Pos = lift(it.Pos);
-                if (TwoEnded(it.Kind) && both) it.PosB = lift(it.PosB);
-                return;
-            }
-            var c = up(new Vec3(it.Pos.X, it.CentreY, it.Pos.Z), step);
-            var b = up(it.PosB, step);
-            Move(it.Id, c.X, c.Y, c.Z);
-            if (TwoEnded(it.Kind) && both) MoveEnd(it.Id, b.X, b.Y, b.Z);
-        }
-
-        /// <summary>
         /// 摆到星球、壳房间里时，这件东西的位置离球面多高：底放在球面上的是 0；跷跷板的中心抬到板走到最低时刚好贴着球面（半个厚度 + 能走的距离）；
         /// 别的东西中心离球面半个高度（ARC-R165、R166）。
         /// </summary>
@@ -172,13 +144,6 @@ namespace StarStaker.Sim
             foreach (var r in rooms) if (r.Floor != RoomFloor.Flat) curved = true;
             if (!curved || rooms.Length >= RoomTable.MaxRooms) return null;
             return RoomTable.ForLevel(rooms, size);
-        }
-
-        /// <summary>箱庭里把一件东西水平转四分之一圈：左右的宽和前后的宽对调（墙、门横着摆还是竖着摆）。横版关卡里没有这回事。</summary>
-        public void Turn90(int id)
-        {
-            var it = Find(id); if (it == null || Side) return;
-            SwapWide(it);
         }
 
         /// <summary>
@@ -237,22 +202,6 @@ namespace StarStaker.Sim
             }
             Items.RemoveAll(it => it.Id == id);
             foreach (var it in Items) it.Inputs.Remove(id);
-        }
-
-        /// <summary>x、y 处最上面（最后放的）那件东西；没有返回 null。</summary>
-        public EditItem At(float x, float y)
-        {
-            for (int pass = 0; pass < 2; pass++)   // 房间是一大块范围：先找里面的东西，什么都没点到才算点的是房间
-            for (int k = Items.Count - 1; k >= 0; k--)
-            {
-                var it = Items[k];
-                if (IsArea(it.Kind) != (pass == 1)) continue;
-                float r = Math.Max(it.HalfX, 0.3f), ry = Math.Max(it.HalfY, 0.3f);
-                bool flip = BoxTurns(it.Kind) && Math.Abs(it.Roll % 180f) == 90f; if (flip) { float t = r; r = ry; ry = t; }
-                if (Math.Abs(x - it.Pos.X) <= r && Math.Abs(y - it.CentreY) <= ry) return it;
-                if (TwoEnded(it.Kind) && Math.Abs(x - it.PosB.X) <= r && Math.Abs(y - it.PosB.Y) <= ry) return it;
-            }
-            return null;
         }
     }
 }

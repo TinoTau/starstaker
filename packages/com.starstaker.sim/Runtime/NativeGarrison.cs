@@ -12,12 +12,12 @@ namespace StarStaker.Sim
         int garFirst = -1, garCount;
 
         /// <summary>首领以外的驻军有几个（只有有土著堡垒的占领局有）：4 人份的数（含首领）× 人数比例，四舍五入，再减去首领那一只。</summary>
-        static int GarrisonSlots(MatchRuleSet rules)
+        static int GarrisonSlots(MatchRuleSet rules, int party)
         {
             var p = rules.Pve;
             if (!p.HasNativeFort) return 0;
             int civ = Math.Max(0, Math.Min(p.GarrisonByCiv.Length - 1, p.CivLevel));
-            return Math.Max(0, (int)Math.Round(p.GarrisonByCiv[civ] * p.SpawnMul(p.Party)) - 1);
+            return Math.Max(0, (int)Math.Round(p.GarrisonByCiv[civ] * p.SpawnMul(party)) - 1);
         }
 
         public int GarrisonFirst { get { return garFirst; } }
@@ -25,7 +25,7 @@ namespace StarStaker.Sim
 
         void InitGarrison(ref int idx)
         {
-            garFirst = idx; garCount = GarrisonSlots(Rules);
+            garFirst = idx; garCount = GarrisonSlots(Rules, Rules.Pve.Party);
             for (int k = 0; k < garCount; k++) Spawn(idx++, EntityKind.Monster, Rules.WildFaction, (short)Rules.Pve.NativeGrunt, Terrain.MainRoom, new Vec2(0, 0), false);
         }
 
@@ -43,6 +43,7 @@ namespace StarStaker.Sim
                 if (u.IsCommand) command = b;
             }
             if (x0 > x1) return;
+            garCount = Math.Min(garCount, GarrisonSlots(Rules, PartySize));   // 有人没来：按到了的人数算，多留的位置空着
             var c = new Vec2((x0 + x1) * 0.5f, (z0 + z1) * 0.5f); float hx = (x1 - x0) * 0.5f, hz = (z1 - z0) * 0.5f;
             int elites = (int)Math.Round(garCount * p.GarrisonEliteShare);
             for (int k = 0; k < garCount; k++)

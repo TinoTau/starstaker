@@ -52,6 +52,7 @@ namespace StarStaker.P0c
             var r = JsonUtility.FromJson<AccountReply>(text);
             if (!string.IsNullOrEmpty(r.token)) KeepSession(r.token);
             me = r; accountScreen = false; acMsg = ""; acPass = ""; acOld = ""; acNew = "";
+            partyNextAt = 0f;   // 队伍也重取（P0cApp.Party.cs 的 PartyStep）
             LoadFriends();   // 头顶金色、好友键上的请求数要用（P0cApp.Friends.cs）
             var then = afterAccount; afterAccount = null;
             if (then != null) then();
@@ -156,6 +157,7 @@ namespace StarStaker.P0c
         {
             StartCoroutine(Http("POST", "/account/logout", text => { }, why => { }, everywhere ? "{\"all\":true}" : "{}"));
             AccountLost(); accountPanel = false; friendsPanel = false; friendsNow = new FriendsReply(); friendNames.Clear(); frMsg = ""; frNick = ""; arriveNote = "";   // 换号：不留上一个号的提示（Unity 查看 r545）
+            ForgetParty();
             NetClose(); phase = Phase.Menu; status = "";
             accountScreen = true; accountLoginMode = true; afterAccount = GoStation;
             acMsg = ""; acNick = ""; acLogin = ""; acName = ""; acPass = "";   // 回到登录页：不留上一个号的话和名字

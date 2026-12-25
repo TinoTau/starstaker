@@ -256,12 +256,11 @@ namespace StarStaker.Sim.Net
 
         void MaintainBots()
         {
-            int humans = 0, sparring = 0;
-            for (int i = 0; i < sessionList.Count; i++) if (sessionList[i].Entity >= 0) humans++;
+            int humans = SeatedHumans, sparring = 0;
             for (int i = 0; i < controllers.Count; i++) if (controllers[i].Seat >= 0) sparring++;
             if (Rules.Pve.Pvp) { MaintainPvpBots(); return; }   // 产区 PvP：双方按对手档案补齐，人数一样（ArenaHost.Pvp.cs）
             // 主动 PvE：陪练机器人是补位的，不算小队成员（PVE-63）。小队到齐、开战之后才补进来，否则它们先占了席位，对局在真人进场前就开战、真人反被拒之门外
-            if (Rules.Pve.Active && Sim.Phase == PvePhase.None && humans < Rules.Pve.Party) return;
+            if (Rules.Pve.Active && Sim.Phase == PvePhase.None && humans < Sim.PartySize) return;
             // 空间站：陪练在公共大厅的八角笼里打（红蓝轮着进）；走出了笼子、被移出了，就回自己那一方再进（ARE-32）
             if (Rules.StationCage)
                 for (int i = 0; i < controllers.Count; i++)

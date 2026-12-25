@@ -45,30 +45,28 @@ namespace StarStaker.P0c
             }, why => { friendsLoading = false; frMsg = Reason(why); }));
         }
 
-        void FriendPost(string action, string nickname, string extra = "")
+        /// <summary>said 不是 null：面板没开着的地方发的（头顶名字的菜单），结果告诉它；done 是成了说的话。</summary>
+        void FriendPost(string action, string nickname, string extra = "", Action<string> said = null, string done = "")
         {
             frMsg = T("...", "……"); frArmed.Reset();
-            StartCoroutine(Http("POST", "/friends/" + action, text => { frMsg = ""; LoadFriends(); }, why => frMsg = Reason(why), "{\"nickname\":" + J(nickname) + extra + "}"));
+            StartCoroutine(Http("POST", "/friends/" + action, text => { frMsg = ""; if (action == "block") chatLog.Drop(nickname); LoadFriends(); if (said != null) said(done); }, why => { frMsg = Reason(why); if (said != null) said(frMsg); }, "{\"nickname\":" + J(nickname) + extra + "}"));
         }
 
-        /// <summary>服务器推来的好友提示：进消息栏；名单跟着变的重取一次。每帧在 Input 里取。</summary>
+        /// <summary>服务器推来的提示：进消息栏（ServerNotice，P0cApp.Party.cs）；好友的重取一次名单，队伍的重取一次队伍。每帧在 Input 里取。</summary>
         void FriendNotices()
         {
             if (arriveNote.Length > 0 && phase == Phase.Playing && core.Entity >= 0) { Notice(arriveNote, 8f); arriveNote = ""; }   // 飞到好友的最佳产区、自己的产区：落地后正中写一句到了哪（Unity 查看 r545）；消息栏不再写同一句（STN-R123.2：两条重复）
             if (core.Notices.Count == 0) return;
-            bool reload = false;
+            bool reload = false, party = false;
             bool levelClosed = false;
             foreach (var n in core.Notices)
             {
                 if (n.Key == Proto.NoticeLevelClosed) { levelClosed = true; continue; }   // 所在的内部关卡结束了（建筑被地主换了，STN-R73）：下面离开
-                if (n.Key == Proto.NoticeOnline) Feed(T("friend online: ", "好友上线了：") + n.Value);
-                else if (n.Key == Proto.NoticeOffline) Feed(T("friend offline: ", "好友下线了：") + n.Value);
-                else if (n.Key == Proto.NoticeRequest) Feed(T("friend request from ", "收到好友请求：") + n.Value + T(" (FRIENDS key, right)", "（右侧“好友”键）"));
-                else if (n.Key == Proto.NoticeFriends) Feed(T("you are now friends with ", "和你成为好友了：") + n.Value);
-                reload = true;
+                if (ServerNotice(n.Key, n.Value)) party = true; else reload = true;
             }
             core.Notices.Clear();
             if (reload) LoadFriends();
+            if (party) LoadParty();
             if (levelClosed && outerQuery != null)
             {
                 Notice(T("the building changed: the level is over, back outside", "这栋建筑变了：关卡结束，回到外面"), 6f);
@@ -76,11 +74,17 @@ namespace StarStaker.P0c
             }
         }
 
-        /// <summary>名单上的“在哪儿”：空间站写到哪一间，游历写到哪个产区，对局里只写“在对局中”。</summary>
-        string FriendWhere(FriendRow f)
+        /// <summary>好友名单、队伍框上的“在哪儿”：空间站写到哪一间，游历写到哪个产区，对局里只写“在对局中”；没连着对局的写在宇宙里、休闲街、玩关卡（服务器的 Presence.AwayPlaces）。</summary>
+        string WhereText(bool online, string w)
         {
-            if (!f.online) return T("offline", "不在线");
-            string w = f.where ?? "";
+            if (!online) return T("offline", "不在线");
+            switch (w)
+            {
+                case "space": return T("in space", "在宇宙里");
+                case "leisure": return T("on the leisure street", "在休闲街");
+                case "level": return T("playing a level", "在玩关卡");
+                case "away": case "": case null: return T("online", "在线");   // 刚换房间，或者说不清在哪
+            }
             if (w.StartsWith("station:", StringComparison.Ordinal))
             {
                 StationRoomKind k;
@@ -113,6 +117,7 @@ namespace StarStaker.P0c
             GUILayout.BeginHorizontal();
             frNick = GUILayout.TextField(frNick, 24, GUILayout.Height(32));
             if (GUILayout.Button(T("ADD FRIEND", "加好友"), GUILayout.Width(110f), GUILayout.Height(32)) && frNick.Trim().Length > 0) { FriendPost("request", frNick.Trim()); frNick = ""; }
+            if (GUILayout.Button(T("INVITE", "邀请组队"), GUILayout.Width(110f), GUILayout.Height(32)) && frNick.Trim().Length > 0) { InviteToParty(frNick.Trim()); frNick = ""; }   // 不限好友（STN-R160.2）
             GUILayout.EndHorizontal();
             if (frMsg.Length > 0) GUILayout.Label(frMsg);
             frScroll = GUILayout.BeginScrollView(frScroll);
@@ -166,7 +171,7 @@ namespace StarStaker.P0c
             GUILayout.BeginHorizontal();
             var old = GUI.color; if (!f.online) GUI.color = new Color(1f, 1f, 1f, 0.55f);
             string best = f.zone.Length > 0 ? ZoneText(f.zone) : null;
-            GUILayout.Label(f.nickname + (f.note.Length > 0 ? "（" + f.note + "）" : "") + "  ·  " + FriendWhere(f));
+            GUILayout.Label(f.nickname + (f.note.Length > 0 ? "（" + f.note + "）" : "") + "  ·  " + WhereText(f.online, f.where));
             if (best != null) { GUILayout.Label(StarIcon, GUILayout.Width(18f), GUILayout.Height(18f)); GUILayout.Label(best); }   // 他的最佳产区：前面一颗五角星
             GUI.color = old;
             GUILayout.EndHorizontal();
@@ -176,6 +181,7 @@ namespace StarStaker.P0c
                 try { var slot = ColonyWorld.Parse(f.zone); friendsPanel = false; StartCoroutine(SpaceToFriend(slot, f.nickname)); }
                 catch (ArgumentException) { frMsg = T("that zone cannot be read", "这个产区读不出来"); }
             }
+            if (f.online && CanInvite(f.nickname) && GUILayout.Button(T("invite", "邀请"), GUILayout.Width(70f), GUILayout.Height(30))) InviteToParty(f.nickname);
             if (GUILayout.Button(T("note", "备注"), GUILayout.Height(30))) { frNoteFor = frNoteFor == f.nickname ? "" : f.nickname; frNote = f.note; }
             ArmedButton("remove", f.nickname, T("remove", "删除"));
             ArmedButton("block", f.nickname, T("block", "屏蔽"));

@@ -14,6 +14,19 @@ namespace StarStaker.Sim.Net
         /// <summary>产区 PvP：等几个真人到齐了才补代打、开战（开战以后不能再进人，和 PvE 一样）。</summary>
         public int PvpHumans = 1;
 
+        /// <summary>坐进席位的真人有几个（观战的、代打都不算）。</summary>
+        int SeatedHumans { get { int n = 0; for (int i = 0; i < sessionList.Count; i++) if (sessionList[i].Entity >= 0) n++; return n; } }
+
+        /// <summary>
+        /// 还没开战、不再等没到的人（召集来的，STN-R160）：照到了的人数开战。PvE 是怪和难度按到了的人数（Simulation.StartWithThosePresent）；
+        /// 坐船来打的 PvP 是不再等那几个真人，一方几个人不变，空着的位子由代打补。一个都没到就等头一个；打到一半有人走了，位子空着，不换成代打。没有这种阶段的（关卡）什么都不做。
+        /// </summary>
+        public void StartWithThosePresent()
+        {
+            if (!Rules.Pve.Pvp) { Sim.StartWithThosePresent(); return; }
+            if (Sim.Phase == PvePhase.None) PvpHumans = SeatedHumans;
+        }
+
         /// <summary>产区 PvP：一方没有真人时替他们投运兵舱的代打指挥（开局、再来一局都接上）。</summary>
         void AddPvpCommanders()
         {
@@ -39,9 +52,7 @@ namespace StarStaker.Sim.Net
         void MaintainPvpBots()
         {
             if (PvpFoe == null || Sim.Ended) return;
-            int humans = 0;
-            for (int i = 0; i < sessionList.Count; i++) if (sessionList[i].Entity >= 0) humans++;
-            if (humans < Math.Max(1, PvpHumans)) return;
+            if (SeatedHumans < Math.Max(1, PvpHumans)) return;
             int need = Math.Max(1, Rules.Pve.Party);
             foreach (int f in new[] { Rules.Pve.Defenders, Rules.Pve.Attackers })
             {

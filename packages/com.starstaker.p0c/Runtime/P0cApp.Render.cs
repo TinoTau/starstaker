@@ -345,18 +345,18 @@ namespace StarStaker.P0c
                         if (core.Rules.Inner.Enabled && e.A < 0) break;   // 内部关卡里掉下去：不出文字，人回到检查点就是说明（ARC-R67）
                         // 只播报玩家被击杀：机器人与怪物成百上千，逐条播报会把这一栏刷满
                         RemoteEntity dead;
-                        if (core.GetRemote(e.B, clockMs, out dead) && dead.Kind == EntityKind.Player) Feed(Name(e.A) + " killed " + Name(e.B));
+                        if (core.GetRemote(e.B, clockMs, out dead) && dead.Kind == EntityKind.Player) Feed(Fighter(e.A) + T(" killed ", " 打倒了 ") + Fighter(e.B));
                         break;
                     }
                     case MatchEventType.RoundStart: if (!InStation || InStationCage) Feed(T("round " + e.A + " started", "第 " + e.A + " 回合开始")); break;   // 空间站里只有在笼子里的人才提示（Unity 第三十一次查看）
                     // ---- PvE 对局（占位文字）----
                     case MatchEventType.PvePhase:
-                        if (e.A == (int)PvePhase.Boss) Feed("THE CHIEF HAS ARRIVED: kill it before the match ends");
-                        else if (e.A == (int)PvePhase.Swarm && e.B > 0) Feed(e.B > 1 ? "an ELITE SQUAD has entered the zone" : "an ELITE has entered the zone");
+                        if (e.A == (int)PvePhase.Boss) Feed(T("THE CHIEF HAS ARRIVED: kill it before the match ends", "首领来了：在对局结束前打倒它"));
+                        else if (e.A == (int)PvePhase.Swarm && e.B > 0) Feed(e.B > 1 ? T("an ELITE SQUAD has entered the zone", "一队精英进了产区") : T("an ELITE has entered the zone", "一只精英进了产区"));
                         break;
                     case MatchEventType.PartBroken: Feed("chief part BROKEN: " + PartName(e.B, e.C)); break;
                     case MatchEventType.BossHit: BossHitSeen(e.A, e.B, (int)e.C - 1, e.D, new Vector3(e.X, e.P * 0.01f, e.Z)); break;   // 卡肉的画面（ARC-R496）
-                    case MatchEventType.BossGrow: Feed(e.B == 0 ? "the chief is TRANSFORMING" : e.B == 1 ? "the chief has GROWN" : "transformation INTERRUPTED"); break;
+                    case MatchEventType.BossGrow: Feed(e.B == 0 ? T("the chief is TRANSFORMING", "首领正在变身") : e.B == 1 ? T("the chief has GROWN", "首领巨大化了") : T("transformation INTERRUPTED", "变身被打断了")); break;
                     case MatchEventType.PartSevered: Feed("chief part SEVERED: " + PartName(e.B, e.C)); break;
                     case MatchEventType.MaterialDrop: if (e.D != 255) Feed(T("the chief dropped ", "首领掉了 ") + ((int)e.C < core.Rules.Materials.Length ? core.Rules.Materials[(int)e.C] : "material")); break; // 只报首领部位掉的（落在地上，谁捡归谁）；小怪掉的太多
                     case MatchEventType.LootRefused:

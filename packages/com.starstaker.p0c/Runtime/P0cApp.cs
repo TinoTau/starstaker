@@ -15,7 +15,7 @@ namespace StarStaker.P0c
 {
     public sealed partial class P0cApp : MonoBehaviour
     {
-        enum Phase { Menu, Connecting, Playing, Lost, Editor }
+        enum Phase { Menu, Connecting, Playing, Lost }
         Phase phase = Phase.Menu;
         string status = "";
 
@@ -199,7 +199,7 @@ namespace StarStaker.P0c
             }
             string name = innerName;
             float t = innerMyTime >= 0f ? innerMyTime : innerStartAt >= 0f ? Time.unscaledTime - innerStartAt : 0f;
-            return name + "      " + (innerMyTime >= 0f ? localMatch != null && localMatch.From >= 0 ? T("goal in ", "到终点用了 ") : T("cleared in ", "通关用时 ") : T("time ", "用时 ")) + Clock((int)t) + "." + ((int)(t * 10f) % 10);
+            return name + "      " + (innerMyTime >= 0f ? localMatch != null && localMatch.From >= 0 ? T("goal in ", "到终点用了 ") : T("cleared in ", "通关用时 ") : T("time ", "用时 ")) + Tenths(t);
         }   // 这一局里第一个到终点的人（通关之后一直显示提示和离开按钮，ARC-R188）；换了局就不算
         bool[] unseenSolids;   // 这一刻看不见的隐形方块体（每帧重算）
         const float SideCamDist = 22f, SideCamLift = 2f;   // 横版镜头离平面多远、比人高多少（占位）
@@ -346,6 +346,7 @@ namespace StarStaker.P0c
             status = view.Init() ?? "";
             view.LookOf = LookOf;   // 家具绑着的 AI 识别的物体（STN-R128）
             SetupCamera();
+            ChatHang();   // 聊天框（P0cApp.ChatGui.cs）
             touchUi = WebEnv.IsMobile;
             if (WebEnv.IsWeb)
             {

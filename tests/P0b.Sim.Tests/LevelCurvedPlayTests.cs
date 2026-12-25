@@ -106,6 +106,33 @@ namespace StarStaker.Sim.Tests
             var other = new Player(LevelBlueprint.Parse(got.ToText())); Clear(e, other); Assert.True(Go(other, Of(e, EditKind.Goal), 0.1f)); Assert.True(other.Sim.InnerClearedTick >= 0);
         }
 
+        // 拼装台“打开存过的”里那张“平地、星球、壳连成一关”（STN-R156）：收得下、合规、走得通、传得了；不踩压力板过不去
+        [Fact]
+        public void TheThreeWorldsSampleOpensOnThePadAndCanBeCleared()
+        {
+            var bp = Levels.ThreeWorlds(); var d = new AssemblyDraft(AssemblyKind.BoxLevel); Assert.Null(d.Set(bp.ToText())); Assert.Empty(bp.Validate()); var e = LevelEditor.FromBlueprint(d.Level); Assert.Equal(bp.ToText(), e.ToBlueprint().ToText());
+            var lp = new Player(bp); Clear(e, lp); Assert.True(Go(lp, Of(e, EditKind.Goal), 0.1f)); Assert.True(lp.Sim.InnerClearedTick >= 0); string why; Assert.True(LevelUpload.Of(bp, lp.Match.Proof(), out why) != null, why);
+            var shut = new Player(bp); Assert.True(Go(shut, Of(e, EditKind.Start) + new Vec3(0f, 0f, 2.5f))); Assert.True(Go(shut, Of(e, EditKind.Teleporter) + new Vec3(0f, 0f, 2.5f))); Assert.True(Go(shut, Of(e, EditKind.Teleporter))); FromPlanet(e, shut);
+            Go(shut, Of(e, EditKind.Goal), 0.1f, 200); Assert.True(shut.Sim.InnerClearedTick < 0);
+        }
+
+        // STN-R157：一个人挑战别人的关卡在本机玩，录像交给服务器在它存着的那一份上重放；用时是重放出来的，和玩的时候报的一样
+        [Fact]
+        public void ASoloChallengeIsPlayedLocallyAndJudgedByReplayingItOnTheStoredLevel()
+        {
+            Assert.False(LevelChallenge.InServerRoom(1)); Assert.True(LevelChallenge.InServerRoom(2)); Assert.True(LevelChallenge.InServerRoom(4)); Assert.Throws<ArgumentOutOfRangeException>(() => LevelChallenge.InServerRoom(0));
+            var stored = LevelBlueprint.Parse(Levels.ThreeWorlds().ToText()); var e = LevelEditor.FromBlueprint(stored); var lp = new Player(stored);
+            lp.Run(40, 0f, 0); Clear(e, lp); Assert.True(Go(lp, Of(e, EditKind.Goal), 0.1f)); Assert.True(lp.Sim.InnerClearedTick >= 0);
+            var proof = lp.Match.Proof(); string sent = proof.ToText(), why; LevelProof got; float sec;
+            Assert.True(LevelChallenge.Judge(stored, sent, out got, out sec, out why), why); Assert.Equal(sent, got.ToText());
+            Assert.Equal((lp.Sim.InnerClearedTick - lp.Sim.InnerJoinTick[lp.Sim.SlotOf[lp.Core.Entity]]) / (float)lp.Sim.Rules.TickHz, sec, 4); Assert.True(sec > 40f / lp.Sim.Rules.TickHz);
+            // 别的关的、没走到终点的、读不懂的、空的：都不认
+            Assert.False(LevelChallenge.Judge(Levels.PlanetsTest(), sent, out got, out sec, out why)); Assert.Contains("different version", why); Assert.Equal(-1f, sec);
+            var half = new LevelProof { LevelHash = proof.LevelHash, Unit = proof.Unit, TickHz = proof.TickHz, JoinTick = proof.JoinTick, Inputs = proof.Inputs.Take(proof.Inputs.Length / 2).ToArray() };
+            Assert.False(LevelChallenge.Judge(stored, half.ToText(), out got, out sec, out why)); Assert.Contains("without reaching the goal", why);
+            foreach (string bad in new[] { null, "", "hello", "proof x 1 30 0\ncounts -\ninputs AAAA", "proof 1 99999999999 30 0\ncounts -\ninputs ", new string('a', LevelUpload.MaxChars + 1) }) Assert.False(LevelChallenge.Judge(stored, bad, out got, out sec, out why), bad);
+        }
+
         [Fact]
         public void ABallBetweenTheCameraAndTheHandIsNeitherDrawnNorTapped()
         {
@@ -119,6 +146,18 @@ namespace StarStaker.Sim.Tests
             Assert.Null(e.InTheWay(hand + new Vec3(3f, 30f, 0f), hand, false)); Assert.Null(e.InTheWay(flat + new Vec3(0f, 30f, -20f), flat, false)); Assert.Null(new LevelEditor { Side = false }.InTheWay(over, flat, false));
             Assert.Null(e.InTheWay(new Vec3(60f, 30f, -40f), new Vec3(60f, 30f, 20f), false));   // 球在手的正后面
             Assert.Equal(new[] { false, true, true }, e.InTheWay(eye, Planet, true));   // 举着的是房间：两个球都可能挡
+        }
+
+        [Fact]
+        public void AShellHidesWhatIsBehindItsFarWall()
+        {
+            // 实的壳挡住后面的星球：那边的标签不写；壳里面的、壳前面的、壳只画线的时候照写
+            var p = new PadHand(); var e = p.Ed; e.Grow(6); p.Ball("planet room (radius 10)", Planet, R); p.Ball("shell room (radius 10)", Shell, Rs); var t = e.CurvedTable();
+            var way = Shell - Planet; way = way * (1f / way.Len); var onPlanet = Planet + way * (R + 0.1f); var eye = Shell + way * (Rs + 30f); var inside = Shell - way * (Rs - 0.1f);
+            Assert.True(LevelEditor.Behind(onPlanet, t, eye)); Assert.False(LevelEditor.Behind(onPlanet, t, eye, new[] { false, false, true }));
+            Assert.False(LevelEditor.Behind(inside, t, eye)); Assert.False(LevelEditor.Behind(Shell - way * Rs, t, eye)); Assert.False(LevelEditor.Behind(Shell, t, eye)); Assert.False(LevelEditor.Behind(Shell + way * (Rs + 5f), t, eye));
+            Assert.False(LevelEditor.Behind(Planet + way * R, t, Planet + way * (R + 3f)));   // 贴着星球这一面的：看得到
+            var cp = e.Put(e.Held(Piece("checkpoint"), LevelHand.On(onPlanet), 0f, 0f)); Assert.True(e.Unseen(cp, t, eye)); Assert.False(e.Unseen(cp, t, onPlanet + new Vec3(0f, 0.5f, 0f) + way * 1f));
         }
 
         [Fact]

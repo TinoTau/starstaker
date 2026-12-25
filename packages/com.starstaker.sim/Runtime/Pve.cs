@@ -105,7 +105,7 @@ namespace StarStaker.Sim
         static int PveEntityCount(MatchRuleSet rules)
         {
             var p = rules.Pve;
-            return p.MaxMonsters + EliteWaves(p) * MaxEliteGroup(p) + p.BossSquadMax + p.Animals.MaxAlive + (p.Build.Enabled ? Terrain.MaxFortBuildings : FortBuildingCount(rules)) + ShipCount(rules) + GarrisonSlots(rules);
+            return p.MaxMonsters + EliteWaves(p) * MaxEliteGroup(p) + p.BossSquadMax + p.Animals.MaxAlive + (p.Build.Enabled ? Terrain.MaxFortBuildings : FortBuildingCount(rules)) + ShipCount(rules) + GarrisonSlots(rules, p.Party);
         }
 
         /// <summary>这套规则的堡垒有几栋外墙：围墙的蓝图定型出来的建筑单位数（与 Terrain.PlaceFortress 用的是同一份蓝图、同一段定型）。</summary>
@@ -160,6 +160,17 @@ namespace StarStaker.Sim
             baseWater = Terrain.WaterLevel;
         }
 
+        /// <summary>这一局按几个人算（等几个人到齐才开战、怪多少、掉落上限）：开局给的人数（Pve.Party）；有人答应了没来，就是真的到了的那几个（StartWithThosePresent）。</summary>
+        public int PartySize { get; private set; }
+        /// <summary>还没开战、不再等没到的人（STN-R160“人数和难度照实际进去的人算”）：照此刻在场的人数开战。已经开战了就什么都不做。产区 PvP 不走这里（ArenaHost.StartWithThosePresent 分开）。</summary>
+        public void StartWithThosePresent()
+        {
+            if (Phase != PvePhase.None || !Rules.Pve.Active || Rules.Pve.Pvp) return;
+            int present = 0;
+            for (int q = 0; q < SlotEntity.Length; q++) if (E[SlotEntity[q]].Deployed) present++;
+            PartySize = Math.Max(1, Math.Min(PartySize, present));
+        }
+
         // ------------------------------------------------------------------ 对局的节奏（PVE-01）
         void StepPve()
         {
@@ -169,7 +180,7 @@ namespace StarStaker.Sim
                 // 小队全员入场时开战（PVE-63）；人没到齐时钟不走
                 int present = 0;
                 for (int q = 0; q < SlotEntity.Length; q++) if (E[SlotEntity[q]].Deployed) present++;
-                if (p.Pvp ? !BothSidesReady() : present < p.Party) return;   // 产区 PvP：双方各到齐 Party 个人（人数一样，TPL-R80）
+                if (p.Pvp ? !BothSidesReady() : present < PartySize) return;   // 产区 PvP：双方各到齐 Party 个人（人数一样，TPL-R80）
                 Phase = PvePhase.Swarm;
                 nextEliteTick = Ticks(p.EliteEverySec); nextAnimalTick = Ticks(p.Animals.FirstSec); nextHurricaneTick = Ticks(p.HurricaneEverySec);
                 for (int f = 0; f < Pods.Length; f++) Pods[f].NextProduceTick = Tick + Ticks(Rules.Pods.ProduceEverySec); // 车间从对局开始时开工
@@ -204,7 +215,7 @@ namespace StarStaker.Sim
         {
             var p = Rules.Pve;
             // 小怪：越往后越密；同时在场有上限
-            spawnAcc += (p.SpawnBasePerSec + p.SpawnRampPerMin * t / 60f) * p.SpawnMul(p.Party) * Dt;
+            spawnAcc += (p.SpawnBasePerSec + p.SpawnRampPerMin * t / 60f) * p.SpawnMul(PartySize) * Dt;
             // 3 级文明起按小队来（PVE-111）：攒够一队才一起进场，每一队换一处边界；1、2 级一只一只来，四面都有
             int batch = p.Behaviour.Squads ? Math.Max(1, p.SquadSize) : 1;
             while (spawnAcc >= batch)
@@ -231,7 +242,7 @@ namespace StarStaker.Sim
             else if (Phase == PvePhase.Swarm && MatchTick >= nextEliteTick)
             {
                 nextEliteTick += Ticks(p.EliteEverySec);
-                int per = p.Behaviour.EliteGroup + p.PartyEliteExtra[p.Party], squads = p.Behaviour.EliteSquads * p.PartySquadMul[p.Party], n = per * squads, first = eliteFirst + eliteNext % eliteCount, placed = 0;
+                int per = p.Behaviour.EliteGroup + p.PartyEliteExtra[PartySize], squads = p.Behaviour.EliteSquads * p.PartySquadMul[PartySize], n = per * squads, first = eliteFirst + eliteNext % eliteCount, placed = 0;
                 int side = squadSide;
                 for (int q = 0; q < squads; q++)
                 {

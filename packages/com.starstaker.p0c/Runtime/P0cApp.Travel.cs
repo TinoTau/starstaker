@@ -23,7 +23,7 @@ namespace StarStaker.P0c
             {
                 if (travelNote == null) return false;
                 if (travelJoining) return true;   // 还在取产区的数据（这时候还没开始连）：过场照样放着
-                if (phase == Phase.Menu || phase == Phase.Lost || phase == Phase.Editor) { travelNote = null; return false; }   // 没连上：不挡着出错的提示
+                if (phase == Phase.Menu || phase == Phase.Lost) { travelNote = null; return false; }   // 没连上：不挡着出错的提示
                 if (phase == Phase.Connecting || Time.realtimeSinceStartup < travelUntil) return true;
                 travelNote = null; return false;
             }
@@ -47,7 +47,11 @@ namespace StarStaker.P0c
         /// 从空间站的运输船去自己的产区（去向面板最上面的两个按钮）：modeKey 是 visit（落在产区里游历、经营）或 pve（直接开一局主动 PvE，STN-R37）。
         /// 断开空间站，照“我的产区”那条路连（JoinMyZone）。
         /// </summary>
-        void FlyToMyZone(string modeKey) { FlyToZone(ZoneId.None, modeKey); }
+        void FlyToMyZone(string modeKey)
+        {
+            if (modeKey == "pve" && SummonFirst(PveQuery("&zone=" + (homeSlot.Valid ? homeSlot.ToString() : "mine")))) { stationLeaveOpen = false; return; }   // 有队友：先召集，人还在站里（P0cApp.Summon.cs）
+            FlyToZone(ZoneId.None, modeKey);
+        }
 
         /// <summary>去一个有主人的产区。slot：哪一号（在轨道上挑的，可能是别人的——只能游历）；None 是自己选中的那一个（homeSlot，没选过就是最早得到的）。</summary>
         void FlyToZone(ZoneId slot, string modeKey)
@@ -66,7 +70,7 @@ namespace StarStaker.P0c
         }
 
         bool travelJoining;   // 去产区：取产区数据的那一小段（取完了开始连，或者没取到回到出错的提示）
-        System.Collections.IEnumerator FlyJoin() { travelJoining = true; yield return JoinMyZone(); travelJoining = false; zoneBackNext = -1; }   // 没连上（joinMsg）：别让下一次不相干的连接以为是从游历开的 PvE
+        System.Collections.IEnumerator FlyJoin() { travelJoining = true; yield return JoinMyZone(); travelJoining = false; zoneBackNext = -1; backNext = false; }   // 没连上（joinMsg）：别让下一次不相干的连接以为是从游历开的 PvE
 
         /// <summary>占领无主产区时站在运输船旁（船边按 G 把背包里的素材都投进去，TPL-R20）。</summary>
         bool AtClaimShip { get { return core.Rules != null && core.Rules.Pve.Ship && core.Rules.Pve.Warehouse /* 产区 PvP 的船不收素材 */ && core.Terrain != null && core.Entity >= 0 && core.Alive && core.Terrain.AtShip(core.Predicted.Pos); } }
@@ -151,18 +155,19 @@ namespace StarStaker.P0c
             int back = zoneBackMode; zoneBackMode = -1;
             SaveStats(); NetClose(); phase = Phase.Menu; status = "";
             BeginTravel(T("back to your zone", "回到自己的产区游历"));
-            mode = back; pveCase = 0; playingLevel = null; joinMsg = "";
+            mode = back; pveCase = 0; playingLevel = null; joinMsg = ""; backNext = true;
             StartCoroutine(FlyJoin());
         }
 
         /// <summary>从自己产区的指挥室开一局主动 PvE（按面板里选的文明等级、代打队友）：断开游历，照“我的产区开 PvE”那条路连。</summary>
         void StartZonePve()
         {
-            zonePveOpen = false;
+            zonePveOpen = false; pveCase = 0;
+            if (SummonFirst(PveQuery("&zone=" + zone.Slot))) return;   // 有队友：先召集，人还在产区里（P0cApp.Summon.cs）
             zoneBackNext = mode;   // 打完、点 leave：回到这个产区的游历（STN-R87“从自己产区开的 PvE 离开是回产区进行游历”）
             SaveStats(); NetClose(); phase = Phase.Menu; status = "";
             BeginTravel(T("command room: starting a PvE match in your zone", "指挥室：在自己的产区开启主动 PvE 对局"));
-            mode = System.Array.IndexOf(ModeKeys, "pve"); pveZone = true; pveCase = 0; playingLevel = null; joinMsg = "";
+            mode = System.Array.IndexOf(ModeKeys, "pve"); pveZone = true; playingLevel = null; joinMsg = "";
             StartCoroutine(FlyJoin());
         }
 
@@ -170,8 +175,9 @@ namespace StarStaker.P0c
         void DrawNotice(float w)
         {
             if (zoneNotice.Length == 0 || Time.realtimeSinceStartup >= zoneNoticeUntil) return;
-            var note = new Rect(w * 0.5f - 330f, Mathf.Max(70f, topColumnBottom + 44f), 660f, 34f);   // 在顶部那一栏和它下面的按钮下面（Unity 第二十五次查看：PvE 里被“兑换建筑”按钮挡住）
-            Panel(note); GUI.Label(note, zoneNotice, inkCentre);
+            float half = Mathf.Min(330f, w * 0.5f - 258f);   // 不伸到右上角的联网数据底下（Unity 第四十七次查看）
+            var note = new Rect(w * 0.5f - half, Mathf.Max(70f, topColumnBottom + 44f), half * 2f, 34f);   // 在顶部那一栏和它下面的按钮下面（Unity 第二十五次查看：PvE 里被“兑换建筑”按钮挡住）
+            Panel(note); FitLabel(note, zoneNotice, inkCentre);
         }
 
         /// <summary>产区里的提示与面板：走到船边、在港口里、站在指挥室里能做什么；指挥室里开 PvE 的选择面板。</summary>

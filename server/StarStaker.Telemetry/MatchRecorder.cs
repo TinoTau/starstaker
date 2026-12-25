@@ -285,7 +285,7 @@ namespace StarStaker.Telemetry
         {
             var sim = host.Sim; var rules = host.Rules;
             var r = new Record("pve.match");
-            r.Set("landform", rules.Landform.ToString()).Set("civ", rules.Pve.CivLevel).Set("party", rules.Pve.Party).Set("outcome", outcome.ToString()).Set("seconds", Sec(tick))
+            r.Set("landform", rules.Landform.ToString()).Set("civ", rules.Pve.CivLevel).Set("party", host.Sim.PartySize).Set("outcome", outcome.ToString()).Set("seconds", Sec(tick))
              .Set("octants_lost", sim.FortBuildingsLost).Set("fort_left_01", sim.DefenderFortLeft01() /* 守方的堡垒还剩几成；没有堡垒的对局是 0（r391：原来 0 除以 0 不是数，记录时报错把房间关了） */).Set("monsters_killed", sim.NativeKills).Set("elites_spawned", sim.ElitesSpawned).Set("elites_killed", elitesKilled)
              .Set("boss_spawn_s", bossSpawn).Set("boss_first_hit_s", bossFirstHit).Set("boss_dead_s", bossDead)
              .Set("boss_left_01", bossSpawn < 0f ? 1f : bossDead >= 0f ? 0f : sim.BossLeft01).Set("bosses", sim.BossCount)

@@ -89,7 +89,7 @@ namespace StarStaker.P0c
                 if (bankTab == 0)
                 {
                     for (int m = 0; m < bankStock.Length; m++)
-                        if (bankStock[m] > 0) { top.Add(ShortMaterial(m)); bottom.Add("x" + bankStock[m]); say.Add(T("material: ", "素材：") + MaterialNames[m] + " x" + bankStock[m]); }
+                        if (bankStock[m] > 0) { top.Add(ShortMaterial(m)); bottom.Add("x" + bankStock[m]); say.Add(T("material: ", "素材：") + ShortMaterial(m) + " x" + bankStock[m]); }
                 }
                 else if (bankTab == 2)
                 {

@@ -12,6 +12,7 @@ namespace StarStaker.P0c
     public sealed partial class P0cApp
     {
         const int AsmFurniturePage = 3;
+        static float FurnScale { get { return FortRules.Pve.Fort.Command.Scale; } }
         int asmFurnKind = -1, asmFurnTurns; string asmFurnLook;       // 手上那一件：哪一种（-1 空着手）、转了几个 90 度、绑着哪个物体
         Furnishing asmFurnPose; FurnitureFit asmFurnFit;              // 它此刻会放成什么样、放不放得下
         int asmFurnSel = -1, asmFurnJust = -1, asmFurnSeen;           // 空着手点中的那一件；刚摆上的是第几件（等服务器发回来就选中它）；上次收到时有几件

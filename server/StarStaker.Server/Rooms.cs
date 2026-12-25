@@ -38,14 +38,18 @@ static partial class Program
         public ZoneId ZoneSlot = ZoneId.None;
         /// <summary>占领无主产区的那一局（mode=claim，STN-R51）：占的是第几号、谁登记的。别的房间是 -1、null。</summary>
         public ZoneId ClaimSlot = ZoneId.None; public string ClaimBy;
+        /// <summary>召集开的房间（Summoning.cs）：请了谁（连开局的人）、最晚等到什么时候开战（-1 不等）。别的房间是 null、-1。</summary>
+        public HashSet<string> Invited; public double StartByMs = -1;
         /// <summary>立着土著堡垒的产区（占领、游历）：每一栋这一局挂哪一关（按栋的编号；NativeLevels，STN-R149）。开房间时定下，之后池子变了也不换。别的房间是 null。</summary>
         public string[] NativeLevels;
         /// <summary>这个房间算坏了（ARC-R349）：取消它，房间里每条连接就断开，客户端自己退回大厅。默认房间坏了以后重开一局，所以取消完换一个新的。</summary>
         public CancellationTokenSource Broken = new CancellationTokenSource();
         /// <summary>房间里有人（有人在建筑的内部关卡里、身体停放着，也算）。</summary>
         public bool Occupied { get { return Host.SessionCount + Host.ParkedCount > 0; } }
-        /// <summary>产区上的对局（PvE、产区 PvP）正打着：还没分出胜负、里面有人。</summary>
-        public bool Fighting { get { return (Key.StartsWith("pve|", StringComparison.Ordinal) || Key.StartsWith("pvp|", StringComparison.Ordinal)) && !Host.Sim.Ended && Occupied; } }
+        /// <summary>这一局还没分出胜负，里面有人，或者召集来的人正在路上。</summary>
+        public bool Live { get { return !Host.Sim.Ended && (Occupied || StartByMs >= 0); } }
+        /// <summary>产区上的对局（PvE、产区 PvP）正打着。</summary>
+        public bool Fighting { get { return (Key.StartsWith("pve|", StringComparison.Ordinal) || Key.StartsWith("pvp|", StringComparison.Ordinal)) && Live; } }
     }
     static readonly List<Room> rooms = new List<Room>();   // 第 0 个是命令行指定的那一个，永不关；其余按需创建。由 gate 保护
     /// <summary>在 slot 这一号有主人的产区里开着的房间（对局、游历）；没有号数就是空的。调用的人拿着 gate。</summary>
@@ -143,12 +147,14 @@ static partial class Program
     }
 
     /// <summary>按查询串找到或创建房间。没有查询串：命令行的那一个。选项不对时抛 ArgumentException。调用方持有 gate。</summary>
-    static Room RoomFor(IQueryCollection q, string who)
+    /// <para>own 不空：召集开的，只有请了的人进得来（写进房间的 key，别的地址撞不上）。</para>
+    static Room RoomFor(IQueryCollection q, string who, string own = "")
     {
         // 地址里只说“哪个房间”；“谁”在请求头或 cookie 里（IdentityOf，AccountApi.cs；传进来的 who）。玩家关卡的 level= 跟着 mode=level
         if (q.Count == 0) return rooms[0];
         if (!roomsEnabled) throw new ArgumentException("this server was started without --rooms; connect to /ws without a query");
         string mode = q["mode"].ToString();
+        if (mode == "summoned") return SummonedRoom(q, who);   // 队友召集我的那一局（Summoning.cs）
         var entry = MatchEntries.Find(mode);   // 入口 → 模版（MatchEntries、MatchTemplates）
         if (entry == null || !entry.Room) throw new ArgumentException("mode must be one of " + MatchEntries.RoomKeys + ", got '" + mode + "'");
         if (mode == "fortinner") return FortInnerRoom(q, who);
@@ -213,10 +219,11 @@ static partial class Program
         sets.AddRange(zoneSets);
         if (fortSet != null) sets.Add(fortSet);   // 放在最后：调参文件、set= 里的 Layout 都让给房间选的这一座
         foreach (string k in q.Keys) if (!RoomOptions.Contains(k)) throw new ArgumentException("unknown room option '" + k + "'");
-        string key = mode + "|" + (levelRules != null ? MatchRuleSet.InnerLevelPrefix + levelRules : yardVehicle != null ? MatchRuleSet.VehicleYardPrefix + yardVehicle : (mode == "colony" || mode == "claim" ? mode + ColonyZoneOf(q) : zp.Slot.Valid ? zp.Slot.ToString() : "")) + "|" + landform + "|" + zoneSeed + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets) + (shipPvp ? "|" + pvpSide + "|" + pvpFoe.Name + "|" + pvpAlly.Name + "|" + pvpHumans : "");
+        string key = mode + "|" + (levelRules != null ? MatchRuleSet.InnerLevelPrefix + levelRules : yardVehicle != null ? MatchRuleSet.VehicleYardPrefix + yardVehicle : (mode == "colony" || mode == "claim" ? mode + ColonyZoneOf(q) : zp.Slot.Valid ? zp.Slot.ToString() : "")) + "|" + landform + "|" + zoneSeed + "|" + civ + "|" + bots + "|" + party + "|" + string.Join(";", sets) + (shipPvp ? "|" + pvpSide + "|" + pvpFoe.Name + "|" + pvpAlly.Name + "|" + pvpHumans : "") + own;
         // 正在打 PvE、PvP 的产区不能游历（WLD-68；TPL-R43 第 4 条“正在对局的产区是无法游历的”；审查 D3）
         if (mode == "visit" && ZoneInMatch(zp.Slot)) throw new InvalidOperationException("zone " + zp.Slot + " is in a match right now: it cannot be visited until the match is over");
         foreach (var r in rooms) if (r.Key == key) return r;
+        NoOtherMatch(mode, mode == "claim" ? ColonyZoneOf(q) : zp.Slot);
         if (rooms.Count >= MaxRooms) throw new ArgumentException("this server already runs " + MaxRooms + " rooms; leave one and wait " + RoomIdleSec + " s");
         string ruleSet = entry.RuleSetFor(levelRules, yardVehicle, entry.Name == EntryName.PlanetVisit || entry.Name == EntryName.PlanetClaim ? ColonyZoneOf(q) : ZoneId.None);
         // 双船每开一个房间换一个对局种子：对称地貌按它从六种里挑一种（产区上的对局地貌、种子是产区定的，不动）
@@ -224,14 +231,16 @@ static partial class Program
         if (h.Rules.TickHz != rooms[0].Host.Rules.TickHz) throw new ArgumentException("rule set '" + h.Rules.Name + "' ticks at " + h.Rules.TickHz + " Hz, the server loop at " + rooms[0].Host.Rules.TickHz);
         // 没有外墙、外墙全是废墟的产区打不了产区 PvP（TPL-R80 第 7 条“在入口就排除这种没有外墙的产区”）：进攻方一进场就赢了
         // 封闭阶段（WLD-106）：PvP 里刚换了主人的产区，一个狂潮周期里不能再被打，也不能拿来应战
-        if (mode == "pvp" && zp.Slot.Valid && estates.PvpClosed(zp.Slot)) throw new ArgumentException("zone " + zp.Slot + " changed hands in a PvP match and is closed until " + estates.ClosedUntil(zp.Slot).ToString("u", CultureInfo.InvariantCulture) + ": it cannot be attacked or defended before then");
+        if (mode == "pvp") CheckPvpOpen(zp.Slot);
         if (mode == "pvp" && h.Sim.OuterWallsStanding == 0) throw new ArgumentException("this zone has no outer wall standing: it cannot be attacked or defended in a PvP match");
         Console.WriteLine("room opened: " + key);
         var room = AddRoom(key, h);
         if (shipPvp)
         {
             h.PvpHumanSide = pvpSide == "att" ? h.Rules.Pve.Attackers : h.Rules.Pve.Defenders; h.PvpFoe = pvpFoe; h.PvpAlly = pvpAlly; h.PvpHumans = pvpHumans;   // 双船：真人坐 0 方
-            string rosterOwner = PvpRosters(h, q, who, pvpFoe, zoneSeed);   // 双方带进来的机器人（RobotsApi.cs）
+            string rosterOwner;
+            try { rosterOwner = PvpRosters(h, q, who, pvpFoe, zoneSeed); }   // 双方带进来的机器人（RobotsApi.cs）
+            catch (Exception e) when (e is ArgumentException || e is InvalidOperationException) { CloseRoom(room); throw; }   // 机器人带不了：这一间不留着（留着的没接上结算，马上再来一次会进到它里面）
             if (zonePvp) HookPvpSettle(h, zp.Slot, zoneLayout, pvpSide == "att" ? who : null, rosterOwner);
             else HookDualShipSettle(h, rosterOwner);   // 双船、小队：没有产区
         }

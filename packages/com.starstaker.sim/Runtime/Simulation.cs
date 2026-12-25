@@ -176,7 +176,7 @@ namespace StarStaker.Sim
 
         public Simulation(MatchRuleSet rules)
         {
-            Rules = rules;
+            Rules = rules; PartySize = rules.Pve.Party;
             Dt = 1f / rules.TickHz;
             retargetTicks = Math.Max(1, Ticks(rules.UnitRetargetSec));
             rng = new Rng(rules.Seed);

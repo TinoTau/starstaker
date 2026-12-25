@@ -125,7 +125,7 @@ namespace StarStaker.P0c
         void DeskBuildOpen(DeskZone dz)
         {
             deskPlacer = new ZonePlacer(); deskPlacer.Set(dz.State); placeMsg = ""; deskNaming = false; deskPower = false;
-            StartCoroutine(LoadFortList());   // 自己存过的堡垒：每次打开重取（可能刚在蓝图台存了新的）
+            StartCoroutine(LoadFortList());   // 自己存过的堡垒：每次打开重取（可能刚在拼装台存了新的）
         }
 
         /// <summary>地貌的名字（中文界面写中文；表在星系原型里，轨道上的说明用的同一张）。</summary>

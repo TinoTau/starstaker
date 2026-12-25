@@ -177,26 +177,31 @@ namespace StarStaker.Telemetry.Tests
                 Assert.True(store.AddClear(id, "guest:c", 8.25, true));                          // 更快：刷新
                 Assert.False(store.AddClear(id, "guest:b", 10.0, true));                         // 没更快：不变
                 Assert.False(store.AddClear(id, null, 1.0, true));                               // 没带身份：只记次数
+                Assert.True(store.AddRun(id, "guest:d", "run1", 8.0)); Assert.False(store.AddRun(id, "guest:d", "run1", 1.0));   // 本机单人玩的（STN-R157）：和单人的一样记；同一份录像再交一次不算
+                Assert.False(store.AddRun(id, "guest:e", "run2", 9.0)); Assert.False(store.AddRun("00000000000000bb", "guest:e", "run3", 1.0)); Assert.Throws<ArgumentException>(() => store.AddRun(id, null, "run4", 1.0));
+                Assert.Null(store.Like(id, "guest:e"));
                 Assert.Null(store.Like(id, "guest:a"));
                 Assert.Equal("you already liked this level", store.Like(id, "guest:a"));
                 Assert.Null(store.Like(id, "guest:c"));
                 Assert.Equal("there is no such level", store.Like("00000000000000bb", "guest:a"));
                 store.AddPlay("00000000000000bb");                                                // 没有的关：不记
                 var e = store.List()[0];
-                Assert.Equal(3, e.Plays); Assert.Equal(5, e.Clears); Assert.Equal(2, e.Likes);
-                Assert.Equal(8.25, e.BestSec, 3); Assert.Equal("guest:c", e.BestWho);
+                Assert.Equal(3, e.Plays); Assert.Equal(7, e.Clears); Assert.Equal(3, e.Likes);
+                Assert.Equal(8.0, e.BestSec, 3); Assert.Equal("guest:d", e.BestWho);
             }
             using (var store = new LevelStore(file))                                             // 重启之后还在；只有上传者能删，数据一起删
             {
-                Assert.Equal(2, store.List()[0].Likes);
+                Assert.Equal(3, store.List()[0].Likes);
                 Assert.Equal("only the player who uploaded a level can delete it", store.Delete(id, "guest:a"));
                 Assert.Null(store.Delete(id, "guest:author"));
                 Assert.Empty(store.List());
                 Assert.Equal("there is no such level", store.Delete(id, "guest:author"));
+                Assert.False(store.AddRun(id, "guest:d", "run1", 8.0));   // 关卡已经删了：不记，也不占着这份录像
                 bool added;
                 Assert.Null(store.Add(id, "speedy", "side", "guest:author", "level", "proof", now, out added));   // 再传一次：数据从零开始
                 var e = store.List()[0];
                 Assert.Equal(0, e.Plays); Assert.Equal(0, e.Clears); Assert.Equal(0, e.Likes); Assert.True(e.BestSec < 0);
+                Assert.True(store.AddRun(id, "guest:d", "run1", 8.0));   // 交过的录像也从头记
             }
         }
     

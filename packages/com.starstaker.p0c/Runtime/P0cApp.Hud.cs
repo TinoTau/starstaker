@@ -64,6 +64,14 @@ namespace StarStaker.P0c
             Panel(r, tint); GUI.Label(r, label, inkCentre);
             return GUI.Button(r, GUIContent.none, GUIStyle.none);
         }
+        /// <summary>同一个样子，按下的那一下就算（ClayButton 要按下、松开都认到同一个按钮：对局里别的按钮正好这时出现、消失，这一下就丢了）。</summary>
+        bool ClayPress(Rect r, string label)
+        {
+            var e = Event.current;
+            Panel(r, r.Contains(e.mousePosition) ? ClayAmber : Color.white); GUI.Label(r, label, inkCentre);
+            if (e.type != EventType.MouseDown || e.button != 0 || !r.Contains(e.mousePosition)) return false;
+            e.Use(); return true;
+        }
         /// <summary>同上，字比按钮宽就一行写小一点（最小 9 号）：零件库的格子窄，名字长（Unity 第三十一次查看：折成几行出了框）。</summary>
         bool ClayFit(Rect r, string label, Color tint)
         {
@@ -128,6 +136,9 @@ namespace StarStaker.P0c
 
 
 
+        /// <summary>无敌还剩几秒：护盾条上面，衬一块底（原来在左下写浅色的字，沙漠上看不清，消息框也压着它——Unity 第四十七次查看）。</summary>
+        void SafeNote(float w, float h, string text) { ClayStyles(); var r = new Rect(w * 0.5f - 160f, h - 156f, 320f, 26f); Panel(r); FitLabel(r, text, inkCentre); }
+
         /// <summary>
         /// 底部居中的护盾条与格子（肉鸽三维、主武器），格子在护盾条下面居中。开了局内成长的对局都画：PvE，以及开了成长的 PvP。
         /// 闪避、副武器、血瓶只在右下的战斗键上（STN-R120.2“只留一边，重新布局”）：冷却、剩几次写在键上（P0cApp.CombatKeys.cs）。
@@ -167,7 +178,7 @@ namespace StarStaker.P0c
                 // 换弹中（原来八角笼左下角的 RELOADING）写在主武器那一格里
                 bool reloading = wpn.MagSize > 0 && core.Predicted.AttackCd > wpn.CooldownSec * hz + 1 && wpn.ReloadSec > 0f && core.Predicted.AttackCd > wpn.HeavyCooldownSec * hz + 1;
                 string ammo = reloading ? T("reloading", "换弹中") : wpn.MagSize > 0 ? (core.Predicted.Ammo == 0 ? wpn.MagSize : core.Predicted.Ammo) + " / " + wpn.MagSize : wpn.HeatMax > 0 ? "heat " + core.Predicted.Heat : "-";
-                Slot(new Rect(sx, sy, sw, sw), wpn.Name, ammo, "", Color.white);
+                Slot(new Rect(sx, sy, sw, sw), def.Name.StartsWith("player-", System.StringComparison.Ordinal) ? UnitTitle(rules, core.Unit) : wpn.Name, ammo, "", Color.white);
             }
         }
 
@@ -191,13 +202,13 @@ namespace StarStaker.P0c
             if (rules.Pve.Pvp) ZonePvpRows(ref y, left);   // 产区 PvP：攻守、决战、外墙、船（P0cApp.ZonePvp.cs）
             else
             {
-                Row(24f, ref y, 220f, T("civ", "文明"), rules.Pve.CivLevel + "  " + rules.Landform);
+                Row(24f, ref y, 220f, T("civ", "文明"), rules.Pve.CivLevel + "  " + LandformText(rules.Landform));
                 Row(24f, ref y, 220f, T("time left", "剩余时间"), rules.Pve.Timed ? (left / 60).ToString("00") + ":" + (left % 60).ToString("00") : T("no limit", "不限时"));   // 有土著堡垒的占领局不限时（TPL-R55）
-                Row(24f, ref y, 220f, T("chief", "首领"), natives ? (pv.Phase == PvePhase.None ? "waiting" : bars > 0 ? T("guarding", "守着指挥室") : T("defeated", "打死了"))
-                    : pv.Phase == PvePhase.Swarm ? "in " + Clock(Mathf.Max(0, left - (int)rules.Pve.BossLastSec)) : pv.Phase == PvePhase.Boss ? "ON THE FIELD" : pv.Phase == PvePhase.None ? "waiting" : "-");
+                Row(24f, ref y, 220f, T("chief", "首领"), natives ? (pv.Phase == PvePhase.None ? T("waiting", "等着开始") : bars > 0 ? T("guarding", "守着指挥室") : T("defeated", "打死了"))
+                    : pv.Phase == PvePhase.Swarm ? T("in ", "还有 ") + Clock(Mathf.Max(0, left - (int)rules.Pve.BossLastSec)) : pv.Phase == PvePhase.Boss ? T("ON THE FIELD", "在场上") : pv.Phase == PvePhase.None ? T("waiting", "等着开始") : "-");
                 Row(24f, ref y, 220f, T("monsters", "怪物"), pv.Monsters.ToString());
             }
-            if (!SquadMatch) Row(24f, ref y, 220f, T("robots", "机器人"), pv.Robots + " / " + rules.Pods.TotalUnits + (rules.Pve.Pvp ? T("   pods ", "   可投 ") : "   pod ") + pv.PodWaiting);   // 小队没有机器人：这一行是旗（ZonePvpRows）
+            if (!SquadMatch) Row(24f, ref y, 220f, T("robots", "机器人"), pv.Robots + " / " + rules.Pods.TotalUnits + (rules.Pve.Pvp ? T("   pods ", "   可投 ") : T("   pod ", "   舱里 ")) + pv.PodWaiting);   // 小队没有机器人：这一行是旗（ZonePvpRows）
 
             // ---- 顶部居中：堡垒的八个象限；首领在场时每只一条血条 ----
             const float BossBarStep = 40f;   // 每条首领血条（名字一行、条一行）占多高
@@ -255,6 +266,8 @@ namespace StarStaker.P0c
             }
             }
 
+            SummonWaiting(w);   // 还没开战：等队友到齐（P0cApp.Summon.cs）
+
             // ---- 右上：战果 ----
             int mats = 0;
             if (g.Seen && g.Materials != null) for (int k = 0; k < g.Materials.Length; k++) mats += g.Materials[k];
@@ -262,7 +275,7 @@ namespace StarStaker.P0c
             if (g.Seen && g.Stored != null) for (int k = 0; k < g.Stored.Length; k++) stored += g.Stored[k];
             Panel(new Rect(w - 256f, 12f, 244f, 84f));
             y = 22f;
-            Row(w - 244f, ref y, 220f, T("kills", "击杀"), core.M.Kills + "  (team " + pv.Kills + ")");
+            Row(w - 244f, ref y, 220f, T("kills", "击杀"), core.M.Kills + T("  (team ", "（全队 ") + pv.Kills + ")");
             Row(w - 244f, ref y, 220f, T("materials", "材料"), mats.ToString() + (stored > 0 ? T("  (+" + stored + " stored)", "（箱里 " + stored + "）") : "") + (g.Seen && g.Coins > 0 ? T("   coins ", "   货币 ") + g.Coins : ""));
             Row(w - 244f, ref y, 220f, T("animals", "能源动物"), pv.Captured.ToString());
 
@@ -361,7 +374,7 @@ namespace StarStaker.P0c
                 float dist = Mathf.Sqrt(Vec2.DistSq(e.Pos, core.Predicted.Pos));
                 var r = new Rect(bp.x - 52f, bp.y - 13f, 104f, 26f);
                 Panel(r, animal ? ClayWarm : new Color(1f, 0.85f, 0.83f));
-                GUI.Label(r, (chief ? "CHIEF " : elite ? "elite " : "animal ") + Mathf.RoundToInt(dist) + " m", inkCentre);
+                GUI.Label(r, (chief ? T("CHIEF ", "首领 ") : elite ? T("elite ", "精英 ") : T("animal ", "能源动物 ")) + Mathf.RoundToInt(dist) + " m", inkCentre);
                 shown++;
             }
         }

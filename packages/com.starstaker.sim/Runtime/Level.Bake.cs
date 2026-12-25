@@ -100,9 +100,11 @@ namespace StarStaker.Sim
             return MatchRuleSet.Create(MatchRuleSet.InnerLevelPrefix + SolidLevels.Register(this), new MatchParams { Seed = 1, DynamicJoin = true });
         }
 
-        public bool VerifyClear(LevelProof proof, out string why)
+        public bool VerifyClear(LevelProof proof, out string why) { float sec; return VerifyClear(proof, out sec, out why); }
+        /// <summary>同上；sec：从进场到碰到终点用了几秒（和对局里报的通关用时同一个算法，Inner.cs）。</summary>
+        public bool VerifyClear(LevelProof proof, out float sec, out string why)
         {
-            why = "";
+            why = ""; sec = -1f;
             var problems = Validate();
             if (problems.Count > 0) { why = "the level is not valid: " + string.Join("; ", problems.ToArray()); return false; }
             if (proof == null) { why = "there is no recording"; return false; }
@@ -123,7 +125,7 @@ namespace StarStaker.Sim
                 int n = proof.Counts == null ? 1 : proof.Counts[t];
                 for (int k = 0; k < n; k++, next++) sim.SubmitInput(p, proof.Inputs[next], (uint)(next + 1), 0, -1f);
                 sim.Step();
-                if (sim.InnerClearedTick >= 0) return true;
+                if (sim.InnerClearedTick >= 0) { sec = sim.InnerSec(p); return true; }
             }
             why = "the recording ends without reaching the goal";
             return false;

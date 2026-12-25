@@ -178,22 +178,21 @@ namespace StarStaker.Sim.Tests
             }
         }
 
-        // TPL-R140、R141：三间新房间里各有能用的东西——蓝图试验场两头一台蓝图台（编辑）、一台试验台（测试），隔开至少 60 米；
+        // TPL-R140、R141：三间新房间里各有能用的东西——蓝图试验场一台试验台（蓝图台和旧编辑器一起拿走了，STN-R156）；
         // 内部世界安保测试房间一台操作台；休闲街一道入口。都是固定的功能物件、挡人
         [Fact]
         public void TheThreeNewRoomsHoldTheirWorkingObjects()
         {
-            var want = new[] { StationUse.BlueprintEdit, StationUse.BlueprintTest, StationUse.Challenge, StationUse.Leisure };
-            var where = new[] { StationRoomKind.Blueprint, StationRoomKind.Blueprint, StationRoomKind.Security, StationRoomKind.Leisure };
-            var at = new Vec2[want.Length];
+            var want = new[] { StationUse.BlueprintTest, StationUse.Challenge, StationUse.Leisure };
+            var where = new[] { StationRoomKind.Blueprint, StationRoomKind.Security, StationRoomKind.Leisure };
             for (int w = 0; w < want.Length; w++)
             {
                 int n = 0;
                 foreach (var p in StationProps.All)
-                    if (p.Use == want[w]) { n++; at[w] = p.Centre; Assert.Equal(where[w], StationLayout.KindOf(p.Ring, p.Room)); Assert.True(p.Functional && p.Solid); }
+                    if (p.Use == want[w]) { n++; Assert.Equal(where[w], StationLayout.KindOf(p.Ring, p.Room)); Assert.True(p.Functional && p.Solid); }
                 Assert.Equal(1, n);
             }
-            Assert.True(Math.Abs(at[0].X - at[1].X) >= 60f, "the blueprint desk and the test rig stand at the two ends of the room");
+            var lab = StationProps.All.Where(p => p.Use != StationUse.None && StationLayout.KindOf(p.Ring, p.Room) == StationRoomKind.Blueprint).Select(p => p.Use).OrderBy(u => u); Assert.Equal(new[] { StationUse.BlueprintTest, StationUse.Assembly }, lab);   // 试验场里能用的只剩试验台和拼装台
         }
 
         // STN-R145：“一个操作台，中间是建造区，和建筑载具的建造区一样”——两间房各一块拼装台，一样大、在房间里一样的位置；安保测试房间里能用的就是台子和操作台；

@@ -70,8 +70,7 @@ namespace StarStaker.P0c
                 { StationUse.PodBay, new StationThing { Icon = "PODS", Tip = () => T("G: empty drop pod (load your pods)", "G：空的运兵舱（编组运兵舱）"), Panel = PodsPanel, Opened = PodsOpened, Closed = PodsClosed } },   // P0cApp.RobotPods.cs
                 { StationUse.Assembly, new StationThing { Icon = "BUILD", Tip = () => Assembling ? T("G: stop assembling (everything you put together stays saved)", "G：不拼了（拼好的都存着）") : InLevelRoom ? T("G: assembly pad (build side and box levels)", "G：拼装台（拼横版、箱庭关卡）") : T("G: assembly pad (pick up, turn and stick parts together)", "G：拼装台（举起、旋转、拼上）"), Use = AssemblyToggle } },   // P0cApp.Assembly.cs（STN-R61、R86）
                 // 下面四件：P0cApp.StationRooms.cs
-                { StationUse.BlueprintEdit, new StationThing { Icon = "EDIT", Tip = () => T("G: blueprint desk (planet and shell levels)", "G：蓝图台（做星球、壳形房间的关卡）"), Use = BlueprintEdit } },
-                { StationUse.BlueprintTest, new StationThing { Icon = "TEST", Tip = () => T("G: test rig (try the blueprint you are working on)", "G：试验台（试正在拼、正在编辑的那一份）"), Use = BlueprintTest } },
+                { StationUse.BlueprintTest, new StationThing { Icon = "TEST", Tip = () => T("G: test rig (try what you assembled last)", "G：试验台（试最后拼的那一份）"), Use = AssemblyTestDrive } },
                 { StationUse.Challenge, /* P0cApp.LevelConsole.cs */ new StationThing { Icon = "PLAY", Tip = () => T("G: level console (test your level, challenge others')", "G：操作台（试玩自己的关卡，挑战别人的）"), Panel = ChallengePanel, Opened = ChallengeOpened, Closed = ChallengeClosed } },
                 { StationUse.Leisure, new StationThing { Icon = "FUN", Tip = () => T("G: leisure street (mini games)", "G：休闲街（小游戏）"), Use = EnterLeisure } },
             };

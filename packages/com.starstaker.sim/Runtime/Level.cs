@@ -343,7 +343,7 @@ namespace StarStaker.Sim
 
     /// <summary>
     /// 玩家把关卡传上服务器（IW-029、ARC-R72、ARC-R186）：蓝图的文本、一行分隔、通关录像的文本拼成一份。
-    /// 服务器收到后用 Check 核对——与上传以前（Of）、编辑器保存（LevelEditor.TrySave）同一个 VerifyClear：用正式的模拟把录像重放一遍，走到终点才收。
+    /// 服务器收到后用 Check 核对——与上传以前（Of）、挑战的成绩（LevelChallenge.Judge）同一个 VerifyClear：用正式的模拟把录像重放一遍，走到终点才收。
     /// </summary>
     public static class LevelUpload
     {

@@ -1,6 +1,6 @@
 // 空间站里三间新房间的功能（V0.27.6 第一百六十二节；STN-R58，TPL-R140“新房间是蓝图编辑器，内部世界的快速挑战和休闲街小游戏的内容”，
 // TPL-R141“把蓝图编辑器的编辑和测试放在房间两头就可以了”）。都是把现成的东西接到房间里的功能物件上，走到跟前用交互键：
-//   蓝图试验场：一头的蓝图台——进蓝图编辑器；另一头的试验台——试玩编辑器里正开着的那一份（和编辑器里的 TEST PLAY 是同一条路）。
+//   蓝图试验场：正中的拼装台拼载具、建筑；一头的试验台——试拼装台上最后拼的那一种（AssemblyTestDrive，P0cApp.AssemblyKinds.cs）。
 //   内部世界安保测试房间（STN-R145）：正中的拼装台拼横版、箱庭关卡（P0cApp.AssemblyLevel.cs）；操作台从自己的关卡里挑一关试玩、从别人的里搜一关挑战（P0cApp.LevelConsole.cs）。
 //   休闲街：入口——进休闲街的小游戏（LeisureApp，由游戏挂起来）；出来回到空间站。
 // 从这三样里出来再进空间站，出现在出去的那一间（stationRoom；服务器的 room=）。
@@ -49,24 +49,12 @@ namespace StarStaker.P0c
         LeisureApp leisure;        // 不为 null：人在休闲街里，游戏自己的每帧和界面都让给它（和宇宙 InSpace 一样）
         bool InLeisure { get { return leisure != null; } }
 
-        void BlueprintEdit() { lastBlueprintWasAssembly = false; LeaveStationQuietly(); stationRoom = StationRoomKind.Blueprint.ToString(); EditorOpen(); }
-
-        void BlueprintTest()
-        {
-            if (lastBlueprintWasAssembly) { AssemblyTestDrive(); return; }   // 最后碰的是大厅中央的拼装台：试开拼好的车（P0cApp.Assembly.cs）
-            if (ed == null) { Feed(T("no blueprint open yet: edit one at the desk at the other end first", "还没有打开过蓝图：先到房间另一头的蓝图台编辑")); return; }
-            EditorChanged();
-            if (edProblems.Count > 0) { Feed(T("this blueprint still has problems: fix them at the desk first", "这份蓝图还有问题：先到蓝图台改好")); return; }
-            LeaveStationQuietly(); stationRoom = StationRoomKind.Blueprint.ToString();
-            StartLocal(ed.ToBlueprint(), Phase.Menu);
-        }
-
         void EnterLeisure()
         {
             LeaveStationQuietly(); stationRoom = StationRoomKind.Leisure.ToString();
             var go = new GameObject("LeisureStreet");
             leisure = go.AddComponent<LeisureApp>();
-            leisure.Hosted = true; leisure.UseCamera = cam; leisure.OnLeave = LeaveLeisure;
+            leisure.Hosted = true; leisure.UseCamera = cam; leisure.OnLeave = LeaveLeisure; leisure.HostTyping = () => ChatTyping;
         }
 
         void LeaveLeisure() { if (leisure != null) Destroy(leisure.gameObject); leisure = null; GoStation(); }

@@ -33,6 +33,26 @@ namespace StarStaker.Sim.Tests
             Assert.Null(b.Core.NameOf(ea));   // 走了：表里没有他
         }
 
+        /// <summary>聊天（STN-R170）：服务器放给一条连接的话，下一个 tick 只发给它，次序不变，长句也装得下；连接走了就不发。</summary>
+        [Fact]
+        public void AChatLineGoesToThatConnectionOnly()
+        {
+            var host = new ArenaHost(MatchRuleSet.Create(StationLayout.Name), 0);
+            var buf = new byte[4096]; double now = 0;
+            var a = new Pipe(); int ia = host.Connect(a); var b = new Pipe(); int ib = host.Connect(b);
+            host.Receive(ia, buf, a.Core.WriteHello(buf, Proto.SideAuto, Proto.TierNone, "a"), now);
+            host.Receive(ib, buf, b.Core.WriteHello(buf, Proto.SideAuto, Proto.TierNone, "b"), now);
+            now += 33; host.Tick(now);
+            string text = new string('字', 120);
+            host.Chat(ia, new ChatWords { Id = 7, Channel = "world", Nickname = "地主小李", Text = text }); host.Chat(ia, new ChatWords { Id = 8, Channel = "own:3", Nickname = "b", Text = "2\uFFFC\uFFFC", Items = new[] { "weapon:sword:1-1-0", "material:native-hide" } });
+            now += 33; host.Tick(now); now += 33; host.Tick(now);
+            Assert.Equal(2, a.Core.Chats.Count); Assert.Empty(b.Core.Chats);
+            var c = a.Core.Chats[0]; Assert.Equal(7, c.Id); Assert.Equal("world", c.Channel); Assert.Equal("地主小李", c.Nickname); Assert.Equal(text, c.Text);
+            Assert.Empty(c.Items); Assert.Equal("own:3", a.Core.Chats[1].Channel); Assert.Equal(new[] { "weapon:sword:1-1-0", "material:native-hide" }, a.Core.Chats[1].Items);
+            host.Chat(ib, c); host.Disconnect(ib); host.Chat(ib, c); now += 33; host.Tick(now);
+            Assert.Empty(b.Core.Chats);
+        }
+
         /// <summary>好友的提示（STN-R63）：服务器放给一条连接的提示，下一个 tick 只发给它；客户端记下种类和说的是谁。还有他此刻站在空间站哪一间。</summary>
         [Fact]
         public void AFriendNoticeGoesToThatConnectionOnly()

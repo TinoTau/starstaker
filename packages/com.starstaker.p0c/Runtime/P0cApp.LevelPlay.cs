@@ -14,7 +14,7 @@ namespace StarStaker.P0c
 
         LevelClears clears; const int ClearFiles = 50;   // 本机最多留几份通关录像（占位），多了删最旧的
         LevelClears Clears { get { return clears ?? (clears = new LevelClears(ClearLoad, ClearSave)); } }
-        static string ClearDir { get { return Path.Combine(LevelDir, "clears"); } }
+        static string ClearDir { get { return Path.Combine(Application.persistentDataPath, "levels", "clears"); } }
         static string ClearLoad(string key)
         {
             try { string f = Path.Combine(ClearDir, key + ".proof.txt"); return File.Exists(f) ? File.ReadAllText(f) : null; }
@@ -77,7 +77,7 @@ namespace StarStaker.P0c
         {
             CloseStationPanel(); LeaveStationQuietly(); lvTrySaved = saved;
             innerEntry = InnerEntry.HiddenDoor;   // 空间站里不选闯入方式，都是暗门（STN-R146.3）；对局里、游历里照那一栋挂的（EnterBuildingIfInside）
-            StartLocal(bp, Phase.Menu, from); localToLab = true;   // 在本机开一间，和旧编辑器的试玩同一条路
+            StartLocal(bp, from); localToLab = true;
         }
 
         /// <summary>挑中的那一关还差什么；不差就挑从哪开始——起点，或者哪一个检查点。draft：台子上正在拼的那一份（拼的时候最后选中的检查点标出来）。</summary>
@@ -102,7 +102,7 @@ namespace StarStaker.P0c
         /// <summary>试玩自己的关卡，走到终点以后写什么；不是在操作台试玩的是 null。</summary>
         string LevelTryGoal()
         {
-            if (localMatch == null || !localToLab) return null;
+            if (localMatch == null || !localToLab || playingLevel != null) return null;
             return localMatch.From >= 0 ? T("goal reached; from a checkpoint it is no clear", "到终点了。从检查点开始的，不算通关") : lvTrySaved ? T("you cleared it: OPEN it at the pad and you can UPLOAD", "你自己通关了：到拼装台打开这一份就能上传")
                 : T("you cleared it: back at the pad you can UPLOAD", "你自己通关了：回拼装台就能上传");
         }

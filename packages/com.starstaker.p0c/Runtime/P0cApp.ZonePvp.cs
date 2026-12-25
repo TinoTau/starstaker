@@ -36,8 +36,17 @@ namespace StarStaker.P0c
         /// <summary>连接地址里这三种玩法共有的一段：对手档案、每方几个人；带运兵舱的（产区 PvP、双船）再带编组。</summary>
         string PvpFoeQuery(bool robots) { return "&foe=" + OpponentProfiles.All[pvpFoe].Name + "&party=" + pvpParty + (robots ? PvpRosterQuery() : ""); }
 
-        /// <summary>连接地址里产区 PvP 的那一段（RoomQuery）。</summary>
-        string ZonePvpQuery() { return "&zone=" + zone.Slot + "&side=" + pvpSide + PvpFoeQuery(true) + (pvpTestNear ? "&set=Pve.PvpTestLandingDist=25" : ""); }
+        /// <summary>连接地址里产区 PvP 的那一段（RoomQuery、召集）；where 是哪一号（星球名:编号，或者 mine）。</summary>
+        string ZonePvpQuery(string where) { return "&zone=" + where + "&side=" + pvpSide + PvpFoeQuery(true) + (pvpTestNear ? "&set=Pve.PvpTestLandingDist=25" : ""); }
+
+        /// <summary>出发打产区 PvP：side 是我在哪一方，slot 是哪一号（None：自己选中的那一个）。有队友先召集（进攻只有队长能开，守是地主开）。</summary>
+        void StartZonePvp(string side, ZoneId slot)
+        {
+            pvpSide = side;
+            string where = slot.Valid ? slot.ToString() : homeSlot.Valid ? homeSlot.ToString() : "mine";
+            if (SummonFirst("?mode=pvp" + ZonePvpQuery(where), "pvp", side)) { CloseStationPanel(); stationLeaveOpen = zonePvpOpen = false; return; }
+            FlyToZone(slot, "pvp");
+        }
 
         /// <summary>运输船去向面板里产区 PvP 的那一块。</summary>
         void ZonePvpMenu()
@@ -47,7 +56,7 @@ namespace StarStaker.P0c
             PvpFoeAndParty();
             pvpTestNear = GUILayout.Toggle(pvpTestNear, (pvpTestNear ? T("[ON] ", "【开】") : T("[off] ", "【关】")) + T("test: when attacking, land 25 m from the fortress", "测试：进攻时落在堡垒外 25 米"), GUI.skin.button, GUILayout.Height(28));   // 画成按钮、前面写【开】【关】：默认的小勾太不显眼
             PvpRosterMenu();   // 编组：带哪些自己的机器人（P0cApp.RobotWorks.cs）
-            if (GUILayout.Button(T("DEFEND MY ZONE vs bots", "我守：代打来打我的产区"), GUILayout.Height(36))) { pvpSide = "def"; FlyToZone(ZoneId.None, "pvp"); }
+            if (GUILayout.Button(T("DEFEND MY ZONE vs bots", "我守：代打来打我的产区"), GUILayout.Height(36))) StartZonePvp("def", zonePvpOpen && zone != null ? zone.Slot : ZoneId.None);   // 在产区指挥室里开的：守的就是这个产区
             // 进攻的是别人的产区（TPL-R87：不打自己的）。测试期没有别人的产区时，让服务器生成一个假想玩家的（/colony/test-rival，带 --test-data 才有）
             var others = new System.Collections.Generic.List<ZoneId>(colonyOther);
             others.Sort((a, b) => a.Planet != b.Planet ? a.Planet.CompareTo(b.Planet) : a.Number.CompareTo(b.Number));
@@ -56,9 +65,9 @@ namespace StarStaker.P0c
             {
                 int hours;
                 // 封闭阶段（WLD-106）：刚换了主人的产区一个狂潮周期里不能打，写出来、不给按钮
-                if (colonyClosed.TryGetValue(slot, out hours)) { GUILayout.Label(T("zone ", "产区 ") + slot + T(" is closed (it just changed hands): about ", " 封闭中（刚换了主人）：还有约 ") + hours + T(" h", " 小时"), small); continue; }
+                if (colonyClosed.TryGetValue(slot, out hours)) { GUILayout.Label(SlotZh(slot) + T(" is closed (it just changed hands): about ", " 封闭中（刚换了主人）：还有约 ") + hours + T(" h", " 小时"), small); continue; }
                 open++;
-                if (GUILayout.Button(T("ATTACK zone ", "我攻：打别人的产区 ") + slot, GUILayout.Height(34))) { pvpSide = "att"; FlyToZone(slot, "pvp"); }
+                if (GUILayout.Button(T("ATTACK ", "我攻：") + SlotZh(slot), GUILayout.Height(34))) StartZonePvp("att", slot);
             }
             if (open == 0 && GUILayout.Button(T("make another player's zone to attack (test)", "生成一个别的玩家的产区来打（测试用）"), GUILayout.Height(34)))
                 StartCoroutine(Http("POST", "/colony/test-rival?", made => { pvpMsg = ""; pvpListAt = -100f; }, why => { pvpMsg = why; }));
@@ -80,6 +89,7 @@ namespace StarStaker.P0c
             }
             GUILayout.Label(T("players a side (bots fill the empty seats on yours)", "每方几个人（己方缺的由代打补）"));
             pvpParty = Choice(new[] { "1v1", "2v2", "3v3", "4v4" }, new[] { 1, 2, 3, 4 }, pvpParty);
+            if (partyNames.Count > pvpParty) GUILayout.Label(T("if more of your party come, it grows to match", "队友去的比这多，就按去的人数开"), small);
         }
 
         // ---- 双船（第一百四十八节；TPL-R124“双船按产区来，只是排除堡垒建筑的条件……属性只显示数据，包括玩家表现”）----
@@ -125,8 +135,8 @@ namespace StarStaker.P0c
             var g = core.Growth;
             if (!SquadMatch || core.Entity < 0 || !g.Seen || g.UpgradeItems <= 0 || ZonePvpOver) return;
             // 标题带底板、够宽（r501 在 Unity 里看到：没有底板时压在深色背景上看不清，244 宽把“6）”截掉了）
-            Panel(new Rect(8f, 170f, 340f, 22f));
-            GUI.Label(new Rect(14f, 171f, 330f, 20f), T("roguelike elements ", "肉鸽元素 ") + g.UpgradeItems + T(": tap to spend (keys 1-6)", "：点一下升一级（键盘 1 到 6）"), inkBold);
+            Panel(new Rect(8f, 168f, 340f, 26f));
+            GUI.Label(new Rect(14f, 169f, 330f, 20f), T("roguelike elements ", "肉鸽元素 ") + g.UpgradeItems + T(": tap to spend (keys 1-6)", "：点一下升一级（键盘 1 到 6）"), inkBold);
             for (int k = 0; k < 6; k++)
             {
                 var r = new Rect(12f + (k % 3) * 82f, 196f + (k / 3) * 28f, 78f, 24f);
@@ -147,7 +157,7 @@ namespace StarStaker.P0c
         void DualShipRows(ref float y, int leftSec)
         {
             var rules = core.Rules; var pv = core.Pve;
-            Row(24f, ref y, 220f, SquadMatch ? T("squad", "战术小队") : T("dual ship", "双船"), rules.Landform.ToString());
+            Row(24f, ref y, 220f, SquadMatch ? T("squad", "战术小队") : T("dual ship", "双船"), LandformText(rules.Landform));
             Row(24f, ref y, 220f, T("showdown", "决战"), pv.Phase == PvePhase.None ? T("waiting", "等人到齐") : leftSec > 0 ? T("in ", "还有 ") + Clock(leftSec) : T("NOW ", "不能复活 ") + Clock(PvpShowdownLeft()) + T(" left, then a draw", " 后平局"));
             Row(24f, ref y, 220f, T("our ship", "我们的船"), Mathf.CeilToInt(PvpShip01(PvpMySide) * 100f) + "%");
             Row(24f, ref y, 220f, T("their ship", "对方的船"), Mathf.CeilToInt(PvpShip01(PvpTheirSide) * 100f) + "%");
@@ -176,7 +186,7 @@ namespace StarStaker.P0c
                 {
                     RemoteEntity e;
                     if (!core.GetRemote(id, clockMs, out e) || e.Kind != EntityKind.Player || e.Faction != f) continue;
-                    rows.Add((f == PvpMySide ? T("ours   ", "我方   ") : T("theirs ", "对方   ")) + (id == core.Entity ? T("you", "你") : "#" + id).PadRight(5) + core.Rules.UnitDefAt(e.Unit).Name.PadRight(12)
+                    rows.Add((f == PvpMySide ? T("ours   ", "我方   ") : T("theirs ", "对方   ")) + (id == core.Entity ? T("you", "你") : "#" + id).PadRight(5) + UnitTitle(core.Rules, e.Unit).PadRight(8)
                         + T("  kills ", "  击毁 ") + e.Kills.ToString().PadLeft(3) + T("   downs ", "   倒下 ") + e.Deaths.ToString().PadLeft(3));
                 }
             Panel(new Rect(w * 0.5f - 300f, top + 128f, 600f, 34f + rows.Count * 20f));
@@ -189,7 +199,7 @@ namespace StarStaker.P0c
         {
             var rules = core.Rules; var pv = core.Pve;
             if (DualShipMatch) { DualShipRows(ref y, leftSec); return; }
-            Row(24f, ref y, 220f, T("zone PvP", "产区 PvP"), (PvpDefending ? T("defending", "守方") : T("attacking", "进攻方")) + "  " + rules.Landform);
+            Row(24f, ref y, 220f, T("zone PvP", "产区 PvP"), (PvpDefending ? T("defending", "守方") : T("attacking", "进攻方")) + "  " + LandformText(rules.Landform));
             Row(24f, ref y, 220f, T("showdown", "决战"), pv.Phase == PvePhase.None ? T("waiting", "等人到齐") : leftSec > 0 ? T("in ", "还有 ") + Clock(leftSec) : T("NOW ", "不能复活 ") + Clock(PvpShowdownLeft()) + T(" left", " 后守方赢"));
             int standing, total; PvpWalls(out standing, out total);
             Row(24f, ref y, 220f, T("outer walls", "外墙"), standing + " / " + total + T(" standing", " 段立着"));
@@ -253,12 +263,13 @@ namespace StarStaker.P0c
             if (!real) { GUI.Label(r, T("built-in fortress: nothing is saved", "内置的堡垒：什么都不存"), inkCentre); return; }
             if (defendersWon || PvpDefending)
             {
-                GUI.Label(r, defendersWon ? T("the zone stays with its landlord; the damage is saved", "产区还是地主的；损伤存进了产区")
+                GUI.Label(r, defendersWon || OpenedBy.Length > 0 ? T("the zone stays with its landlord; the damage is saved", "产区还是地主的；损伤存进了产区")
                     : T("test period: bots do not take the zone over; it is still yours, the damage is saved", "测试期：代打不接管，产区还是你的；损伤存进了产区"), inkCentre);
                 return;
             }
+            if (OpenedBy.Length > 0) { GUI.Label(r, T("the zone goes to your leader ", "这块产区归队长 ") + OpenedBy + T(", damage and all", " 了（连同打出来的损伤）"), inkCentre); return; }
             if (pvpAbandoned) { GUI.Label(r, T("you gave the zone up: it has no owner now", "你放弃了接管：这块产区现在没有主人"), inkCentre); return; }
-            GUI.Label(r, T("zone ", "产区 ") + zone.Slot + T(" is yours now, damage and all", " 现在归你了（连同打出来的损伤）") + (pvpAfterMsg.Length > 0 ? "  " + pvpAfterMsg : ""), inkCentre);
+            GUI.Label(r, SlotZh(zone.Slot) + T(" is yours now, damage and all", " 现在归你了（连同打出来的损伤）") + (pvpAfterMsg.Length > 0 ? "  " + pvpAfterMsg : ""), inkCentre);
             if (GUI.Button(new Rect(w * 0.5f - 150f, h * ResultTop + 92f, 300f, 30f), T("give it up (the zone becomes unowned)", "放弃接管（产区变成无主）")))
                 StartCoroutine(Http("POST", "/colony/pvp-abandon?" + "&planet=" + zone.Slot.PlanetName + "&number=" + zone.Slot.Number,
                     ok => { pvpAbandoned = true; pvpListAt = -100f; }, why => { pvpAfterMsg = T("(too late to give it up)", "（过了时限，放弃不了）"); }));

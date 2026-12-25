@@ -40,11 +40,10 @@ namespace StarStaker.Sim.Tests
             Assert.True(e.Furniture[far].X + hx <= inX + 1e-4f); Assert.True(e.Furniture[far].Z + hz <= inZ + 1e-4f);
             // 转 90 度：长的一边换了方向
             float hx0 = hx, hz0 = hz;
-            e.MoveFurniture(far, 0f, 0f, 1, Wall, Scale);
+            e.RemoveFurniture(far); far = e.AddFurniture(bar, counter, 0f, 0f, 1, Wall, Scale);
             Furnishings.Extent(e.Furniture[far], Scale, out hx, out hz);
             Assert.Equal(hz0, hx, 4); Assert.Equal(hx0, hz, 4);
-            // 点在它身上找得到它；拿掉
-            Assert.Equal(far, e.FurnitureAt(bar, 0f, 0f, Scale)); Assert.Equal(-1, e.FurnitureAt(bar, 2.2f, 2.2f, Scale));
+            // 拿掉
             e.RemoveFurniture(far);
             Assert.Equal(1, e.FurnitureIn(bar));
             Assert.Equal(-1, e.AddFurniture(command, stool, 0f, 0f, 0, Wall, Scale));          // 指挥室里的东西是固定的

@@ -16,14 +16,18 @@
 //   /zone         自己的产区（WLD-48；ARC-R314 至 R318）：GET 地貌、种子、地主仓库里的素材、立着的那一座（ZoneState 的写法；第一次来就开一个新产区）
 //   /zone/place   POST 把存过的一座堡垒落到自己的产区：fort=编号&x=&z=&turn=0..3&mode=replace（整座换掉）|add（在原地加建，重合的拆掉）；
 //                 多退少补，素材从仓库扣；回新的产区（ZoneState）。PvE、产区闲逛、渗透测试的房间用 zone=mine 进自己的产区
+//   /chat         聊天：世界、星系、小队、自建的频道（STN-R170），用法见 ChatApi.cs
 //   /exchange     全服共用的交易所（ARC-R339、R340）：GET 现在挂着的单（一行一笔：order 编号 素材 份数 单价 mine|other）；POST /exchange/sell?material=&count=&price= 挂单卖（素材从仓库进挂单）；
 //                 POST /exchange/buy?material=&count= 从最低价的开始买；POST /exchange/cancel?id= 撤单；POST /exchange/test-data 测试用：加一些货币、放几笔不同价钱的挂单（ARC-R342）
 //   /zone/repair  POST 用仓库里的素材修自己的堡垒，不够的用货币去交易所买（ARC-R330、R339）；/zone/autorepair?on=1|0 结算后自动修；/zone/power?plan= 供电计划（哪几栋关着、断电的先后，STN-R67 第 3 步）；/zone/test-materials 测试用：每种素材加一批（ARC-R331）；/zone/rename?name= 给自己的产区起名字（STN-R70；空的是不起名）
+//   /vehicles/draft、/forts/draft、/side-levels/draft、/box-levels/draft  GET 自己在拼装台上最后拼的那一份（带身份；没有回空的）
 //   /side-levels、/box-levels（后面加 /编号）  自己存着的横版关卡（STN-R135）、箱庭关卡（STN-R142），用法与 /forts 一样；都还没上传，只有自己拿得到。通关了上传走 /levels
 //   /vehicles/编号、/forts/编号  DELETE 删掉自己存的一份；同一个人同一个名字再存，新的换掉旧的（ARC-R337）
-//   /levels/编号  GET 这一关的蓝图文本（客户端按它造出同一份规则集，再用 /ws?mode=level&level=编号 进房间）；
+//   /levels/编号  GET 这一关的蓝图文本（客户端按它造出同一份规则集：一个人在本机玩，几个人用 /ws?mode=level&level=编号 进房间）；
 //                 DELETE 删关（只有上传者，带身份；ARC-R194）
 //   /levels/编号/native?on=1、0  POST 自己传的一关给土著堡垒用、收回（只有带 --test-data 的服务器，STN-R149.1）
+//   /levels/编号/play   POST 在本机开始玩这一关：游玩次数加一（带身份，STN-R157）
+//   /levels/编号/clear  POST 在本机单人走到了终点：正文是录像（LevelProof 的写法），服务器重放认了才记通关和用时，回“ok 秒数[ best]”（带身份）。多人的走 /ws?mode=level，由房间记
 //   /levels/编号/like  POST 点赞（带身份；通关过这一关才能点，一人一次；ARC-R16a、R192）
 //   其余路径      托管网页构建（带跨域隔离响应头，支持 Unity 的 .br/.gz 压缩文件）
 using System;
@@ -202,8 +206,10 @@ static partial class Program
         estates = new EstateStore(Path.Combine(dataDir, "zones.db"), MatchRuleSet.Create("pve-zone").Materials);   // 每人的产区、地主仓库、钱包与挂单（ARC-R314 至 R318、R339）；库文件沿用原来的名字 zones.db
         int looseZones = estates.ReturnAllLoose();   // 上次关的时候还没粘在地上的建筑：素材退给地主（STN-R126.2）
         if (looseZones > 0) Console.WriteLine("materials of unfinished buildings from before the restart went back to the landlords of " + looseZones + " zones");
+        chat = new ChatStore(Path.Combine(dataDir, "chat.db")); chatSent = chat.LastId;   // 聊天（STN-R170，ChatApi.cs）
         telemetry = new Recorder(recordStore);
         StartOutlines();   // 每颗星球一份堡垒轮廓的记录，每 5 分钟更新（TPL-R42、R43）
+        StartLobby();      // 队伍、谁在线：每秒清理一次（PartyApi.cs）
         gameVersion = typeof(Program).Assembly.GetName().Version.ToString(); recordGroup = group;
         AddRoom("", host);
         activityContext = new RecordContext { GameVersion = gameVersion, Protocol = Proto.Version, RuleSet = "", TuningId = "", Tuning = "", Group = group, MatchId = "" };

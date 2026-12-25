@@ -12,7 +12,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void TheCurvedBlocksTestLevelIsValidAndPutsItsBlocksIntoTheRightRooms()
         {
-            var bp = Levels.CurvedBlocksTest();
+            var bp = TestLevels.CurvedBlocksTest();
             Assert.True(bp.Validate().Count == 0, string.Join(" | ", bp.Validate()));
             int p; var s = Open(bp, out p);
             Assert.Equal(3, s.Terrain.BoxesIn(2).Length);
@@ -25,7 +25,7 @@ namespace StarStaker.Sim.Tests
         [Fact]
         public void TheEditorPutsThingsOntoTheSphereWhereverYouPointInTheRoom()
         {
-            var ed = LevelEditor.FromBlueprint(Levels.CurvedRoomsTest());
+            var ed = LevelEditor.FromBlueprint(TestLevels.CurvedRoomsTest());
             Func<string, int> piece = name => { int k = 0; while (LevelEditor.Catalogue[k].Name != name) k++; return k; };
             var table = ed.CurvedTable();
             Assert.NotNull(table);

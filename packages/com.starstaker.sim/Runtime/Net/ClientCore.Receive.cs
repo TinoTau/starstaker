@@ -65,6 +65,14 @@ namespace StarStaker.Sim.Net
                     Notices.Add(new System.Collections.Generic.KeyValuePair<byte, string>(kind, about));
                     break;
                 }
+                case Proto.SChat:
+                {
+                    var said = new ChatWords { Id = r.U32(), Channel = r.Str(), Nickname = r.Str(), Text = r.Text() };
+                    said.Items = new string[r.U8()]; for (int k = 0; k < said.Items.Length; k++) said.Items[k] = r.Str();
+                    r.Done();
+                    Chats.Add(said);
+                    break;
+                }
                 case Proto.SGearDef:
                 {
                     int item = r.U16(); string text = r.Str();
@@ -195,6 +203,8 @@ namespace StarStaker.Sim.Net
             RoundIndex = h.RoundIndex; RoundTicksLeft = h.RoundTicksLeft;
             TerrainTicksLeft = h.TerrainTicksLeft;
             TerrainIndex = h.TerrainIndex;
+            if (h.InnerClearedBy < 0) { innerSawRunning = true; InnerClearedByMe = false; InnerClearedName = null; }
+            else if (InnerClearedBy < 0 && innerSawRunning) { InnerClearedByMe = h.InnerClearedBy == Entity; InnerClearedName = NameOf(h.InnerClearedBy); }
             InnerCheckpoint = h.InnerCheckpoint; InnerClearedBy = h.InnerClearedBy; InnerCoverUp = h.InnerCoverUp;
             InfEntity = h.InfEntity; InfProgress = h.InfProgress; InfBuilding = h.InfBuilding;
             if (h.ColEntity != null) { ColEntity = h.ColEntity; ColProgress = h.ColProgress; ColAt = h.ColAt; ColFromTop = h.ColFromTop; ColAsk = h.ColAsk; }

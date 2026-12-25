@@ -66,6 +66,9 @@ namespace StarStaker.P0c
         /// <summary>选了木卫三的第几号产区降落（过场放完时调）。</summary>
         public Action<ZoneId> OnLand;
         /// <summary>在空间站旁边按 O 靠站。</summary>
+        public Func<bool> HostTyping;           // 正在游戏的聊天框里打字：键盘不归这里
+        public Func<Vector2, bool> OnHostUi;   // 屏幕上这一点（像素，原点左下）是不是游戏盖在上面的界面（队伍框、邀请弹窗）
+        bool pressOnHost;                       // 左键这一下按在那上面：不锁鼠标、不拖
         public Action OnDock;
         /// <summary>游戏给的：自己选中的那一个产区是哪一号（没有是 None，TPL-R37）。</summary>
         [NonSerialized] public ZoneId MyZone = ZoneId.None;

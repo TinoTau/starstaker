@@ -19,7 +19,7 @@ namespace StarStaker.P0c
 
         string TradeName(int entity) { return core.NameOf(entity) ?? T("that player", "那名玩家"); }
         string TradeGearLabel(string item) { string top, bottom; ItemLabel(core.Rules, OnlyItem(item), out top, out bottom); return top + " " + bottom; }
-        string TradeSaid(string note) { return note == "traded" ? T("traded", "成交了") : note; }
+        string TradeSaid(string note) { return note == "traded" ? T("traded", "成交了") : ServerSays(note); }
 
         /// <summary>离我最近、在交易距离以内的另一名玩家（没有是 -1）。</summary>
         int TradeNearest()

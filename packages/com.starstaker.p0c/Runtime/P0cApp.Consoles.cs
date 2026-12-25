@@ -64,11 +64,13 @@ namespace StarStaker.P0c
             }, CloseStationPanel);
         }
 
-        /// <summary>从操作台出发去一种不在产区上的玩法（双船、战术小队）：和开始菜单的 JOIN 同一条路（Connect）。</summary>
+        /// <summary>从操作台出发去一种不在产区上的玩法（双船、战术小队）：和开始菜单的 JOIN 同一条路（Connect）。有队友先召集，只有队长能开。</summary>
         void StartPlayMode(string key)
         {
-            CloseStationPanel();
-            mode = System.Array.IndexOf(ModeKeys, key); joinMsg = ""; playingLevel = null;
+            CloseStationPanel(); stationLeaveOpen = false;
+            mode = System.Array.IndexOf(ModeKeys, key); joinMsg = "";
+            if (SummonFirst(RoomQuery(), key)) return;
+            playingLevel = null;
             LeaveStationQuietly();
             Connect();
         }

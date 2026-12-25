@@ -57,6 +57,15 @@ namespace StarStaker.Telemetry
                 return a != null && b != null && Blocks(a.Id, b.Id);
             }
         }
+        /// <summary>屏蔽了 identity 的人（他说的话不给他们看）；identity 屏蔽了的人。都是身份。</summary>
+        public HashSet<string> BlockersOf(string identity) { return Blocked("SELECT x.identity FROM blocks k JOIN accounts x ON x.id = k.a JOIN accounts y ON y.id = k.b WHERE y.identity = $0", identity); }
+        public HashSet<string> BlockedBy(string identity) { return Blocked("SELECT y.identity FROM blocks k JOIN accounts x ON x.id = k.a JOIN accounts y ON y.id = k.b WHERE x.identity = $0", identity); }
+        HashSet<string> Blocked(string sql, string identity)
+        {
+            var got = new HashSet<string>();
+            lock (gate) using (var c = Cmd(sql, identity)) using (var r = c.ExecuteReader()) while (r.Read()) got.Add(r.GetString(0));
+            return got;
+        }
         bool Blocks(long a, long b) { return Has("SELECT COUNT(*) FROM blocks WHERE a = $0 AND b = $1", a, b); }
         bool Requested(long src, long dst, DateTime nowUtc) { return Has("SELECT COUNT(*) FROM friend_requests WHERE src = $0 AND dst = $1 AND at_utc > $2", src, dst, When(nowUtc - RequestLife)); }
         void DropRequests(long a, long b) { using (var c = Cmd("DELETE FROM friend_requests WHERE (src = $0 AND dst = $1) OR (src = $1 AND dst = $0)", a, b)) c.ExecuteNonQuery(); }

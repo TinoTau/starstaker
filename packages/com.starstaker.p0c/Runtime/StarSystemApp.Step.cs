@@ -18,17 +18,19 @@ namespace StarStaker.P0c
             UpdateBodies();
             var kb = Keyboard.current; var mouse = Mouse.current;
             if (kb == null || mouse == null) return;
+            if (HostTyping != null && HostTyping() && (mode == Mode.Space || mode == Mode.Orbit || mode == Mode.Low)) { PlaceCamera(); Draw(); return; }   // 打字时停在原处；正在过场、自动飞的照走
             bool locked = Cursor.lockState == CursorLockMode.Locked;
             // 轨道上不锁鼠标（TPL-R53：考虑移动端，尽量不用快捷键）：按住拖动转星球，松开吸附到最近的产区；产区上的标记和底下的按钮直接点
             bool drag = mode == Mode.Orbit || mode == Mode.Low;   // 低空也一样（TPL-R60：“照轨道：按住拖动飞、底下按钮”）
             if (drag && locked) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; locked = false; }
-            if (!drag && !locked && mouse.leftButton.wasPressedThisFrame && !showTravel) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; }
+            if (mouse.leftButton.wasPressedThisFrame) pressOnHost = OnHostUi != null && OnHostUi(mouse.position.ReadValue());
+            if (!drag && !locked && !pressOnHost && mouse.leftButton.wasPressedThisFrame && !showTravel) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; }
             if (kb.escapeKey.wasPressedThisFrame) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
             if (kb.leftBracketKey.wasPressedThisFrame) timeIdx = Mathf.Max(0, timeIdx - 1);
             if (kb.rightBracketKey.wasPressedThisFrame) timeIdx = Mathf.Min(TimeScales.Length - 1, timeIdx + 1);
             if (kb.mKey.wasPressedThisFrame) showMap = !showMap;
-            Vector2 md = locked || (drag && mouse.leftButton.isPressed) ? mouse.delta.ReadValue() : Vector2.zero;
-            dragging = drag && mouse.leftButton.isPressed && GUIUtility.hotControl == 0;
+            Vector2 md = locked || (drag && mouse.leftButton.isPressed && !pressOnHost) ? mouse.delta.ReadValue() : Vector2.zero;
+            dragging = drag && mouse.leftButton.isPressed && !pressOnHost && GUIUtility.hotControl == 0;
             if (dragging && mouse.leftButton.wasPressedThisFrame) dragFrom = mouse.position.ReadValue();
             if (mode == Mode.Low) md = Vector2.zero;   // 低空的拖动按离按下那一点有多远来飞（LowStep），不按每帧移动的量转
 
@@ -145,7 +147,7 @@ namespace StarStaker.P0c
         void OrbitStep(Keyboard kb, Vector2 md)
         {
             var b = bodies[orbitBody];
-            orbitYaw += md.x * 0.15f; orbitPitch = Mathf.Clamp(orbitPitch + md.y * 0.15f, -80f, 80f);
+            orbitYaw += md.x * 0.15f; orbitPitch = Mathf.Clamp(orbitPitch - md.y * 0.15f, -80f, 80f);   // 往上拖，镜头往下绕：手指着的地面跟着手走（STN-R165.3）
             // 自己的产区上方有标记，点标记镜头就转过去（OrbitMarks，TPL-R53）；没在拖动时吸附到最近的产区。N 键和左右方向键去掉了（TPL-R54）
             if (!dragging) SnapToZone(b, Mathf.Min(0.05f, Time.unscaledDeltaTime));
             // L：降到低空，在准星对着的产区上空（STN-R40、R49）

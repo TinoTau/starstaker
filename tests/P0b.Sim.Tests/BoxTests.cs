@@ -191,8 +191,8 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(18f, f2.Pos.Z, 3); Assert.Equal(10f, f2.Pos.X, 3);
             var wall = ed.Place(Piece("wall 1x4"), 10f, 4f, 30f);
             Assert.Equal(0.5f, wall.HalfX); Assert.Equal(LevelEditor.Depth, wall.HalfZ);  // 薄件：纵深 3 米
-            ed.Turn90(wall.Id);
-            Assert.Equal(LevelEditor.Depth, wall.HalfX); Assert.Equal(0.5f, wall.HalfZ);
+            ed.Put(ed.HeldAgain(wall.Id, ed.Middle(wall), 0f, 90f)); wall = ed.Find(wall.Id); var turned = ed.Body(wall);   // 拼装台上水平转 90 度
+            Assert.Equal(2f * LevelEditor.Depth, turned.Max.X - turned.Min.X, 3); Assert.Equal(1f, turned.Max.Z - turned.Min.Z, 3);
             ed.Remove(wall.Id);
             ed.Place(Piece("START"), 8f, 3f, 8f); ed.Place(Piece("GOAL"), 12f, 3f, 20f);   // 鼠标指的是中心：脚吸到地板顶面（2 米）
             Assert.True(ed.Problems().Count == 0, string.Join(" | ", ed.Problems()));
@@ -402,8 +402,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(ed.PlaneZ, b.Pos.Z);
             ed.Move(b.Id, 12f, 3f, 5f);
             Assert.Equal(ed.PlaneZ, b.Pos.Z);
-            float hx = b.HalfX; ed.Turn90(b.Id);
-            Assert.Equal(hx, b.HalfX);
+            Assert.Equal(0f, ed.HeldAgain(b.Id, b.Pos, 0f, 90f).Yaw); Assert.False(ed.Faces(b.Kind));
             Assert.Equal(LevelEditor.Depth, ed.ToBlueprint().Solids[0].Half.Z);
         }
 

@@ -260,58 +260,11 @@ namespace StarStaker.P0c
             }
         }
 
-        /// <summary>
-        /// 载具编辑器（V1c）：地面一块板加格子线、每个零件（选中的亮一点）、拿在手上的那一件会落在哪（半透明；ok 为假时是红的：放不下）。占位画法。
-        /// </summary>
-        /// <param name="plotHalf">堡垒模式（ARC-R299）：堡垒地块的半边长，地上画出地块的边；0 是载具（地上画车头朝向的箭头）。</param>
-        public void DrawVehicleEditor(System.Collections.Generic.List<BlueprintPart> parts, int selected, bool hasGhost, BlueprintPart ghost, float plotHalf = 0f)
-        {
-            int g = plotHalf > 0f ? Mathf.CeilToInt(plotHalf) + 4 : 12;
-            DrawRaw(box, lit, Matrix4x4.TRS(new Vector3(0f, -0.05f, 0f), Quaternion.identity, new Vector3(g * 2f, 0.1f, g * 2f)), new Color(0.32f, 0.34f, 0.36f));
-            int step = plotHalf > 0f ? 2 : 1;
-            for (int k = -g; k <= g; k += step)
-            {
-                Color line = k % 4 == 0 ? new Color(0.45f, 0.47f, 0.5f) : new Color(0.38f, 0.4f, 0.42f);
-                DrawRaw(box, unlit, Matrix4x4.TRS(new Vector3(k, 0.002f, 0f), Quaternion.identity, new Vector3(0.02f, 0.004f, g * 2f)), line);
-                DrawRaw(box, unlit, Matrix4x4.TRS(new Vector3(0f, 0.002f, k), Quaternion.identity, new Vector3(g * 2f, 0.004f, 0.02f)), line);
-            }
-            if (plotHalf > 0f)
-            {
-                // 内置那一座的大小（自己搭的可以更大，STN-R126.1）；中间一个小方块是堡垒的中心
-                Color edge = new Color(0.95f, 0.8f, 0.3f);
-                for (int sgn = -1; sgn <= 1; sgn += 2)
-                {
-                    DrawRaw(box, unlit, Matrix4x4.TRS(new Vector3(sgn * plotHalf, 0.01f, 0f), Quaternion.identity, new Vector3(0.2f, 0.01f, plotHalf * 2f)), edge);
-                    DrawRaw(box, unlit, Matrix4x4.TRS(new Vector3(0f, 0.01f, sgn * plotHalf), Quaternion.identity, new Vector3(plotHalf * 2f, 0.01f, 0.2f)), edge);
-                }
-                DrawRaw(box, unlit, Matrix4x4.TRS(new Vector3(0f, 0.01f, 0f), Quaternion.identity, new Vector3(0.6f, 0.01f, 0.6f)), edge);
-            }
-            else
-            {
-                // 车头朝 +x（开起来的时候朝前的那一边）：地上一个箭头
-                DrawRaw(box, unlit, Matrix4x4.TRS(new Vector3(9f, 0.01f, 0f), Quaternion.identity, new Vector3(3f, 0.01f, 0.25f)), new Color(0.95f, 0.8f, 0.3f));
-                DrawRaw(box, unlit, Matrix4x4.TRS(new Vector3(10.3f, 0.01f, 0f), Quaternion.Euler(0f, 45f, 0f), new Vector3(0.8f, 0.01f, 0.8f)), new Color(0.95f, 0.8f, 0.3f));
-            }
-            for (int i = 0; i < parts.Count; i++)
-            {
-                var c = PartColor(parts[i]);
-                if (i == selected) c = Color.Lerp(c, new Color(1f, 0.95f, 0.5f), 0.55f);
-                DrawRaw(PartMesh(parts[i]), lit, PartShape(parts[i]), c);
-                if (plotHalf > 0f) DrawDoorSpot(parts[i], Matrix4x4.identity, DrawRaw);
-            }
-            if (hasGhost)
-            {
-                float keep = Alpha; Alpha = 0.45f;
-                DrawRaw(PartMesh(ghost), lit, PartShape(ghost), PartColor(ghost));
-                Alpha = keep;
-            }
-        }
-
-        /// <summary>编辑器里的堡垒（默认的数值，和规则集一样）：设施门口那一块多大。</summary>
+        /// <summary>拼装台上的建筑（默认的数值，和规则集一样）：设施门口那一块多大。</summary>
         static readonly FortRules EditorFort = new FortRules();
 
         /// <summary>
-        /// 编辑器、拼装台上画出载具车间门口的车位、机器人车间门口的展示位（TPL-R44、R50：别的零件不能压它们，FortParking）：地上一块淡色的方块，四边描黄边。
+        /// 拼装台上画出载具车间门口的车位、机器人车间门口的展示位（TPL-R44、R50：别的零件不能压它们，FortParking）：地上一块淡色的方块，四边描黄边。
         /// </summary>
         void DrawDoorSpot(BlueprintPart p, Matrix4x4 at0, System.Action<Mesh, Material, Matrix4x4, Color> draw)
         {

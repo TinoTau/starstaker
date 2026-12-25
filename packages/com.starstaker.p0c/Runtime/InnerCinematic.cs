@@ -233,6 +233,7 @@ namespace StarStaker.P0c
                 parts[k] = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 UnityEngine.Object.Destroy(parts[k].GetComponent<Collider>());
                 parts[k].name = "inner-cinematic-" + k;
+                parts[k].GetComponent<Renderer>().sharedMaterial = SceneKit.LoadLit();   // 不用方块自带的材质：打出来的包里没有它的着色器，画成品红（Unity 第四十七次查看）
             }
             parts[k].SetActive(true);
             parts[k].GetComponent<Renderer>().material.color = c;
@@ -335,6 +336,7 @@ namespace StarStaker.P0c
                 tube[k] = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 UnityEngine.Object.Destroy(tube[k].GetComponent<Collider>());
                 tube[k].name = "inner-transit-" + k;
+                tube[k].GetComponent<Renderer>().sharedMaterial = SceneKit.LoadLit();
             }
             tube[k].SetActive(true);
             tube[k].GetComponent<Renderer>().material.color = c;

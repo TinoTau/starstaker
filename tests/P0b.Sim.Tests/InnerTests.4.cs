@@ -250,7 +250,7 @@ namespace StarStaker.Sim.Tests
             // 长条的水：转四分之一圈之后读回来还认得是同一件
             var strip = ed.Place(Piece("water 12x4"), 10f, 0.5f, 30f);
             Assert.Equal(6f, strip.HalfX); Assert.Equal(2f, strip.HalfZ);
-            ed.Turn90(strip.Id);
+            ed.Put(ed.HeldAgain(strip.Id, ed.Middle(strip), 0f, 90f)); strip = ed.Find(strip.Id);
             Assert.Equal(2f, strip.HalfX); Assert.Equal(6f, strip.HalfZ);
             // 两块 6x6 并排接在地板后面：顶面和地板一样高（2 米），一块接一块，不动（两头在同一处）
             var a = ed.Place(Piece("water 6x6"), 17f, 0.5f, 10f); ed.MoveEnd(a.Id, a.Pos.X, a.Pos.Y, a.Pos.Z);

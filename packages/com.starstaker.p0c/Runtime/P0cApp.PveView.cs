@@ -36,22 +36,26 @@ namespace StarStaker.P0c
         }
 
         string Name(int id) { return id == core.Entity ? T("you", "你") : core.NameOf(id) ?? ("#" + id); }   // 登录的玩家用昵称（TPL-R177）
-        /// <summary>离开这一局：联网的存一下战绩、断开、回大厅；试玩的回到编辑器。右上角的 leave 和通关后的“离开关卡”都是它。</summary>
+        /// <summary>消息栏里写是谁打倒了谁：登录的玩家写昵称，别的写是哪一种（代打、机器人、土著、建筑），不写编号。</summary>
+        string Fighter(int id)
+        {
+            if (id >= 0 && (id == core.Entity || core.NameOf(id) != null)) return Name(id);
+            RemoteEntity e;
+            if (id < 0 || !core.GetRemote(id, clockMs, out e)) return T("something", "场地");
+            return e.Kind == EntityKind.Player ? T("a bot", "代打") : e.Kind == EntityKind.Robot ? T("a robot", "机器人") : e.Kind == EntityKind.Monster ? T("a native", "土著") : T("a building", "建筑");
+        }
+        /// <summary>离开这一局：联网的存一下战绩、断开、回大厅；试玩的回安保测试房间。右上角的 leave 和通关后的“离开关卡”都是它。</summary>
         /// 从堡垒外面闯进来的（outerQuery 不为空）：连回外面那一局，回到入口处（ARC-R212）。
         void LeaveMatch()
         {
             CineStop(); bool test = localMatch != null;
             if (!test && outerQuery != null) { string back = outerQuery; outerQuery = null; StartTransit(false); NetClose(); ConnectTo(back, false); return; }   // 回外面：也走通道（ARC-R215）
             if (!test && zoneBackMode >= 0) { BackToZoneVisit(); return; }   // 从自己产区的游历里开的 PvE：回那个产区接着游历（STN-R87）
-            if (test) { driveBack = false; LocalLeave(); return; }
-            bool toStation = !driveBack;   // 联网打完一局：回空间站（STN-R30）；试玩的回它来的地方，从载具编辑器去试开的回编辑器
-            SaveStats(); NetClose(); phase = driveBack ? Phase.Editor : Phase.Menu; status = ""; driveBack = false;
-            if (toStation)
-            {
-                // 回空间站的过场（STN-R38）：运输船从宇宙进机库，下船走进传送装置，传送到指挥室
-                BeginTravel(T("transport ship: back into the hangar... through the teleporter to the command bridge", "运输船：飞回空间站，驶入机库……走进传送装置，传送到指挥室"));
-                GoStation();
-            }   // 从载具编辑器去试开的：回编辑器
+            if (test) { LocalLeave(); return; }
+            SaveStats(); NetClose(); phase = Phase.Menu; status = "";   // 联网打完一局：回空间站（STN-R30）
+            // 回空间站的过场（STN-R38）：运输船从宇宙进机库，下船走进传送装置，传送到指挥室
+            BeginTravel(T("transport ship: back into the hangar... through the teleporter to the command bridge", "运输船：飞回空间站，驶入机库……走进传送装置，传送到指挥室"));
+            GoStation();
         }
 
         /// <summary>
@@ -103,7 +107,7 @@ namespace StarStaker.P0c
         void TransitStep()
         {
             if (transit == null) return;
-            if (phase == Phase.Menu || phase == Phase.Lost || phase == Phase.Editor) { transit = null; cineArt.Clear(); return; }
+            if (phase == Phase.Menu || phase == Phase.Lost) { transit = null; cineArt.Clear(); return; }
             float t = Time.unscaledTime - transitStart;
             bool ready = core.Welcomed && core.ServerTick > 0 && (transitToInner ? core.Terrain != null && core.Terrain.Course != null : core.Entity >= 0);
             if (ready && t >= InnerTransit.MinSec) transit.Open(t);

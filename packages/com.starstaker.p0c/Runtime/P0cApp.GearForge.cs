@@ -34,12 +34,15 @@ namespace StarStaker.P0c
         /// <summary>取一遍仓库：素材（/zone）和远征材料、团本材料（/gear 的第一行）。装备本身不用取——人在站里，仓库清单是服务器当场发来的（core.Inventory）。</summary>
         void ForgeLoad() { StartCoroutine(LoadStock(why => forgeMsg = why)); StartCoroutine(LoadGearStock(why => forgeMsg = why)); }
 
-        /// <summary>GET /gear 的第一行“stock expedition-material=几 raid-material=几”。</summary>
+        /// <summary>GET /gear：第一行“stock expedition-material=几 raid-material=几”，后面一行一件自己的装备（gearOwned：身上、背包、仓库里的都在）。</summary>
+        List<string> gearOwned = new List<string>();
         System.Collections.IEnumerator LoadGearStock(Action<string> fail)
         {
             return Http("GET", "/gear?", text =>
             {
-                foreach (string f in text.Split('\n')[0].Split(' '))
+                var lines = new List<string>(text.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)); string first = lines[0];
+                lines.RemoveAt(0); gearOwned = lines;
+                foreach (string f in first.Split(' '))
                 {
                     int eq = f.IndexOf('='); int n;
                     if (eq < 0 || !int.TryParse(f.Substring(eq + 1), out n)) continue;
@@ -235,7 +238,7 @@ namespace StarStaker.P0c
         }
 
         /// <summary>退的素材写成“名字 x几”。</summary>
-        static string ForgeBackText(int[] back)
+        string ForgeBackText(int[] back)
         {
             string s = "";
             for (int m = 0; m < back.Length; m++) if (back[m] > 0) s += (s.Length > 0 ? ", " : "") + ShortMaterial(m) + " x" + back[m];

@@ -278,9 +278,8 @@ namespace StarStaker.Sim.Tests
             ed.Place(Piece("floor 8x2"), 10f, 3f);
             var d = ed.Place(Piece("door"), 12f, 5.75f); var pl = ed.Place(Piece("plate (stays)"), 9f, 4.07f);
             Assert.Null(ed.Connect(pl.Id, d.Id));
-            string proofText, why;
-            string text = ed.SaveDraft(null, out proofText, out why);
-            Assert.NotNull(text); Assert.Null(proofText); Assert.Contains("needs a start", why);
+            string why, text = ed.ToBlueprint().ToText();
+            Assert.Null(new AssemblyDraft(AssemblyKind.Level).Set(text)); Assert.Null(LevelUpload.Of(ed.ToBlueprint(), null, out why));   // 拼装台收、能存；传不了
             var bp = LevelBlueprint.Parse(text);
             Assert.True(bp.NoStart && bp.NoGoal);
             Assert.Equal(new[] { "the level needs a start", "the level needs a goal" }, bp.Validate().ToArray());
@@ -288,18 +287,16 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(text, back.ToBlueprint().ToText());
             Assert.Equal(ed.Problems(), back.Problems());
             Assert.Throws<ArgumentException>(() => SolidLevels.Register(bp));
-            string level; LevelProof got;
-            Assert.False(back.TrySave(null, out level, out proofText, out why));
+            LevelProof got;
             Assert.Null(LevelUpload.Check(LevelUpload.Pack(text, "proof 0 0 0\n"), out got, out why));
-            // 放上起点、终点之后照样读得回来；名字中间可以有空格（STN-R135），两头不行，这时什么也不存
+            // 放上起点、终点之后照样读得回来；名字中间可以有空格（STN-R135），两头不行
             back.Place(Piece("START"), 7f, 5f); back.Place(Piece("GOAL"), 13f, 5f);
-            string text2 = back.SaveDraft(null, out proofText, out why);
-            Assert.False(LevelBlueprint.Parse(text2).NoStart); Assert.Null(proofText);
+            Assert.False(LevelBlueprint.Parse(back.ToBlueprint().ToText()).NoStart);
             back.Name = "has  two spaces";
-            Assert.Equal("has  two spaces", LevelBlueprint.Parse(back.SaveDraft(null, out proofText, out why)).Name);
-            foreach (string bad in new[] { "", " front", "back ", "a\tb", "a\nb" }) { back.Name = bad; Assert.Null(back.SaveDraft(null, out proofText, out why)); Assert.Equal(LevelBlueprint.NeedsName, why); }
+            Assert.Equal("has  two spaces", LevelBlueprint.Parse(back.ToBlueprint().ToText()).Name);
+            foreach (string bad in new[] { "", " front", "back ", "a\tb", "a\nb" }) { Assert.False(LevelBlueprint.NameOk(bad)); }
 
-            // 通关过的：存的时候录像一起给出（之后可以上传）；改了一下再存，录像就不给了（要再通关一遍才能上传）
+            // 通关过的：能上传；改了一下就不行了（要再通关一遍）
             var side = LevelEditor.FromBlueprint(LevelBlueprint.Parse(Levels.SideTest().ToText()));
             var sbp = side.ToBlueprint();
             MatchRuleSet r; int p;
@@ -308,11 +305,9 @@ namespace StarStaker.Sim.Tests
             Assert.True(RunRight(sim, p, sbp.Goal.X + 5f, 120) >= 0 && sim.InnerClearedTick >= 0);
             var proof = new LevelProof { LevelHash = sbp.Hash(), Unit = MatchRuleSet.UnitSword, TickHz = r.TickHz, Inputs = record.ToArray() };
             record = null;
-            Assert.Equal(sbp.ToText(), side.SaveDraft(proof, out proofText, out why));
-            Assert.Equal(proof.ToText(), proofText);
+            Assert.Equal(LevelUpload.Pack(sbp.ToText(), proof.ToText()), LevelUpload.Of(side.ToBlueprint(), proof, out why));
             side.Place(Piece("floor 8x2"), 60f, 20f);
-            Assert.NotNull(side.SaveDraft(proof, out proofText, out why));
-            Assert.Null(proofText); Assert.Contains("different version", why);
+            Assert.Null(LevelUpload.Of(side.ToBlueprint(), proof, out why)); Assert.Contains("different version", why);
         }
 
         // ARC-R71（用户 2026-12-12 08:58）：“必须让玩家搭建完以后自己通关一遍才能保存为蓝图进行使用或分享”；IWA-08：通关验证存成一份输入录像，重放确认

@@ -1,4 +1,4 @@
-// 载具与堡垒编辑器：服务器上存着的列表、打开；对局里造载具的面板（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：VedOpenList、VedOpen、VehPanelToggle、VehFetch、VehiclePanel
+// 对局里造载具的面板：列出自己存过的载具和价钱。成员：VehPanelToggle、VehFetch、VehiclePanel
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -13,36 +13,6 @@ namespace StarStaker.P0c
 {
     public sealed partial class P0cApp
     {
-        void VedOpenList()
-        {
-            GUILayout.Label("your fortresses (on the server)", big);
-            if (vedListMsg.Length > 0) GUILayout.Label(vedListMsg, small);
-            edOpenScroll = GUILayout.BeginScrollView(edOpenScroll);
-            foreach (var f in vedList)
-            {
-                GUILayout.BeginHorizontal();
-                if (GUILayout.Button(f[1] + "  (" + f[0].Substring(0, 6) + ")" + (f.Length > 2 && f[2] == "incomplete" ? T("  not valid, not shared", "  不合规，不能分享") : ""))) StartCoroutine(VedOpen(f[0]));
-                // 删掉存着的这一份（ARC-R337），点两次才删（ARC-R338，TwoTap）
-                string id = f[0];
-                if (GUILayout.Button(vedDeleteAsk.Armed(id) ? "sure?" : "delete", GUILayout.Width(60)) && vedDeleteAsk.Tap(id))
-                    StartCoroutine(Http("DELETE", "/" + VedKind + "/" + id + "?", _ => { if (vedSavedId == id) vedSavedId = null; StartCoroutine(VedFetchList()); }, why => vedListMsg = why));   // 删的是正在编辑的那一份：它不再是“存好的”
-                GUILayout.EndHorizontal();
-            }
-            GUILayout.EndScrollView();
-            if (GUILayout.Button("close")) { vedOpenList = false; vedDeleteAsk.Reset(); }
-        }
-
-        System.Collections.IEnumerator VedOpen(string id)
-        {
-            return Http("GET", "/" + VedKind + "/" + id + "?",   // 带上身份：自己存的不合规的也拿得到（TPL-R53）
-                text =>
-                {
-                    ved = VehicleEditor.FromBlueprint(Blueprint.Parse(text)); vedSel = -1; vedOpenList = false;
-                    VehicleChanged(); vedSavedId = id; VedRefocus();
-                },
-                why => vedListMsg = "could not get it: " + why);
-        }
-
         // ---- 对局里造载具（ARC-R250 至 R258）：右上角“build a vehicle [N]”打开面板（B 已经是放信标），列出自己存过的载具和价钱，点 build 就在自家车间门口组装 ----
         bool vehPanel; string vehMsg = "";
         readonly List<string[]> vehList = new List<string[]>();
@@ -59,7 +29,7 @@ namespace StarStaker.P0c
             bool listed = false;
             yield return Http("GET", "/vehicles?", text => { vehList.AddRange(Rows(text, 2)); listed = true; }, why => vehMsg = "list failed: " + why);
             if (!listed) yield break;
-            vehMsg = vehList.Count == 0 ? "you have not saved a vehicle yet: build one in the editor (vehicle mode) first" : "";
+            vehMsg = vehList.Count == 0 ? T("you have not saved a vehicle yet: assemble one at the pad in the blueprint lab first", "还没有存过载具：先到蓝图试验场的拼装台拼一辆") : "";
             foreach (var f in vehList.ToArray())
             {
                 string id = f[0];
@@ -87,7 +57,7 @@ namespace StarStaker.P0c
                 {
                     var cost = core.Rules.VehicleCost(bp);
                     var sb = new StringBuilder();
-                    for (int m = 0; m < cost.Length; m++) if (cost[m] > 0) sb.Append(cost[m]).Append(' ').Append(MaterialZh(m)).Append("  ");   // 普通素材、稀有素材（操纵杆），TPL-R32
+                    for (int m = 0; m < cost.Length; m++) if (cost[m] > 0) sb.Append(cost[m]).Append(' ').Append(ShortMaterial(m)).Append("  ");   // 普通素材、稀有素材（操纵杆），TPL-R32
                     GUILayout.Label((sb.Length == 0 ? "free" : sb.ToString()) + " | power " + VehiclePower(bp).ToString("0"), small, GUILayout.Width(200));   // 开着时耗堡垒的电（ARC-R274）
                     if (GUILayout.Button("build", GUILayout.Width(70))) { int n = core.WriteBuildVehicle(gearBuf, f[0]); NetSend(gearBuf, n); }
                 }

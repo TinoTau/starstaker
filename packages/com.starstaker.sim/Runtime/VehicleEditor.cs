@@ -279,16 +279,6 @@ namespace StarStaker.Sim
             Renumber(i + 1, -1);   // 后面的零件编号往前挪一位
         }
 
-        /// <summary>改一个机构开着时转多少、伸多少（转动关节一下 HingeStep 度，伸缩一下 SliderStep 米；dir 是 +1 或 -1）。不是机构的不改。</summary>
-        public void ChangeTravel(int i, int dir)
-        {
-            var p = Parts[i];
-            float lo, hi;
-            if (!TravelRange(p.Vehicle, out lo, out hi)) return;
-            p.Travel = Math.Max(lo, Math.Min(hi, p.Travel + dir * (p.Vehicle == VehicleKind.Slider ? SliderStep : HingeStep)));
-            Parts[i] = p;
-        }
-
         /// <summary>机构的行程能调到多少（转动关节、来回摆的是度，伸缩是米；占位）。不是机构返回 false。</summary>
         public static bool TravelRange(VehicleKind k, out float lo, out float hi)
         {

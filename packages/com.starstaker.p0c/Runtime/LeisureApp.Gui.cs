@@ -24,7 +24,7 @@ namespace StarStaker.P0c
             float w = Screen.width / s, h = Screen.height / s;
             if (label == null)
             {
-                label = new GUIStyle(GUI.skin.label) { fontSize = 15, richText = true, wordWrap = true };
+                label = new GUIStyle(GUI.skin.label) { fontSize = 15, richText = true, wordWrap = true, clipping = TextClipping.Overflow };   // 不裁剪：中文字体的行高比一行的框高
                 big = new GUIStyle(label) { fontSize = 22, alignment = TextAnchor.MiddleCenter };
                 bubble = new GUIStyle(label) { alignment = TextAnchor.MiddleCenter };
                 if (font != null) { label.font = font; big.font = font; bubble.font = font; }
@@ -60,7 +60,7 @@ namespace StarStaker.P0c
                 if (aceShown) { GUI.color = Color.black; for (int k = 0; k < 3; k++) WorldLabel(aceAt[k], "<b>A</b>", bubble, s); GUI.color = Color.white; }
                 for (int i = 0; i < walkers.Count; i++)
                     if (walkers[i].Line.Length > 0 && now - walkers[i].SaidAt < 4f) WorldLabel(new Vector3(walkers[i].X, 2.5f, walkers[i].Z), walkers[i].Line, bubble, s);
-                GUI.Box(new Rect(8f, 8f, 720f, 96f), "");
+                GUI.Box(new Rect(8f, 8f, 860f, 96f), "");
                 float y = 12f;
                 Line(ref y, "<b>休闲街</b>   方向键（或左下的键、手柄摇杆）走，按住鼠标右键转视角，门口按“确定”进去   视角：" + ViewName[view]);
                 string state = hasFortune ? "签运：" + Fortune[luck + 2] : "还没抽签";

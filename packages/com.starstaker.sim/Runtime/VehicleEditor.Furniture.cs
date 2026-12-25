@@ -35,13 +35,6 @@ namespace StarStaker.Sim
             return Furniture.Count - 1;
         }
 
-        /// <summary>把第 k 件挪到 (x, z)、转 turns 个 90 度（转了以后重新夹进屋里）。</summary>
-        public void MoveFurniture(int k, float x, float z, int turns, float wallThick, float scale)
-        {
-            var f = Furniture[k]; f.X = x; f.Z = z; f.Turns = turns & 3;
-            Furniture[k] = Fit(f, wallThick, scale);
-        }
-
         public void RemoveFurniture(int k) { Furniture.RemoveAt(k); }
 
         /// <summary>手离一间屋的墙外面多远还算在这间屋里（米，占位）。</summary>
@@ -114,19 +107,6 @@ namespace StarStaker.Sim
                 if (CanFurnish(i) && RayBox(origin, dir, Floor(i), out t, out n) && t < bestT) { bestT = t; best = -1; part = i; }
             hit = part >= 0 ? origin + dir * bestT : new Vec3(0f, 0f, 0f);
             return best;
-        }
-
-        /// <summary>第 part 座设施屋里的 (x, z) 这一点上是哪一件家具（后摆的在上面）；没有返回 -1。</summary>
-        public int FurnitureAt(int part, float x, float z, float scale)
-        {
-            for (int k = Furniture.Count - 1; k >= 0; k--)
-            {
-                var f = Furniture[k];
-                if (f.Part != part) continue;
-                float hx, hz; Furnishings.Extent(f, scale, out hx, out hz);
-                if (Math.Abs(x - f.X) <= hx && Math.Abs(z - f.Z) <= hz) return k;
-            }
-            return -1;
         }
     }
 }

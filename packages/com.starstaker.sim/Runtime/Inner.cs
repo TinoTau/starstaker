@@ -25,6 +25,8 @@ namespace StarStaker.Sim
         public bool[] InnerReached = new bool[0];
         /// <summary>按席位：这个人进来的那个 tick（用时从这里算：顶部的用时、通关用时、速通，ARC-R191、R195）。</summary>
         public int[] InnerJoinTick = new int[0];
+        /// <summary>玩家 e 从进来到此刻过了几秒（到终点的那一下就是他的通关用时）。</summary>
+        public float InnerSec(int e) { return (Tick - InnerJoinTick[SlotOf[e]]) / (float)Rules.TickHz; }
         /// <summary>按席位：从进来到现在房间里一直只有他一个人（单人闯关才算速通、拿奖励，ARC-R195）。有人进来就不算了。</summary>
         public bool[] InnerSolo = new bool[0];
         /// <summary>
@@ -336,7 +338,7 @@ namespace StarStaker.Sim
                     bool first = InnerClearedTick < 0;
                     if (first) { InnerClearedTick = Tick; InnerClearedBy = i; }
                     // V：从进来到碰到终点用了几秒；D=1：一路上房间里只有他一个人（单人速通，ARC-R195）
-                    if (Events != null) Events.OnEvent(new MatchEvent { Tick = Tick, Type = MatchEventType.InnerCleared, A = i, B = InnerFails[q], C = first ? 1 : 0, D = InnerSolo[q] ? 1 : 0, X = E[i].M.Pos.X, Z = E[i].M.Pos.Z, V = (Tick - InnerJoinTick[q]) / (float)Rules.TickHz });
+                    if (Events != null) Events.OnEvent(new MatchEvent { Tick = Tick, Type = MatchEventType.InnerCleared, A = i, B = InnerFails[q], C = first ? 1 : 0, D = InnerSolo[q] ? 1 : 0, X = E[i].M.Pos.X, Z = E[i].M.Pos.Z, V = InnerSec(i) });
                 }
             }
         }

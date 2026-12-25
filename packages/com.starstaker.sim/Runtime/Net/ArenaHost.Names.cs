@@ -51,7 +51,22 @@ namespace StarStaker.Sim.Net
                 SendTo(s, w.N, nowMs);
             }
             notices.Clear(); noticeKinds.Clear();
+            foreach (var c in chats)
+            {
+                var s = GetSession(c.Key);
+                if (s == null || !s.Hello) continue;
+                var w = new W(buf);
+                w.U8(Proto.SChat); w.U32((uint)c.Value.Id); w.Str(c.Value.Channel); w.Str(c.Value.Nickname); w.Text(c.Value.Text);
+                w.U8(c.Value.Items.Length); foreach (string item in c.Value.Items) w.Str(item);
+                SendTo(s, w.N, nowMs);
+            }
+            chats.Clear();
         }
+
+        // ---- 聊天（STN-R170；谁听得到由服务器的 ChatApi.cs 定，下一个 tick 发） ----
+        readonly List<KeyValuePair<int, ChatWords>> chats = new List<KeyValuePair<int, ChatWords>>();
+        /// <summary>给这条连接发一句聊天。连接不在了就丢掉：他再连上时自己取一遍（GET /chat）。</summary>
+        public void Chat(int id, ChatWords words) { chats.Add(new KeyValuePair<int, ChatWords>(id, words)); }
 
         /// <summary>这条连接的玩家此刻站在哪（好友名单上的“在哪儿”：空间站的哪一间）。没入场、死了返回 false。</summary>
         public bool PlaceOf(int id, out Vec2 at)

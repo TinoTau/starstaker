@@ -289,7 +289,7 @@ namespace StarStaker.Sim
         void DropElement(int room, Vec2 at, bool paced, int side = -1)
         {
             var g = Rules.Growth;
-            int cap = g.MaxElements(Rules.Pve.Party);
+            int cap = g.MaxElements(PartySize);
             if (ElementsDropped >= cap) return;
             if (paced && g.PaceElements)
             {

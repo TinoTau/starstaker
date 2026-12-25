@@ -1,5 +1,5 @@
 // 关卡编辑器：拼装台上的机关（横版关卡拼装第 3 步，STN-R85.1、R135）——连线不分先点哪头、剪线、两头的东西单独挪一头、每一件能改的设置、台子上旁观的人看到的那一件。
-// 改设置的范围和一档多少只在这里（Adjust）：拼装台和旧编辑器都走它。连线本身的规矩在 LevelEditor.Wires.cs（Connect）。
+// 改设置的范围和一档多少只在这里（Adjust）：拼装台走它。连线本身的规矩在 LevelEditor.Wires.cs（Connect）。
 using System;
 using System.Collections.Generic;
 

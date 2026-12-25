@@ -1,4 +1,4 @@
-// 关卡编辑器：变成关卡蓝图、从关卡蓝图读回、保存（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Problems、BodyCentre、ToBlueprint、IsMech、Repiece、FromBlueprint、SaveDraft、TrySave
+// 关卡编辑器：变成关卡蓝图、从关卡蓝图读回（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Problems、BodyCentre、ToBlueprint、IsMech、Repiece、FromBlueprint
 using System;
 using System.Collections.Generic;
 
@@ -296,34 +296,5 @@ namespace StarStaker.Sim
         }
 
         // ------------------------------------------------------------------ 保存（ARC-R71：“必须让玩家搭建完以后自己通关一遍才能保存为蓝图进行使用或分享”）
-
-        /// <summary>
-        /// 拿一份通关录像来保存：录像必须是在“此刻这一份”上通关的（改过一点就不算），重放确认过才给出要存的两段文本。
-        /// 不行的时候 level、proofText 为 null，why 说原因。
-        /// </summary>
-        /// <summary>
-        /// 存在本机（ARC-R187：“允许用户建造内部世界以后不提交，暂存草稿，只是自己未通关时不能上传”）：什么时候都能存，缺东西也行。
-        /// 通关录像对得上这一份（TrySave 的核对）才一起给出 proofText，否则 proofText 是 null、why 说明为什么还不能上传。
-        /// 只有名字不能乱写（第一行就是名字，LevelBlueprint.NameOk）：不行时返回 null，什么也不存。
-        /// </summary>
-        public string SaveDraft(LevelProof proof, out string proofText, out string why)
-        {
-            string level;
-            if (TrySave(proof, out level, out proofText, out why)) return level;
-            proofText = null;
-            if (!LevelBlueprint.NameOk(Name)) { why = LevelBlueprint.NeedsName; return null; }
-            return ToBlueprint().ToText();
-        }
-
-        public bool TrySave(LevelProof proof, out string level, out string proofText, out string why)
-        {
-            level = null; proofText = null;
-            var problems = Problems();
-            if (problems.Count > 0) { why = "the level is not valid: " + string.Join("; ", problems.ToArray()); return false; }
-            var bp = ToBlueprint();
-            if (!bp.VerifyClear(proof, out why)) return false;
-            level = bp.ToText(); proofText = proof.ToText();
-            return true;
-        }
     }
 }

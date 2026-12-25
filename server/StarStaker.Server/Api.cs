@@ -17,6 +17,8 @@ static partial class Program
     {
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/account", AccountApi),   // AccountApi.cs
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/friends", FriendsApi),   // FriendsApi.cs
+        new KeyValuePair<string, Func<HttpContext, string, Task>>("/party", PartyApi),       // PartyApi.cs
+        new KeyValuePair<string, Func<HttpContext, string, Task>>("/chat", ChatApi),         // ChatApi.cs
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/exchange", ExchangeApi),
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/zone", ZoneApi),
         new KeyValuePair<string, Func<HttpContext, string, Task>>("/colony", ColonyApi),
@@ -355,6 +357,14 @@ static partial class Program
             await ctx.Response.WriteAsync("deleted");
             return;
         }
+        if (path == root + "/draft" && method == "GET")
+        {
+            // 自己在拼装台上最后拼的那一份（没有就回空的）：走进那间房、还没打开拼装台时就要——台子上摆着它，试验台、操作台也用它（Unity 第四十三次查看）
+            string me = await Who(ctx, "your draft");
+            if (me == null) return;
+            await ctx.Response.WriteAsync(store.Draft(me) ?? "");
+            return;
+        }
         if (path.Length > root.Length + 1 && method == "GET")
         {
             // 带了身份的：自己存的不合规的也拿得到；别的只拿得到分享出来的（合规的，TPL-R53）
@@ -406,7 +416,7 @@ static partial class Program
             await ctx.Response.WriteAsync(sb.ToString());
             return;
         }
-        if (path.Length <= 8) { await Say(ctx, 405, "GET or POST /levels, GET or DELETE /levels/<id>, POST /levels/<id>/like, POST /levels/<id>/native?on="); return; }
+        if (path.Length <= 8) { await Say(ctx, 405, "GET or POST /levels, GET or DELETE /levels/<id>, POST /levels/<id>/like, /play or /clear, POST /levels/<id>/native?on="); return; }
         if (path.EndsWith("/like", StringComparison.Ordinal) && method == "POST")
         {
             string who = await Who(ctx, "liking");
@@ -414,6 +424,36 @@ static partial class Program
             string why = levels.Like(path.Substring(8, path.Length - 8 - 5), who);
             if (why != null) { await Say(ctx, 403, why); return; }
             await ctx.Response.WriteAsync("ok");
+            return;
+        }
+        if (path.EndsWith("/play", StringComparison.Ordinal) && method == "POST")
+        {
+            // 在本机开始玩这一关（STN-R157）：游玩次数加一，和进服务器的房间一样算
+            string who = await Who(ctx, "playing");
+            if (who == null) return;
+            string id = path.Substring(8, path.Length - 8 - 5);
+            if (levels.Blueprint(id) == null) { await Say(ctx, 404, "no such level"); return; }
+            if (!accounts.Allow("play:" + who, DateTime.UtcNow)) { await Say(ctx, 429, "too many attempts, wait a minute"); return; }
+            levels.AddPlay(id);
+            await ctx.Response.WriteAsync("ok");
+            return;
+        }
+        if (path.EndsWith("/clear", StringComparison.Ordinal) && method == "POST")
+        {
+            // 在本机走到了终点（STN-R157）：正文是录像。用服务器存着的那一关重放一遍，认了才记；用时也是重放出来的，不听客户端说
+            string who = await Who(ctx, "reporting a clear");
+            if (who == null) return;
+            string id = path.Substring(8, path.Length - 8 - 6), level = levels.Blueprint(id);
+            if (level == null) { await Say(ctx, 404, "no such level"); return; }
+            string text = await Body(ctx, LevelUpload.MaxChars, "the recording is too large");
+            if (text == null) return;
+            if (!accounts.Allow("clear:" + who, DateTime.UtcNow)) { await Say(ctx, 429, "too many attempts, wait a minute"); return; }
+            LevelProof proof; float sec; string why;
+            if (!LevelChallenge.Judge(LevelBlueprint.Parse(level), text, out proof, out sec, out why)) { await Say(ctx, 403, "the clear does not count: " + why); return; }
+            string run = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(proof.ToText()))).ToLowerInvariant();
+            bool best = levels.AddRun(id, who, run, sec);
+            if (best) Console.WriteLine("level " + id + ": new solo best " + sec.ToString("0.0", CultureInfo.InvariantCulture) + " s by " + who + " (played on their own device)");
+            await ctx.Response.WriteAsync("ok " + sec.ToString("0.000", CultureInfo.InvariantCulture) + (best ? " best" : ""));
             return;
         }
         if (path.EndsWith("/native", StringComparison.Ordinal) && method == "POST")
@@ -447,6 +487,6 @@ static partial class Program
             await ctx.Response.WriteAsync(text);
             return;
         }
-        await Say(ctx, 405, "GET or POST /levels, GET or DELETE /levels/<id>, POST /levels/<id>/like, POST /levels/<id>/native?on=");
+        await Say(ctx, 405, "GET or POST /levels, GET or DELETE /levels/<id>, POST /levels/<id>/like, /play or /clear, POST /levels/<id>/native?on=");
     }
 }

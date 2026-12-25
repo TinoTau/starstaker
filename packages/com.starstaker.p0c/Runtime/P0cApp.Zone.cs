@@ -36,8 +36,8 @@ namespace StarStaker.P0c
             GUILayout.EndHorizontal();
             var mats = new List<string>();
             for (int m = 0; m < zone.Materials.Length; m++) mats.Add(ShortMaterial(m) + " " + zone.Materials[m]);
-            GUILayout.Label("warehouse: " + string.Join(", ", mats.ToArray()), small);
-            GUILayout.Label("coins: " + zone.Coins, small);
+            GUILayout.Label(T("warehouse: ", "仓库：") + string.Join(", ", mats.ToArray()), small);
+            GUILayout.Label(T("coins: ", "货币：") + zone.Coins, small);
             if (!zone.Slot.Valid || !zone.Mine) return;   // 没有产区、别人的产区：下面的用不上
             ZoneTestRow();
             if (zone.Layout.Parts.Length == 0) GUILayout.Label("no fortress yet: fight in your zone to collect materials (a match without a fortress is lost at time up; killing the boss still wins), then place your first one", small);
@@ -57,7 +57,16 @@ namespace StarStaker.P0c
         void ZonePost(string path, string query) { StartCoroutine(Http("POST", path + "?" + SlotQuery(zone.Slot) + query, SetZone, why => zoneMsg = why)); }
 
         static readonly string[] MaterialNames = MatchRuleSet.Create("pve-zone").Materials;   // 只取一次：这个面板每帧要显示十几个名字
-        static string ShortMaterial(int m) { string n = MaterialNames[m]; return n.StartsWith("native-") ? n.Substring(7) : n; }
+        /// <summary>素材的叫法，所有界面都用这一个（TPL-R19：普通、高级、稀有；首领部位材料照 TPL-R152 确认过的叫法：冠、壳、爪、胫甲、尾鳞、尾）。</summary>
+        string ShortMaterial(int m)
+        {
+            if (m == MatchRuleSet.MatHide) return T("common", "普通素材");
+            if (m == MatchRuleSet.MatCore) return T("advanced", "高级素材");
+            if (m == MatchRuleSet.MatHeart) return T("rare", "稀有素材");
+            string n = MaterialNames[m].Replace("native-", ""); int k = Array.IndexOf(BossPartEn, n);
+            return Cn && k >= 0 ? BossPartZh[k] : n;
+        }
+        static readonly string[] BossPartEn = { "crest", "shell", "claw", "greave", "tail-scale", "tail" }, BossPartZh = { "冠", "壳", "爪", "胫甲", "尾鳞", "尾" };
 
         /// <summary>
         /// 要看的是哪一号产区（TPL-R37：产区按星球 + 编号存，一个人可以有几个）。None：自己的那一个——homeSlot 选的，没选过就是服务器说的最早得到的那一个。
@@ -98,9 +107,9 @@ namespace StarStaker.P0c
             yield return LoadZone();
             if (zone == null) { joinMsg = zoneMsg; yield break; }
             if (!zone.Slot.Valid) { joinMsg = T("you have no zone yet: fly to a planet, land on an unowned zone and claim it", "你还没有产区：飞到星球上，落在一个无主产区，登记占领"); yield break; }
-            if (!zone.Mine && ModeKeys[mode] != "visit" && !(ModeKeys[mode] == "pvp" && pvpSide == "att")) { joinMsg = T("that zone is not yours: you can only visit it", "这不是你的产区：只能游历"); yield break; }
+            if (!zone.Mine && !summonGoing && ModeKeys[mode] != "visit" && !(ModeKeys[mode] == "pvp" && pvpSide == "att")) { joinMsg = T("that zone is not yours: you can only visit it", "这不是你的产区：只能游历"); yield break; }
             landedSlot = zone.Slot;
-            if (zone.Slot.Valid && !colonyMine.Contains(zone.Slot)) colonyMine.Add(zone.Slot);   // 从空间站直接飞来时没取过这颗星球的归属名单：落的就是自己的这一号，船边不该有“占领这个无主产区”（CanClaimHere）
+            if (zone.Slot.Valid && !colonyMine.Contains(zone.Slot)) (zone.Mine ? colonyMine : colonyOther).Add(zone.Slot);   // 从空间站直接飞来时没取过这颗星球的归属名单：落的就是自己的这一号，船边不该有“占领这个无主产区”（CanClaimHere）
             try { if (zone.Layout.Parts.Length > 0) Forts.RegisterZone(zone.Layout, zoneRules, ModeKeys[mode] == "visit"); }   // 还没建堡垒的不用登记（服务器用 Pve.Fort.Layout=none）；游历时还缺能源、指挥室的也看得到（服务器同样，ZonePick）
             catch (Exception e) { joinMsg = "your zone's fortress could not be used: " + e.Message; yield break; }
             Connect();

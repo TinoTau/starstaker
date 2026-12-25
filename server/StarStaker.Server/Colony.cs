@@ -105,6 +105,12 @@ static partial class Program
         await Posts(ctx, path, who, colonyPosts, "GET /colony, GET /colony/outlines?planet=");
     }
 
+    /// <summary>封闭阶段（WLD-106）里的产区开不了产区 PvP。</summary>
+    static void CheckPvpOpen(ZoneId slot)
+    {
+        if (slot.Valid && estates.PvpClosed(slot)) throw new ArgumentException("closed after changing hands: zone " + slot + " cannot be attacked or defended until " + estates.ClosedUntil(slot).ToString("u", CultureInfo.InvariantCulture));
+    }
+
     // ---- 产区 PvP 的结算（V0.27.6 第一百零九节；TPL-R12 确认第 3 条“先只记输赢和产权归谁”）----
     sealed class PvpTake { public string Who; public long AtMs; }
     /// <summary>刚打赢、接管了产区的队长：这一段时间里可以放弃接管（产区变成无主，旧档 D-W10）。</summary>

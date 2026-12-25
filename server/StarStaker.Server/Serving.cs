@@ -49,7 +49,7 @@ static partial class Program
                         }
                         if (room.Host.BadMessages != room.BadSeen) { room.BadSeen = room.Host.BadMessages; Console.WriteLine("bad client message #" + room.BadSeen + (room.Key.Length > 0 ? " in room " + room.Key : "") + ": " + room.Host.LastBadMessage); }
                         if (k == 0) continue;
-                        if (room.Occupied) room.EmptySinceMs = -1;   // 有人在建筑的内部世界里（身体停放着）：外面这一局不关
+                        if (AwaitingSummoned(room, now) || room.Occupied) room.EmptySinceMs = -1;   // 有人在建筑的内部世界里（身体停放着）：外面这一局不关
                         else if (room.EmptySinceMs < 0) room.EmptySinceMs = now;
                         else if (now - room.EmptySinceMs > RoomIdleSec * 1000)
                         {

@@ -376,7 +376,7 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(bp.ToText(), LevelEditor.FromBlueprint(bp).ToBlueprint().ToText());
         }
 
-        // ARC-R71：“必须让玩家搭建完以后自己通关一遍才能保存为蓝图进行使用或分享”。搭好 → 本机试玩通关 → 录像核对通过才给存；之后再改一点，原来的录像就不算
+        // ARC-R71：“必须让玩家搭建完以后自己通关一遍才能保存为蓝图进行使用或分享”。搭好 → 本机试玩通关 → 录像核对通过才给传；之后再改一点，原来的录像就不算
         [Fact]
         public void ALevelBuiltInTheEditorIsSavedOnlyAfterItsAuthorClearsIt()
         {
@@ -384,8 +384,8 @@ namespace StarStaker.Sim.Tests
             var ed = BuildSmallLevel(out plate, out door, out crate);
             Assert.Null(ed.Connect(plate.Id, door.Id));
             Assert.Empty(ed.Problems());
-            string level, proofText, why;
-            Assert.False(ed.TrySave(null, out level, out proofText, out why)); Assert.Null(level); Assert.Contains("no recording", why);
+            string why;
+            Assert.Null(LevelUpload.Of(ed.ToBlueprint(), null, out why)); Assert.Contains("no recording", why);
             // 试玩：把箱子推到板上，跳过箱子，穿过门，走到终点
             var lp = new LocalPlayer(ed.ToBlueprint());
             var sim = lp.Sim; int e = lp.Core.Entity; int cm = -1, pk = -1;
@@ -399,13 +399,13 @@ namespace StarStaker.Sim.Tests
             }
             Assert.True(lp.Match.Cleared, "not cleared; at x=" + sim.E[e].M.Pos.X);
             var proof = lp.Match.Proof();
-            Assert.True(ed.TrySave(proof, out level, out proofText, out why), why);
-            // 存下来的两段文本读回来：还是那一关、那份录像，核对通过
-            var back = LevelBlueprint.Parse(level);
-            Assert.True(back.VerifyClear(LevelProof.Parse(proofText), out why), why);
-            // 通关之后挪了一下门：原来的录像不算，存不了
+            string sent = LevelUpload.Of(ed.ToBlueprint(), proof, out why); Assert.True(sent != null, why);
+            // 传上去的那一份拆开读回来：还是那一关、那份录像，核对通过
+            LevelProof got; var back = LevelUpload.Check(sent, out got, out why); Assert.True(back != null, why);
+            Assert.Equal(ed.ToBlueprint().ToText(), back.ToText()); Assert.Equal(proof.ToText(), got.ToText());
+            // 通关之后挪了一下门：原来的录像不算，传不了
             ed.Move(door.Id, 21f, 5.75f);
-            Assert.False(ed.TrySave(proof, out level, out proofText, out why)); Assert.Null(level); Assert.Contains("different version", why);
+            Assert.Null(LevelUpload.Of(ed.ToBlueprint(), proof, out why)); Assert.Contains("different version", why);
         }
 
         internal sealed class NetPipe : StarStaker.Sim.Net.IOutbox
