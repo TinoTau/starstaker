@@ -76,7 +76,7 @@ namespace StarStaker.P0c
         void ChatAfterParty() { if (chatLog.Tabs.Count > 0 && (partyNames.Count > 0) != chatLog.Tabs.Exists(t => t.Key.StartsWith(ChatLog.PartyPrefix, StringComparison.Ordinal))) LoadChat(); }
 
         /// <summary>换号、退出登录：不留上一个号的话。</summary>
-        void ForgetChat() { chatLog.Clear(); chatNextAt = 0f; chatText = chatName = chatSaid = ""; chatAsk = false; chatBack = 0; chatOpenNext = null; ChatOverClose(); chatPickNames.Clear(); chatPickItems.Clear(); }
+        void ForgetChat() { chatLog.Clear(); chatNextAt = 0f; chatText = chatName = chatSaid = ""; chatAsk = false; chatBack = 0; chatOpenNext = null; chatCard = null; chatPickNames.Clear(); chatPickItems.Clear(); }
 
         void ChatPost(string action, string body, Action<string> done)
         {
@@ -92,7 +92,7 @@ namespace StarStaker.P0c
             if (said.Length == 0 || chatLog.OpenTab == null) return;
             chatBack = 0;
             var items = new List<string>(); string text = ChatItems.Pack(said, chatPickNames, chatPickItems, items);
-            ChatPost("say", "{\"channel\":" + J(chatLog.Open) + ",\"text\":" + J(text) + ",\"items\":[" + string.Join(",", items.ConvertAll(J)) + "]}", _ => { if (chatText.Trim() == said) { chatText = ""; chatPickNames.Clear(); chatPickItems.Clear(); chatPicking = false; } if (AwayAt != null) LoadChat(); });
+            ChatPost("say", "{\"channel\":" + J(chatLog.Open) + ",\"text\":" + J(text) + ",\"items\":[" + string.Join(",", items.ConvertAll(J)) + "]}", _ => { if (chatText.Trim() == said) { chatText = ""; chatPickNames.Clear(); chatPickItems.Clear(); } if (AwayAt != null) LoadChat(); });
         }
 
         /// <summary>加入一个自建频道；没有这个名字就建一个。</summary>

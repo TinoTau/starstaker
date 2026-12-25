@@ -85,22 +85,22 @@ namespace StarStaker.P0c
             else
             {
                 // 这一类里的每一样：上面一行字、下面一行字、鼠标指着时的说明
-                var top = new List<string>(); var bottom = new List<string>(); var say = new List<string>();
+                var top = new List<string>(); var bottom = new List<string>(); var say = new List<string>(); var item = new List<string>();   // item：正在聊天时点一下写进话里的那一件；null 发不了
                 if (bankTab == 0)
                 {
                     for (int m = 0; m < bankStock.Length; m++)
-                        if (bankStock[m] > 0) { top.Add(ShortMaterial(m)); bottom.Add("x" + bankStock[m]); say.Add(T("material: ", "素材：") + ShortMaterial(m) + " x" + bankStock[m]); }
+                        if (bankStock[m] > 0) { top.Add(ShortMaterial(m)); bottom.Add("x" + bankStock[m]); say.Add(T("material: ", "素材：") + ShortMaterial(m) + " x" + bankStock[m]); item.Add(ChatItems.OfMaterial(MaterialNames[m])); }
                 }
                 else if (bankTab == 2)
                 {
-                    if (worksKits > 0) { top.Add(T("kit", "修理包")); bottom.Add("x" + worksKits); say.Add(T("repair kits: put them on robots when you load the pods", "修理包：编组运兵舱时装到机器人身上")); }
-                    if (gearExpedition > 0) { top.Add(T("exped.", "远征材料")); bottom.Add("x" + gearExpedition); say.Add(T("expedition material: set armor needs it, at the gear bench in the gear forge", "远征材料：造套装的防具要用，到装备制造中心的装备台")); }
-                    if (gearRaid > 0) { top.Add(T("raid", "团本材料")); bottom.Add("x" + gearRaid); say.Add(T("raid material: set necklaces need it, at the necklace bench in the gear forge", "远征团本材料：造套装项链要用，到装备制造中心的项链台")); }
+                    if (worksKits > 0) { top.Add(T("kit", "修理包")); bottom.Add("x" + worksKits); item.Add(null); say.Add(T("repair kits: put them on robots when you load the pods", "修理包：编组运兵舱时装到机器人身上")); }
+                    if (gearExpedition > 0) { top.Add(T("exped.", "远征材料")); bottom.Add("x" + gearExpedition); item.Add(ChatItems.OfMaterial(GearForge.ExpeditionItem)); say.Add(T("expedition material: set armor needs it, at the gear bench in the gear forge", "远征材料：造套装的防具要用，到装备制造中心的装备台")); }
+                    if (gearRaid > 0) { top.Add(T("raid", "团本材料")); bottom.Add("x" + gearRaid); item.Add(ChatItems.OfMaterial(GearForge.RaidItem)); say.Add(T("raid material: set necklaces need it, at the necklace bench in the gear forge", "远征团本材料：造套装项链要用，到装备制造中心的项链台")); }
                 }
                 else if (bankTab == 3 && core.Rules != null && core.Inventory != null)
                 {
                     SyncGear();
-                    foreach (var it in invItems) { string a1, b1; ItemLabel(core.Rules, it, out a1, out b1); top.Add(a1); bottom.Add(b1); say.Add(ItemDetail(core.Rules, it) + T("   (change gear at the storage box)", "   （换装备到储物箱）")); }
+                    foreach (var it in invItems) { item.Add(EquipRules.TextOf(it)); string a1, b1; ItemLabel(core.Rules, it, out a1, out b1); top.Add(a1); bottom.Add(b1); say.Add(ItemDetail(core.Rules, it) + T("   (change gear at the storage box)", "   （换装备到储物箱）")); }
                 }
                 total = top.Count;
                 bankPage = Mathf.Clamp(bankPage, 0, Mathf.Max(0, (total - 1) / perPage));
@@ -111,8 +111,8 @@ namespace StarStaker.P0c
                     var r = new Rect(x0 + (i % cols) * (cell + gap), y0 + (i / cols) * (cell + gap), cell, cell);
                     int n = bankPage * perPage + i;
                     if (n >= total) { Panel(r, new Color(0.9f, 0.9f, 0.9f)); continue; }
-                    Cell(r, top[n], bottom[n], bankTab == 2 ? ClayCool : new Color(1f, 0.95f, 0.8f), out hover);
-                    if (hover) detail = say[n];
+                    if (Cell(r, top[n], bottom[n], bankTab == 2 ? ClayCool : new Color(1f, 0.95f, 0.8f), out hover) && item[n] != null) ChatTook(item[n]);
+                    if (hover) detail = item[n] != null ? ChatTip(say[n]) : say[n];
                 }
             }
             // 翻页（一页放不下才有）
@@ -132,7 +132,7 @@ namespace StarStaker.P0c
                 if (ClayButton(tg, T("test: grant the test gear", "测试：领测试装备")))
                     StartCoroutine(Http("POST", "/gear/test-grant?", text => { bankMsg = T("test gear granted: ", "测试装备领到了：") + text + T(" items", " 件"); StartCoroutine(LoadGearStock(why => bankMsg = why)); }, why => bankMsg = why));   // 这个入口还补远征材料、团本材料：领完重读一遍，道具页当场看得到
             }
-            GUI.Label(new Rect(x0, yb + 24f, box.width - 32f, 22f), detail.Length > 0 ? detail : bankMsg.Length > 0 ? bankMsg : BankTabHint(), ink);
+            GUI.Label(new Rect(x0, yb + 24f, box.width - 32f, 22f), detail.Length > 0 ? detail : bankMsg.Length > 0 ? bankMsg : bankTab == 1 || bankTab > 3 ? BankTabHint() : chatFocused ? ChatTip("") : BankTabHint(), ink);
         }
     }
 }

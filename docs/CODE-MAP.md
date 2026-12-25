@@ -119,7 +119,7 @@
 | `RuleTypes.cs` | 339 | 规则集里用到的类型：武器、单位、部位、运兵舱、区域、阵营、对局参数、内部世界的规则（2026-12-14 原样拆出：代码文件不超过 500 行） |
 | `Rules.Create.cs` | 371 | 规则集的占位数值表、身份（名字 + MatchParams）与按名字取规则集的唯一入口、数值覆盖（2026-12-14 原样拆出：代码文件不超过 500 行） |
 | `Rules.Sets.cs` | 134 | 各种玩法的规则集的入口和它们的来历（每个名字现在是一张模版，经 Battlefield.cs 的流程造出来，TPL-R01；这里留着按名字取的函数和原来的说明）。 |
-| `Rules.cs` | 286 | 对局规则集（TDD-05 A2）：一场对局的规则由数据描述，不按模式写分支。 |
+| `Rules.cs` | 288 | 对局规则集（TDD-05 A2）：一场对局的规则由数据描述，不按模式写分支。 |
 | `Secondary.Rules.cs` | 206 | 副武器：通用规则（挡攻击、挡视线……）、能量站的增益（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Stops、Crosses、ObjectStops、SegSphere、AreaObjects、SweepObjects、AimsAtObject、BlastObjects、… |
 | `Secondary.Use.cs` | 196 | 副武器：换装、精英与首领的副武器、使用、每个 tick 场上的东西（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Equip、DropSecondaryEffects、GiveNpcSecondary、NpcSecondary、UseSecondary、StepWearer… |
 | `Secondary.cs` | 500 | 副武器实体的行为与套装效果（V0.27.2，GDD-03、GDD-05-R010）。 |
@@ -159,7 +159,7 @@
 | `TerrainSolids.Movers.cs` | 338 | 地形里的方块体：会动的东西（平台、水、箱子）的位置与推动（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：CurvedMoverInfo、StaticBoxCount、LoadCurvedMovers、LoadCurvedLevel、PlaceCurvedMovers、Car… |
 | `TerrainSolids.Rails.cs` | 170 | 地形里的方块体：颠倒重力、滑轨、门（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：InvertedAt、StickToMagnet、RideRail、ApplyZones、SetDoorsOpen、DoorSolid、DoorCurved、IsWaterBox |
 | `TerrainSolids.cs` | 403 | 方块体接进地形（ARC-04，统一架构 A1）：移动、落脚与滑落、头顶、视线、弹道、寻路问的都是 Terrain 的那几个函数， |
-| `Trade.cs` | 72 | 面对面交易（STN-R72.4“面对面交易窗口，不抽税”——照魔兽世界：双方各放东西和钱、都点确认才成交；素材、装备、普通货币）。 |
+| `Trade.cs` | 74 | 面对面交易（STN-R72.4“面对面交易窗口，不抽税”——照魔兽世界：双方各放东西和钱、都点确认才成交；素材、装备、普通货币）。 |
 | `TwoTap.cs` | 23 | 要点两下才做的按钮（ARC-R338“删除加一步确认”；好友的删除、屏蔽也是）：第一下只记住是哪一个，按钮换成“再点一次”，同一个再点一下才做。 |
 | `Vehicle.cs` | 466 | 载具搭建（ARC-R227，用户 2026-12-13 17:40：“开始实现载具搭建吧”）第一段 V1a：载具的蓝图、验证、由零件算出的性能。 |
 | `VehicleArms.cs` | 429 | 载具的攻击组件（V2b；ARC-R264 至 R269、R271）：火炮、激光炮、锯齿、铁笼；风扇（V2c，ARC-R267）也在这里（开着车一直吹）。火箭跳、火箭冲刺在 PlayerMotor 里（ARC-R266、R281 至 R283），落地砸人在这里（RocketStomp）。 |
@@ -205,7 +205,7 @@
 | `ClientCore.cs` | 168 | 客户端联网核心（不依赖 Unity）：自己角色的预测与校正、其他单位的插值、命中与闪避的一致性统计。 |
 | `LinkEmulator.cs` | 55 | 网络条件模拟（单方向）。模拟的是 WebSocket 所在的 TCP：数据不会丢，也不会乱序； |
 | `LocalMatch.cs` | 105 | 本机试玩的房间（ARC-09：试玩、创作者亲自通关都是“在本机用正式的模拟代码跑这份蓝图”）。 |
-| `Protocol.Ids.cs` | 173 | 线上协议的版本和编号（2026-12-21 从 Protocol.cs 原样拆出：代码文件不超过 500 行）：协议版本的历史、每种消息的编号、标志位、各种上限。 |
+| `Protocol.Ids.cs` | 174 | 线上协议的版本和编号（2026-12-21 从 Protocol.cs 原样拆出：代码文件不超过 500 行）：协议版本的历史、每种消息的编号、标志位、各种上限。 |
 | `Protocol.Segments.cs` | 390 | 协议：快照里的 PvE 对局状态段、局内成长段（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：WriteMech、ReadMech、WritePve、WriteGrowth、ReadGrowth、ReadPve、ReadSnapshotHeader |
 | `Protocol.cs` | 392 | 线上协议（二进制，小端）。服务器与客户端共用这一份编解码。 |
 | `ProtocolTypes.cs` | 168 | 协议读出来的各种视图、读写用的 W 与 R、网络档位（2026-12-14 原样拆出：代码文件不超过 500 行） |
@@ -224,7 +224,7 @@
 | `ArenaView.Station.cs` | 217 | 画面：空间站圆环中心的轮毂、推进器与辐条（V0.27.5，STN-R04），大窗框、顶上的框、星星（STN-R20），八角笼的护盾罩与门（STN-R31）。只是画面；全部是占位方块（美术以后再做）。 |
 | `ArenaView.Terrain.cs` | 360 | 画面：地形的网格（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：BuildTerrain、BuildLandform、RebuildBentBlocks、BuildSphereFloors、AddBentBox、AddTriFacing、BuildShell、Bend、To… |
 | `ArenaView.cs` | 121 | 八角笼的画面。全部用程序生成的几何体占位（方块、圆柱、圆片），不依赖任何美术资源； |
-| `GearUi.cs` | 378 | 装备、背包与仓库的界面（V0.27.2，EQP-27；用户 2026-12-10：“装备和背包界面参考暗黑破坏神系列，仓库界面参考怪物猎人”）。 |
+| `GearUi.cs` | 379 | 装备、背包与仓库的界面（V0.27.2，EQP-27；用户 2026-12-10：“装备和背包界面参考暗黑破坏神系列，仓库界面参考怪物猎人”）。 |
 | `InnerCinematic.cs` | 396 | 进出内部世界的镜头调度（ARC-R196，用户 2026-12-13 12:56）： |
 | `LeisureApp.Draw.cs` | 238 | 休闲场所原型：绘制（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：PlaceCamera、Box、Draw、PartBox |
 | `LeisureApp.Gui.cs` | 207 | 休闲场所原型：界面（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：WorldLabel、OnGUI、VenueGui、PanelLine、Line |
@@ -251,8 +251,8 @@
 | `P0cApp.Build.cs` | 334 | 对局里当场建造的界面（对局模版 5b-3，TPL-R15、R16、R24、R30）：占领无主产区时，屏幕上一直有“兑换建筑”的按钮，随时能开（不用在船边，TPL-R30）—— |
 | `P0cApp.BuildPace.cs` | 45 | 在建的建筑（STN-R72.2“都要 20 秒，可加速”；STN-R72.3“每人加一倍，可叠加”）：读条和旁边站定的人数。 |
 | `P0cApp.Chat.cs` | 109 | 聊天，客户端“知道什么、告诉服务器什么”的这一半（STN-R170，归档 V0.27.5；服务器那一半在 server/StarStaker.Server/ChatApi.cs，手上存着的话在 StarStaker.Sim/ChatLog.cs）： |
-| `P0cApp.ChatGui.cs` | 216 | 聊天框（STN-R170“频道直接用标签切换，不需要额外勾选或者屏蔽”）：屏幕左下，上面一排标签（世界、星系、小队、自建的、＋），中间是话，下面是输入框。 |
-| `P0cApp.ChatItems.cs` | 133 | 聊天里发物品（STN-R171.3）：输入框旁边的“物品”打开一块清单，点一件就写进输入框（“[名字]”）；收到的话里物品的名字有底色，点一下看说明。 |
+| `P0cApp.ChatGui.cs` | 228 | 聊天框（STN-R170“频道直接用标签切换，不需要额外勾选或者屏蔽”）：屏幕左下，上面一排标签（世界、星系、小队、自建的、＋），中间是话，下面是输入框。 |
+| `P0cApp.ChatItems.cs` | 121 | 聊天里发物品（STN-R171.3；STN-R174“物品应该是放在背包里的，打开背包点击物品才会进入聊天框”）：正在聊天框里打字时，点背包、身上、仓库、银行里的东西， |
 | `P0cApp.CombatKeys.cs` | 176 | 客户端：四个战斗功能键——闪避、重击、副武器、血瓶（STN-R115）。成员：CombatKeyName、CombatKeyAt、CombatKeyClick、CombatRowTop、ReadCombatKeys、DrawCombatKeys |
 | `P0cApp.Consoles.cs` | 85 | 玩法挂到游戏里的操作台上（STN-R113：“pve对局和产区PvP 接到空间站和产区指挥台上，双船接到空间站指挥台上，战术小队接到八角笼房间。如果join菜单只作为测试工具倒是可以保留”）。 |
 | `P0cApp.DriveView.cs` | 53 | 开车时的视线（STN-R99.1，用户 2026-12-21 11:45：“如果玩家在驾驶舱里，那么驾驶舱视角就是受车头方向影响的，玩家可以在座位上摇摆视线，但车窗外的景象肯定是车头方向”； |
@@ -288,7 +288,7 @@
 | `P0cApp.RobotBox.cs` | 61 | 机器人制造箱（V0.27.6 第一百五十八节；TPL-R104“把制造好的机器人放在仓库里，而不是以列表形式展示在制造界面里”； |
 | `P0cApp.RobotForms.cs` | 120 | 运兵舱的编队（V0.27.6 第一百五十九节；TPL-R138“记在服务器，玩家的常用编队，允许记录10套编队，允许改编队名字”）。 |
 | `P0cApp.RobotPods.cs` | 147 | 编组运兵舱（V0.27.6 第一百一十九、一百五十八节；TPL-R104“从仓库里把堆叠好的机器人拖进运兵舱，一个运兵舱最多容纳10个机器人”）。 |
-| `P0cApp.RobotWorks.cs` | 165 | PvP 机器人在客户端的界面（V0.27.6 第一百一十九节；TPL-R98、R101、R102、R104）。规矩和价目在模拟包的 RobotForge，存档和扣素材在服务器（/robots），这里只是界面。 |
+| `P0cApp.RobotWorks.cs` | 167 | PvP 机器人在客户端的界面（V0.27.6 第一百一十九节；TPL-R98、R101、R102、R104）。规矩和价目在模拟包的 RobotForge，存档和扣素材在服务器（/robots），这里只是界面。 |
 | `P0cApp.Setup.cs` | 224 | 客户端：镜头的搭建、身份、连接与 WebRTC（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：SetupCamera、PlayerKey、IdentityQuery、HttpBase、Connect、ConnectTo、Update、PumpRtc、DrawIdle |
 | `P0cApp.Space.cs` | 219 | 宇宙与行星轨道（STN-R36、R40、R45；WLD-25、27、61）：把星系场景 StarSystemApp 挂进游戏里。 |
 | `P0cApp.SpaceArrive.cs` | 103 | 去好友的最佳产区（STN-R64、R65）：从机库起飞进宇宙，飞船自己亚光速飞过去、俯冲降落，落地后一段镜头从云层下来推到人身后——不直接传送，没有读条的画面。 |
@@ -297,7 +297,7 @@
 | `P0cApp.Station.cs` | 221 | 空间站在客户端的那一半（V0.27.5）：画圆环中心的轮毂；界面上写出自己在哪一间房。银行、拍卖行、机库离站的界面到后面几步加在这里。 |
 | `P0cApp.StationMap.cs` | 197 | 客户端：地图上画什么（小地图、大地图共用，P0cApp.MapView.cs）。全是占位（Claude 先定；STN-R122.7“具体细节等美术资产到位”）： |
 | `P0cApp.StationRooms.cs` | 63 | 空间站里三间新房间的功能（V0.27.6 第一百六十二节；STN-R58，TPL-R140“新房间是蓝图编辑器，内部世界的快速挑战和休闲街小游戏的内容”， |
-| `P0cApp.Summon.cs` | 231 | 召集，客户端这一半（STN-R160，照魔兽世界的就位确认；归档 V0.27.5 r648。规矩在服务器的 Parties.Summons.cs，开房间在 Summoning.cs）： |
+| `P0cApp.Summon.cs` | 240 | 召集，客户端这一半（STN-R160，照魔兽世界的就位确认；归档 V0.27.5 r648。规矩在服务器的 Parties.Summons.cs，开房间在 Summoning.cs）： |
 | `P0cApp.Trade.cs` | 147 | 面对面交易的界面（STN-R72.4“面对面交易窗口，不抽税”——照魔兽世界：双方各放东西和钱、都点确认才成交）。规矩在模拟的 Trade.cs、ArenaHost.Trade.cs。 |
 | `P0cApp.Travel.cs` | 242 | 空间站与产区之间坐运输船来回（V0.27.5 第十六节，STN-R33 至 R38；WLD-04、48、49、61、62）。第一步：最短的一条路—— |
 | `P0cApp.TrialBox.cs` | 185 | 试验箱的界面（V0.27.6 第一百七十五、一百七十六节；TPL-R149“装备上的词条都是A档随机出，允许玩家重新随机，肉鸽等级由玩家手动点选”、R156 收藏（愿望单）、R158“试验箱也应该能连接仓库”、 |
@@ -307,7 +307,7 @@
 | `P0cApp.ZoneDesk.cs` | 279 | 产区管理面板（STN-R67 第 1 步；STN-R68 银行里原来的“我的产区”一栏并到这里）。同一块面板两个入口： |
 | `P0cApp.ZonePlace.cs` | 319 | 在产区里建造：摆放（STN-R67 第 2 步；ARC-R314 至 R318 落蓝图、多退少补、整座换掉或加建）。 |
 | `P0cApp.ZonePower.cs` | 81 | 产区管理面板上的“供电”一页（STN-R67 第 3 步“供电分配”：每座设施一行、能关、排断电先后；STN-R83 几间指挥室各是各的一行）。 |
-| `P0cApp.ZonePvp.cs` | 318 | 产区 PvP 的入口和界面（设计文档 V0.27.6 第九十九节；测试期对面是代打）。 |
+| `P0cApp.ZonePvp.cs` | 319 | 产区 PvP 的入口和界面（设计文档 V0.27.6 第九十九节；测试期对面是代打）。 |
 | `P0cApp.cs` | 416 | P0c 客户端：公共八角笼的可玩版本，同时是联网手感的测量工具。 |
 | `RobotCommandUi.cs` | 408 | 指挥机器人的界面（只在俯视视角）：框选、单击、双击选机器人，右键下指令（GDD-06-R012、R013；PVE-113）。 |
 | `SceneKit.cs` | 62 | 客户端：挂在游戏里的小场景（休闲街 LeisureApp、星系 StarSystemApp）共用的几样：拿占位材质、按颜色缓存材质、借用游戏的镜头和环境光、出去时还回去。 |
@@ -570,7 +570,7 @@
 | `SummonedMatchTests.cs` | 157 | 召集来的 PvE、占领局（STN-R160“人数和难度照实际进去的人算”，PVE-51“开战后不能再进”）：等的人数开局时给（Pve.Party）； |
 | `TempoTests.cs` | 136 | （没有说明） |
 | `TestLevels.cs` | 53 | 只有测试用的两张关卡：星球、壳房间各一间的最小样子。原来是旧关卡编辑器列表里的“曲面房间”“曲面方块”，旧编辑器删掉时从游戏里拿出来（STN-R156）。 |
-| `TradeTests.cs` | 182 | 面对面交易（STN-R72.4“面对面交易窗口，不抽税”；先定第 6、7 条）：5 米以内才能发起、对方同意才开窗口；两边各放素材、钱、背包里的装备； |
+| `TradeTests.cs` | 202 | 面对面交易（STN-R72.4“面对面交易窗口，不抽税”；先定第 6、7 条）：5 米以内才能发起、对方同意才开窗口；两边各放素材、钱、背包里的装备； |
 | `TravelTests.cs` | 126 | 空间站与产区之间坐运输船来回（V0.27.5 第十六、十七节，STN-R33 起）：游历产区时人出现在停着的运输船旁边； |
 | `TwoTapTests.cs` | 30 | 要点两下才做的按钮（ARC-R338“删除加一步确认”）：第一下不做，同一个再点一下才做；点了别的、重开列表都从头来。 |
 | `VehicleArmsTests.cs` | 277 | 载具的攻击组件（V2b；ARC-R264、R268、R269、R271）：按住攻击键时各自瞄准、轮流开火，各有冷却；锯齿碰到就扣、跟着机构摆； |

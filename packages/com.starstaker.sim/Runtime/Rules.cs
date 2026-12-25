@@ -247,7 +247,9 @@ namespace StarStaker.Sim
         /// <summary>载具试验场（ARC-R229、R230）：停着哪些载具、停在哪。默认没有。</summary>
         public YardRules Yard = new YardRules();
         /// <summary>材料的名字（占位）：部位破坏、断裂时掉落的东西，事件里用序号指它。</summary>
-        public string[] Materials = { "native-crest", "native-shell", "native-claw", "native-greave", "native-tail-scale", "native-tail", "native-hide", "native-core", "native-heart" };
+        public string[] Materials = (string[])AllMaterials.Clone();
+        /// <summary>游戏里一共有哪些素材（仓库按它存）。空间站的规则里 Materials 是空的（站里不掉素材），所以和仓库有关的（面对面交易）看这一份。</summary>
+        public static readonly string[] AllMaterials = { "native-crest", "native-shell", "native-claw", "native-greave", "native-tail-scale", "native-tail", "native-hide", "native-core", "native-heart" };
         /// <summary>
         /// 各种素材是哪一类（TPL-R19、R20“素材命名和分类以这次为准”）：普通（小怪掉，建造外墙）、高级（小怪少量掉、精英掉，建造核心设施）、
         /// 稀有（首领掉，造载具驾驶杆和机器人核心）、首领部位材料（首领被破坏的部位掉，造 PvP 机器人的强化素材）。以后还有远征、团队副本的素材。

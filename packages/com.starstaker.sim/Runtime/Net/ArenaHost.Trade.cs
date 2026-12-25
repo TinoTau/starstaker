@@ -65,13 +65,13 @@ namespace StarStaker.Sim.Net
                 if (asker == null || asker.TradeAsk != s.Id) { SendTrade(s, nowMs, ""); return; }
                 asker.TradeAsk = -1;
                 string why = yes ? TradeProblem(asker, s) : "the other player declined";
-                if (why == null) { asker.TradeWith = s.Id; s.TradeWith = asker.Id; asker.TradeGive = new TradeOffer(); s.TradeGive = new TradeOffer(); asker.TradeOk = s.TradeOk = false; why = ""; }
+                if (why == null) { asker.TradeWith = s.Id; s.TradeWith = asker.Id; asker.TradeGive = TradeOffer.Nothing(); s.TradeGive = TradeOffer.Nothing(); asker.TradeOk = s.TradeOk = false; why = ""; }
                 SendTrade(asker, nowMs, why); SendTrade(s, nowMs, yes ? why : "");
             }
             else if (action == Proto.TradeOffer)
             {
                 var offer = Proto.ReadOffer(ref r, Rules.Equip.CatalogueIndex); r.Done();
-                if (offer.Materials.Length != Rules.Materials.Length) throw new ProtocolException("a trade offer lists " + offer.Materials.Length + " materials; there are " + Rules.Materials.Length);
+                if (offer.Materials.Length != MatchRuleSet.AllMaterials.Length) throw new ProtocolException("a trade offer lists " + offer.Materials.Length + " materials; there are " + MatchRuleSet.AllMaterials.Length);
                 var other = s.TradeWith >= 0 ? GetSession(s.TradeWith) : null;
                 if (other == null) return;
                 // 一方只有 TradeSlots 个格子（STN-R78）：放不下的这一次不算，窗口里还是原来的

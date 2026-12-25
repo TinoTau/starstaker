@@ -56,7 +56,7 @@ namespace StarStaker.P0c
 
         int WorksHave(int material) { return material < worksStock.Length ? worksStock[material] : 0; }
         /// <summary>这台拿的主武器的名字（老数据没有武器的写兵种）。</summary>
-        string KindZh(ForgedRobot r) { return r.Weapon.Length > 0 ? r.Weapon : r.Kind == "robot-melee" ? T("melee", "近战") : T("ranged", "远程"); }
+        string KindZh(ForgedRobot r) { return r.Weapon.Length > 0 ? WeaponTitle(r.Weapon) : r.Kind == "robot-melee" ? T("melee", "近战") : T("ranged", "远程"); }
 
         /// <summary>一堆写成两行：第一行主武器（没强化的是兵种），第二行词条和肉鸽维度。</summary>
         string StackText(ForgedRobot r)
@@ -113,7 +113,9 @@ namespace StarStaker.P0c
         {
             var old = GUI.color; if (picked) GUI.color = new Color(1f, 0.9f, 0.5f); else if (faded) GUI.color = new Color(1f, 1f, 1f, 0.45f);
             bool hit = false;
-            if (clickable) hit = GUI.Button(r, StackText(s.Sample)); else GUI.Box(r, StackText(s.Sample), GUI.skin.button);
+            if (clickable) hit = GUI.Button(r, ""); else GUI.Box(r, "", GUI.skin.button);
+            string[] two = StackText(s.Sample).Split('\n');   // 一行一行写，写不下就写小；第一行让开右上角的数量
+            for (int k = 0; k < two.Length; k++) FitLabel(new Rect(r.x + 5f, r.center.y - two.Length * 10f + k * 20f, r.width - (k == 0 ? 46f : 10f), 20f), two[k], small);
             GUI.color = old;
             GUI.Label(new Rect(r.xMax - 40f, r.y + 2f, 38f, 20f), "x" + count, inkBold);
             return hit;

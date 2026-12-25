@@ -180,18 +180,19 @@ namespace StarStaker.P0c
                 + (SquadMatch ? T("    flag ", "    占旗 ") + Clock(FlagSec(PvpMySide)) + " / " + Clock(FlagSec(PvpTheirSide)) : ""), inkCentre);
             GUI.Label(new Rect(w * 0.5f - 290f, top + 90f, 580f, 22f), SquadMatch ? T("no zone is at stake: nothing is saved", "没有产区之争：什么都不存")
                 : T("no zone is at stake: nothing is saved but your robots' repair kits and repairs", "没有产区之争：除了机器人用掉的修理包和要修的，什么都不存"), inkCentre);
-            var rows = new System.Collections.Generic.List<string>();
+            var rows = new System.Collections.Generic.List<string[]>();
             foreach (int f in new[] { PvpMySide, PvpTheirSide })
                 for (int id = 0; id < core.EntityCount; id++)
                 {
                     RemoteEntity e;
                     if (!core.GetRemote(id, clockMs, out e) || e.Kind != EntityKind.Player || e.Faction != f) continue;
-                    rows.Add((f == PvpMySide ? T("ours   ", "我方   ") : T("theirs ", "对方   ")) + (id == core.Entity ? T("you", "你") : "#" + id).PadRight(5) + UnitTitle(core.Rules, e.Unit).PadRight(8)
-                        + T("  kills ", "  击毁 ") + e.Kills.ToString().PadLeft(3) + T("   downs ", "   倒下 ") + e.Deaths.ToString().PadLeft(3));
+                    rows.Add(new[] { f == PvpMySide ? T("ours", "我方") : T("theirs", "对方"), Fighter(id), UnitTitle(core.Rules, e.Unit), T("kills ", "击毁 ") + e.Kills, T("downs ", "倒下 ") + e.Deaths });
                 }
             Panel(new Rect(w * 0.5f - 300f, top + 128f, 600f, 34f + rows.Count * 20f));
             GUI.Label(new Rect(w * 0.5f - 290f, top + 134f, 580f, 20f), T("every player this match", "这一局每个玩家的表现"), inkBold);
-            for (int k = 0; k < rows.Count; k++) GUI.Label(new Rect(w * 0.5f - 290f, top + 156f + k * 20f, 580f, 20f), rows[k], ink);
+            float[] wide = { 60f, 220f, 90f, 100f, 100f };   // 一格一格写，每列对得齐；昵称最长 24 个字，写不下就写小
+            for (int k = 0; k < rows.Count; k++)
+                for (int c = 0; c < wide.Length; c++) { float x = w * 0.5f - 290f; for (int i = 0; i < c; i++) x += wide[i]; FitLabel(new Rect(x, top + 156f + k * 20f, wide[c] - 4f, 20f), rows[k][c], ink); }
         }
 
         /// <summary>对局里左上角那几行（PveHud）：攻守、决战、外墙、船。</summary>

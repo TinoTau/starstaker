@@ -1,6 +1,6 @@
-// 聊天里发物品（STN-R171.3）：输入框旁边的“物品”打开一块清单，点一件就写进输入框（“[名字]”）；收到的话里物品的名字有底色，点一下看说明。
-//   清单两页：自己的装备（GET /gear：身上的、背包里的、仓库里的都有）、所有素材（不用自己有，收素材也用得上）。真有没有那件装备由服务器查（ChatApi.cs）。
-//   话和物品怎么记在 StarStaker.Sim/ChatItems.cs；清单和说明都画在聊天框上面，和聊天框一起在 ChatPane 里先接点击。
+// 聊天里发物品（STN-R171.3；STN-R174“物品应该是放在背包里的，打开背包点击物品才会进入聊天框”）：正在聊天框里打字时，点背包、身上、仓库、银行里的东西，
+//   名字写进输入框（“[名字]”）；没在打字时，点一下照旧是选中、穿上、脱下。聊天框里没有物品清单。收到的话里物品的名字有底色，点一下看说明。
+//   真有没有那件装备由服务器查（ChatApi.cs）。话和物品怎么记在 StarStaker.Sim/ChatItems.cs；说明画在聊天框上面，和聊天框一起在 ChatPane 里先接点击。
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -12,9 +12,9 @@ namespace StarStaker.P0c
 {
     public sealed partial class P0cApp
     {
-        const float ChatOverTall = 236f; const int ChatPickRows = 5;
-        bool chatPicking, chatPickMaterials; int chatPickPage; string chatCard;   // chatPicking：清单开着；chatCard：正在看说明的那一件（ChatItems 的写法），null 没开
-        Rect chatOver;                                                            // 清单、说明这一次画在哪；没开着是空的
+        const float ChatOverTall = 236f;
+        string chatCard;   // 正在看说明的那一件（ChatItems 的写法），null 没开
+        Rect chatOver;     // 说明这一次画在哪；没开着是空的
         readonly List<string> chatPickNames = new List<string>(), chatPickItems = new List<string>();   // 点进输入框的几件：框里的写法、是哪一件
         MatchRuleSet chatRules;                                                   // 写物品名字用的规则（宇宙里、休闲街里没有连着的对局）
 
@@ -37,23 +37,26 @@ namespace StarStaker.P0c
             int k = Array.IndexOf(MaterialNames, name);
             return k >= 0 ? ShortMaterial(k) : name;
         }
-        List<string> ChatPickList()
+        /// <summary>开着放东西的面板（装备和背包、银行）：聊天框留着，点里面的东西能写进话里。别的面板开着时聊天框照旧不画。</summary>
+        bool ChatBagOpen { get { return !InSpace && !InLeisure && !accountPanel && !friendsPanel && core.TradeState != Proto.TradeOpen && (gearOpen || (InStation && stationPanel == StationUse.Bank)); } }
+
+        /// <summary>面板里的一件东西被点了：正在聊天框里打字就写进话里、返回 true（这一下不再是选中、穿上）；没在打字返回 false。temp：试验箱领的临时装备，发不了，说一声。</summary>
+        bool ChatTook(string item, bool temp = false)
         {
-            if (!chatPickMaterials) return gearOwned;
-            var all = new List<string>();
-            foreach (string n in MaterialNames) all.Add(ChatItems.OfMaterial(n));
-            all.Add(ChatItems.OfMaterial(GearForge.ExpeditionItem)); all.Add(ChatItems.OfMaterial(GearForge.RaidItem));
-            return all;
+            if (!chatFocused || chatAsk || !ChatShown) return false;
+            if (temp) ChatSay(T("temporary gear cannot be shown in chat", "临时装备不能发到聊天里")); else ChatPick(item);
+            return true;
+        }
+        /// <summary>面板底下那一行说明：正在打字时，“点一下”是写进话里，原来的“（点一下穿上）”换掉。</summary>
+        string ChatTip(string detail)
+        {
+            if (!chatFocused || chatAsk || !ChatShown) return detail;
+            if (detail.Length == 0) return T("talking: click an item to put it in your message; Esc: stop talking", "正在聊天：点一件东西就写进话里；按 Esc 不打了");
+            int cut = detail.LastIndexOf(T("   (", "   （"), StringComparison.Ordinal);
+            return (cut > 0 ? detail.Substring(0, cut) : detail) + T("   (click to put it in your message)", "   （点一下写进话里）");
         }
 
-        void ChatPickToggle()
-        {
-            chatCard = null; chatPicking = !chatPicking; chatPickPage = 0;
-            if (chatPicking) StartCoroutine(LoadGearStock(why => ChatSay(Reason(why))));
-        }
-        void ChatOverClose() { chatPicking = false; chatCard = null; }
-
-        /// <summary>点了清单里的一件：名字写到输入框最后。</summary>
+        /// <summary>名字写到输入框最后。</summary>
         void ChatPick(string item)
         {
             var used = new List<string>(); ChatItems.Pack(chatText, chatPickNames, chatPickItems, used);
@@ -61,33 +64,18 @@ namespace StarStaker.P0c
             if (used.Count >= ChatItems.Max) { ChatSay(T("at most ", "一句话最多放 ") + ChatItems.Max + T(" items in one message", " 件物品")); return; }
             if (chatText.Length + name.Length > ChatLog.TextMax) { ChatSay(T("no room left in this message", "这句话写不下了")); return; }
             chatText += name; chatPickNames.Add(name); chatPickItems.Add(item);
-            if (!touchUi) chatWantFocus = chatToEnd = true;   // 接着就能打字；触屏不自己弹键盘
+            if (!touchUi) { chatWantFocus = true; chatCaret = int.MaxValue; }   // 接着就能打字；触屏不自己弹键盘
         }
 
-        /// <summary>聊天框上面的清单或说明。chatOver 记下位置：点在上面不算点场地。</summary>
+        /// <summary>聊天框上面的说明。chatOver 记下位置：点在上面不算点场地。</summary>
         void ChatOverGui(Rect box)
         {
-            chatOver = chatOpen && (chatPicking || chatCard != null) ? new Rect(box.x, Mathf.Max(4f, box.y - ChatOverTall - 4f), box.width, ChatOverTall) : default(Rect);
+            chatOver = chatOpen && chatCard != null ? new Rect(box.x, Mathf.Max(4f, box.y - ChatOverTall - 4f), box.width, ChatOverTall) : default(Rect);
             if (chatOver.width == 0f) return;
             Panel(chatOver);
             var r = new Rect(chatOver.x + 8f, chatOver.y + 8f, chatOver.width - 16f, chatOver.height - 16f);
-            if (ChatKey(new Rect(r.xMax - 50f, r.y, 50f, 24f), T("close", "关上"), ClayOff)) { ChatOverClose(); return; }
-            if (chatCard != null) ChatCardGui(r); else ChatPickGui(r);
-        }
-
-        void ChatPickGui(Rect r)
-        {
-            if (ChatKey(new Rect(r.x, r.y, 80f, 24f), T("my gear", "我的装备"), chatPickMaterials ? Color.white : ClayAmber)) { chatPickMaterials = false; chatPickPage = 0; }
-            if (ChatKey(new Rect(r.x + 84f, r.y, 80f, 24f), T("materials", "素材"), chatPickMaterials ? ClayAmber : Color.white)) { chatPickMaterials = true; chatPickPage = 0; }
-            var list = ChatPickList(); int pages = Mathf.Max(1, (list.Count + ChatPickRows - 1) / ChatPickRows); chatPickPage = Mathf.Clamp(chatPickPage, 0, pages - 1);
-            if (list.Count == 0) GUI.Label(new Rect(r.x, r.y + 34f, r.width, 24f), T("no gear", "没有装备"), ink);
-            var used = new List<string>(); ChatItems.Pack(chatText, chatPickNames, chatPickItems, used);
-            GUI.Label(new Rect(r.x + 170f, r.y, r.xMax - 54f - r.x - 170f, 24f), used.Count + " / " + ChatItems.Max + T("", " 件"), inkCentre);   // 输入框窄，放进去几件看这里
-            string pick = null;
-            for (int i = 0; i < ChatPickRows && chatPickPage * ChatPickRows + i < list.Count; i++)
-                if (ChatKey(new Rect(r.x, r.y + 30f + i * 32f, r.width, 29f), ChatItemName(list[chatPickPage * ChatPickRows + i]), Color.white)) pick = list[chatPickPage * ChatPickRows + i];
-            if (pages > 1) chatPickPage = Pager(r.x, r.y + 30f + ChatPickRows * 32f + 2f, 26f, chatPickPage, pages);
-            if (pick != null) ChatPick(pick);
+            if (ChatKey(new Rect(r.xMax - 50f, r.y, 50f, 24f), T("close", "关上"), ClayOff)) { chatCard = null; return; }
+            ChatCardGui(r);
         }
 
         void ChatCardGui(Rect r)
@@ -126,7 +114,7 @@ namespace StarStaker.P0c
         {
             if (r.width < 1f) r.width = 1f;
             if (Event.current.type == EventType.Repaint) Fill(r, back);
-            if (GUI.Button(r, GUIContent.none, GUIStyle.none)) { chatPicking = false; chatCard = item; }
+            if (GUI.Button(r, GUIContent.none, GUIStyle.none)) chatCard = item;
         }
     }
 }

@@ -22,6 +22,8 @@ namespace StarStaker.Sim
             foreach (int m in Materials) n += (m + stack - 1) / stack;
             return n;
         }
+        /// <summary>什么都没放的一份：每种素材 0 份（一样都没放就点确认，交给服务器的也是完整的一份）。</summary>
+        public static TradeOffer Nothing() { return new TradeOffer { Materials = new int[MatchRuleSet.AllMaterials.Length] }; }
         public bool Empty { get { if (Coins > 0 || Gear.Length > 0) return false; foreach (int m in Materials) if (m > 0) return false; return true; } }
     }
 

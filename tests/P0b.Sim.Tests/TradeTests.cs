@@ -159,6 +159,26 @@ namespace StarStaker.Sim.Tests
             Assert.Contains("logged in", a.Core.TradeNote);
         }
 
+        // 空间站里不掉素材、规则里的素材表是空的，但仓库里的素材和钱照样能交易；一边什么都没放就确认，交给服务器的也是完整的一份（第五十次查看：站里的窗口没有素材）
+        [Fact]
+        public void InTheStationMaterialsAndCoinsTradeTooAndTheSideThatGivesNothingStillListsEveryMaterial()
+        {
+            int every = MatchRuleSet.AllMaterials.Length;
+            Assert.Equal(MatchRuleSet.AllMaterials, MatchRuleSet.Create("pve-zone").Materials);   // 仓库按 pve-zone 的素材表存
+            Assert.Empty(MatchRuleSet.Create("station").Materials);
+            var room = Open("station"); Two(room, 2f, out var a, out int ida, out var b, out int idb);
+            TradeOffer fromA = null, fromB = null; room.Host.TradeCommit = (ka, ga, kb, gb) => { fromA = ga; fromB = gb; return null; };
+            OpenWindow(room, a, ida, b, idb);
+            Assert.Equal(every, a.Core.TradeTheirs.Materials.Length);
+            var give = TradeOffer.Nothing(); give.Materials[MatchRuleSet.MatHide] = 3; give.Coins = 40;
+            Send(room, ida, a.Core.WriteTradeOffer(room.Buf, give));
+            Assert.Equal(3, b.Core.TradeTheirs.Materials[MatchRuleSet.MatHide]); Assert.Equal(40, b.Core.TradeTheirs.Coins);
+            Send(room, ida, a.Core.WriteTradeConfirm(room.Buf, true)); Send(room, idb, b.Core.WriteTradeConfirm(room.Buf, true));
+            Assert.Equal(1, room.Host.TradesDone);
+            Assert.Equal(3, fromA.Materials[MatchRuleSet.MatHide]); Assert.Equal(40, fromA.Coins);
+            Assert.Equal(every, fromB.Materials.Length); Assert.True(fromB.Empty);
+        }
+
         // 对局里不能交易（空间站和游历里可以）
         [Fact]
         public void ThereIsNoTradingDuringAMatch()

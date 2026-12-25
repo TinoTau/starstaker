@@ -67,6 +67,15 @@ namespace StarStaker.P0c
             if (s.mode == "level") SummonGoLevel(s.level, s.size);
             else if (s.zone.Length == 0) SummonGoShip(s.mode);
             else SummonGo(ColonyWorld.Parse(s.zone), s.mode, s.side);
+            if (SummonIsMine) arriveNote = SummonAbsent(s);   // 进了那一局再说：当场写的那句，一换局就清掉了（第五十次查看：队友答“不去”，开局的人没看到就出发了）
+        }
+
+        /// <summary>出发时没答“去”的人写成一句；都去的是空的。</summary>
+        string SummonAbsent(SummonReply s)
+        {
+            string who = "";
+            foreach (var a in s.answers) if (a.answer != 1) who += (who.Length > 0 ? T(", ", "、") : "") + a.nickname;
+            return who.Length > 0 ? T("not coming this time: ", "这次没一起来：") + who : "";
         }
 
         /// <summary>照召集去挑战关卡：一起的进服务器的房间（关卡的内容随握手发来）；没人一起去的，自己在本机玩。</summary>

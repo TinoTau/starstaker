@@ -104,7 +104,8 @@ namespace StarStaker.Sim.Net
         //   v163 组队的召集（STN-R160）：mode=summoned、SNotice 多了 15 到 21；老客户端被召集了进不去，所以升一版
         //   v164 聊天 SChat（STN-R170）：有人在你听得到的频道里说了一句
         //   v165 SChat 多了话里夹着的物品（STN-R171）
-        public const byte Version = 165;
+        //   v166 面对面交易的出价总是列全部素材（空间站里原来一种都不列，站里交易不成），两边要一样
+        public const byte Version = 166;
         // 客户端 -> 服务器
         public const byte CHello = 1, CInput = 2, CPing = 3, CLeave = 4, CJoin = 5, CBeacon = 7, CUseElement = 8, CDropElement = 9, CWear = 10, CRobotOrder = 11, CSpawn = 13 /* 选出生点（SQD-11）：u8 己方出生点的序号 */, CBag = 12 /* 背包里的东西：u8 做什么——0 把带着的一件装备扔在脚下、2 在储物箱跟前把一件装备从仓库拿进背包、3 从背包放回仓库（这三种后面是 Str 这件装备的文本）；1 把一种素材整堆扔在脚下（后面是 u16 素材的序号） */, CInteract = 15 /* 交互键（ARC-R375）：没有内容 */, CColumnChoice = 16 /* 游历时在光柱图案里选一样（ARC-R425）：u8 1 进堡垒内部、2 渗透 */, CBuild = 17, CAssembly = 19 /* 拼装台（STN-R61）：u8 Asm*，后面看是哪一种（ArenaHost.Assembly.cs） */, CTrade = 18 /* 面对面交易（STN-R72.4）：u8 Trade*，后面看是哪一种（ArenaHost.Trade.cs） */ /* 当场建造（TPL-R15）：u8 做什么——1 放一栋（Text 自己存的堡垒的编号、u8 第几栋、f32 X、f32 Z、u8 转几个直角），2 拆一栋（u8 第几栋），3 摆一台机器人（u8 这一局能出的第几种机器人——Pods.PodUnitDefs 的下标、f32 X、f32 Z）。结果用 SBuild 回给他 */, CBuildVehicle = 14 /* 造一辆自己存过的载具（ARC-R250）：Text 载具的编号（16 位十六进制） */; // CRobotOrder（GDD-06-R012）：u8 指令（RobotOrderKind）、u8 机器人个数（0 表示己方全部）、各 u16 实体号、f32 X、f32 Z（移动的终点、巡逻的另一端、维修的地点）、u16 目标实体号加 1（0 表示没有；攻击、跟随用）。 // CDropElement：u8 维度，把带着的那个元素扔在脚下（PVE-88）。 CBeacon：f32 X、f32 Z，把己方的信标（运兵舱落点）放到那里（PvE，GDD-06-R037）；CUseElement：u8 维度、u8 目标（0 主武器 1 副武器），用掉带着的那个肉鸽元素（GDD-04-R010.2）
         // 建立不可靠通道的信令（由传输层处理，不进入对局逻辑）：消息体是 u16 长度 + SDP 文本

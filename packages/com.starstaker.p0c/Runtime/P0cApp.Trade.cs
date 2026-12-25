@@ -54,7 +54,7 @@ namespace StarStaker.P0c
                 if (core.TradeState == Proto.TradeOpen && tradeStateWas != Proto.TradeOpen)
                 {
                     // 窗口刚开：我这边从空的开始；问一次仓库和钱包里有多少
-                    tradeDraft = new TradeOffer { Materials = new int[core.Rules.Materials.Length] }; tradeGear.Clear(); tradeHave = null;
+                    tradeDraft = TradeOffer.Nothing(); tradeGear.Clear(); tradeHave = null;
                     StartCoroutine(Http("GET", "/zone?", text => { try { var z = ZoneState.Parse(text); tradeHave = z.Materials; tradeCoins = z.Coins; } catch (System.Exception) { } }, why => { }));
                 }
                 tradeStateWas = core.TradeState;
@@ -87,12 +87,12 @@ namespace StarStaker.P0c
 
         void TradeWindow(float w, float h, bool said)
         {
-            var mats = core.Rules.Materials; int rows = mats.Length;
-            var box = new Rect(w * 0.5f - 350f, Mathf.Max(20f, h * 0.5f - 250f), 700f, 500f);
+            int rows = tradeDraft.Materials.Length;
+            var box = new Rect(w * 0.5f - 350f, Mathf.Max(12f, h * 0.5f - 340f), 700f, 540f);   // 九种素材加六件装备要这么高；靠上，不压到护盾条
             Panel(box);
             GUI.Label(new Rect(box.x, box.y + 8f, box.width, 24f), T("trade with ", "和 ") + TradeName(core.TradePartner) + T("", " 交易") + T("   (no tax)", "（不抽税）"), inkCentre);
             float lx = box.x + 14f, rx = box.x + 364f, y = box.y + 40f, half = 322f;
-            GUI.Label(new Rect(lx, y, half, 22f), T("you give (materials from your warehouse, coins from your wallet)", "我给（素材从仓库出、钱从钱包出）"), inkBold);
+            GUI.Label(new Rect(lx, y, half, 22f), T("you give (from your warehouse)", "我给（从仓库、钱包出）"), inkBold);
             GUI.Label(new Rect(rx, y, half, 22f), T("they give", "对方给") + (core.TradeTheirsOk ? T("   [confirmed]", "   【已确认】") : ""), inkBold);
             y += 26f;
             bool changed = false;
@@ -100,7 +100,7 @@ namespace StarStaker.P0c
             int stack = core.Rules.TradeStack, slots = core.Rules.TradeSlots;
             var trial = new TradeOffer { Materials = tradeDraft.Materials, Gear = new int[tradeGear.Count] };
             int used = trial.Slots(stack);
-            GUI.Label(new Rect(lx + 200f, box.y + 40f + 0f, 120f, 22f), T("slots ", "格子 ") + used + "/" + slots, ink);
+            GUI.Label(new Rect(lx + 236f, box.y + 40f, 86f, 22f), T("slots ", "格子 ") + used + "/" + slots, ink);
             for (int m = 0; m < rows; m++)
             {
                 int have = tradeHave != null && m < tradeHave.Length ? tradeHave[m] : 0, give = tradeDraft.Materials[m];
@@ -110,7 +110,7 @@ namespace StarStaker.P0c
                 // 这一种还能加到多少：不超过仓库里有的；格子满了就只能把最后那一堆填满
                 int room = used < slots ? ((give + stack - 1) / stack + (slots - used)) * stack : (give + stack - 1) / stack * stack, top = Mathf.Min(have, room);
                 if (ClayButton(new Rect(lx + 236f, y, 30f, 22f), "+") && give < top) { tradeDraft.Materials[m]++; changed = true; }
-                if (ClayButton(new Rect(lx + 270f, y, 42f, 22f), "+10") && give < top) { tradeDraft.Materials[m] = Mathf.Min(top, give + 10); changed = true; }
+                if (ClayFit(new Rect(lx + 270f, y, 42f, 22f), "+10", Color.white) && give < top) { tradeDraft.Materials[m] = Mathf.Min(top, give + 10); changed = true; }
                 int theirs = m < core.TradeTheirs.Materials.Length ? core.TradeTheirs.Materials[m] : 0;
                 if (theirs > 0) GUI.Label(new Rect(rx, y, half, 22f), ShortMaterial(m) + " × " + theirs, ink);
                 y += 24f;
@@ -118,9 +118,9 @@ namespace StarStaker.P0c
             GUI.Label(new Rect(lx, y, 150f, 22f), T("coins  (have ", "钱（有 ") + tradeCoins + T(")", "）"), ink);
             if (ClayButton(new Rect(lx + 156f, y, 30f, 22f), "-") && tradeDraft.Coins > 0) { tradeDraft.Coins = System.Math.Max(0, tradeDraft.Coins - 10); changed = true; }
             GUI.Label(new Rect(lx + 188f, y, 46f, 22f), tradeDraft.Coins.ToString(), inkCentre);
-            if (ClayButton(new Rect(lx + 236f, y, 30f, 22f), "+10") && tradeDraft.Coins < tradeCoins) { tradeDraft.Coins = System.Math.Min(tradeCoins, tradeDraft.Coins + 10); changed = true; }
-            if (ClayButton(new Rect(lx + 268f, y, 26f, 22f), "×10") && tradeDraft.Coins > 0 && tradeDraft.Coins < tradeCoins) { tradeDraft.Coins = System.Math.Min(tradeCoins, tradeDraft.Coins * 10); changed = true; }
-            if (ClayButton(new Rect(lx + 296f, y, 24f, 22f), T("all", "全")) && tradeDraft.Coins < tradeCoins) { tradeDraft.Coins = tradeCoins; changed = true; }
+            if (ClayFit(new Rect(lx + 236f, y, 30f, 22f), "+10", Color.white) && tradeDraft.Coins < tradeCoins) { tradeDraft.Coins = System.Math.Min(tradeCoins, tradeDraft.Coins + 10); changed = true; }
+            if (ClayFit(new Rect(lx + 268f, y, 26f, 22f), "×10", Color.white) && tradeDraft.Coins > 0 && tradeDraft.Coins < tradeCoins) { tradeDraft.Coins = System.Math.Min(tradeCoins, tradeDraft.Coins * 10); changed = true; }
+            if (ClayFit(new Rect(lx + 296f, y, 24f, 22f), T("all", "全"), Color.white) && tradeDraft.Coins < tradeCoins) { tradeDraft.Coins = tradeCoins; changed = true; }
             if (core.TradeTheirs.Coins > 0) GUI.Label(new Rect(rx, y, half, 22f), T("coins × ", "钱 × ") + core.TradeTheirs.Coins, ink);
             y += 28f;
             // 装备：只能是背包里带着的（TPL-R151：要给人的先在储物箱取进背包）；试验箱领的临时装备不行

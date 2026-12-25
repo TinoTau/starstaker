@@ -275,7 +275,7 @@ namespace StarStaker.P0c
             if (g.Seen && g.Stored != null) for (int k = 0; k < g.Stored.Length; k++) stored += g.Stored[k];
             Panel(new Rect(w - 256f, 12f, 244f, 84f));
             y = 22f;
-            Row(w - 244f, ref y, 220f, T("kills", "击杀"), core.M.Kills + T("  (team ", "（全队 ") + pv.Kills + ")");
+            Row(w - 244f, ref y, 220f, T("kills", "击杀"), core.M.Kills + (core.Rules.Pve.Pvp ? "" : T("  (team ", "（全队 ") + pv.Kills + T(")", "）")));   // pv.Kills 数的是打倒的土著，PvP 里没有
             Row(w - 244f, ref y, 220f, T("materials", "材料"), mats.ToString() + (stored > 0 ? T("  (+" + stored + " stored)", "（箱里 " + stored + "）") : "") + (g.Seen && g.Coins > 0 ? T("   coins ", "   货币 ") + g.Coins : ""));
             Row(w - 244f, ref y, 220f, T("animals", "能源动物"), pv.Captured.ToString());
 
@@ -326,13 +326,13 @@ namespace StarStaker.P0c
                     : core.Terrain != null && !core.Terrain.HasFort ? T("DEFEAT: time is up and there is no fortress to hold", "失败：时间到，没有堡垒可守") : T("DEFEAT: the fortress has fallen", "失败：堡垒被毁")) : T("HELD: time is up, the chief retreats", "守住了：时间到，首领撤退");
                 string list = "";
                 if (g.Seen && g.Materials != null)
-                    for (int k = 0; k < g.Materials.Length && k < rules.Materials.Length; k++) if (g.Materials[k] > 0) list += (list.Length > 0 ? "    " : "") + rules.Materials[k] + " x" + g.Materials[k];
+                    for (int k = 0; k < g.Materials.Length && k < rules.Materials.Length; k++) if (g.Materials[k] > 0) list += (list.Length > 0 ? "    " : "") + ShortMaterial(k) + " x" + g.Materials[k];
                 if (g.Seen && g.Coins > 0) list += (list.Length > 0 ? "    " : "") + T("coins x", "货币 x") + g.Coins;
                 Panel(new Rect(w * 0.5f - 300f, h * ResultTop, 600f, 124f));
                 var a0 = inkBig.alignment; inkBig.alignment = TextAnchor.MiddleCenter;
                 GUI.Label(new Rect(w * 0.5f - 290f, h * ResultTop + 10f, 580f, 30f), text, inkBig);
                 inkBig.alignment = a0;
-                GUI.Label(new Rect(w * 0.5f - 290f, h * ResultTop + 42f, 580f, 20f), T("kills ", "击杀 ") + pv.Kills + T("    energy animals ", "    能源动物 ") + pv.Captured + (rules.Pve.RematchAfterSec > 0f ? T("    next match in about ", "    下一局约 ") + rules.Pve.RematchAfterSec + " s" : ""), inkCentre);
+                if (!rules.Pve.Pvp) GUI.Label(new Rect(w * 0.5f - 290f, h * ResultTop + 42f, 580f, 20f), T("kills ", "击杀 ") + pv.Kills + T("    energy animals ", "    能源动物 ") + pv.Captured + (rules.Pve.RematchAfterSec > 0f ? T("    next match in about ", "    下一局约 ") + rules.Pve.RematchAfterSec + " s" : ""), inkCentre);
                 if (rules.Pve.Pvp) ZonePvpAfter(w, h);
                 else GUI.Label(new Rect(w * 0.5f - 290f, h * ResultTop + 66f, 580f, 50f), T("materials in your pack (they go to your warehouse when the match ends): ", "背包里的素材（结算时带回你的仓库）：") + (list.Length > 0 ? list : T("none", "无")), ink);
             }

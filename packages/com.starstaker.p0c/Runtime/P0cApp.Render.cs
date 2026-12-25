@@ -358,7 +358,7 @@ namespace StarStaker.P0c
                     case MatchEventType.BossHit: BossHitSeen(e.A, e.B, (int)e.C - 1, e.D, new Vector3(e.X, e.P * 0.01f, e.Z)); break;   // 卡肉的画面（ARC-R496）
                     case MatchEventType.BossGrow: Feed(e.B == 0 ? T("the chief is TRANSFORMING", "首领正在变身") : e.B == 1 ? T("the chief has GROWN", "首领巨大化了") : T("transformation INTERRUPTED", "变身被打断了")); break;
                     case MatchEventType.PartSevered: Feed("chief part SEVERED: " + PartName(e.B, e.C)); break;
-                    case MatchEventType.MaterialDrop: if (e.D != 255) Feed(T("the chief dropped ", "首领掉了 ") + ((int)e.C < core.Rules.Materials.Length ? core.Rules.Materials[(int)e.C] : "material")); break; // 只报首领部位掉的（落在地上，谁捡归谁）；小怪掉的太多
+                    case MatchEventType.MaterialDrop: if (e.D != 255) Feed(T("the chief dropped ", "首领掉了 ") + ((int)e.C < core.Rules.Materials.Length ? ShortMaterial((int)e.C) : "?")); break; // 只报首领部位掉的（落在地上，谁捡归谁）；小怪掉的太多
                     case MatchEventType.LootRefused:
                         if (e.A != core.Entity) break;
                         Feed((int)e.C == (int)LootRefusal.PackFull ? T("backpack is full: drop something (C, then pick and drop)", "背包满了，捡不起来：按 C 打开背包，选中再扔掉一些") : T("the ground here is full: cannot drop", "地上放满了，扔不下去"));
@@ -383,7 +383,7 @@ namespace StarStaker.P0c
                         else if (e.B == Pickup.Gear) Feed(T("picked up gear: ", "捡到装备：") + (core.GearText((int)e.C) != null ? ItemDetail(core.Rules, EquipRules.OneItem(core.GearText((int)e.C))) : "?"));
                         else
                         {
-                            Feed(T("picked up ", "捡到 ") + (e.B - Pickup.MaterialBase < core.Rules.Materials.Length ? core.Rules.Materials[e.B - Pickup.MaterialBase] : "?") + " x" + (int)e.C);
+                            Feed(T("picked up ", "捡到 ") + (e.B - Pickup.MaterialBase < core.Rules.Materials.Length ? ShortMaterial(e.B - Pickup.MaterialBase) : "?") + " x" + (int)e.C);
                             if (RobotForge.IsPartMaterial(e.B - Pickup.MaterialBase)) RemindPassword("parts");   // 第一次拿到首领部位材料：没设密码的提醒一次（TPL-R176）
                         }
                         break;
