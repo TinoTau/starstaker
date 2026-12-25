@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using Xunit;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {

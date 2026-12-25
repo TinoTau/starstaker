@@ -3,12 +3,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
     public class LevelSettingTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(LevelEditor.Catalogue, c => c.Name == name); Assert.True(k >= 0, name); return k; }
         static LevelEditor Again(LevelEditor e) { return LevelEditor.FromBlueprint(LevelBlueprint.Parse(e.ToBlueprint().ToText())); }
 
         [Fact]
@@ -145,7 +145,7 @@ namespace StarStaker.Sim.Tests
             Assert.Null(w.PickedBy(LevelEditor.HoldOf(door, false)));   // 举着的不算选中
             var gone = LevelEditor.HoldOf(door, true); gone.At.X += 1f; Assert.Null(w.PickedBy(gone));
             // 改过大小的房间拿在手上：看的人看到的是房间、是改过的大小
-            e.Adjust(room.Id, LevelSetting.Wide, 3); var held = w.HeldFrom(LevelEditor.HoldOf(e.Held(room.Id, 44f, 8f, 0f, true), false));
+            e.Adjust(room.Id, LevelSetting.Wide, 3); var held = w.HeldFrom(LevelEditor.HoldOf(e.HeldAgain(room.Id, new Vec3(44f, 8f, e.PlaneZ), 0f, 0f), false));
             Assert.Equal(EditKind.Room, held.Kind); Assert.Equal(15f, held.HalfX); Assert.Equal(44f, held.Pos.X, 3); Assert.Equal(8f, held.Pos.Y, 3);
             var p = e.Place(Piece("platform"), 10f, 12f); var end = w.HeldFrom(LevelEditor.HoldOf(e.HeldEnd(p.Id, 18f, 15f, false), false)); Assert.Equal(18f, end.PosB.X, 3); Assert.Equal(15f, end.PosB.Y, 3); Assert.Equal(10f, end.Pos.X, 3);
         }

@@ -4,12 +4,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
     public class LevelCurvedFacingTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(LevelEditor.Catalogue, c => c.Name == name); Assert.True(k >= 0, name); return k; }
         static readonly Vec3 Mid = new Vec3(60f, 60f, 60f);
         const float R = 15f;
         const string Zone = "goal zone (guards inside keep the stop button covered)";

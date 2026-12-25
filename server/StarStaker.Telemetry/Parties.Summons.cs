@@ -34,6 +34,8 @@ namespace StarStaker.Telemetry
             public int Id; public string By; public SummonPlace Place; public DateTime AtUtc; public bool Departed; public int Size;
             public readonly Dictionary<string, SummonAnswer> Answers = new Dictionary<string, SummonAnswer>();   // 不含 By
             public readonly HashSet<string> Coming = new HashSet<string>();                                      // 出发以后：还没到的人（含 By）
+            /// <summary>who 答了什么；没问过他是 null。</summary>
+            public SummonAnswer? Of(string who) { SummonAnswer a; return Answers.TryGetValue(who, out a) ? a : (SummonAnswer?)null; }
             public bool AllAnswered { get { foreach (var a in Answers.Values) if (a == SummonAnswer.Waiting) return false; return true; } }
         }
         int nextSummon = 1;
@@ -90,12 +92,11 @@ namespace StarStaker.Telemetry
         {
             var s = p.Summon; s.Departed = true;
             var d = new Departure { Id = s.Id, By = s.By, Place = s.Place };
-            foreach (string m in p.Members) if (Goes(s, m) && online(m)) d.Going.Add(m);
+            foreach (string m in p.Members) if (s.Of(m) == SummonAnswer.Go && online(m)) d.Going.Add(m);
             s.Coming.Add(s.By); foreach (string m in d.Going) s.Coming.Add(m);
             s.Size = d.Going.Count + 1;
             departures.Add(d);
         }
-        static bool Goes(Summons s, string who) { SummonAnswer a; return s.Answers.TryGetValue(who, out a) && a == SummonAnswer.Go; }
 
         /// <summary>by 的那一局开好了没有。开好了：告诉去的人该进了，没答的人“没赶上”；没开成：召集取消。</summary>
         public void Opened(string by, bool ok, DateTime nowUtc)
@@ -107,7 +108,7 @@ namespace StarStaker.Telemetry
             s.AtUtc = nowUtc;   // 从这时起等人到
             foreach (string m in p.Members)
                 if (s.Coming.Contains(m)) Say(m, PartyNews.SummonDepart, by);
-                else if (s.Answers.ContainsKey(m) && s.Answers[m] == SummonAnswer.Waiting) Say(m, PartyNews.SummonMissed, by);
+                else if (s.Of(m) == SummonAnswer.Waiting) Say(m, PartyNews.SummonMissed, by);
         }
 
         /// <summary>who 连进召集的那一局了。都到了，这次召集就完了（可以再开下一次）。</summary>
@@ -115,15 +116,17 @@ namespace StarStaker.Telemetry
         {
             Party p;
             if (!partyOf.TryGetValue(who, out p) || p.Summon == null || !p.Summon.Departed) return;
-            p.Summon.Coming.Remove(who);
-            if (p.Summon.Coming.Count == 0) p.Summon = null;
+            NotWaitedFor(p, who);
         }
+
+        /// <summary>出发以后不再等 who（到了，或者离队了）；一个都不用等了，这次召集就完了。</summary>
+        static void NotWaitedFor(Party p, string who) { p.Summon.Coming.Remove(who); if (p.Summon.Coming.Count == 0) p.Summon = null; }
 
         /// <summary>召集不算了：告诉问过的人（自己答了“不去”的不用告诉）。</summary>
         void CallOff(Party p)
         {
             var s = p.Summon; p.Summon = null;
-            foreach (string m in p.Members) if (s.Answers.ContainsKey(m) && s.Answers[m] != SummonAnswer.Stay) Say(m, PartyNews.SummonOff, s.By);
+            foreach (string m in p.Members) if (s.Of(m) == SummonAnswer.Waiting || s.Of(m) == SummonAnswer.Go) Say(m, PartyNews.SummonOff, s.By);
         }
 
         /// <summary>who 离队了：开局的是他就取消（已经出发的不受影响），否则不再等他答、不再等他到。</summary>
@@ -131,7 +134,7 @@ namespace StarStaker.Telemetry
         {
             var s = p.Summon;
             if (s == null) return;
-            if (s.Departed) { s.Coming.Remove(who); if (s.Coming.Count == 0) p.Summon = null; return; }
+            if (s.Departed) { NotWaitedFor(p, who); return; }
             s.Answers.Remove(who);
             if (s.By == who || p.Members.Count <= 1) CallOff(p);
             else if (s.AllAnswered) Depart(p);
@@ -144,7 +147,7 @@ namespace StarStaker.Telemetry
             if (s == null) return;
             if (s.Departed) { if (nowUtc - s.AtUtc >= ArriveLife) p.Summon = null; return; }
             if (!online(s.By)) { CallOff(p); return; }
-            foreach (string m in p.Members) if (s.Answers.ContainsKey(m) && s.Answers[m] == SummonAnswer.Waiting && !online(m)) s.Answers[m] = SummonAnswer.Stay;
+            foreach (string m in p.Members) if (s.Of(m) == SummonAnswer.Waiting && !online(m)) s.Answers[m] = SummonAnswer.Stay;
             if (s.AllAnswered || nowUtc - s.AtUtc >= SummonLife) Depart(p);
         }
 
@@ -156,7 +159,7 @@ namespace StarStaker.Telemetry
             var s = p.Summon;
             if (s.Departed ? !s.Coming.Contains(who) : who != s.By && !s.Answers.ContainsKey(who)) return null;   // 召集以后才进队的人没被问到
             var v = new SummonView { Id = s.Id, By = s.By, Place = s.Place, Departed = s.Departed, Size = s.Size, LeftSec = Math.Max(0, ((s.Departed ? ArriveLife : SummonLife) - (nowUtc - s.AtUtc)).TotalSeconds) };
-            foreach (string m in p.Members) if (s.Answers.ContainsKey(m)) v.Answers.Add(new KeyValuePair<string, SummonAnswer>(m, s.Answers[m]));
+            foreach (string m in p.Members) { var a = s.Of(m); if (a != null) v.Answers.Add(new KeyValuePair<string, SummonAnswer>(m, a.Value)); }
             return v;
         }
     }

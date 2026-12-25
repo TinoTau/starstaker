@@ -31,8 +31,8 @@
 | `BossBody.cs` | 294 | 首领的方块体与动作模组（BOSS-R01 至 R04，用户 2026-12-11 23:51；ARC-R452，用户 2026-12-15 00:49： |
 | `BuildingSet.cs` | 90 | 一座堡垒里的“哪几栋”（还在的、是外墙的、正在修的……）。 |
 | `CarBots.cs` | 68 | 车队第二轮：自己开、自己打的车（STN-R99.3“驾驶座和核心可以同装……没人开就听 RTS 指令”、STN-R111“载具装了机器人核心就可以接受rts指令”）。 |
-| `ChatItems.cs` | 58 | 聊天里发的物品（STN-R171.3“聊天频道里需要能够发布物品信息，比如武器装备素材”，照魔兽世界的物品链接）：一句话里夹着几件东西，别人点一下看得到是什么。 |
-| `ChatLog.cs` | 81 | 聊天，客户端手上存着的（STN-R170）：有哪几个标签、每个标签里的话、哪个标签有没看过的话。画面和点击在 P0cApp.Chat*.cs，频道和话算数的在服务器（Chat.cs）。 |
+| `ChatItems.cs` | 60 | 聊天里发的物品（STN-R171.3“聊天频道里需要能够发布物品信息，比如武器装备素材”，照魔兽世界的物品链接）：一句话里夹着几件东西，别人点一下看得到是什么。 |
+| `ChatLog.cs` | 86 | 聊天，客户端手上存着的（STN-R170）：有哪几个标签、每个标签里的话、哪个标签有没看过的话。画面和点击在 P0cApp.Chat*.cs，频道和话算数的在服务器（Chat.cs）。 |
 | `ColonyWorld.cs` | 200 | 可殖民星球上的产区：每颗星球 60 个，一个产区用“星球 + 1 到 60 的编号”来指（TPL-R06：“产区号不要自增长，按星球+编号1-60即可”；WLD-07、41 每颗可殖民星球固定 60 个产区）。 |
 | `CommandBox.cs` | 125 | 指挥室里的储物箱与传送门（ARC-R350、R353、R363、R375，ARC-R30、R31、R35、R36、R38、R366；用户 2026-12-14）。 |
 | `CommandRoom.cs` | 330 | 指挥室（ARC-R350 至 R373，用户 2026-12-14）。 |
@@ -78,14 +78,14 @@
 | `LevelEditor.Box.cs` | 169 | 关卡编辑器：在台子上拼箱庭（STN-R142）——每一件怎么转、此刻占着的长方体、点画面点到哪里手就放到哪里、手下面离多高、再来一件往哪摆。 |
 | `LevelEditor.Curved.cs` | 302 | 关卡编辑器：在拼装台上往星球、壳房间里摆（STN-R151）——按手的高度摞起来、悬空，挨着别的方块对齐（位置和朝向）；挪动、改大小星球和壳时里面的东西跟着走。 |
 | `LevelEditor.Hand.cs` | 216 | 关卡编辑器：拼装台上的手在平地和星球、壳上怎么走（STN-R151 第 2 步）——手记住自己的朝向，跟着平移；左右前后沿球面走，举高放低沿那里的“上”； |
-| `LevelEditor.Hold.cs` | 106 | 关卡编辑器：拼装台上举着一件（横版关卡，STN-R85.1、R135）——举起来是什么样、摆上、把摆好的一件拿起来挪；零件库分几页、每一件的中文名。 |
+| `LevelEditor.Hold.cs` | 104 | 关卡编辑器：拼装台上举着一件（横版关卡，STN-R85.1、R135）——举起来是什么样、摆上、把摆好的一件拿起来挪；零件库分几页、每一件的中文名。 |
 | `LevelEditor.Place.cs` | 208 | 关卡编辑器：放置、移动、吸附、删除（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Place、Move、MoveItem、Halves、MoveEnd、KeepLift、SphereLift、RoomList、CurvedTable…… |
 | `LevelEditor.Settings.cs` | 177 | 关卡编辑器：拼装台上的机关（横版关卡拼装第 3 步，STN-R85.1、R135）——连线不分先点哪头、剪线、两头的东西单独挪一头、每一件能改的设置、台子上旁观的人看到的那一件。 |
 | `LevelEditor.Wires.cs` | 195 | 关卡编辑器：连线、连在一起的水（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：Connect、Disconnect、IsArea、ResizeRoom、NextFloor、RoomName、LinkNames、RoomOf、CrossRoomLinks、TeleportAc… |
-| `LevelEditor.cs` | 168 | 关卡编辑器的模型（统一架构 A4 第六步；IW-028“组件化编辑器支持放置、吸附、配置、事件连接；禁止任意用户脚本”）。 |
+| `LevelEditor.cs` | 175 | 关卡编辑器的模型（统一架构 A4 第六步；IW-028“组件化编辑器支持放置、吸附、配置、事件连接；禁止任意用户脚本”）。 |
 | `LevelSearch.cs` | 21 | 搜关卡（STN-R147“搜索出来进行挑战”）：安保测试房间的操作台上，自己的、别人的两张列表用同一条规矩。 |
 | `LevelTypes.cs` | 149 | 内部关卡用到的类型：定型好的关卡、机关零件、房间、守卫、关卡流程（2026-12-14 原样拆出：代码文件不超过 500 行） |
-| `Levels.cs` | 376 | 手写的内部关卡（测试关、机关一览、箱庭测试关……）（2026-12-14 原样拆出：代码文件不超过 500 行） |
+| `Levels.cs` | 371 | 手写的内部关卡（测试关、机关一览、箱庭测试关……）（2026-12-14 原样拆出：代码文件不超过 500 行） |
 | `Loadout.cs` | 266 | 装备与词条（V0.27.2，GDD-05）：一名玩家穿了哪七件，每件上有哪些词条、属于哪一套；合不合规；合起来是多少属性、几件套。 |
 | `LooseFort.cs` | 117 | 产区里现场拼、还没粘在地上的建筑（STN-R126.2“在建筑完工之前并不粘在地上，允许玩家抬起整体进行调整角度和位置……作为一个占位物体存在， |
 | `Market.cs` | 61 | 交易所的买卖规则（ARC-R339、R340，用户 2026-12-14：全服共用一个交易所，卖素材换货币、用货币买素材，抽税 15%；设定按魔兽世界拍卖行，从最低价的开始买）。 |
@@ -110,7 +110,7 @@
 | `Pve.Pvp.cs` | 112 | 产区 PvP（TPL-R10 至 R12、R78、R79；设计文档 V0.27.6 第十五、九十一、九十二节）：地主一方守堡垒，别的玩家一方乘运输船落在进攻方落点来攻。 |
 | `Pve.Roster.cs` | 126 | 产区 PvP 里每一方带进来的自有机器人（永久、强化；TPL-R85、R88、R98、R101；设计文档 V0.27.6 第一百一十六节）。 |
 | `Pve.Zone.cs` | 330 | PvE：土著拆堡垒、信标、地貌的招牌事件、能源动物（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：WeakestFortBuilding、NativeAdvance、DefaultBeacon、BeaconValid、PlaceBeacon、StepZoneEvent、Se… |
-| `Pve.cs` | 424 | 主动 PvE 对局（V0.26.9）：对局的节奏、土著的进攻、堡垒的八个象限、地貌的招牌事件、能源动物。 |
+| `Pve.cs` | 420 | 主动 PvE 对局（V0.26.9）：对局的节奏、土著的进攻、堡垒的八个象限、地貌的招牌事件、能源动物。 |
 | `PveRules.cs` | 374 | 主动 PvE 对局的规则数值（V0.26.9，PVE-01 至 PVE-37）。全部是占位：取自原型 P1k 给负责人看过的数字，或在旁边写明理由。 |
 | `Registry.cs` | 30 | 按名字登记的内容（代码审查 2026-12-14：载具、堡垒、产区里的堡垒、关卡原来各有一份同样写法的登记表，而且只加不删）。 |
 | `RobotBuild.cs` | 140 | PvE 对局里的机器人怎么来、怎么付（对局模版 5e，TPL-R32、R33、R34）。所有 PvE 对局都收素材（仓库带进对局）；PvP 的机器人是另一套规矩（归档 GDD-06），不走这里。 |
@@ -239,7 +239,7 @@
 | `P0cApp.AssemblyFurniture.cs` | 158 | 拼装台上给建筑摆家具（STN-R128“把家具也放在蓝图里作为完整零件，不允许拆分或者组装，但允许玩家使用ai识别的物体绑定家具模型”）：零件库的第四页。 |
 | `P0cApp.AssemblyGui.cs` | 276 | 拼装台的界面（P0cApp.Assembly.cs；TPL-R170、R171 按钮为主、触屏和手柄都能用，不靠快捷键）： |
 | `P0cApp.AssemblyHand.cs` | 168 | 拼装台上手在哪：绕着台子走、推远拉近、左移右移、举高放低，点一下台面手就过去（STN-R126.3 第 6 条）；“再来一件”（第 5 条）；空着手点中一件；拼的时候的镜头。 |
-| `P0cApp.AssemblyKinds.cs` | 269 | 拼装台上载具、建筑两种（STN-R85.1、R126）不一样的地方：零件库分几页、零件叫什么、还差什么、存在哪、试验台怎么试；换一种来拼。 |
+| `P0cApp.AssemblyKinds.cs` | 267 | 拼装台上载具、建筑两种（STN-R85.1、R126）不一样的地方：零件库分几页、零件叫什么、还差什么、存在哪、试验台怎么试；换一种来拼。 |
 | `P0cApp.AssemblyLevel.cs` | 284 | 拼装台上拼关卡。横版（STN-R85.1 第三种，STN-R135）：台子上立起一块竖着的板，关卡是立在上面的缩小模型，拼的人看正侧面。 |
 | `P0cApp.AssemblyLevelGui.cs` | 158 | 拼装台上拼关卡（横版、箱庭）的界面（P0cApp.AssemblyLevel.cs）：顶上一块、左边一列、底下零件库五页，摆法和拼载具、建筑的那一套一样（P0cApp.AssemblyGui.cs），种类、保存、名字那几行就是同一段。 |
 | `P0cApp.AssemblyTools.cs` | 222 | 拼装台上拼建筑多出来的几样（STN-R126 第 3 步）：看机关动起来、看浮空组升起来、定浮空高度（升高、降低）、给一栋挂内部关卡和选闯入方式、给家具绑外观。 |
@@ -250,9 +250,9 @@
 | `P0cApp.Boss.cs` | 115 | 首领的方块体在客户端的那一半（ARC-R452）：按快照里的姿势摆、画；护甲掉落与断尾的那一截；俯视时前摇期间在地面画出要打到的范围（BOSS-P05）。 |
 | `P0cApp.Build.cs` | 334 | 对局里当场建造的界面（对局模版 5b-3，TPL-R15、R16、R24、R30）：占领无主产区时，屏幕上一直有“兑换建筑”的按钮，随时能开（不用在船边，TPL-R30）—— |
 | `P0cApp.BuildPace.cs` | 45 | 在建的建筑（STN-R72.2“都要 20 秒，可加速”；STN-R72.3“每人加一倍，可叠加”）：读条和旁边站定的人数。 |
-| `P0cApp.Chat.cs` | 109 | 聊天，客户端“知道什么、告诉服务器什么”的这一半（STN-R170，归档 V0.27.5；服务器那一半在 server/StarStaker.Server/ChatApi.cs，手上存着的话在 StarStaker.Sim/ChatLog.cs）： |
-| `P0cApp.ChatGui.cs` | 238 | 聊天框（STN-R170“频道直接用标签切换，不需要额外勾选或者屏蔽”）：屏幕左下，上面一排标签（世界、星系、小队、自建的、＋），中间是话，下面是输入框。 |
-| `P0cApp.ChatItems.cs` | 121 | 聊天里发物品（STN-R171.3；STN-R174“物品应该是放在背包里的，打开背包点击物品才会进入聊天框”）：正在聊天框里打字时，点背包、身上、仓库、银行里的东西， |
+| `P0cApp.Chat.cs` | 94 | 聊天，客户端“知道什么、告诉服务器什么”的这一半（STN-R170，归档 V0.27.5；服务器那一半在 server/StarStaker.Server/ChatApi.cs，手上存着的话在 StarStaker.Sim/ChatLog.cs）： |
+| `P0cApp.ChatGui.cs` | 235 | 聊天框（STN-R170“频道直接用标签切换，不需要额外勾选或者屏蔽”）：屏幕左下，上面一排标签（世界、星系、小队、自建的、＋），中间是话，下面是输入框。 |
+| `P0cApp.ChatItems.cs` | 123 | 聊天里发物品（STN-R171.3；STN-R174“物品应该是放在背包里的，打开背包点击物品才会进入聊天框”）：正在聊天框里打字时，点背包、身上、仓库、银行里的东西， |
 | `P0cApp.CombatKeys.cs` | 176 | 客户端：四个战斗功能键——闪避、重击、副武器、血瓶（STN-R115）。成员：CombatKeyName、CombatKeyAt、CombatKeyClick、CombatRowTop、ReadCombatKeys、DrawCombatKeys |
 | `P0cApp.Consoles.cs` | 85 | 玩法挂到游戏里的操作台上（STN-R113：“pve对局和产区PvP 接到空间站和产区指挥台上，双船接到空间站指挥台上，战术小队接到八角笼房间。如果join菜单只作为测试工具倒是可以保留”）。 |
 | `P0cApp.DriveView.cs` | 53 | 开车时的视线（STN-R99.1，用户 2026-12-21 11:45：“如果玩家在驾驶舱里，那么驾驶舱视角就是受车头方向影响的，玩家可以在座位上摇摆视线，但车窗外的景象肯定是车头方向”； |
@@ -263,7 +263,7 @@
 | `P0cApp.GearForge.cs` | 249 | 装备制造中心制作区的界面（V0.27.6 第一百七十二节；TPL-R147“装备制作界面也是尽可能简洁，直接与玩家仓库打通，可以直接调取素材进行制作，做完以后选择直接穿上还是放进仓库”）。 |
 | `P0cApp.GuiPoints.cs` | 35 | 客户端：世界里的一点画到界面上的哪里（头顶的名字、读条、人数，屏幕边上的方向标记）。原来每处各算一遍“屏幕像素 ÷ 界面倍数、上下翻过来”，合到这里（STN-R117）。 |
 | `P0cApp.HitStop.cs` | 77 | 卡肉的画面（ARC-R456、R458、R489、R496，用户 2026-12-15：“画面上的卡肉特效按怪物猎人联机效果来”）。 |
-| `P0cApp.Http.cs` | 174 | 客户端向游戏服务器发的请求（代码审查 2026-12-14：原来十几处各写一遍 UnityWebRequest、各自拼出错的说法）：都走 Http 这一个。 |
+| `P0cApp.Http.cs` | 208 | 客户端向游戏服务器发的请求（代码审查 2026-12-14：原来十几处各写一遍 UnityWebRequest、各自拼出错的说法）：都走 Http 这一个。 |
 | `P0cApp.Hud.cs` | 387 | 对局里的信息界面（代码审查 2026-12-14：从 P0cApp.cs 里拆出来，原样搬过来）：粘土风格的面板与样式、底部的技能栏、PvE 的对局状态与战果、 |
 | `P0cApp.HudFort.cs` | 75 | PvE 对局顶部正中那一列的排法（Unity 查看 r564 看到的毛病）： |
 | `P0cApp.Input.cs` | 363 | 客户端：输入（键鼠、触屏）（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：ReadInput、ReadTouch |
@@ -278,11 +278,11 @@
 | `P0cApp.Looks.cs` | 37 | 客户端：玩家的 AI 识别的物体（STN-R128；服务器 LooksApi.cs）。家具绑着编号，画的时候按编号取一次物体（名字、比例），取不到就画占位的样子。模型文件还没有。 |
 | `P0cApp.Loose.cs` | 186 | 产区里现场拼、还没粘在地上的建筑，客户端这一半（STN-R126.2；拼的界面就是拼装台那一套，P0cApp.Assembly*.cs；消息在 ClientCore.Loose.cs）。 |
 | `P0cApp.MapView.cs` | 137 | 客户端：小地图和大地图（STN-R122.7“任何场景都需要小地图，小地图也应该可以随时点开变成大地图界面，玩家可以拖拽查看视野外的内容，参考 mmorpg 的小地图”）。 |
-| `P0cApp.Menu.cs` | 468 | 客户端：界面（大厅菜单、计分板……）（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：DrawEnemyBubbles、OnGUI、RoomQuery、Menu、Choice、Hud、Scoreboard、Clock |
+| `P0cApp.Menu.cs` | 470 | 客户端：界面（大厅菜单、计分板……）（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：DrawEnemyBubbles、OnGUI、RoomQuery、Menu、Choice、Hud、Scoreboard、Clock |
 | `P0cApp.Names.cs` | 77 | 玩家头顶的昵称（TPL-R177“游戏里应该在玩家角色头顶显示昵称，三种视角都需要”）：俯视、第三人称、第一人称都画， |
 | `P0cApp.Parking.cs` | 170 | 产区的停车场和机器人展示位（TPL-R43 至 R50）。 |
-| `P0cApp.Party.cs` | 132 | 队伍，客户端这一半里“知道什么、告诉服务器什么”（STN-R159、R160，归档 V0.27.5；服务器那一半在 server/StarStaker.Server/PartyApi.cs）： |
-| `P0cApp.PartyGui.cs` | 223 | 队伍画在屏幕上的（STN-R159、R160，归档 V0.27.5 r645）：屏幕左边的队伍框（一人一格）、点一格或点别人头顶的名字出的小菜单、屏幕中间的邀请弹窗。 |
+| `P0cApp.Party.cs` | 122 | 队伍，客户端这一半里“知道什么、告诉服务器什么”（STN-R159、R160，归档 V0.27.5；服务器那一半在 server/StarStaker.Server/PartyApi.cs）： |
+| `P0cApp.PartyGui.cs` | 236 | 队伍画在屏幕上的（STN-R159、R160，归档 V0.27.5 r645）：屏幕左边的队伍框（一人一格）、点一格或点别人头顶的名字出的小菜单、屏幕中间的邀请弹窗。 |
 | `P0cApp.PveView.cs` | 382 | 客户端：PvE 对局的画面文字、进出建筑的过场与镜头（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：PartName、ZoneText、Name、LeaveMatch、EnterBuildingIfInside、StartTransit、TransitStep、CamFol… |
 | `P0cApp.Render.cs` | 434 | 客户端：对局的画面、事件的处理（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：FarApart、ChaseClear、SelfRenderPos、GroundY、Render、ConsumeEvents、Note |
 | `P0cApp.RobotBox.cs` | 61 | 机器人制造箱（V0.27.6 第一百五十八节；TPL-R104“把制造好的机器人放在仓库里，而不是以列表形式展示在制造界面里”； |
@@ -297,17 +297,17 @@
 | `P0cApp.Station.cs` | 221 | 空间站在客户端的那一半（V0.27.5）：画圆环中心的轮毂；界面上写出自己在哪一间房。银行、拍卖行、机库离站的界面到后面几步加在这里。 |
 | `P0cApp.StationMap.cs` | 197 | 客户端：地图上画什么（小地图、大地图共用，P0cApp.MapView.cs）。全是占位（Claude 先定；STN-R122.7“具体细节等美术资产到位”）： |
 | `P0cApp.StationRooms.cs` | 63 | 空间站里三间新房间的功能（V0.27.6 第一百六十二节；STN-R58，TPL-R140“新房间是蓝图编辑器，内部世界的快速挑战和休闲街小游戏的内容”， |
-| `P0cApp.Summon.cs` | 240 | 召集，客户端这一半（STN-R160，照魔兽世界的就位确认；归档 V0.27.5 r648。规矩在服务器的 Parties.Summons.cs，开房间在 Summoning.cs）： |
+| `P0cApp.Summon.cs` | 230 | 召集，客户端这一半（STN-R160，照魔兽世界的就位确认；归档 V0.27.5 r648。规矩在服务器的 Parties.Summons.cs，开房间在 Summoning.cs）： |
 | `P0cApp.Trade.cs` | 151 | 面对面交易的界面（STN-R72.4“面对面交易窗口，不抽税”——照魔兽世界：双方各放东西和钱、都点确认才成交）。规矩在模拟的 Trade.cs、ArenaHost.Trade.cs。 |
 | `P0cApp.Travel.cs` | 242 | 空间站与产区之间坐运输船来回（V0.27.5 第十六节，STN-R33 至 R38；WLD-04、48、49、61、62）。第一步：最短的一条路—— |
 | `P0cApp.TrialBox.cs` | 185 | 试验箱的界面（V0.27.6 第一百七十五、一百七十六节；TPL-R149“装备上的词条都是A档随机出，允许玩家重新随机，肉鸽等级由玩家手动点选”、R156 收藏（愿望单）、R158“试验箱也应该能连接仓库”、 |
 | `P0cApp.VehicleList.cs` | 73 | 对局里造载具的面板：列出自己存过的载具和价钱。成员：VehPanelToggle、VehFetch、VehiclePanel |
 | `P0cApp.VehicleView.cs` | 277 | 对局里的载具：组装、开火等事件与画法、此刻的零件位置（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：VehicleBuiltEvent、VehicleRefusedEvent、AssemblyDone、VehicleTransformEvent、DrawVehicleFx、… |
-| `P0cApp.Zone.cs` | 119 | 大厅里的“我的产区”（ARC-R314 至 R318）：地主仓库里的素材、测试用的素材， |
+| `P0cApp.Zone.cs` | 121 | 大厅里的“我的产区”（ARC-R314 至 R318）：地主仓库里的素材、测试用的素材， |
 | `P0cApp.ZoneDesk.cs` | 279 | 产区管理面板（STN-R67 第 1 步；STN-R68 银行里原来的“我的产区”一栏并到这里）。同一块面板两个入口： |
 | `P0cApp.ZonePlace.cs` | 319 | 在产区里建造：摆放（STN-R67 第 2 步；ARC-R314 至 R318 落蓝图、多退少补、整座换掉或加建）。 |
 | `P0cApp.ZonePower.cs` | 81 | 产区管理面板上的“供电”一页（STN-R67 第 3 步“供电分配”：每座设施一行、能关、排断电先后；STN-R83 几间指挥室各是各的一行）。 |
-| `P0cApp.ZonePvp.cs` | 320 | 产区 PvP 的入口和界面（设计文档 V0.27.6 第九十九节；测试期对面是代打）。 |
+| `P0cApp.ZonePvp.cs` | 323 | 产区 PvP 的入口和界面（设计文档 V0.27.6 第九十九节；测试期对面是代打）。 |
 | `P0cApp.cs` | 416 | P0c 客户端：公共八角笼的可玩版本，同时是联网手感的测量工具。 |
 | `RobotCommandUi.cs` | 408 | 指挥机器人的界面（只在俯视视角）：框选、单击、双击选机器人，右键下指令（GDD-06-R012、R013；PVE-113）。 |
 | `SceneKit.cs` | 62 | 客户端：挂在游戏里的小场景（休闲街 LeisureApp、星系 StarSystemApp）共用的几样：拿占位材质、按颜色缓存材质、借用游戏的镜头和环境光、出去时还回去。 |
@@ -370,36 +370,37 @@
 | `Surround.cs` | 123 | 量法“单个玩家被一舱机器人围住”（TPL-R88：“PvP 机器人的强度应该是让单个玩家需要避开被围攻的”；V0.27.6 第一百零一、一百零二节）。 |
 | `Trace.cs` | 43 | 产区 PvP 自动对局的“过程”（--trace）：每分钟一行，看一局是怎么僵住的（设计文档 V0.27.6 第一百三十七节）。 |
 
-## 服务器与工具：StarStaker.Server（`server/StarStaker.Server`，17 个文件）
+## 服务器与工具：StarStaker.Server（`server/StarStaker.Server`，18 个文件）
 
 | 文件 | 行数 | 说明 |
 |---|---|---|
-| `AccountApi.cs` | 131 | 登录（TPL-R173 起，归档 V0.27.6 第一百八十一节）：认人只有这一处（IdentityOf），账号的接口（/account），交易要有密码，一个账号同时只在一处进游戏。 |
-| `Api.cs` | 493 | 带身份的文字接口（代码审查 2026-12-14：原来写在 Program.cs 的请求处理里，九处各写一遍“回文字、取身份、没带身份回 401”）： |
-| `ChatApi.cs` | 124 | 聊天（STN-R170，参考魔兽世界；频道、自建、限速、留几句的规矩在 StarStaker.Telemetry/Chat.cs）： |
+| `AccountApi.cs` | 146 | 登录（TPL-R173 起，归档 V0.27.6 第一百八十一节）：认人只有这一处（IdentityOf），账号的接口（/account），交易要有密码，一个账号同时只在一处进游戏。 |
+| `Api.cs` | 380 | 带身份的文字接口（代码审查 2026-12-14：原来写在 Program.cs 的请求处理里，九处各写一遍“回文字、取身份、没带身份回 401”）： |
+| `ChatApi.cs` | 118 | 聊天（STN-R170，参考魔兽世界；频道、自建、限速、留几句的规矩在 StarStaker.Telemetry/Chat.cs）： |
 | `Colony.cs` | 225 | 殖民星球上的产区归属与占领登记（STN-R51）： |
-| `FriendsApi.cs` | 148 | 好友（STN-R62、R63，归档 V0.27.5 STN-R63；表和规矩在 StarStaker.Telemetry/Accounts.Friends.cs）： |
+| `FriendsApi.cs` | 135 | 好友（STN-R62、R63，归档 V0.27.5 STN-R63；表和规矩在 StarStaker.Telemetry/Accounts.Friends.cs）： |
 | `GearApi.cs` | 121 | 装备库的接口（设计文档 V0.27.6 第一百七十节；TPL-R148、R150）：存档在 EstateStore 的 Gear.cs。 |
+| `LevelApi.cs` | 133 | 玩家关卡的接口（ARC-R186 起）：上传、列表、取蓝图、点赞、删除；在本机玩的次数和成绩（STN-R157）；给不给土著堡垒用（STN-R149.1）。用法见 Program.cs 开头。 |
 | `LooksApi.cs` | 69 | 玩家的“AI 识别的物体”的接口（STN-R128，设计归档 V0.27.5；存在 Looks.cs）。家具绑的就是它们的编号（Furniture.cs 的 furn 行）。 |
 | `Outlines.cs` | 44 | 堡垒轮廓的记录（TPL-R42：“堡垒轮廓的同步最好是每个星球一个记录，定时更新就好，而不是每个用户进出都要请求最新数据”；TPL-R43：五分钟更新）。 |
-| `PartyApi.cs` | 131 | 队伍（STN-R159“按魔兽世界的组队方式重新设计”、R160；规矩和测试在 StarStaker.Telemetry/Parties.cs，谁在线在 Presence.cs）： |
+| `PartyApi.cs` | 124 | 队伍（STN-R159“按魔兽世界的组队方式重新设计”、R160；规矩和测试在 StarStaker.Telemetry/Parties.cs，谁在线在 Presence.cs）： |
 | `Placing.cs` | 102 | 往产区里落建筑（ARC-R314 至 R318）：摆一份存好的蓝图（POST /zone/place，素材从落的人的仓库扣），把现场拼好的一座粘到地上（STN-R126.2，素材拼的时候就付过了）。 |
 | `Program.cs` | 371 | 八角笼服务器（P0c）。一个进程一个八角笼实例： |
 | `RobotsApi.cs` | 110 | PvP 机器人的接口（V0.27.6 第一百一十四节；规矩和价目在 RobotForge，存档在 EstateStore 的 Robots.cs）：空间站的机器人制造中心用。 |
 | `Rooms.cs` | 335 | 服务器的房间（--rooms）：按查询串找到或开一个对局、玩家的身份、关卡与堡垒内部的房间（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：IdentityOf、AddRoom、RoomFor、HookLevelStats、FindLevel、FortInnerRoom |
 | `Serving.cs` | 245 | 服务器：对局循环、一条连接的收发、WebRTC、托管网页文件（2026-12-14 原样拆出：代码文件不超过 500 行）。成员：GameLoop、Serve、StartRtc、Mime、ServeFile |
-| `Summoning.cs` | 144 | 召集的人进同一局（STN-R160；规矩在 StarStaker.Telemetry/Parties.Summons.cs，接口在 PartyApi.cs）： |
+| `Summoning.cs` | 141 | 召集的人进同一局（STN-R160；规矩在 StarStaker.Telemetry/Parties.Summons.cs，接口在 PartyApi.cs）： |
 | `TrialApi.cs` | 100 | 试验箱的接口（设计文档 V0.27.6 第一百七十五节；TPL-R149、R156、R158）。人要在空间站里、站在装备制造中心的试验箱跟前（模拟查，Simulation.TrialKit.cs）。 |
 | `ZonePick.cs` | 93 | 四 产区数据（对局模版第四步，TPL-R01）：这一局用哪块地、上面立着什么——服务器这边的来源收在这一处。 |
 
-## 服务器与工具：StarStaker.Telemetry（`server/StarStaker.Telemetry`，24 个文件）
+## 服务器与工具：StarStaker.Telemetry（`server/StarStaker.Telemetry`，25 个文件）
 
 | 文件 | 行数 | 说明 |
 |---|---|---|
 | `Accounts.Friends.cs` | 218 | 好友（STN-R62、R63：参考魔兽世界的好友系统；归档 V0.27.5 STN-R63）： |
 | `Accounts.Sessions.cs` | 96 | 账号的会话和名字（Accounts.cs 的另一半）。 |
-| `Accounts.cs` | 233 | 账号（TEL-06、TEL-12；登录方案 TPL-R173 起，归档 V0.27.6 第一百八十一节）：先存在服务器本机的 SQLite 文件里，进入不删档测试时再接云端的登录服务。 |
-| `Chat.cs` | 185 | 聊天（STN-R170，参考魔兽世界）：频道、谁在自建的频道里、说过的话。规矩都在这里，接口和推送在 StarStaker.Server/ChatApi.cs。 |
+| `Accounts.cs` | 228 | 账号（TEL-06、TEL-12；登录方案 TPL-R173 起，归档 V0.27.6 第一百八十一节）：先存在服务器本机的 SQLite 文件里，进入不删档测试时再接云端的登录服务。 |
+| `Chat.cs` | 178 | 聊天（STN-R170，参考魔兽世界）：频道、谁在自建的频道里、说过的话。规矩都在这里，接口和推送在 StarStaker.Server/ChatApi.cs。 |
 | `Colony.cs` | 324 | 殖民星球上的产区（产区用“星球 + 1 到 60 的编号”来指，TPL-R06）：归谁，和它的内容——地貌、地形种子、立着的那一座、每块零件的损伤、是不是自动维修（TPL-R37：产区的内容按星球 + 编号存）。 |
 | `Estates.cs` | 380 | 每名玩家的家当：产区、地主仓库、钱包（交易所的挂单在 Exchange.cs，同一个类、同一个库）。原来叫 ZoneStore，加了钱包和挂单以后改名（代码审查 2026-12-14）。 |
 | `Exchange.cs` | 238 | 交易所（ARC-R339、R340，用户 2026-12-14）：全服共用一个，玩家挂单卖素材换货币、用货币买素材，成交抽税 15%（从卖家所得里扣），买的时候从最低价的开始买。 |
@@ -411,12 +412,13 @@
 | `Looks.cs` | 76 | 玩家自己的“AI 识别的物体”（STN-R128；TPL-R146 的“玩家自己上传的 AI 识别模型外观”）：编号、谁的、叫什么、它自己的半边长（用来定比例）。存在服务器本机的 looks.db。 |
 | `LooseBuildings.cs` | 108 | 产区里现场拼、还没粘在地上的建筑押着的素材（STN-R126.3 第 10 条）：拼上一件从拼的人的仓库扣，拿下来退给他；粘到地上时算进那一座的价钱（Spend 的 fromLoose）。 |
 | `MatchRecorder.cs` | 310 | 对局内的数据（TEL-10）：服务器旁听对局的事件流，一局（PvE）或一个回合（PvP）结束时写出汇总。 |
-| `Parties.Summons.cs` | 164 | 召集（STN-R160，照魔兽世界的就位确认；归档 V0.27.5 r648）：队里有人要开一局，问队友“去”还是“不去”，点了“去”的人一起进同一局。 |
-| `Parties.cs` | 214 | 队伍（STN-R159“按魔兽世界的组队方式重新设计”、R160；归档 V0.27.5）：队伍只是一群人，和玩什么无关。 |
+| `Parties.Summons.cs` | 167 | 召集（STN-R160，照魔兽世界的就位确认；归档 V0.27.5 r648）：队里有人要开一局，问队友“去”还是“不去”，点了“去”的人一起进同一局。 |
+| `Parties.cs` | 213 | 队伍（STN-R159“按魔兽世界的组队方式重新设计”、R160；归档 V0.27.5）：队伍只是一群人，和玩什么无关。 |
 | `PieceMarket.cs` | 210 | 拍卖行里一件一笔的东西：机器人、装备（V0.27.6 第一百六十五、一百七十三节；TPL-R98“永久机器人和强化机器人……可以放进拍卖行交易”、 |
-| `Presence.cs` | 99 | 谁在线（好友名单的在线、上下线提示、组队能不能邀请，都问这一处；STN-R63、R160）： |
+| `Presence.cs` | 94 | 谁在线（好友名单的在线、上下线提示、组队能不能邀请，都问这一处；STN-R63、R160）： |
 | `Robots.cs` | 206 | 每名玩家名下的 PvP 机器人（设计文档 V0.27.6 第一百一十四节；TPL-R98、R101；规矩和价目在模拟里的 RobotForge）： |
 | `Schema.cs` | 112 | 记什么（TEL-08）：所有记录的种类与字段集中定义在这一个文件里。要加、要删字段或种类，只改这里。 |
+| `Sql.cs` | 20 | 发一条 SQL（账号、聊天、对局记录共用；参数按次序写成 $0、$1……）。不加锁：各个库自己锁。 |
 | `Store.cs` | 157 | 存到哪里（TEL-11）：服务器本机的一个 SQLite 文件。写入走后台线程，不占对局的 tick；定期清理旧数据。 |
 | `Vehicles.cs` | 215 | 玩家搭的载具与堡垒（V1c；ARC-R249，用户 2026-12-13 19:25：“玩家的车也存在蓝图里，保存后直接上传”；ARC-R299、R303 堡垒同一种存法）。 |
 | `WarehouseLocks.cs` | 39 | 进 PvE 对局时冻结仓库（TPL-R59：用户 2026-12-17 选“进局时冻结仓库”）。 |
@@ -442,13 +444,13 @@
 | `AssemblyLevelTests.cs` | 161 | 拼装台上的横版关卡（STN-R85.1 第三种，STN-R135）：草稿整份换、存取一字不差、搭一半也收、箱庭和太大的不收；旁观的人看得到关卡和手上那一件；只在蓝图试验场拼。 |
 | `AssemblyTests.cs` | 434 | 蓝图试验场的拼装台（STN-R61“举起、旋转、拼上……拼装位置在大厅中央，别的玩家走近能看到他在拼的东西……优先看自己好友的，都是好友就随机看一个好友的”、 |
 | `BlueprintTests.cs` | 230 | 蓝图与定型（统一架构 A2，ARC-01、ARC-03、ARC-R02、R06、R15）。 |
-| `BoxTests.cs` | 453 | （没有说明） |
+| `BoxTests.cs` | 448 | （没有说明） |
 | `BuildBoostTests.cs` | 95 | 站定加速建造（STN-R72“玩家可以通过在建筑旁站定3秒来加速建筑制造过程，这也是多人产区的玩法”；STN-R72.3“每人加一倍，可叠加”）： |
 | `BuildingSetTests.cs` | 97 | “哪几栋建筑”不再是一个 32 位整数（TPL-R25“建筑数量没有上限”，TPL-R26 留一个玩家实际碰不到的技术顶 250）。 |
 | `CageKit.cs` | 37 | 测试用的小工具：在空间站公共大厅的八角笼里开一局（STN-R27、R28：八角笼就在空间站里，战斗的测试都在这只笼子里跑）。 |
 | `CarBotTests.cs` | 187 | 车队第二轮（STN-R99.3、R111；CarBots.cs）：装了机器人核心的车没人开时自己开、自己打、听 RTS 指令—— |
-| `ChatItemsTests.cs` | 65 | 聊天里发的物品（STN-R171.3；ChatItems）：输入框里的名字换成记号、收到以后换回名字；名字被改掉的不算；同名的两件各算各的。 |
-| `ChatLogTests.cs` | 107 | 客户端手上的聊天（STN-R170；ChatLog）：标签换了留不留话、同一句来两次、漏掉的能不能补上、哪个标签亮没看过的点。 |
+| `ChatItemsTests.cs` | 74 | 聊天里发的物品（STN-R171.3；ChatItems）：输入框里的名字换成记号、收到以后换回名字；名字被改掉的不算；同名的两件各算各的。 |
+| `ChatLogTests.cs` | 109 | 客户端手上的聊天（STN-R170；ChatLog）：标签换了留不留话、同一句来两次、漏掉的能不能补上、哪个标签亮没看过的点。 |
 | `ClaimChainTests.cs` | 106 | 占领成功的整条路（代码审查 12-17 第四节“最该补的”）：对局里打赢 → 房间交出结算（ArenaHost.PveSettled）→ 服务器同一笔结算里把这一号归他 |
 | `ColonyWorldTests.cs` | 329 | 殖民星球上的产区：每颗 60 个，用“星球 + 1 到 60 的编号”来指（STN-R45、TPL-R05、R06）。 |
 | `CombatRulingsTests.cs` | 167 | （没有说明） |
@@ -483,12 +485,12 @@
 | `GrowthTests.cs` | 420 | （没有说明） |
 | `HeightTests.cs` | 341 | （没有说明） |
 | `HitPathTests.cs` | 293 | （没有说明） |
-| `InnerTests.2.cs` | 422 | InnerTests 的第 2 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：AKeyCardIsCarriedToItsDoorAndStaysOnItsCarrierThroughAFailure、APeriodicHazardTakesShieldEachTim… |
-| `InnerTests.3.cs` | 418 | InnerTests 的第 3 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：ACrateIsPushedByWalkingIntoItAndCanOnlyBePushed、ACrateHoldsAPressurePlateDownAndCanBeJumpedOver… |
-| `InnerTests.4.cs` | 441 | InnerTests 的第 4 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：ACountdownPlateKeepsItsDoorOpenForItsTimeAndThenLetsGo、ABouncePadThrowsWhoeverStandsOnItToItsHe… |
-| `InnerTests.5.cs` | 433 | InnerTests 的第 5 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：TheNewTrapsAreInTheEditorCatalogueAndSurviveTheRoundTrip、ALocalPlaytestRecordsAClearThatVerifie… |
-| `InnerTests.6.cs` | 396 | InnerTests 的第 6 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：ABarrierStopsTrapBoltsFromTheFrontOnly、ABarrierInFrontDoesNotStopSpikesUnderfoot、AShooterOnlyFi… |
-| `InnerTests.7.cs` | 417 | InnerTests 的第 7 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：BarriersAndCoverHaveAHeightAndAttacksAboveItPass、ABarrierProtectsOnlyThePlayersBehindItFromAMov… |
+| `InnerTests.2.cs` | 423 | InnerTests 的第 2 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：AKeyCardIsCarriedToItsDoorAndStaysOnItsCarrierThroughAFailure、APeriodicHazardTakesShieldEachTim… |
+| `InnerTests.3.cs` | 419 | InnerTests 的第 3 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：ACrateIsPushedByWalkingIntoItAndCanOnlyBePushed、ACrateHoldsAPressurePlateDownAndCanBeJumpedOver… |
+| `InnerTests.4.cs` | 442 | InnerTests 的第 4 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：ACountdownPlateKeepsItsDoorOpenForItsTimeAndThenLetsGo、ABouncePadThrowsWhoeverStandsOnItToItsHe… |
+| `InnerTests.5.cs` | 434 | InnerTests 的第 5 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：TheNewTrapsAreInTheEditorCatalogueAndSurviveTheRoundTrip、ALocalPlaytestRecordsAClearThatVerifie… |
+| `InnerTests.6.cs` | 397 | InnerTests 的第 6 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：ABarrierStopsTrapBoltsFromTheFrontOnly、ABarrierInFrontDoesNotStopSpikesUnderfoot、AShooterOnlyFi… |
+| `InnerTests.7.cs` | 418 | InnerTests 的第 7 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：BarriersAndCoverHaveAHeightAndAttacksAboveItPass、ABarrierProtectsOnlyThePlayersBehindItFromAMov… |
 | `InnerTests.8.cs` | 419 | InnerTests 的第 8 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：ASeesawSinksUnderWhoeverStandsOnItAndLiftsTheOtherEnd、ASeesawWithOnePlayerOnEachEndStaysWhereIt… |
 | `InnerTests.cs` | 432 | 内部世界（统一架构 A4 第一步）：横版的测试关。IW-006、010 至 012、020（检查点、起终点）；ARC-R14；ARC-R60 至 R63（用户 2026-12-12 07:34 之后的四点）。 |
 | `LandformTests.2.cs` | 425 | LandformTests 的第 2 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：MonsterAndRobotAreStoppedByACliff、MonsterAndRobotFallOffACliff、DeepWaterStopsAMonsterAndARob… |
@@ -502,7 +504,7 @@
 | `LevelCurvedHandTests.cs` | 290 | 在台子上往星球、壳房间里摆，第 2 步手和点画面（STN-R151）：点球面、点弯着的东西的顶和侧面、点空处；手沿球面走、绕一圈回到原处，朝向跟着平移； |
 | `LevelCurvedHoldTests.cs` | 194 | 在台子上往星球、壳房间里摆，第 1 步规则和数据（STN-R151）：水平转绕那里的“上”；按手的高度摞、悬空，挨着的对齐；挪动、改大小星球时里面的东西跟着走； |
 | `LevelCurvedPlayTests.cs` | 197 | 星球和壳的拼装第 4 步“连成关，走通”（STN-R151）：在拼装台上从空的拼出“平地 → 星球 → 壳”，试玩、从检查点练、通关、上传、挂到功能设施，别人进得去、也走得通。 |
-| `LevelHoldTests.cs` | 159 | 拼装台上摆横版关卡（STN-R135）：举着的会摆成什么样、摆上、拿起来挪（线和设置还在）、45 度和 5 度、按住越来越快、台子上缩成多大；零件库五页、每一件有中文名。 |
+| `LevelHoldTests.cs` | 167 | 拼装台上摆横版关卡（STN-R135）：举着的会摆成什么样、摆上、拿起来挪（线和设置还在）、45 度和 5 度、按住越来越快、台子上缩成多大；零件库五页、每一件有中文名。 |
 | `LevelPlayTests.cs` | 121 | 拼装台的横版关卡：试玩、通关、上传（第 4 步，STN-R135；ARC-R72）：从检查点开始、走到终点不算；从起点通关才能上传，改了一点就要重来，改名不用；挂关卡的列表自己的在前。 |
 | `LevelSearchTests.cs` | 21 | 搜关卡（STN-R147，LevelSearch）。 |
 | `LevelSettingTests.cs` | 154 | 拼装台上横版关卡的机关（STN-R135 第 3 步）：连线先点哪头都行、连不上说为什么；两头的东西单独挪一头；每一件能改哪些设置、改到哪为止；旁观的人认得出选中的是哪一件、编号数得一样。 |
@@ -515,7 +517,7 @@
 | `NativeClaimWinTests.cs` | 141 | 进攻占领有土著堡垒的无主产区第二步：胜负（TPL-R04、R55）。 |
 | `NativeFortLayoutTests.cs` | 47 | 土著堡垒的样子（TPL-R71 第 1 条“甲”）：生成时入口前要留够空地——每个有土著堡垒的产区，每一栋有入口的土著建筑， |
 | `NativeGarrisonTests.cs` | 163 | 进攻占领有土著堡垒的无主产区第三步：土著（TPL-R55、R57 第 4 至 6 条；V0.27.6 第六十五、六十六节）；土著不找无敌的人；测试开关“直接渗透成功”（用户 2026-12-17 23:31）。 |
-| `NativeLevelTests.cs` | 111 | 土著堡垒挂哪一关（STN-R149；NativeLevels）；建筑上挂着玩家搭的关卡时，内容随握手发给客户端（Proto.SLevel）；从进攻到拿下产区连起来走一遍。 |
+| `NativeLevelTests.cs` | 112 | 土著堡垒挂哪一关（STN-R149；NativeLevels）；建筑上挂着玩家搭的关卡时，内容随握手发给客户端（Proto.SLevel）；从进攻到拿下产区连起来走一遍。 |
 | `NavGoalInWallTests.cs` | 60 | 寻路场的终点落在墙里（V0.27.6 第一百二十二节；2026-12-19 在遗迹地貌的产区 PvP 上查出）：指挥机器人去的点贴着堡垒外墙、落在墙格里时， |
 | `NearestFreeTests.cs` | 88 | “最近的空地”只有一处（Simulation.NearestFree；r436 把涨水送回岸上的 Shore 并进来，用户 2026-12-18“那就合并吧，合并完做好测试”）： |
 | `NetTests.cs` | 112 | （没有说明） |
@@ -546,7 +548,7 @@
 | `ReviewR441Tests.cs` | 110 | 代码审查 r420 至 r440（2026-12-18）后修的几条（V0.27.6 第八十九节，r441）：不限时的占领局里精英的位置循环用、打死守指挥室的首领不算赢、 |
 | `RobotBuildTests.cs` | 159 | 对局里的机器人（对局模版 5e，TPL-R32、R33）：玩家用虚影摆放、车间自动出，都从仓库扣；名额满了挤掉最早的一台、素材全退；被打掉的不退。 |
 | `RobotForgeTests.cs` | 102 | PvP 机器人的制造规矩（设计文档 V0.27.6 第一百一十四节；TPL-R91、R92、R93、R101）：强化随机出来的词条只有四项、合计 15 点、单项不超过 10， |
-| `RoomShapeTests.2.cs` | 423 | RoomShapeTests 的第 2 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：TheCurvedBlocksTestLevelIsValidAndPutsItsBlocksIntoTheRightRooms、TheEditorPutsThingsOntoThe… |
+| `RoomShapeTests.2.cs` | 420 | RoomShapeTests 的第 2 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：TheCurvedBlocksTestLevelIsValidAndPutsItsBlocksIntoTheRightRooms、TheEditorPutsThingsOntoThe… |
 | `RoomShapeTests.3.cs` | 422 | RoomShapeTests 的第 3 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：ASwitchOnThePlanetDrivesAPlatformThereAndItStopsWhenSwitchedOff、AClientRidingAPlatformOnThe… |
 | `RoomShapeTests.4.cs` | 265 | RoomShapeTests 的第 4 部分（2026-12-14 原样拆出：代码文件不超过 500 行）。测试：InsideAShellThePlateDoorPlatformCrateBeamSpikesAndRailAllWorkTheSameWay、WaterOnThePlanetRis… |
 | `RoomShapeTests.cs` | 436 | 场地形状按房间取（ARC-R155）。 |
@@ -569,7 +571,7 @@
 | `StationTrialTests.cs` | 187 | 空间站装备制造中心的试验区（V0.27.6 第一百七十四节；TPL-R147 至 R150、R160、R161）： |
 | `SummonedMatchTests.cs` | 157 | 召集来的 PvE、占领局（STN-R160“人数和难度照实际进去的人算”，PVE-51“开战后不能再进”）：等的人数开局时给（Pve.Party）； |
 | `TempoTests.cs` | 136 | （没有说明） |
-| `TestLevels.cs` | 53 | 只有测试用的两张关卡：星球、壳房间各一间的最小样子。原来是旧关卡编辑器列表里的“曲面房间”“曲面方块”，旧编辑器删掉时从游戏里拿出来（STN-R156）。 |
+| `TestLevels.cs` | 55 | 只有测试用的两张关卡：星球、壳房间各一间的最小样子。原来是旧关卡编辑器列表里的“曲面房间”“曲面方块”，旧编辑器删掉时从游戏里拿出来（STN-R156）。 |
 | `TradeTests.cs` | 202 | 面对面交易（STN-R72.4“面对面交易窗口，不抽税”；先定第 6、7 条）：5 米以内才能发起、对方同意才开窗口；两边各放素材、钱、背包里的装备； |
 | `TravelTests.cs` | 126 | 空间站与产区之间坐运输船来回（V0.27.5 第十六、十七节，STN-R33 起）：游历产区时人出现在停着的运输船旁边； |
 | `TwoTapTests.cs` | 30 | 要点两下才做的按钮（ARC-R338“删除加一步确认”）：第一下不做，同一个再点一下才做；点了别的、重开列表都从头来。 |

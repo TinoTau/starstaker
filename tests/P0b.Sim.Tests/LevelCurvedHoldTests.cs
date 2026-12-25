@@ -4,12 +4,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
     public class LevelCurvedHoldTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(LevelEditor.Catalogue, c => c.Name == name); Assert.True(k >= 0, name); return k; }
         const string Planet = "planet room (radius 10)", Shell = "shell room (radius 10)";
         static readonly Vec3 Mid = new Vec3(60f, 60f, 60f);
         static LevelEditor Ball(bool shell, float r = 15f)

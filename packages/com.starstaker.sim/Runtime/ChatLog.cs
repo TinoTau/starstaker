@@ -15,6 +15,9 @@ namespace StarStaker.Sim
         public const int OwnMax = 3;     // 一个人最多加入几个自建频道（STN-R170）
         public const int TextMax = 120, NameMin = 2, NameMax = 12;   // 占位：一句话、频道名的长短
         public const string World = "world", GalaxyPrefix = "galaxy:", PartyPrefix = "party:", OwnPrefix = "own:";   // 频道的键怎么写
+        public static bool IsGalaxy(string key) { return key.StartsWith(GalaxyPrefix, StringComparison.Ordinal); }
+        public static bool IsParty(string key) { return key.StartsWith(PartyPrefix, StringComparison.Ordinal); }
+        public static bool IsOwn(string key) { return key.StartsWith(OwnPrefix, StringComparison.Ordinal); }
         public readonly List<ChatTab> Tabs = new List<ChatTab>();
         /// <summary>现在看着哪个频道。</summary>
         public string Open = "";
@@ -24,6 +27,8 @@ namespace StarStaker.Sim
 
         public ChatTab Find(string key) { return Tabs.Find(t => t.Key == key); }
         public ChatTab OpenTab { get { return Find(Open); } }
+        /// <summary>加入了几个自建频道。</summary>
+        public int OwnCount { get { int n = 0; foreach (var t in Tabs) if (IsOwn(t.Key)) n++; return n; } }
         public bool AnyUnread { get { return Tabs.Exists(t => t.Unread); } }
 
         /// <summary>换成服务器给的这几个标签（按它的次序）：还在的留着话；没了的丢掉，正看着它就回到第一个。

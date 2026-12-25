@@ -4,12 +4,12 @@ using System;
 using System.Linq;
 using Xunit;
 using Player = StarStaker.Sim.Tests.InnerTests.LocalPlayer;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
     public class LevelCurvedPlayTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(LevelEditor.Catalogue, c => c.Name == name); Assert.True(k >= 0, name); return k; }
         static readonly Vec3 Planet = new Vec3(60f, 30f, 60f), Shell = new Vec3(110f, 30f, 60f);
         const float R = 15f, Rs = 14f;
 

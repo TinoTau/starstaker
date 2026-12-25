@@ -34,7 +34,7 @@ namespace StarStaker.Telemetry
             Exec("CREATE INDEX IF NOT EXISTS records_match ON records (match_id)");
         }
 
-        void Exec(string sql) { using (var c = db.CreateCommand()) { c.CommandText = sql; c.ExecuteNonQuery(); } }
+        void Exec(string sql) { db.Run(sql); }
 
         public static string Json(Dictionary<string, object> fields)
         {

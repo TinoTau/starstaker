@@ -96,10 +96,12 @@ namespace StarStaker.P0c
         }
 
         /// <summary>进入界面里选的 PvE 测试情况（PveTestCases）：每条覆盖一个 set=。主动 PvE 和占领无主产区的那一局都带。</summary>
-        string TestCaseSets()
+        string TestCaseSets() { return SetsOf(PveTestCases.Sets[pveCase]); }
+        /// <summary>几条调参（空格隔开）写成连接地址的 set=。</summary>
+        static string SetsOf(string tuning)
         {
             string q = "";
-            foreach (string s in PveTestCases.Sets[pveCase].Split(' ')) if (s.Length > 0) q += "&set=" + System.Uri.EscapeDataString(s);
+            foreach (string s in tuning.Split(' ')) if (s.Length > 0) q += "&set=" + System.Uri.EscapeDataString(s);
             return q;
         }
 
@@ -121,11 +123,11 @@ namespace StarStaker.P0c
             if (ModeKeys[mode] == "pvp") return q + ZonePvpQuery(zone.Slot.ToString());   // 产区 PvP（测试期对面是代打，P0cApp.ZonePvp.cs）
             if (pveMode) return PveQuery(pveZone ? "&zone=" + zone.Slot : "&landform=" + LandformKeys[pveLandform] + (pveFort != null ? "&fort=" + pveFort : ""));   // 我的产区：地貌、堡垒按存着的（ARC-R316）；自己搭的堡垒（ARC-R303）不带就是内置的
             if (!pvpGrowth) return q;
-            q += "&set=" + System.Uri.EscapeDataString("Growth.Enabled=true");   // PvP 里开局内成长（副武器、套装、肉鸽、血瓶、装备界面）
+            q += SetsOf("Growth.Enabled=true");   // PvP 里开局内成长（副武器、套装、肉鸽、血瓶、装备界面）
             return q + StartLevelSets();
         }
         /// <summary>测试开关：开局就有几级肉鸽。</summary>
-        string StartLevelSets() { return pveRogue > 0 ? "&set=" + System.Uri.EscapeDataString("Growth.StartMainLevel=" + pveRogue) + "&set=" + System.Uri.EscapeDataString("Growth.StartSecLevel=" + Mathf.Min(pveRogue, 5)) : ""; }
+        string StartLevelSets() { return pveRogue > 0 ? SetsOf("Growth.StartMainLevel=" + pveRogue + " Growth.StartSecLevel=" + Mathf.Min(pveRogue, 5)) : ""; }
         /// <summary>主动 PvE 那一局的地址；where 是在哪（zone=，或者 landform= 和 fort=）。一个人直接连和召集队友用同一份。</summary>
         string PveQuery(string where) { return "?mode=pve" + where + "&civ=" + pveCiv + "&bots=" + pveMates + TestCaseSets() + StartLevelSets(); }
         /// <summary>占领这一号无主产区的那一局（STN-R51）：文明等级是星球定的，不带 civ=；进入界面里选的测试情况照带。</summary>
@@ -197,7 +199,7 @@ namespace StarStaker.P0c
             if (GUILayout.Button("JOIN  " + ModeNames[mode], GUILayout.Height(40))) // 放在玩法选择下面：选项多的时候不会被挤出屏幕
             {
                 joinMsg = "";
-                if (PveModeKey(ModeKeys[mode]) && pveZone && SummonFirst(PveQuery("&zone=" + (homeSlot.Valid ? homeSlot.ToString() : "mine")))) stationLeaveOpen = false;   // 有队友：先召集
+                if (PveModeKey(ModeKeys[mode]) && pveZone && SummonFirst(PveQuery("&zone=" + HomeZone))) stationLeaveOpen = false;   // 有队友：先召集
                 else if (ModeKeys[mode] == "squad" || ModeKeys[mode] == "dualship") StartPlayMode(ModeKeys[mode]);   // 和操作台上的“出发”同一条路（P0cApp.Consoles.cs）
                 else JoinPicked();
             }

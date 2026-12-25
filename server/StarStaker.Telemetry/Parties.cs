@@ -120,9 +120,7 @@ namespace StarStaker.Telemetry
         void WithdrawOf(int party) { WithdrawWhere(v => v.Party == party); }
         void WithdrawWhere(Func<Invite, bool> which)
         {
-            var gone = new List<string>();
-            foreach (var kv in inviteTo) if (which(kv.Value)) gone.Add(kv.Key);
-            foreach (string to in gone) { Say(to, PartyNews.Withdrawn, inviteTo[to].From); inviteTo.Remove(to); }
+            foreach (var kv in inviteTo) if (which(kv.Value)) { Say(kv.Key, PartyNews.Withdrawn, kv.Value.From); inviteTo.Remove(kv.Key); }
         }
 
         /// <summary>退队。</summary>
@@ -130,7 +128,7 @@ namespace StarStaker.Telemetry
         {
             Party p;
             if (!partyOf.TryGetValue(who, out p)) return "you are not in a party";
-            Remove(p, who); WithdrawBy(who); SayAll(p, PartyNews.Left, who);
+            Remove(p, who); SayAll(p, PartyNews.Left, who);
             Settle(p);
             return null;
         }
@@ -138,12 +136,9 @@ namespace StarStaker.Telemetry
         /// <summary>队长把 who 请出去。</summary>
         public string Kick(string leader, string who)
         {
-            Party p;
-            if (!partyOf.TryGetValue(leader, out p)) return "you are not in a party";
-            if (p.Leader != leader) return "only the party leader can remove a member";
-            if (who == leader) return "that is you: leave the party instead";
-            if (!p.Members.Contains(who)) return "that player is not in your party";
-            Remove(p, who); WithdrawBy(who); Say(who, PartyNews.Kicked, who); SayAll(p, PartyNews.Kicked, who);
+            Party p; string bad = LedBy(leader, who, "remove a member", "that is you: leave the party instead", out p);
+            if (bad != null) return bad;
+            Remove(p, who); Say(who, PartyNews.Kicked, who); SayAll(p, PartyNews.Kicked, who);
             Settle(p);
             return null;
         }
@@ -151,27 +146,36 @@ namespace StarStaker.Telemetry
         /// <summary>队长把队长交给 who。</summary>
         public string Promote(string leader, string who)
         {
-            Party p;
-            if (!partyOf.TryGetValue(leader, out p)) return "you are not in a party";
-            if (p.Leader != leader) return "only the party leader can hand over the lead";
-            if (who == leader) return "you are already the leader";
-            if (!p.Members.Contains(who)) return "that player is not in your party";
+            Party p; string bad = LedBy(leader, who, "hand over the lead", "you are already the leader", out p);
+            if (bad != null) return bad;
             p.Leader = who; SayAll(p, PartyNews.Leader, who);
             return null;
         }
 
-        void Remove(Party p, string who) { p.Members.Remove(who); partyOf.Remove(who); LeaveSummon(p, who); }
+        /// <summary>队长要对一个队员做一件事（act）：能就返回 null。self：对方是他自己时的说法。</summary>
+        string LedBy(string leader, string who, string act, string self, out Party p)
+        {
+            if (!partyOf.TryGetValue(leader, out p)) return "you are not in a party";
+            if (p.Leader != leader) return "only the party leader can " + act;
+            if (who == leader) return self;
+            return p.Members.Contains(who) ? null : "that player is not in your party";
+        }
 
-        /// <summary>有人走了以后：只剩一个人就解散（发出去的邀请一并作废）；队长走了交给最早进队的人。</summary>
+        /// <summary>who 离开这支队伍：召集不再等他，他发出去的邀请作废。</summary>
+        void Remove(Party p, string who) { p.Members.Remove(who); partyOf.Remove(who); LeaveSummon(p, who); WithdrawBy(who); }
+
+        /// <summary>队伍散了：请人进来的邀请一并作废。</summary>
+        void Disband(Party p, bool tell)
+        {
+            WithdrawOf(p.Id);
+            foreach (string m in p.Members) { partyOf.Remove(m); if (tell) Say(m, PartyNews.Disbanded, ""); }
+            p.Members.Clear();
+        }
+
+        /// <summary>有人走了以后：只剩一个人就解散；队长走了交给最早进队的人。</summary>
         void Settle(Party p)
         {
-            if (p.Members.Count <= 1)
-            {
-                WithdrawOf(p.Id);
-                foreach (string m in p.Members) { partyOf.Remove(m); Say(m, PartyNews.Disbanded, ""); }
-                p.Members.Clear();
-                return;
-            }
+            if (p.Members.Count <= 1) { Disband(p, true); return; }
             if (p.Members.Contains(p.Leader)) return;
             p.Leader = p.Members[0]; SayAll(p, PartyNews.Leader, p.Leader);
         }
@@ -179,21 +183,16 @@ namespace StarStaker.Telemetry
         /// <summary>隔一会儿叫一次：过期的邀请作废（两边都告诉）；全队都不在线满 EmptyLife 的队伍收掉。</summary>
         public void Expire(DateTime nowUtc)
         {
-            List<string> old = null;
-            foreach (var kv in inviteTo) if (!Live(kv.Value, nowUtc)) (old ?? (old = new List<string>())).Add(kv.Key);
-            if (old != null) foreach (string to in old) Withdraw(to);
-            var seen = new HashSet<Party>(); List<Party> dead = null;
+            // .NET 的字典一边数一边删是可以的
+            foreach (var kv in inviteTo) if (!Live(kv.Value, nowUtc)) Withdraw(kv.Key);
+            var seen = new HashSet<Party>();
             foreach (var p in partyOf.Values)
             {
                 if (!seen.Add(p)) continue;
                 ExpireSummon(p, nowUtc);
-                bool any = false;
-                foreach (string m in p.Members) if (online(m)) { any = true; break; }
-                if (any) p.SeenUtc = nowUtc;
-                else if (nowUtc - p.SeenUtc >= EmptyLife) (dead ?? (dead = new List<Party>())).Add(p);
+                if (p.Members.Exists(m => online(m))) p.SeenUtc = nowUtc;
+                else if (nowUtc - p.SeenUtc >= EmptyLife) Disband(p, false);
             }
-            if (dead == null) return;
-            foreach (var p in dead) { WithdrawOf(p.Id); foreach (string m in p.Members) partyOf.Remove(m); p.Members.Clear(); }
         }
 
         /// <summary>who 眼里的队伍和邀请（界面每次问的就是这个）。</summary>

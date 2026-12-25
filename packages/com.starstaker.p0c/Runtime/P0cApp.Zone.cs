@@ -56,7 +56,7 @@ namespace StarStaker.P0c
         /// <summary>改产区的请求（测试素材）：服务器回新的产区。</summary>
         void ZonePost(string path, string query) { StartCoroutine(Http("POST", path + "?" + SlotQuery(zone.Slot) + query, SetZone, why => zoneMsg = why)); }
 
-        static readonly string[] MaterialNames = MatchRuleSet.Create("pve-zone").Materials;   // 只取一次：这个面板每帧要显示十几个名字
+        static readonly string[] MaterialNames = MatchRuleSet.AllMaterials;
         /// <summary>素材的叫法，所有界面都用这一个（TPL-R19：普通、高级、稀有；首领部位材料照 TPL-R152 确认过的叫法：冠、壳、爪、胫甲、尾鳞、尾）。</summary>
         string ShortMaterial(int m)
         {
@@ -73,6 +73,8 @@ namespace StarStaker.P0c
         /// 在轨道上落到一个有主人的产区时是那一号（可能是别人的：只能游历）。
         /// </summary>
         ZoneId zoneWant = ZoneId.None, homeSlot = ZoneId.None;
+        /// <summary>连接地址里“自己的产区”怎么写：选过的那一号；没选过是 mine（服务器给最早得到的那一个）。</summary>
+        string HomeZone { get { return homeSlot.Valid ? homeSlot.ToString() : "mine"; } }
         /// <summary>自己的产区，按得到的先后（GET /colony 的顺序）。</summary>
         readonly List<ZoneId> myZones = new List<ZoneId>();
         /// <summary>局外的产区操作（取、落地、维修）指的是哪一号：planet= 和 number=；不带就是服务器说的最早的那一个。</summary>

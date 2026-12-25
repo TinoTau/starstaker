@@ -28,9 +28,7 @@ namespace StarStaker.Sim
         public EditItem Held(int piece, float x, float y, float roll) { return Held(piece, new Vec3(x, y, PlaneZ), roll, 0f); }
         /// <summary>同上，带前后位置和水平朝向（箱庭）；横版里都不起作用。</summary>
         public EditItem Held(int piece, Vec3 at, float roll, float yaw) { return HeldAt(Make(piece, at.X, at.Y, at.Z), at, roll, yaw); }
-        /// <summary>把摆好的第 id 件拿起来、手在 x、y、转成 roll 度：会摆成什么样。原来那件还在原处，Put 以后才挪；不拿自己对齐自己。</summary>
-        public EditItem Held(int id, float x, float y, float roll, bool standing) { return HeldAgain(id, new Vec3(x, y, PlaneZ), roll, 0f); }
-        /// <summary>同上，带前后位置和水平朝向（从 YawOf 算起）。</summary>
+        /// <summary>把摆好的第 id 件拿起来、手在 at、转成 roll、yaw 度（从 YawOf 算起；横版里 at.Z、yaw 不起作用）：会摆成什么样。原来那件还在原处，Put 以后才挪；不拿自己对齐自己。</summary>
         public EditItem HeldAgain(int id, Vec3 at, float roll, float yaw) { var it = Find(id); return it == null ? null : HeldAt(it.Copy(), at, roll, yaw); }
         EditItem HeldAt(EditItem it, Vec3 at, float roll, float yaw)
         {

@@ -59,19 +59,14 @@ namespace StarStaker.Telemetry
         /// <summary>隔一会儿叫一次：很久没来问的不算在线了；不在线满 OfflineGrace 的算下线；收着的提示过期的、主人已经下线的丢掉。</summary>
         public void Sweep(DateTime nowUtc)
         {
-            List<string> gone = null;
-            foreach (var kv in away) if (nowUtc - kv.Value.At > AwayGrace) (gone ?? (gone = new List<string>())).Add(kv.Key);
-            if (gone != null) foreach (string who in gone) { away.Remove(who); if (!connected.Contains(who)) left[who] = nowUtc; }
-            gone = null;
-            foreach (var kv in left) if (nowUtc - kv.Value >= OfflineGrace) (gone ?? (gone = new List<string>())).Add(kv.Key);
-            if (gone != null) foreach (string who in gone) { left.Remove(who); changes.Add(new KeyValuePair<string, bool>(who, false)); }
-            gone = null;
+            // .NET 的字典一边数一边删是可以的
+            foreach (var kv in away) if (nowUtc - kv.Value.At > AwayGrace) { away.Remove(kv.Key); if (!connected.Contains(kv.Key)) left[kv.Key] = nowUtc; }
+            foreach (var kv in left) if (nowUtc - kv.Value >= OfflineGrace) { left.Remove(kv.Key); changes.Add(new KeyValuePair<string, bool>(kv.Key, false)); }
             foreach (var kv in held)
             {
                 kv.Value.RemoveAll(h => nowUtc - h.At >= HeldLife);
-                if (kv.Value.Count == 0 || !Reachable(kv.Key)) (gone ?? (gone = new List<string>())).Add(kv.Key);
+                if (kv.Value.Count == 0 || !Reachable(kv.Key)) held.Remove(kv.Key);
             }
-            if (gone != null) foreach (string who in gone) held.Remove(who);
         }
 
         /// <summary>替一个没连着对局的人收一条提示。他收不到（已经下线）就不收，返回 false。</summary>

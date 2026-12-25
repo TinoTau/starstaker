@@ -72,6 +72,9 @@ static partial class Program
         return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object && doc.RootElement.TryGetProperty(key, out v) && v.ValueKind == System.Text.Json.JsonValueKind.True;
     }
     static string Json(string s) { return System.Text.Json.JsonSerializer.Serialize(s); }
+    /// <summary>一份回话写成 JSON：照匿名类型的字段名和次序；null 的字段不写。</summary>
+    static string JsonOf(object reply) { return System.Text.Json.JsonSerializer.Serialize(reply, jsonReply); }
+    static readonly System.Text.Json.JsonSerializerOptions jsonReply = new System.Text.Json.JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
     static string AccountJson(AccountInfo me, string token)
     {
         return "{" + (token != null ? "\"token\":" + Json(token) + "," : "") + "\"account\":" + me.Id + ",\"nickname\":" + Json(me.Nickname) + ",\"login\":" + Json(me.Login) + ",\"password\":" + (me.HasPassword ? "true" : "false") + "}";
@@ -89,12 +92,24 @@ static partial class Program
 
     static async Task Fail(HttpContext ctx, int status, string why) { ctx.Response.StatusCode = status; await ctx.Response.WriteAsync("{\"error\":" + Json(why) + "}"); }
 
+    /// <summary>这个请求是哪个账号的；没登录、登录过期是 null。</summary>
+    static AccountInfo AccountOf(HttpContext ctx, DateTime now) { string token = TokenOf(ctx); return token != null ? accounts.Lookup(token, now) : null; }
+    /// <summary>队伍、聊天、好友的接口开头都是它：得登录了；named：还得起过昵称。不行的已经回了原因，返回 null。</summary>
+    static async Task<AccountInfo> SignedIn(HttpContext ctx, DateTime now, bool named)
+    {
+        ctx.Response.ContentType = "application/json";
+        AccountInfo me = AccountOf(ctx, now);
+        if (me == null) { await Fail(ctx, 401, "log in first"); return null; }
+        if (named && me.Nickname == null) { await Fail(ctx, 400, "pick a nickname first"); return null; }
+        return me;
+    }
+
     static async Task AccountApi(HttpContext ctx, string path)
     {
         ctx.Response.ContentType = "application/json";
         var now = DateTime.UtcNow;
         string token = TokenOf(ctx);
-        AccountInfo me = token != null ? accounts.Lookup(token, now) : null;
+        AccountInfo me = AccountOf(ctx, now);
         if (path == "/account/me" && ctx.Request.Method == "GET")
         {
             if (me == null) { await Fail(ctx, 401, "not logged in"); return; }

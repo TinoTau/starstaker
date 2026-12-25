@@ -3,12 +3,12 @@
 using System;
 using System.Linq;
 using Xunit;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
     public class LevelBoxHoldTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(LevelEditor.Catalogue, c => c.Name == name); Assert.True(k >= 0, name); return k; }
         static LevelEditor Box() { return new LevelEditor { Name = "box", Side = false }; }
         static void Near(Vec3 want, Vec3 got) { Assert.Equal(want.X, got.X, 3); Assert.Equal(want.Y, got.Y, 3); Assert.Equal(want.Z, got.Z, 3); }
         static readonly Vec3 Down = new Vec3(0f, -1f, 0f);

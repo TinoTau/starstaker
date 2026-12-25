@@ -5,6 +5,7 @@ using System.Linq;
 using P0b.Sim.Tests;
 using StarStaker.Sim.Net;
 using Xunit;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
@@ -60,9 +61,9 @@ namespace StarStaker.Sim.Tests
         /// <summary>一条 16 米的平路，从左走到右就通关。</summary>
         static LevelBlueprint Path(string name)
         {
-            var ed = new LevelEditor { Name = name }; Func<string, int> piece = n => Array.FindIndex(LevelEditor.Catalogue, c => c.Name == n);
-            foreach (float x in new[] { 4f, 12f }) ed.Place(piece("floor 8x2"), x, 3f);
-            ed.Place(piece("START"), 3f, 4.9f); ed.Place(piece("GOAL"), 13f, 4.9f); Assert.Empty(ed.Problems());
+            var ed = new LevelEditor { Name = name };
+            foreach (float x in new[] { 4f, 12f }) ed.Place(Piece("floor 8x2"), x, 3f);
+            ed.Place(Piece("START"), 3f, 4.9f); ed.Place(Piece("GOAL"), 13f, 4.9f); Assert.Empty(ed.Problems());
             return ed.ToBlueprint();
         }
 

@@ -129,7 +129,7 @@ namespace StarStaker.P0c
             foreach (var m in partyNow.members)
             {
                 var r = new Rect(PartyX, y, PartyW, step - 4f); y += step;
-                bool self = PartyRules.Same(m.nickname, me.nickname);
+                bool self = IsMe(m.nickname);
                 string where = self ? T("you", "你") : WhereText(m.online, m.where), name = m.nickname;
                 HitButton(frameHits, r, "", !m.online ? ClayOff : partyMenu != null && PartyRules.Same(partyMenu, name) ? ClayAmber : PartyTint, () => OpenPartyMenu(name, new Vector2(r.xMax + 6f, r.y)));
                 var old = GUI.color; if (!m.online) GUI.color = new Color(1f, 1f, 1f, 0.5f);   // 掉线的变灰，留在队里
@@ -205,18 +205,31 @@ namespace StarStaker.P0c
             }
         }
 
-        /// <summary>邀请弹窗：屏幕中间偏上（不盖住自己的人），写还剩几秒。</summary>
-        void InvitePopup(float w, float h)
+        const float PopupRow = 24f;
+        /// <summary>
+        /// 邀请、召集的弹窗，屏幕中间偏上（不盖住自己的人）。lines 一行一句，头一行是标题；下面依次是还剩几秒（到 until）、留给 rows 行的地方（从 at 画起，一行 PopupRow 高）、点了没成的原因（inviteMsg）、两个键（left、right）。
+        /// </summary>
+        void Popup(float w, float h, float until, int rows, out Rect at, out Rect left, out Rect right, params string[] lines)
         {
-            float tall = inviteMsg.Length > 0 ? 134f : 112f;
+            bool said = inviteMsg.Length > 0;
+            float tall = 90f + lines.Length * 22f + rows * PopupRow + (said ? 22f : 0f);
             var box = new Rect(w * 0.5f - 190f, Mathf.Max(60f, h * 0.5f - 50f - tall), 380f, tall);
             PartyArea(box, Color.white);
-            FitLabel(new Rect(box.x + 10f, box.y + 8f, box.width - 20f, 24f), partyNow.inviteFrom + T(" invites you to a party", " 邀请你加入队伍"), inkCentre);
-            GUI.Label(new Rect(box.x + 10f, box.y + 32f, box.width - 20f, 22f), T("", "还剩 ") + Mathf.CeilToInt(inviteUntil - Time.unscaledTime) + T(" s left", " 秒"), inkCentre);
-            float y = box.y + 62f;
-            if (inviteMsg.Length > 0) { FitLabel(new Rect(box.x + 10f, box.y + 54f, box.width - 20f, 22f), inviteMsg, inkCentre); y += 22f; }
-            PartyButton(new Rect(box.x + 16f, y, 168f, 40f), T("ACCEPT", "接受"), partyBusy ? ClayOff : ClayGo, () => PartyPost("accept", null));
-            PartyButton(new Rect(box.xMax - 184f, y, 168f, 40f), T("DECLINE", "拒绝"), partyBusy ? ClayOff : ClayWarn, () => PartyPost("decline", null));
+            var line = new Rect(box.x + 10f, box.y + 10f, box.width - 20f, 22f);
+            foreach (string text in lines) { FitLabel(line, text, inkCentre); line.y += 22f; }
+            GUI.Label(line, T("", "还剩 ") + Mathf.Max(0, Mathf.CeilToInt(until - Time.unscaledTime)) + T(" s left", " 秒"), inkCentre); line.y += 22f;
+            at = new Rect(line.x, line.y + 4f, line.width, 22f); line.y += rows * PopupRow;
+            if (said) { FitLabel(line, inviteMsg, inkCentre); line.y += 22f; }
+            left = new Rect(box.x + 16f, line.y + 8f, 168f, 40f); right = new Rect(box.xMax - 184f, left.y, 168f, 40f);
+        }
+        /// <summary>弹窗上的一个键：发一个队伍的操作；上一下还没回来时是灰的。</summary>
+        void PostButton(Rect r, string label, Color tint, string action) { PartyButton(r, label, partyBusy ? ClayOff : tint, () => PartyPost(action, null)); }
+
+        void InvitePopup(float w, float h)
+        {
+            Rect at, left, right;
+            Popup(w, h, inviteUntil, 0, out at, out left, out right, partyNow.inviteFrom + T(" invites you to a party", " 邀请你加入队伍"));
+            PostButton(left, T("ACCEPT", "接受"), ClayGo, "accept"); PostButton(right, T("DECLINE", "拒绝"), ClayWarn, "decline");
         }
     }
 }

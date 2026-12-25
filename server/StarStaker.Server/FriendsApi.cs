@@ -9,7 +9,6 @@
 //   换房间时连接会断一下再连：不在线以后 Presence.OfflineGrace 内又在线的不算下线、也不算上线。
 using System;
 using System.Collections.Generic;
-using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using StarStaker.Sim;
@@ -77,37 +76,25 @@ static partial class Program
         return best != null && estates.ZonesOf(identity).Exists(z => z.Slot.ToString() == best) ? best : null;
     }
 
-    static string JsonList(List<string> names)
-    {
-        var sb = new StringBuilder("[");
-        for (int i = 0; i < names.Count; i++) sb.Append(i > 0 ? "," : "").Append(Json(names[i]));
-        return sb.Append(']').ToString();
-    }
-
     static async Task FriendsApi(HttpContext ctx, string path)
     {
-        ctx.Response.ContentType = "application/json";
         var now = DateTime.UtcNow;
-        string token = TokenOf(ctx);
-        AccountInfo me = token != null ? accounts.Lookup(token, now) : null;
-        if (me == null) { await Fail(ctx, 401, "log in first"); return; }
+        AccountInfo me = await SignedIn(ctx, now, false);
+        if (me == null) return;
         if (path == "/friends" && ctx.Request.Method == "GET")
         {
             FriendList list = accounts.Friends(me.Id, now);
-            var sb = new StringBuilder("{\"friends\":[");
-            for (int i = 0; i < list.Friends.Count; i++)
+            var rows = new List<object>();
+            foreach (var f in list.Friends)
             {
-                var f = list.Friends[i];
                 string where; lock (gate) where = WhereIs(f.Identity);
-                string best = OwnedBest(f.Id, f.Identity);
-                sb.Append(i > 0 ? "," : "").Append("{\"nickname\":").Append(Json(f.Nickname)).Append(",\"note\":").Append(Json(f.Note))
-                  .Append(",\"online\":").Append(where != null ? "true" : "false").Append(",\"where\":").Append(Json(where ?? ""))
-                  .Append(",\"zone\":").Append(Json(best ?? "")).Append('}');
+                rows.Add(new { nickname = f.Nickname, note = f.Note, online = where != null, where = where ?? "", zone = OwnedBest(f.Id, f.Identity) ?? "" });
             }
-            var mine = new List<string>(); foreach (var z in estates.ZonesOf(me.Identity)) mine.Add(z.Slot.ToString());
-            sb.Append("],\"mine\":").Append(JsonList(mine)).Append(",\"best\":").Append(Json(OwnedBest(me.Id, me.Identity) ?? ""));
-            sb.Append(",\"incoming\":").Append(JsonList(list.Incoming)).Append(",\"outgoing\":").Append(JsonList(list.Outgoing)).Append(",\"blocked\":").Append(JsonList(list.Blocked)).Append('}');
-            await ctx.Response.WriteAsync(sb.ToString());
+            await ctx.Response.WriteAsync(JsonOf(new
+            {
+                friends = rows, mine = estates.ZonesOf(me.Identity).ConvertAll(z => z.Slot.ToString()), best = OwnedBest(me.Id, me.Identity) ?? "",
+                incoming = list.Incoming, outgoing = list.Outgoing, blocked = list.Blocked,
+            }));
             return;
         }
         if (ctx.Request.Method != "POST") { await Fail(ctx, 405, "GET /friends, or POST /friends/request, accept, decline, cancel, remove, note, block, unblock, best-zone"); return; }

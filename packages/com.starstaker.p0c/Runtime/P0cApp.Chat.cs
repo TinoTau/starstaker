@@ -17,9 +17,9 @@ namespace StarStaker.P0c
         [Serializable] sealed class ChatDone { public string channel = ""; }
 
         readonly ChatLog chatLog = new ChatLog();
-        float chatNextAt; bool chatLoading, chatAgain, chatBusy;   // chatAgain：正在取的时候又该取了；chatBusy：说的话、进出频道还没回来
-        string chatAt, chatOpenNext;                               // chatOpenNext：刚加入的频道，标签一到就打开它
-        ClientCore chatCore;                                       // 上一次取的时候连着的那一局
+        readonly Poll chatPoll = new Poll();   // P0cApp.Http.cs
+        bool chatBusy;                         // 说的话、进出频道还没回来
+        string chatOpenNext;                   // 刚加入的频道，标签一到就打开它
 
         /// <summary>每帧一次（Update 开头，在宇宙里、休闲街里也走）：收下推来的话，到时候了就取一次。</summary>
         void ChatStep()
@@ -32,30 +32,15 @@ namespace StarStaker.P0c
                 core.Chats.Clear();
                 if (lost) LoadChat();   // 没见过的频道（刚进队）：重取标签
             }
-            string at = AwayAt;
-            if (at != chatAt) { chatAt = at; chatNextAt = 0f; }
-            if (at == null)
-            {
-                if (phase != Phase.Playing) return;
-                if (!ReferenceEquals(core, chatCore)) { chatCore = core; chatNextAt = 0f; }
-            }
-            if (Time.unscaledTime >= chatNextAt) LoadChat();
+            if (PollDue(chatPoll)) LoadChat();
         }
 
         void LoadChat()
         {
             if (me == null) return;
-            if (chatLoading) { chatAgain = true; return; }
-            chatLoading = true; chatAgain = false;
-            chatNextAt = AwayAt != null ? Time.unscaledTime + AwayEverySec : float.PositiveInfinity;   // 连着对局：等推来的
-            long who = me.account, after = chatLog.Fetched;
-            StartCoroutine(Http("GET", "/chat?after=" + after, text =>
-            {
-                chatLoading = false;
-                if (me == null || me.account != who) return;   // 等回答的时候换了号
-                TakeChat(JsonUtility.FromJson<ChatReply>(text) ?? new ChatReply(), after > 0);
-                if (chatAgain) LoadChat();
-            }, why => { chatLoading = false; chatNextAt = Time.unscaledTime + AwayEverySec; }));
+            if (chatPoll.Loading) { chatPoll.Again = true; return; }
+            long after = chatLog.Fetched;
+            PollLoad(chatPoll, "/chat?after=" + after, AwayAt != null ? AwayEverySec : float.PositiveInfinity /* 连着对局：等推来的 */, text => TakeChat(JsonUtility.FromJson<ChatReply>(text) ?? new ChatReply(), after > 0), LoadChat);
         }
 
         void TakeChat(ChatReply r, bool fresh)
@@ -69,14 +54,14 @@ namespace StarStaker.P0c
                 if (!added && l.id > chatLog.Fetched) chatLog.Fetched = l.id;
             }
             if (chatOpenNext != null && chatLog.Find(chatOpenNext) != null) { ChatShow(chatOpenNext); chatOpenNext = null; }
-            if (added) chatAgain = true;   // 多了个频道：从头再取一遍，拿到它以前的话
+            if (added) chatPoll.Again = true;   // 多了个频道：从头再取一遍，拿到它以前的话
         }
 
         /// <summary>队伍变了（P0cApp.Party.cs 取到新的队伍）：有没有“小队”这个标签和有没有队伍对不上，就重取。</summary>
-        void ChatAfterParty() { if (chatLog.Tabs.Count > 0 && (partyNames.Count > 0) != chatLog.Tabs.Exists(t => t.Key.StartsWith(ChatLog.PartyPrefix, StringComparison.Ordinal))) LoadChat(); }
+        void ChatAfterParty() { if (chatLog.Tabs.Count > 0 && (partyNames.Count > 0) != chatLog.Tabs.Exists(t => ChatLog.IsParty(t.Key))) LoadChat(); }
 
         /// <summary>换号、退出登录：不留上一个号的话。</summary>
-        void ForgetChat() { chatLog.Clear(); chatNextAt = 0f; chatText = chatName = chatSaid = ""; chatAsk = false; chatBack = 0; chatOpenNext = null; chatCard = null; chatPickNames.Clear(); chatPickItems.Clear(); }
+        void ForgetChat() { chatLog.Clear(); chatPoll.NextAt = 0f; chatText = chatName = chatSaid = ""; chatAsk = false; chatBack = 0; chatOpenNext = null; chatCard = null; chatPickNames.Clear(); chatPickItems.Clear(); }
 
         void ChatPost(string action, string body, Action<string> done)
         {

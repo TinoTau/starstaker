@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using StarStaker.Sim;
 using Xunit;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
@@ -162,12 +163,6 @@ namespace StarStaker.Sim.Tests
         }
 
         // ------------------------------------------------------------------ 编辑器的 3D 一面（ARC-R125、R132）
-
-        static int Piece(string name)
-        {
-            for (int c = 0; c < LevelEditor.Catalogue.Length; c++) if (LevelEditor.Catalogue[c].Name == name) return c;
-            throw new ArgumentException("no piece named " + name);
-        }
 
         // 箱庭测试关能在编辑器里打开，再写出来一字不差
         [Fact]

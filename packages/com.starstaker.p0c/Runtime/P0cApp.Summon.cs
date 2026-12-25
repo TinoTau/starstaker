@@ -5,6 +5,7 @@
 //   答了“去”的人在哪都收得到：对局里推提示，宇宙里、休闲街、本机玩关卡从隔几秒的 GET /party 里来。
 //   屏幕中间的弹窗（SummonPopup）、对局里“等队友到齐”（SummonWaiting）、队伍框上的护盾条（TeammateShield）也在这里。
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using StarStaker.Sim;
 using StarStaker.Sim.Net;
@@ -27,14 +28,14 @@ namespace StarStaker.P0c
         /// <summary>这一局是队友开的：他的昵称；自己开的、不是召集来的是空的。</summary>
         string OpenedBy { get { return lastQuery == SummonedQuery ? summonBy : ""; } }
         bool Summoning { get { return partyNow.summon.id > 0 && !partyNow.summon.departed && Time.unscaledTime < summonUntil + 3f; } }
-        bool SummonIsMine { get { return me != null && PartyRules.Same(partyNow.summon.by, me.nickname); } }
-        int MySummonAnswer { get { foreach (var a in partyNow.summon.answers) if (PartyRules.Same(a.nickname, me.nickname)) return a.answer; return 0; } }
+        bool SummonIsMine { get { return IsMe(partyNow.summon.by); } }
+        int MySummonAnswer { get { foreach (var a in partyNow.summon.answers) if (IsMe(a.nickname)) return a.answer; return 0; } }
 
         /// <summary>开一局之前问一次：有队友就先召集、返回 true（调用的人到此为止，还留在原地）；一个人返回 false，照常走。query 是要连的那一局；坐船来打的 PvP 带上 pvpMode（玩法的词）、side，不是队长的开不了，说原因。</summary>
         bool SummonFirst(string query, string pvpMode = null, string side = "")
         {
             if (partyNames.Count < 2) return false;
-            if (pvpMode != null && !PartyRules.Same(partyNow.leader, me.nickname) && PartyRules.OnlyLeaderOpens(pvpMode, side)) { SummonSay(T("in a party only the leader opens this match: ask ", "有队伍时这种对局只有队长能开：请队长开（") + partyNow.leader + T("", "）")); return true; }
+            if (pvpMode != null && !IsMe(partyNow.leader) && PartyRules.OnlyLeaderOpens(pvpMode, side)) { SummonSay(T("in a party only the leader opens this match: ask ", "有队伍时这种对局只有队长能开：请队长开（") + partyNow.leader + T("", "）")); return true; }
             if (partyNow.summon.id > 0) { SummonSay(T("your party is already being summoned", "队里正在召集：等这一次完了再开")); return true; }
             PartyPost("summon", null, "", "{\"query\":" + J(query) + "}");
             return true;
@@ -50,10 +51,10 @@ namespace StarStaker.P0c
             if (s == null) s = partyNow.summon = new SummonReply();
             if (s.id == 0) { summonSeen = summonDone = 0; return; }
             summonUntil = Time.unscaledTime + s.left;
-            partyNextAt = Mathf.Min(partyNextAt, Time.unscaledTime + SummonEverySec);
+            partyPoll.NextAt = Mathf.Min(partyPoll.NextAt, Time.unscaledTime + SummonEverySec);
             if (s.id == summonSeen) return;
             summonSeen = s.id; inviteMsg = "";
-            if (InSpace) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }   // 手动飞的时候鼠标锁着：放开，才点得到按钮
+            FreeMouse();
         }
 
         /// <summary>每帧（PartyStep）：出发了就走。正在去别处的路上（取产区、连接、过场）先等它停下来。</summary>
@@ -73,9 +74,8 @@ namespace StarStaker.P0c
         /// <summary>出发时没答“去”的人写成一句；都去的是空的。</summary>
         string SummonAbsent(SummonReply s)
         {
-            string who = "";
-            foreach (var a in s.answers) if (a.answer != 1) who += (who.Length > 0 ? T(", ", "、") : "") + a.nickname;
-            return who.Length > 0 ? T("not coming this time: ", "这次没一起来：") + who : "";
+            var who = new List<string>(); foreach (var a in s.answers) if (a.answer != 1) who.Add(a.nickname);
+            return who.Count > 0 ? T("not coming this time: ", "这次没一起来：") + string.Join(T(", ", "、"), who) : "";
         }
 
         /// <summary>照召集去挑战关卡：一起的进服务器的房间（关卡的内容随握手发来）；没人一起去的，自己在本机玩。</summary>
@@ -154,7 +154,7 @@ namespace StarStaker.P0c
         /// <summary>召集的提示写成一句话（ServerNotice 分过来的）。是召集的返回 true。</summary>
         bool SummonNotice(byte kind, string about)
         {
-            bool self = me != null && PartyRules.Same(me.nickname, about);
+            bool self = IsMe(about);
             switch (kind)
             {
                 case Proto.NoticeSummoned: return true;   // 有弹窗，消息栏不写
@@ -186,31 +186,21 @@ namespace StarStaker.P0c
         {
             var s = partyNow.summon; bool mine = SummonIsMine; int answer = mine ? 0 : MySummonAnswer;
             if (!mine && answer == 2) return;   // 答了不去：收起来
-            int rows = mine ? s.answers.Length : 0; bool said = inviteMsg.Length > 0;
-            float tall = 138f + rows * 24f + (said ? 22f : 0f);
-            var box = new Rect(w * 0.5f - 190f, Mathf.Max(60f, h * 0.5f - 50f - tall), 380f, tall);
-            PartyArea(box, Color.white);
-            FitLabel(new Rect(box.x + 10f, box.y + 8f, box.width - 20f, 24f), mine ? T("waiting for your party", "召集队友，等答复") : answer == 1 ? T("you are going: waiting for ", "你答应了，等出发：") + s.by : s.by + T(" summons you", " 召集你"), inkCentre);
-            FitLabel(new Rect(box.x + 10f, box.y + 32f, box.width - 20f, 22f), SummonWhere(), inkCentre);
-            GUI.Label(new Rect(box.x + 10f, box.y + 54f, box.width - 20f, 22f), T("", "还剩 ") + Mathf.Max(0, Mathf.CeilToInt(summonUntil - Time.unscaledTime)) + T(" s left", " 秒"), inkCentre);
-            float y = box.y + 80f;
-            for (int i = 0; i < rows; i++, y += 24f)
-            {
-                var a = s.answers[i];
-                FitLabel(new Rect(box.x + 24f, y, 220f, 22f), a.nickname, inkBold);
-                GUI.Label(new Rect(box.xMax - 124f, y, 100f, 22f), a.answer == 1 ? T("going", "去") : a.answer == 2 ? T("not going", "不去") : T("...", "还没答"), inkCentre);
-            }
-            if (said) { FitLabel(new Rect(box.x + 10f, y - 4f, box.width - 20f, 22f), inviteMsg, inkCentre); y += 22f; }
-            Rect left = new Rect(box.x + 16f, y + 4f, 168f, 40f), right = new Rect(box.xMax - 184f, y + 4f, 168f, 40f);
-            Color go = partyBusy ? ClayOff : ClayGo, no = partyBusy ? ClayOff : ClayWarn;
+            Rect at, left, right;
+            Popup(w, h, summonUntil, mine ? s.answers.Length : 0, out at, out left, out right, mine ? T("waiting for your party", "召集队友，等答复") : answer == 1 ? T("you are going: waiting for ", "你答应了，等出发：") + s.by : s.by + T(" summons you", " 召集你"), SummonWhere());
             if (mine)
             {
-                PartyButton(left, T("LEAVE NOW", "出发"), go, () => PartyPost("depart", null));
-                PartyButton(right, T("CALL OFF", "取消"), no, () => PartyPost("unsummon", null));
+                foreach (var a in s.answers)
+                {
+                    FitLabel(new Rect(at.x + 14f, at.y, 220f, 22f), a.nickname, inkBold);
+                    GUI.Label(new Rect(at.xMax - 114f, at.y, 100f, 22f), a.answer == 1 ? T("going", "去") : a.answer == 2 ? T("not going", "不去") : T("...", "还没答"), inkCentre);
+                    at.y += PopupRow;
+                }
+                PostButton(left, T("LEAVE NOW", "出发"), ClayGo, "depart"); PostButton(right, T("CALL OFF", "取消"), ClayWarn, "unsummon");
                 return;
             }
-            if (answer != 1) PartyButton(left, T("GO", "去"), go, () => PartyPost("go", null));
-            PartyButton(answer == 1 ? new Rect(box.x + 106f, left.y, 168f, 40f) : right, answer == 1 ? T("NOT GOING AFTER ALL", "不去了") : T("STAY", "不去"), no, () => PartyPost("stay", null));
+            if (answer != 1) { PostButton(left, T("GO", "去"), ClayGo, "go"); PostButton(right, T("STAY", "不去"), ClayWarn, "stay"); }
+            else PostButton(new Rect((left.x + right.x) * 0.5f, left.y, left.width, left.height), T("NOT GOING AFTER ALL", "不去了"), ClayWarn, "stay");
         }
 
         /// <summary>对局里、还没开战：等队友到齐（几个到了、一共几个）。</summary>
@@ -226,7 +216,7 @@ namespace StarStaker.P0c
         float TeammateShield(string nickname)
         {
             if (InSpace || InLeisure || InStation || phase != Phase.Playing || core.Rules == null || core.Entity < 0) return -1f;
-            if (PartyRules.Same(nickname, me.nickname)) return core.Alive ? Mathf.Clamp01(core.Shield / Mathf.Max(1f, core.OwnMaxShield)) : 0f;
+            if (IsMe(nickname)) return core.Alive ? Mathf.Clamp01(core.Shield / Mathf.Max(1f, core.OwnMaxShield)) : 0f;
             foreach (var kv in core.Names)
             {
                 RemoteEntity e;

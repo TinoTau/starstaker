@@ -166,9 +166,7 @@ namespace StarStaker.Sim
         public void StartWithThosePresent()
         {
             if (Phase != PvePhase.None || !Rules.Pve.Active || Rules.Pve.Pvp) return;
-            int present = 0;
-            for (int q = 0; q < SlotEntity.Length; q++) if (E[SlotEntity[q]].Deployed) present++;
-            PartySize = Math.Max(1, Math.Min(PartySize, present));
+            PartySize = Math.Max(1, Math.Min(PartySize, PlayersPresent()));
         }
 
         // ------------------------------------------------------------------ 对局的节奏（PVE-01）
@@ -178,9 +176,7 @@ namespace StarStaker.Sim
             if (Phase == PvePhase.None)
             {
                 // 小队全员入场时开战（PVE-63）；人没到齐时钟不走
-                int present = 0;
-                for (int q = 0; q < SlotEntity.Length; q++) if (E[SlotEntity[q]].Deployed) present++;
-                if (p.Pvp ? !BothSidesReady() : present < PartySize) return;   // 产区 PvP：双方各到齐 Party 个人（人数一样，TPL-R80）
+                if (p.Pvp ? !BothSidesReady() : PlayersPresent() < PartySize) return;   // 产区 PvP：双方各到齐 Party 个人（人数一样，TPL-R80）
                 Phase = PvePhase.Swarm;
                 nextEliteTick = Ticks(p.EliteEverySec); nextAnimalTick = Ticks(p.Animals.FirstSec); nextHurricaneTick = Ticks(p.HurricaneEverySec);
                 for (int f = 0; f < Pods.Length; f++) Pods[f].NextProduceTick = Tick + Ticks(Rules.Pods.ProduceEverySec); // 车间从对局开始时开工

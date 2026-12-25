@@ -122,6 +122,13 @@ namespace StarStaker.Sim
             new EditPiece { Name = "planet room (radius 10)", Kind = EditKind.Room, HalfX = 10f, HalfY = 10f, Floor = RoomFloor.Planet },   // 半径占位；摆上以后能改
             new EditPiece { Name = "shell room (radius 10)", Kind = EditKind.Room, HalfX = 10f, HalfY = 10f, Floor = RoomFloor.Shell },
         };
+        /// <summary>目录里叫 name 的是第几件（内置的关卡、测试按名字摆东西）；没有就报错。</summary>
+        public static int PieceNamed(string name)
+        {
+            int k = Array.FindIndex(Catalogue, c => c.Name == name);
+            if (k < 0) throw new InvalidOperationException("no editor piece named " + name);
+            return k;
+        }
 
         public string Name = "my-level";   // 蓝图的名字不能有空格
         public float Size = 64f, PlaneZ = 32f, FailBelowY = 0.5f;

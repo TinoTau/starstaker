@@ -6,12 +6,12 @@ using StarStaker.Sim.Net;
 using Xunit;
 using NetT = P0b.Sim.Tests.FortBuildNetTests;
 using At = StarStaker.Sim.Tests.AssemblyTests;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
     public class AssemblyLevelTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(LevelEditor.Catalogue, c => c.Name == name); Assert.True(k >= 0, name); return k; }
 
         /// <summary>搭了一半的：一块地、一块板连着一扇门，没有起点、终点；名字里有空格。</summary>
         static LevelEditor Half()

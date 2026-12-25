@@ -65,9 +65,9 @@ namespace StarStaker.P0c
             bool said = core.TradeNote.Length > 0 && Time.unscaledTime < tradeNoteUntil;
             if (core.TradeState == Proto.TradeNone)
             {
-                if (said) { var note = new Rect(16f, (ChatShown ? Mathf.Min(h - 266f, chatRect.y - 46f) : h - 266f) - 40f, 420f, 34f); Panel(note); GUI.Label(new Rect(note.x + 8f, note.y + 6f, note.width - 16f, 22f), T("trade: ", "交易：") + TradeSaid(core.TradeNote), ink); }
-                if (InStationCage || Assembling) return;
-                float ty = ChatShown ? Mathf.Min(h - 266f, chatRect.y - 46f) : h - 266f;   // 窗口窄时聊天框往上挪了：按钮放到它上面   // 在拼装台上拼着：那个位置是拼装的按钮
+                float ty = ChatShown ? Mathf.Min(h - 266f, chatRect.y - 46f) : h - 266f;   // 窗口窄时聊天框往上挪了：按钮放到它上面
+                if (said) { var note = new Rect(16f, ty - 40f, 420f, 34f); Panel(note); GUI.Label(new Rect(note.x + 8f, note.y + 6f, note.width - 16f, 22f), T("trade: ", "交易：") + TradeSaid(core.TradeNote), ink); }
+                if (InStationCage || Assembling) return;   // 在拼装台上拼着：那个位置是拼装的按钮
                 int near = TradeNearest();
                 if (near >= 0 && ClayButton(new Rect(16f, ty, 220f, 40f), T("TRADE with ", "和 ") + TradeName(near) + T("", " 交易"), ClayCool)) NetSend(tradeBuf, core.WriteTradeAsk(tradeBuf, near));
                 return;

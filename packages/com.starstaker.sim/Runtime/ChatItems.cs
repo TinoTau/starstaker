@@ -17,6 +17,8 @@ namespace StarStaker.Sim
         public static string OfMaterial(string name) { return MaterialPrefix + name; }
         /// <summary>这一件是素材就返回素材名；是装备返回 null。</summary>
         public static string MaterialOf(string item) { return item.StartsWith(MaterialPrefix, StringComparison.Ordinal) ? item.Substring(MaterialPrefix.Length) : null; }
+        /// <summary>有没有这种素材（仓库里的，加上远征、团本材料）。</summary>
+        public static bool IsMaterial(string name) { return Array.IndexOf(MatchRuleSet.AllMaterials, name) >= 0 || name == GearForge.ExpeditionItem || name == GearForge.RaidItem; }
         public static int Marks(string text) { int n = 0; foreach (char ch in text) if (ch == Mark) n++; return n; }
 
         /// <summary>输入框里的字换成要发的：names[k]（带方括号）是 items[k] 在输入框里的写法。放进 used 的是真用上了的那几件，次序和记号一样。</summary>

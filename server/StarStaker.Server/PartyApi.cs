@@ -10,8 +10,7 @@
 //   队伍只记在内存里：服务器重启就散。
 using System;
 using System.Collections.Generic;
-using System.Globalization;
-using System.Text;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
@@ -22,8 +21,23 @@ static partial class Program
 {
     static Parties parties; static Timer lobbyTimer;
     const double LobbyEverySec = 1;
-    /// <summary>不用写对方是谁的操作。</summary>
-    static readonly string[] PartyPlain = { "/party/accept", "/party/decline", "/party/leave", "/party/summon", "/party/go", "/party/stay", "/party/depart", "/party/unsummon" };
+
+    /// <summary>一个操作：Named 要写对方是谁（nickname）；Summons 是召集的，另算次数（刚组好队就开局，别因为邀请用完了次数答不了）；Do(我, 对方, 正文, 此刻) 返回不成的原因，拿着 gate 调。</summary>
+    sealed class PartyAction { public bool Named, Summons; public Func<string, string, System.Text.Json.JsonDocument, DateTime, string> Do; }
+    static readonly Dictionary<string, PartyAction> partyActions = new Dictionary<string, PartyAction>
+    {
+        { "/party/invite", new PartyAction { Named = true, Do = (me, them, doc, now) => parties.InvitePlayer(me, them, now) } },
+        { "/party/kick", new PartyAction { Named = true, Do = (me, them, doc, now) => parties.Kick(me, them) } },
+        { "/party/promote", new PartyAction { Named = true, Do = (me, them, doc, now) => parties.Promote(me, them) } },
+        { "/party/accept", new PartyAction { Do = (me, them, doc, now) => parties.Answer(me, true, now) } },
+        { "/party/decline", new PartyAction { Do = (me, them, doc, now) => parties.Answer(me, false, now) } },
+        { "/party/leave", new PartyAction { Do = (me, them, doc, now) => parties.Leave(me) } },
+        { "/party/summon", new PartyAction { Summons = true, Do = (me, them, doc, now) => parties.Summon(me, SummonPlaceOf(Field(doc, "query"), me), now) } },
+        { "/party/go", new PartyAction { Summons = true, Do = (me, them, doc, now) => parties.AnswerSummon(me, true, now) } },
+        { "/party/stay", new PartyAction { Summons = true, Do = (me, them, doc, now) => parties.AnswerSummon(me, false, now) } },
+        { "/party/depart", new PartyAction { Summons = true, Do = (me, them, doc, now) => parties.DepartNow(me) } },
+        { "/party/unsummon", new PartyAction { Summons = true, Do = (me, them, doc, now) => parties.CancelSummon(me) } },
+    };
 
     /// <summary>队伍、谁在线：每 LobbyEverySec 清理一次（过期的邀请、很久没人在线的队伍；不在线满了时间的算下线，告诉好友）。</summary>
     static void StartLobby()
@@ -58,12 +72,9 @@ static partial class Program
 
     static async Task PartyApi(HttpContext ctx, string path)
     {
-        ctx.Response.ContentType = "application/json";
         var now = DateTime.UtcNow;
-        string token = TokenOf(ctx);
-        AccountInfo me = token != null ? accounts.Lookup(token, now) : null;
-        if (me == null) { await Fail(ctx, 401, "log in first"); return; }
-        if (me.Nickname == null) { await Fail(ctx, 400, "pick a nickname first"); return; }
+        AccountInfo me = await SignedIn(ctx, now, true);
+        if (me == null) return;
         if (path == "/party" && ctx.Request.Method == "GET")
         {
             string at = ctx.Request.Query["at"].ToString();
@@ -77,52 +88,34 @@ static partial class Program
                 held = presence.TakeHeld(me.Identity, now);
                 foreach (string m in view.Members) { online.Add(presence.Reachable(m)); where.Add(WhereIs(m) ?? ""); }
             }
-            var sb = new StringBuilder("{\"leader\":").Append(Json(view.Leader != null ? NickOf(view.Leader) : "")).Append(",\"members\":[");
-            for (int i = 0; i < view.Members.Count; i++)
-                sb.Append(i > 0 ? "," : "").Append("{\"nickname\":").Append(Json(NickOf(view.Members[i]))).Append(",\"online\":").Append(online[i] ? "true" : "false")
-                  .Append(",\"where\":").Append(Json(where[i])).Append(",\"leader\":").Append(view.Members[i] == view.Leader ? "true" : "false").Append('}');
-            sb.Append("],\"inviteFrom\":").Append(Json(view.InviteFrom != null ? NickOf(view.InviteFrom) : ""))
-              .Append(",\"inviteLeft\":").Append(view.InviteLeftSec.ToString("0.#", CultureInfo.InvariantCulture)).Append(",\"outgoing\":[");
-            for (int i = 0; i < view.Outgoing.Count; i++) sb.Append(i > 0 ? "," : "").Append(Json(NickOf(view.Outgoing[i])));
-            sb.Append(']');
-            if (called != null)
+            await ctx.Response.WriteAsync(JsonOf(new
             {
-                sb.Append(",\"summon\":{\"id\":").Append(called.Id).Append(",\"by\":").Append(Json(NickOf(called.By))).Append(",\"mode\":").Append(Json(called.Place.Mode)).Append(",\"zone\":").Append(Json(called.Place.Zone))
-                  .Append(",\"civ\":").Append(called.Place.Civ).Append(",\"side\":").Append(Json(called.Place.Side)).Append(",\"level\":").Append(Json(called.Place.Level)).Append(",\"title\":").Append(Json(called.Place.Title))
-                  .Append(",\"size\":").Append(called.Size).Append(",\"left\":").Append(called.LeftSec.ToString("0.#", CultureInfo.InvariantCulture)).Append(",\"departed\":").Append(called.Departed ? "true" : "false").Append(",\"answers\":[");
-                for (int i = 0; i < called.Answers.Count; i++) sb.Append(i > 0 ? "," : "").Append("{\"nickname\":").Append(Json(NickOf(called.Answers[i].Key))).Append(",\"answer\":").Append((int)called.Answers[i].Value).Append('}');
-                sb.Append("]}");
-            }
-            sb.Append(",\"notices\":[");
-            for (int i = 0; i < held.Count; i++) sb.Append(i > 0 ? "," : "").Append("{\"kind\":").Append(held[i].Key).Append(",\"about\":").Append(Json(held[i].Value)).Append('}');
-            await ctx.Response.WriteAsync(sb.Append("]}").ToString());
+                leader = view.Leader != null ? NickOf(view.Leader) : "",
+                members = view.Members.Select((m, i) => new { nickname = NickOf(m), online = online[i], where = where[i], leader = m == view.Leader }),
+                inviteFrom = view.InviteFrom != null ? NickOf(view.InviteFrom) : "", inviteLeft = Math.Round(view.InviteLeftSec, 1),
+                outgoing = view.Outgoing.Select(NickOf),
+                summon = called == null ? null : new
+                {
+                    id = called.Id, by = NickOf(called.By), mode = called.Place.Mode, zone = called.Place.Zone, civ = called.Place.Civ, side = called.Place.Side, level = called.Place.Level, title = called.Place.Title,
+                    size = called.Size, left = Math.Round(called.LeftSec, 1), departed = called.Departed,
+                    answers = called.Answers.Select(a => new { nickname = NickOf(a.Key), answer = (int)a.Value }),
+                },
+                notices = held.Select(n => new { kind = n.Key, about = n.Value }),
+            }));
             return;
         }
         if (ctx.Request.Method != "POST") { await Fail(ctx, 405, "GET /party, or POST /party/invite, accept, decline, leave, kick, promote, summon, go, stay, depart, unsummon"); return; }
-        bool named = path == "/party/invite" || path == "/party/kick" || path == "/party/promote";
-        if (!named && Array.IndexOf(PartyPlain, path) < 0) { await Fail(ctx, 404, "no such party action: " + path); return; }
-        bool calling = path == "/party/summon" || path == "/party/go" || path == "/party/stay" || path == "/party/depart" || path == "/party/unsummon";   // 召集另算次数：刚组好队就开局，别因为邀请用完了次数答不了
-        if (!accounts.Allow((calling ? "summon:" : "party:") + me.Id, now)) { await Fail(ctx, 429, "too many attempts, wait a minute"); return; }
+        PartyAction act;
+        if (!partyActions.TryGetValue(path, out act)) { await Fail(ctx, 404, "no such party action: " + path); return; }
+        if (!accounts.Allow((act.Summons ? "summon:" : "party:") + me.Id, now)) { await Fail(ctx, 429, "too many attempts, wait a minute"); return; }
         System.Text.Json.JsonDocument doc = await ReadJson(ctx, 8192);
         if (doc == null) return;
         using (doc)
         {
-            AccountInfo them = named ? accounts.ByNickname(Field(doc, "nickname")) : null;
-            if (named && them == null) { await Fail(ctx, 400, "there is no player with that nickname"); return; }
+            AccountInfo them = act.Named ? accounts.ByNickname(Field(doc, "nickname")) : null;
+            if (act.Named && them == null) { await Fail(ctx, 400, "there is no player with that nickname"); return; }
             string bad;
-            lock (gate)
-            {
-                bad = path == "/party/invite" ? parties.InvitePlayer(me.Identity, them.Identity, now)
-                    : path == "/party/kick" ? parties.Kick(me.Identity, them.Identity)
-                    : path == "/party/promote" ? parties.Promote(me.Identity, them.Identity)
-                    : path == "/party/leave" ? parties.Leave(me.Identity)
-                    : path == "/party/summon" ? parties.Summon(me.Identity, SummonPlaceOf(Field(doc, "query"), me.Identity), now)
-                    : path == "/party/go" || path == "/party/stay" ? parties.AnswerSummon(me.Identity, path == "/party/go", now)
-                    : path == "/party/depart" ? parties.DepartNow(me.Identity)
-                    : path == "/party/unsummon" ? parties.CancelSummon(me.Identity)
-                    : parties.Answer(me.Identity, path == "/party/accept", now);
-                PartyNewsOut();
-            }
+            lock (gate) { bad = act.Do(me.Identity, them != null ? them.Identity : null, doc, now); PartyNewsOut(); }
             if (bad != null) { await Fail(ctx, 400, bad); return; }
             await ctx.Response.WriteAsync("{\"ok\":true}");
         }

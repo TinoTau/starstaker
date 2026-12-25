@@ -229,9 +229,7 @@ namespace StarStaker.P0c
         /// <summary>试编号是 id 的那座堡垒的那一局（拼装台的试验台也用它）。</summary>
         static string FortTryQuery(string id)
         {
-            string q = "?mode=pve&fort=" + id + "&bots=0";
-            foreach (string s in PveTestCases.Sets[FortTryCase].Split(' ')) if (s.Length > 0) q += "&set=" + System.Uri.EscapeDataString(s);
-            return q;
+            return "?mode=pve&fort=" + id + "&bots=0" + SetsOf(PveTestCases.Sets[FortTryCase]);
         }
 
         /// <summary>试建筑：存上去、本机登记同一份，进一局没有怪的 PvE 走进去看；离开回蓝图试验场。</summary>

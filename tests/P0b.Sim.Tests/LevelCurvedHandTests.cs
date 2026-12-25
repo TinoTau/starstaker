@@ -3,12 +3,12 @@
 using System;
 using System.Linq;
 using Xunit;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
     public class LevelCurvedHandTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(LevelEditor.Catalogue, c => c.Name == name); Assert.True(k >= 0, name); return k; }
         static readonly Vec3 Mid = new Vec3(60f, 60f, 60f), Top = new Vec3(0f, 1f, 0f);
         const float R = 15f;
         static LevelEditor Ball(bool shell)

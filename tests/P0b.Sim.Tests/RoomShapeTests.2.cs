@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using StarStaker.Sim;
 using Xunit;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
@@ -26,25 +27,24 @@ namespace StarStaker.Sim.Tests
         public void TheEditorPutsThingsOntoTheSphereWhereverYouPointInTheRoom()
         {
             var ed = LevelEditor.FromBlueprint(TestLevels.CurvedRoomsTest());
-            Func<string, int> piece = name => { int k = 0; while (LevelEditor.Catalogue[k].Name != name) k++; return k; };
             var table = ed.CurvedTable();
             Assert.NotNull(table);
             // 星球（2 号房间，球心 (60, 6, 16)，半径 5）：指着离球心 2 米、斜上方的一点
-            var block = ed.Place(piece("block 2x2"), 61.5f, 7.2f, 14.8f);
+            var block = ed.Place(Piece("block 2x2"), 61.5f, 7.2f, 14.8f);
             var on = table.ToRoom(block.Pos);
             Assert.Equal(2, on.Room); Assert.Equal(block.HalfY, on.Y, 3);          // 中心离球面半个高：底贴着球面
-            var cp = ed.Place(piece("checkpoint"), 57f, 5f, 18f);
+            var cp = ed.Place(Piece("checkpoint"), 57f, 5f, 18f);
             var cpOn = table.ToRoom(cp.Pos);
             Assert.Equal(2, cpOn.Room); Assert.Equal(0f, cpOn.Y, 3);                 // 脚踩在球面上
             // 拖过去：还是贴着球面
             ed.Move(block.Id, 58f, 4f, 13f);
             Assert.Equal(block.HalfY, table.ToRoom(block.Pos).Y, 3);
             // 壳（3 号房间）：贴着内壁
-            var inShell = ed.Place(piece("block 1x1"), 61f, 3f, 61f);
+            var inShell = ed.Place(Piece("block 1x1"), 61f, 3f, 61f);
             var sOn = table.ToRoom(inShell.Pos);
             Assert.Equal(3, sOn.Room); Assert.Equal(inShell.HalfY, sOn.Y, 3);
             // 平的房间里照旧（不贴球面）
-            var flat = ed.Place(piece("block 1x1"), 14f, 2.5f, 14f);
+            var flat = ed.Place(Piece("block 1x1"), 14f, 2.5f, 14f);
             Assert.Equal(1, table.ToRoom(flat.Pos).Room);
             var bp = ed.ToBlueprint();
             Assert.True(bp.Validate().Count == 0, string.Join(" | ", bp.Validate()));
@@ -62,8 +62,7 @@ namespace StarStaker.Sim.Tests
         static LevelBlueprint BigPlanet(string what)
         {
             var ed = new LevelEditor { Name = "big-planet", Side = false, Size = 96f };
-            Func<string, int> piece = name => { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new InvalidOperationException(name); };
-            Func<string, float, float, float, EditItem> at = (name, x, y, z) => ed.Place(piece(name), x, y, z);
+            Func<string, float, float, float, EditItem> at = (name, x, y, z) => ed.Place(Piece(name), x, y, z);
             for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) at("floor 8x2", 12f + 8f * i, 1f, 12f + 8f * j);
             at("room 24x10", 16f, 6f, 16f);
             var planet = at("room 24x10", 60f, 24f, 60f); planet.HalfX = 20f; planet.HalfY = 20f; planet.HalfZ = 20f; ed.NextFloor(planet.Id); if (InShell) ed.NextFloor(planet.Id);
@@ -207,8 +206,7 @@ namespace StarStaker.Sim.Tests
         static LevelBlueprint PlanetDoor(string trigger)
         {
             var ed = new LevelEditor { Name = "planet-door", Side = false, Size = 96f };
-            Func<string, int> piece = name => { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new InvalidOperationException(name); };
-            Func<string, Vec3, EditItem> at = (name, v) => ed.Place(piece(name), v.X, v.Y, v.Z);
+            Func<string, Vec3, EditItem> at = (name, v) => ed.Place(Piece(name), v.X, v.Y, v.Z);
             for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) at("floor 8x2", new Vec3(12f + 8f * i, 1f, 12f + 8f * j));
             at("room 24x10", new Vec3(16f, 6f, 16f));
             var planet = at("room 24x10", new Vec3(60f, 24f, 60f)); planet.HalfX = 20f; planet.HalfY = 20f; planet.HalfZ = 20f; ed.NextFloor(planet.Id); if (InShell) ed.NextFloor(planet.Id);
@@ -375,8 +373,7 @@ namespace StarStaker.Sim.Tests
         static LevelBlueprint PlanetPlatform(bool controlled)
         {
             var ed = new LevelEditor { Name = "planet-platform", Side = false, Size = 96f };
-            Func<string, int> piece = name => { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new InvalidOperationException(name); };
-            Func<string, Vec3, EditItem> at = (name, v) => ed.Place(piece(name), v.X, v.Y, v.Z);
+            Func<string, Vec3, EditItem> at = (name, v) => ed.Place(Piece(name), v.X, v.Y, v.Z);
             for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) at("floor 8x2", new Vec3(12f + 8f * i, 1f, 12f + 8f * j));
             at("room 24x10", new Vec3(16f, 6f, 16f));
             var planet = at("room 24x10", new Vec3(60f, 24f, 60f)); planet.HalfX = 20f; planet.HalfY = 20f; planet.HalfZ = 20f; ed.NextFloor(planet.Id); if (InShell) ed.NextFloor(planet.Id);

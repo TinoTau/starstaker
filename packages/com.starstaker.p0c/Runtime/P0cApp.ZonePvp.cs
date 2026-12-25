@@ -43,7 +43,7 @@ namespace StarStaker.P0c
         void StartZonePvp(string side, ZoneId slot)
         {
             pvpSide = side;
-            string where = slot.Valid ? slot.ToString() : homeSlot.Valid ? homeSlot.ToString() : "mine";
+            string where = slot.Valid ? slot.ToString() : HomeZone;
             if (SummonFirst("?mode=pvp" + ZonePvpQuery(where), "pvp", side)) { CloseStationPanel(); stationLeaveOpen = zonePvpOpen = false; return; }
             FlyToZone(slot, "pvp");
         }
@@ -192,7 +192,10 @@ namespace StarStaker.P0c
             GUI.Label(new Rect(w * 0.5f - 290f, top + 134f, 580f, 20f), T("every player this match", "这一局每个玩家的表现"), inkBold);
             float[] wide = { 60f, 220f, 90f, 100f, 100f };   // 一格一格写，每列对得齐；昵称最长 24 个字，写不下就写小
             for (int k = 0; k < rows.Count; k++)
-                for (int c = 0; c < wide.Length; c++) { float x = w * 0.5f - 290f; for (int i = 0; i < c; i++) x += wide[i]; FitLabel(new Rect(x, top + 156f + k * 20f, wide[c] - 4f, 20f), rows[k][c], ink); }
+            {
+                float x = w * 0.5f - 290f;
+                for (int c = 0; c < wide.Length; c++) { FitLabel(new Rect(x, top + 156f + k * 20f, wide[c] - 4f, 20f), rows[k][c], ink); x += wide[c]; }
+            }
         }
 
         /// <summary>对局里左上角那几行（PveHud）：攻守、决战、外墙、船。</summary>

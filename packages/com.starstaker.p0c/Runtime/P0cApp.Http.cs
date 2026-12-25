@@ -3,6 +3,8 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using StarStaker.Sim.Net;
+using UnityEngine;
 using UnityEngine.Networking;
 
 namespace StarStaker.P0c
@@ -161,6 +163,38 @@ namespace StarStaker.P0c
             new[] { "only the landlord", "只有地主和地主的好友能在这个产区里建" },
             new[] { "a match is being fought", "这个产区正在打：打完再建" },
         };
+
+        // ---- 隔一会儿取一次的（队伍、聊天） ----
+
+        /// <summary>NextAt：下一次什么时候取（Time.unscaledTime；换了地方、换了一局就是马上）。Again：正在取的时候又该取了，回来以后再取一次。</summary>
+        sealed class Poll { public float NextAt; public bool Loading, Again; public string At; public ClientCore Core; }
+
+        /// <summary>每帧问一次：到时候了没有。正在连、在主菜单时不取，连上了再说。</summary>
+        bool PollDue(Poll p)
+        {
+            string at = AwayAt;   // P0cApp.Party.cs
+            if (at != p.At) { p.At = at; p.NextAt = 0f; }
+            if (at == null)
+            {
+                if (phase != Phase.Playing) return false;
+                if (!ReferenceEquals(core, p.Core)) { p.Core = core; p.NextAt = 0f; }
+            }
+            return Time.unscaledTime >= p.NextAt;
+        }
+
+        /// <summary>取一次：every 是没有别的事的话隔几秒再取；take 收下回的话；load 是再取一次的办法。没取到的留着上一次的，隔 AwayEverySec 再试。</summary>
+        void PollLoad(Poll p, string pathAndQuery, float every, Action<string> take, Action load)
+        {
+            p.Loading = true; p.Again = false; p.NextAt = Time.unscaledTime + every;
+            long who = me.account;
+            StartCoroutine(Http("GET", pathAndQuery, text =>
+            {
+                p.Loading = false;
+                if (me == null || me.account != who) return;   // 等回答的时候换了号
+                take(text);
+                if (p.Again) load();
+            }, why => { p.Loading = false; p.NextAt = Mathf.Min(p.NextAt, Time.unscaledTime + AwayEverySec); }));
+        }
 
         /// <summary>服务器回的表：一行一条、制表符分列。列数不到 minColumns 的行不要（末尾的空行）。</summary>
         static List<string[]> Rows(string text, int minColumns)

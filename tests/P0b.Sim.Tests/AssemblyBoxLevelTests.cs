@@ -7,12 +7,12 @@ using StarStaker.Sim.Net;
 using Xunit;
 using NetT = P0b.Sim.Tests.FortBuildNetTests;
 using At = StarStaker.Sim.Tests.AssemblyTests;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
     public class AssemblyBoxLevelTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(LevelEditor.Catalogue, c => c.Name == name); Assert.True(k >= 0, name); return k; }
 
         /// <summary>搭了一半的箱庭：一块地、一块水平转了 45 度又歪了 5 度的地板、一块板连着二层的一扇门；没有起点、终点。</summary>
         static LevelEditor Half()

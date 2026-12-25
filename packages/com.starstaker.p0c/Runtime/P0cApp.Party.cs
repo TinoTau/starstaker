@@ -21,15 +21,17 @@ namespace StarStaker.P0c
 
         PartyReply partyNow = new PartyReply();
         readonly List<string> partyNames = new List<string>();   // 队里的人（连自己，按进队先后）；没有队伍是空的
-        float partyNextAt, inviteUntil;                          // inviteUntil：手上那份邀请到什么时候作废（Time.unscaledTime）
-        bool partyLoading, partyAgain, partyBusy;                // partyAgain：正在取的时候又该取了；partyBusy：有一个操作还没回来
-        string partyAt, inviteMsg = "", awaySaid = "";           // inviteMsg：点“接受”没成的原因；awaySaid：没有消息栏的地方（宇宙、休闲街）写在队伍框下面的一句
+        readonly Poll partyPoll = new Poll();                    // P0cApp.Http.cs
+        float inviteUntil;                                       // 手上那份邀请到什么时候作废（Time.unscaledTime）
+        bool partyBusy;                                          // 有一个操作还没回来
+        string inviteMsg = "", awaySaid = "";           // inviteMsg：点“接受”没成的原因；awaySaid：没有消息栏的地方（宇宙、休闲街）写在队伍框下面的一句
         float awaySaidUntil;
-        ClientCore partyCore;                                    // 上一次取队伍时连着的那一局：换了一局就重取
 
         /// <summary>没连着对局时人在哪（GET /party 的 at=，服务器的 Presence.AwayPlaces）；连着的是 null。</summary>
         string AwayAt { get { return InSpace ? "space" : InLeisure ? "leisure" : localMatch != null ? "level" : null; } }
         bool HasInvite { get { return partyNow.inviteFrom.Length > 0 && Time.unscaledTime < inviteUntil; } }
+        /// <summary>这个昵称是我自己。</summary>
+        bool IsMe(string nickname) { return me != null && PartyRules.Same(nickname, me.nickname); }
         bool IsTeammate(string nickname) { for (int i = 0; i < partyNames.Count; i++) if (PartyRules.Same(partyNames[i], nickname)) return true; return false; }
         bool CanInvite(string nickname) { return me != null && PartyRules.CanInvite(me.nickname, nickname, partyNow.leader, partyNames, partyNow.outgoing); }
 
@@ -38,30 +40,15 @@ namespace StarStaker.P0c
         {
             if (me == null) return;
             SummonStep();   // 召集出发了就走（P0cApp.Summon.cs）
-            string at = AwayAt;
-            if (at != partyAt) { partyAt = at; partyNextAt = 0f; }
-            if (at == null)
-            {
-                if (phase != Phase.Playing) return;   // 正在连、在主菜单：连上了再取
-                if (!ReferenceEquals(core, partyCore)) { partyCore = core; partyNextAt = 0f; }
-            }
-            if (Time.unscaledTime >= partyNextAt) LoadParty();
+            if (PollDue(partyPoll)) LoadParty();
         }
 
         void LoadParty()
         {
             if (me == null) return;
-            if (partyLoading) { partyAgain = true; return; }
-            partyLoading = true; partyAgain = false;
-            string at = AwayAt; long who = me.account;
-            partyNextAt = Time.unscaledTime + (at != null ? AwayEverySec : PartyEverySec);
-            StartCoroutine(Http("GET", "/party" + (at != null ? "?at=" + at : ""), text =>
-            {
-                partyLoading = false;
-                if (me == null || me.account != who) return;   // 等回答的时候换了号
-                TakeParty(JsonUtility.FromJson<PartyReply>(text) ?? new PartyReply());
-                if (partyAgain) LoadParty();
-            }, why => partyLoading = false));   // 没取到：到时候再取，屏幕上留着上一次的
+            if (partyPoll.Loading) { partyPoll.Again = true; return; }
+            string at = AwayAt;
+            PollLoad(partyPoll, "/party" + (at != null ? "?at=" + at : ""), at != null ? AwayEverySec : PartyEverySec, text => TakeParty(JsonUtility.FromJson<PartyReply>(text) ?? new PartyReply()), LoadParty);
         }
 
         void TakeParty(PartyReply r)
@@ -71,8 +58,8 @@ namespace StarStaker.P0c
             foreach (var m in r.members) partyNames.Add(m.nickname);
             inviteUntil = Time.unscaledTime + r.inviteLeft;
             if (r.inviteFrom.Length == 0 || fresh) inviteMsg = "";
-            if (fresh && InSpace) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }   // 手动飞的时候鼠标锁着：放开，才点得到“接受”“拒绝”
-            if (AwayAt == null && partyNames.Count == 0 && r.outgoing.Length == 0) partyNextAt = float.PositiveInfinity;   // 连着对局、没有队伍：等推来的提示，不用隔一会儿问
+            if (fresh) FreeMouse();
+            if (AwayAt == null && partyNames.Count == 0 && r.outgoing.Length == 0) partyPoll.NextAt = float.PositiveInfinity;   // 连着对局、没有队伍：等推来的提示，不用隔一会儿问
             TakeSummon();
             ChatAfterParty();   // 进了队、出了队：聊天的标签跟着变
             bool friends = false;
@@ -80,8 +67,11 @@ namespace StarStaker.P0c
             if (friends) LoadFriends();
         }
 
+        /// <summary>弹窗来了：宇宙里手动飞的时候鼠标锁着，放开才点得到按钮。</summary>
+        void FreeMouse() { if (InSpace) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; } }
+
         /// <summary>换号、退出登录：不留上一个号的队伍。</summary>
-        void ForgetParty() { ForgetChat(); partyNow = new PartyReply(); partyNames.Clear(); partyMenu = null; partyCore = null; partyNextAt = 0f; inviteMsg = ""; awaySaid = ""; summonSeen = summonDone = 0; }
+        void ForgetParty() { ForgetChat(); partyNow = new PartyReply(); partyNames.Clear(); partyMenu = null; partyPoll.Core = null; partyPoll.NextAt = 0f; inviteMsg = ""; awaySaid = ""; summonSeen = summonDone = 0; }
 
         /// <summary>发一个队伍的操作（邀请、答复、退队、请出、移交、召集）；nickname 是对方，答复和退队没有；body 是另有内容的（召集）。回来以后重取一次队伍。</summary>
         void PartyPost(string action, string nickname, string done = "", string body = null)
@@ -108,7 +98,7 @@ namespace StarStaker.P0c
         /// <summary>服务器来的一条提示（推来的、或者替我收着的）写成一句话。是队伍的返回 true（该重取队伍），别的返回 false（该重取好友名单）。</summary>
         bool ServerNotice(byte kind, string about)
         {
-            bool self = me != null && PartyRules.Same(me.nickname, about);
+            bool self = IsMe(about);
             switch (kind)
             {
                 case Proto.NoticePartyInvited: return true;   // 屏幕中间有弹窗，消息栏不写

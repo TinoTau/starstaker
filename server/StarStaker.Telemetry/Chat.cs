@@ -20,8 +20,6 @@ namespace StarStaker.Telemetry
     public sealed class ChatStore : IDisposable
     {
         // 两边都要用的（键怎么写、几个字、几个频道、留几句）写在 StarStaker.Sim/ChatLog.cs，只有一份
-        public const string World = ChatLog.World, GalaxyPrefix = ChatLog.GalaxyPrefix, PartyPrefix = ChatLog.PartyPrefix, OwnPrefix = ChatLog.OwnPrefix;
-        public const int OwnMax = ChatLog.OwnMax, TextMax = ChatLog.TextMax, NameMin = ChatLog.NameMin, NameMax = ChatLog.NameMax, Keep = ChatLog.Keep;
         // 下面都是占位
         public const int MembersMax = 200;                                             // 一个自建频道最多几个人
         public const int Burst = 5, WorldBurst = 3;                                    // BurstTime 里最多说几句（所有频道一起算）、其中世界频道几句
@@ -40,24 +38,19 @@ namespace StarStaker.Telemetry
             if (One("SELECT COUNT(*) FROM pragma_table_info('lines') WHERE name = 'items'") == 0) Run("ALTER TABLE lines ADD COLUMN items TEXT NOT NULL DEFAULT ''");   // r654 建的库没有这一列
             Run("CREATE INDEX IF NOT EXISTS lines_channel ON lines (channel, id)");
             Run("CREATE INDEX IF NOT EXISTS lines_who ON lines (who, at)");
-            Run("DELETE FROM lines WHERE channel LIKE '" + PartyPrefix + "%'");   // 队伍只记在内存里、编号从头数：上次开服务器时的小队的话不能落到这次的队伍里
+            Run("DELETE FROM lines WHERE channel LIKE '" + ChatLog.PartyPrefix + "%'");   // 队伍只记在内存里、编号从头数：上次开服务器时的小队的话不能落到这次的队伍里
         }
         public void Dispose() { db.Dispose(); }
 
-        SqliteCommand Cmd(string sql, params object[] args)
-        {
-            var c = db.CreateCommand(); c.CommandText = sql;
-            for (int k = 0; k < args.Length; k++) c.Parameters.AddWithValue("$" + k.ToString(CultureInfo.InvariantCulture), args[k]);
-            return c;
-        }
-        int Run(string sql, params object[] args) { using (var c = Cmd(sql, args)) return c.ExecuteNonQuery(); }
+        SqliteCommand Cmd(string sql, params object[] args) { return db.Cmd(sql, args); }
+        int Run(string sql, params object[] args) { return db.Run(sql, args); }
         long One(string sql, params object[] args) { using (var c = Cmd(sql, args)) { object got = c.ExecuteScalar(); return got == null || got is DBNull ? 0 : (long)got; } }
         static string Fold(string name) { return name.ToUpperInvariant(); }
         /// <summary>own:编号 里的编号；不是自建频道的键是 0。</summary>
         static long OwnId(string key)
         {
             long id;
-            return key != null && key.StartsWith(OwnPrefix, StringComparison.Ordinal) && long.TryParse(key.Substring(OwnPrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out id) ? id : 0;
+            return key != null && ChatLog.IsOwn(key) && long.TryParse(key.Substring(ChatLog.OwnPrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out id) ? id : 0;
         }
         bool Inside(long channel, string who) { return One("SELECT COUNT(*) FROM members WHERE channel = $0 AND who = $1", channel, who) > 0; }
 
@@ -66,7 +59,7 @@ namespace StarStaker.Telemetry
         /// <summary>频道名不合规则时返回原因，否则 null。</summary>
         public static string CheckName(string name)
         {
-            if (name == null || name.Length < NameMin || name.Length > NameMax) return "a channel name must be " + NameMin + " to " + NameMax + " characters";
+            if (name == null || name.Length < ChatLog.NameMin || name.Length > ChatLog.NameMax) return "a channel name must be " + ChatLog.NameMin + " to " + ChatLog.NameMax + " characters";
             foreach (char ch in name) if (!(char.IsLetterOrDigit(ch) || ch == '_')) return "a channel name may only contain letters, digits and _";
             return null;
         }
@@ -82,12 +75,12 @@ namespace StarStaker.Telemetry
                 long id = One("SELECT id FROM channels WHERE folded = $0", Fold(name));
                 if (id == 0 || !Inside(id, who))
                 {
-                    if (One("SELECT COUNT(*) FROM members WHERE who = $0", who) >= OwnMax) return "you are already in " + OwnMax + " channels of your own: leave one first";
+                    if (One("SELECT COUNT(*) FROM members WHERE who = $0", who) >= ChatLog.OwnMax) return "you are already in " + ChatLog.OwnMax + " channels of your own: leave one first";
                     if (id != 0 && One("SELECT COUNT(*) FROM members WHERE channel = $0", id) >= MembersMax) return "that channel is full";
                     if (id == 0) { Run("INSERT INTO channels (name, folded) VALUES ($0, $1)", name, Fold(name)); id = One("SELECT last_insert_rowid()"); }
                     Run("INSERT INTO members (channel, who) VALUES ($0, $1)", id, who);
                 }
-                key = OwnPrefix + id.ToString(CultureInfo.InvariantCulture);
+                key = ChatLog.OwnPrefix + id.ToString(CultureInfo.InvariantCulture);
                 return null;
             }
         }
@@ -110,7 +103,7 @@ namespace StarStaker.Telemetry
             var list = new List<ChatChannel>();
             lock (gate)
                 using (var c = Cmd("SELECT c.id, c.name FROM members m JOIN channels c ON c.id = m.channel WHERE m.who = $0 ORDER BY m.n", who))
-                using (var r = c.ExecuteReader()) while (r.Read()) list.Add(new ChatChannel { Key = OwnPrefix + r.GetInt64(0).ToString(CultureInfo.InvariantCulture), Name = r.GetString(1) });
+                using (var r = c.ExecuteReader()) while (r.Read()) list.Add(new ChatChannel { Key = ChatLog.OwnPrefix + r.GetInt64(0).ToString(CultureInfo.InvariantCulture), Name = r.GetString(1) });
             return list;
         }
 
@@ -141,18 +134,18 @@ namespace StarStaker.Telemetry
         {
             text = Clean(text);
             if (text.Length == 0) return "there is nothing to say";
-            if (text.Length > TextMax) return "a message is at most " + TextMax + " characters";
+            if (text.Length > ChatLog.TextMax) return "a message is at most " + ChatLog.TextMax + " characters";
             if (items.Length > ChatItems.Max) return "at most " + ChatItems.Max + " items in one message";
             if (ChatItems.Marks(text) != items.Length) return "the items do not match the message";
             lock (gate)
             {
-                if (key.StartsWith(OwnPrefix, StringComparison.Ordinal) && !Inside(OwnId(key), who)) return "you are not in that channel";
+                if (ChatLog.IsOwn(key) && !Inside(OwnId(key), who)) return "you are not in that channel";
                 long since = (nowUtc - BurstTime).Ticks;
                 if (One("SELECT COUNT(*) FROM lines WHERE who = $0 AND at > $1", who, since) >= Burst
-                    || (key == World && One("SELECT COUNT(*) FROM lines WHERE who = $0 AND at > $1 AND channel = $2", who, since, World) >= WorldBurst)) return "you are talking too fast: wait a few seconds";
+                    || (key == ChatLog.World && One("SELECT COUNT(*) FROM lines WHERE who = $0 AND at > $1 AND channel = $2", who, since, ChatLog.World) >= WorldBurst)) return "you are talking too fast: wait a few seconds";
                 Run("INSERT INTO lines (channel, who, nickname, text, at, items) VALUES ($0, $1, $2, $3, $4, $5)", key, who, nickname, text, nowUtc.Ticks, string.Join("\n", items));
                 // 只留最近 Keep 句；刚说的先不删，限速要数它
-                Run("DELETE FROM lines WHERE channel = $0 AND at <= $1 AND id <= (SELECT id FROM lines WHERE channel = $0 ORDER BY id DESC LIMIT 1 OFFSET $2)", key, since, Keep);
+                Run("DELETE FROM lines WHERE channel = $0 AND at <= $1 AND id <= (SELECT id FROM lines WHERE channel = $0 ORDER BY id DESC LIMIT 1 OFFSET $2)", key, since, ChatLog.Keep);
                 return null;
             }
         }
@@ -170,7 +163,7 @@ namespace StarStaker.Telemetry
         public List<ChatLine> Lines(IEnumerable<ChatChannel> channels, long after, ICollection<string> hide)
         {
             var all = new List<ChatLine>();
-            lock (gate) foreach (var ch in channels) all.AddRange(Read(Cmd(Columns + "WHERE channel = $0 AND id > $1 ORDER BY id DESC LIMIT $2", ch.Key, after, Keep)));
+            lock (gate) foreach (var ch in channels) all.AddRange(Read(Cmd(Columns + "WHERE channel = $0 AND id > $1 ORDER BY id DESC LIMIT $2", ch.Key, after, ChatLog.Keep)));
             all.RemoveAll(l => hide.Contains(l.From));
             all.Sort((a, b) => a.Id.CompareTo(b.Id));
             return all;

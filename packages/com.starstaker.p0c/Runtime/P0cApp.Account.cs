@@ -52,7 +52,7 @@ namespace StarStaker.P0c
             var r = JsonUtility.FromJson<AccountReply>(text);
             if (!string.IsNullOrEmpty(r.token)) KeepSession(r.token);
             me = r; accountScreen = false; acMsg = ""; acPass = ""; acOld = ""; acNew = "";
-            partyNextAt = 0f;   // 队伍也重取（P0cApp.Party.cs 的 PartyStep）
+            partyPoll.NextAt = 0f;   // 队伍也重取（P0cApp.Party.cs 的 PartyStep）
             LoadFriends();   // 头顶金色、好友键上的请求数要用（P0cApp.Friends.cs）
             var then = afterAccount; afterAccount = null;
             if (then != null) then();

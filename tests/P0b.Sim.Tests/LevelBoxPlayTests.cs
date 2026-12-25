@@ -4,12 +4,12 @@ using System;
 using System.Linq;
 using Xunit;
 using Player = StarStaker.Sim.Tests.InnerTests.LocalPlayer;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
     public class LevelBoxPlayTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(LevelEditor.Catalogue, c => c.Name == name); Assert.True(k >= 0, name); return k; }
 
         /// <summary>照拼装台那样摆的（举着、点顶面、再来一件）：两块地往右、两块往里，拐角一个检查点，终点在里头。</summary>
         static LevelEditor Corner()

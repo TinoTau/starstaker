@@ -40,17 +40,19 @@ namespace StarStaker.P0c
         /// <summary>开着放东西的面板（装备和背包、银行）：聊天框留着，点里面的东西能写进话里。别的面板开着时聊天框照旧不画。</summary>
         bool ChatBagOpen { get { return !InSpace && !InLeisure && !accountPanel && !friendsPanel && core.TradeState != Proto.TradeOpen && (gearOpen || (InStation && stationPanel == StationUse.Bank)); } }
 
+        /// <summary>正在聊天框里打字：这时点面板里的东西是写进话里。</summary>
+        bool ChatPicking { get { return chatFocused && !chatAsk && ChatShown; } }
         /// <summary>面板里的一件东西被点了：正在聊天框里打字就写进话里、返回 true（这一下不再是选中、穿上）；没在打字返回 false。temp：试验箱领的临时装备，发不了，说一声。</summary>
         bool ChatTook(string item, bool temp = false)
         {
-            if (!chatFocused || chatAsk || !ChatShown) return false;
+            if (!ChatPicking) return false;
             if (temp) ChatSay(T("temporary gear cannot be shown in chat", "临时装备不能发到聊天里")); else ChatPick(item);
             return true;
         }
         /// <summary>面板底下那一行说明：正在打字时，“点一下”是写进话里，原来的“（点一下穿上）”换掉。</summary>
         string ChatTip(string detail)
         {
-            if (!chatFocused || chatAsk || !ChatShown) return detail;
+            if (!ChatPicking) return detail;
             if (detail.Length == 0) return T("talking: click an item to put it in your message; Esc: stop talking", "正在聊天：点一件东西就写进话里；按 Esc 不打了");
             int cut = detail.LastIndexOf(T("   (", "   （"), StringComparison.Ordinal);
             return (cut > 0 ? detail.Substring(0, cut) : detail) + T("   (click to put it in your message)", "   （点一下写进话里）");
@@ -88,7 +90,7 @@ namespace StarStaker.P0c
         }
 
         /// <summary>一句话里物品的名字：铺底色，点一下看说明。at 是这句话整段字的框，lead 是前面“昵称：”有几个字。要在写字之前调，底色才在字下面。</summary>
-        void ChatItemHits(Rect at, GUIContent whole, int lead, List<ChatSpan> spans, string[] items)
+        void ChatItemHits(GUIStyle style, Rect at, GUIContent whole, int lead, List<ChatSpan> spans, string[] items)
         {
             foreach (var s in spans)
             {
@@ -97,15 +99,15 @@ namespace StarStaker.P0c
                 Rect run = default(Rect);
                 for (int c = from; c <= end; c++)
                 {
-                    Vector2 p = chatInk.GetCursorPixelPosition(at, whole, c);
+                    Vector2 p = style.GetCursorPixelPosition(at, whole, c);
                     if (run.width > 0f && p.y > run.y + 2f)   // 折到下一行：上一行的先画，补上行末那个字的宽（它右边的位置已经算到下一行去了）
                     {
                         string last = whole.text.Substring(c - 1, 1);
-                        run.width = Mathf.Min(at.xMax - run.x, run.width + chatInk.CalcSize(new GUIContent(last + last)).x - chatInk.CalcSize(new GUIContent(last)).x);
+                        run.width = Mathf.Min(at.xMax - run.x, run.width + style.CalcSize(new GUIContent(last + last)).x - style.CalcSize(new GUIContent(last)).x);
                         ChatItemHit(run, back, item); run = default(Rect);
                         if (c == end) break;
                     }
-                    if (run.width == 0f) run = new Rect(p.x, p.y, 0.01f, chatInk.lineHeight); else run.width = Mathf.Max(run.width, p.x - run.x);
+                    if (run.width == 0f) run = new Rect(p.x, p.y, 0.01f, style.lineHeight); else run.width = Mathf.Max(run.width, p.x - run.x);
                 }
                 if (run.width > 0f) ChatItemHit(run, back, item);
             }

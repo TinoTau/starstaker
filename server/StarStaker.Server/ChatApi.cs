@@ -7,7 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Text;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using StarStaker.Sim;
@@ -25,9 +25,9 @@ static partial class Program
     /// <summary>who 听得到、说得了的频道，按标签的次序。调用方拿着 gate。</summary>
     static List<ChatChannel> ChannelsOf(string who)
     {
-        var list = new List<ChatChannel> { new ChatChannel { Key = ChatStore.World }, new ChatChannel { Key = ChatStore.GalaxyPrefix + GalaxyOf(who) } };
+        var list = new List<ChatChannel> { new ChatChannel { Key = ChatLog.World }, new ChatChannel { Key = ChatLog.GalaxyPrefix + GalaxyOf(who) } };
         int party = parties.IdOf(who);
-        if (party != 0) list.Add(new ChatChannel { Key = ChatStore.PartyPrefix + party });
+        if (party != 0) list.Add(new ChatChannel { Key = ChatLog.PartyPrefix + party });
         list.AddRange(chat.OwnOf(who));
         return list;
     }
@@ -36,9 +36,9 @@ static partial class Program
     static List<string> ListenersOf(string key)
     {
         var all = new List<string>(liveAt.Keys);
-        if (key == ChatStore.World) return all;
-        if (key.StartsWith(ChatStore.GalaxyPrefix, StringComparison.Ordinal)) return all.FindAll(who => key == ChatStore.GalaxyPrefix + GalaxyOf(who));
-        if (key.StartsWith(ChatStore.PartyPrefix, StringComparison.Ordinal)) return all.FindAll(who => key == ChatStore.PartyPrefix + parties.IdOf(who));
+        if (key == ChatLog.World) return all;
+        if (ChatLog.IsGalaxy(key)) return all.FindAll(who => key == ChatLog.GalaxyPrefix + GalaxyOf(who));
+        if (ChatLog.IsParty(key)) return all.FindAll(who => key == ChatLog.PartyPrefix + parties.IdOf(who));
         var inside = chat.MembersOf(key);
         return all.FindAll(inside.Contains);
     }
@@ -67,7 +67,7 @@ static partial class Program
             {
                 if (one.ValueKind != System.Text.Json.JsonValueKind.String) return "items must be a list of texts";
                 string item = one.GetString(), material = ChatItems.MaterialOf(item);
-                if (material == null ? !(gear ?? (gear = estates.GearOf(who))).Contains(item) : Array.IndexOf(MaterialNames, material) < 0 && material != GearForge.ExpeditionItem && material != GearForge.RaidItem)
+                if (material == null ? !(gear ?? (gear = estates.GearOf(who))).Contains(item) : !ChatItems.IsMaterial(material))
                     return material == null ? "you do not have that piece of gear" : "there is no such material";
                 list.Add(item);
             }
@@ -78,12 +78,9 @@ static partial class Program
 
     static async Task ChatApi(HttpContext ctx, string path)
     {
-        ctx.Response.ContentType = "application/json";
         var now = DateTime.UtcNow;
-        string token = TokenOf(ctx);
-        AccountInfo me = token != null ? accounts.Lookup(token, now) : null;
-        if (me == null) { await Fail(ctx, 401, "log in first"); return; }
-        if (me.Nickname == null) { await Fail(ctx, 400, "pick a nickname first"); return; }
+        AccountInfo me = await SignedIn(ctx, now, true);
+        if (me == null) return;
         if (path == "/chat" && ctx.Request.Method == "GET")
         {
             long after; string from = ctx.Request.Query["after"].ToString();
@@ -91,14 +88,11 @@ static partial class Program
             List<ChatChannel> mine; List<ChatLine> lines;
             lock (gate) mine = ChannelsOf(me.Identity);
             lines = chat.Lines(mine, after, accounts.BlockedBy(me.Identity));
-            var sb = new StringBuilder("{\"channels\":[");
-            for (int k = 0; k < mine.Count; k++) sb.Append(k > 0 ? "," : "").Append("{\"key\":").Append(Json(mine[k].Key)).Append(",\"name\":").Append(Json(mine[k].Name)).Append('}');
-            sb.Append("],\"lines\":[");
-            for (int k = 0; k < lines.Count; k++)
-                sb.Append(k > 0 ? "," : "").Append("{\"id\":").Append(lines[k].Id).Append(",\"channel\":").Append(Json(lines[k].Channel)).Append(",\"from\":").Append(Json(lines[k].Nickname)).Append(",\"text\":").Append(Json(lines[k].Text))
-                  .Append(",\"items\":[").Append(string.Join(",", Array.ConvertAll(lines[k].Items, Json))).Append(']')
-                  .Append(",\"at\":").Append(new DateTimeOffset(lines[k].AtUtc).ToUnixTimeSeconds()).Append('}');
-            await ctx.Response.WriteAsync(sb.Append("]}").ToString());
+            await ctx.Response.WriteAsync(JsonOf(new
+            {
+                channels = mine.Select(c => new { key = c.Key, name = c.Name }),
+                lines = lines.Select(l => new { id = l.Id, channel = l.Channel, @from = l.Nickname, text = l.Text, items = l.Items, at = new DateTimeOffset(l.AtUtc).ToUnixTimeSeconds() }),
+            }));
             return;
         }
         if (ctx.Request.Method != "POST" || (path != "/chat/say" && path != "/chat/join" && path != "/chat/leave")) { await Fail(ctx, 405, "GET /chat, or POST /chat/say, /chat/join, /chat/leave"); return; }

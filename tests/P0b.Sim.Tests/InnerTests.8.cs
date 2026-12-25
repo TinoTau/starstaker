@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using Xunit;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
@@ -286,7 +287,6 @@ namespace StarStaker.Sim.Tests
             Assert.True(s.InnerCheckpoint >= 3, "got no further than x=" + best + " (checkpoint " + s.InnerCheckpoint + ", fails " + s.InnerFails[q] + "):" + where);
         }
 
-        static int Piece(string name) { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new ArgumentException(name); }
 
         /// <summary>用编辑器的操作从零搭一关：两块地板、起点终点、一块踩着才开的板、一扇门、一只箱子。鼠标都放得不太准，靠吸附对齐。</summary>
         static LevelEditor BuildSmallLevel(out EditItem plate, out EditItem door, out EditItem crate)

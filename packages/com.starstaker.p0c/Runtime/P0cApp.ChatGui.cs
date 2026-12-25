@@ -20,7 +20,7 @@ namespace StarStaker.P0c
         string chatText = "", chatName = "", chatSaid = ""; float chatSaidUntil;   // chatSaid：没成的原因
         bool chatAsk, chatWantFocus, chatFocused; float chatKeysUntil; int chatComposing = -10; int chatBack;   // chatAsk：正在填要加入的频道名；chatBack：往上翻了几句
         TwoTap chatArmed; Rect chatRect;
-        GUIStyle chatInk, chatTyped;   // chatTyped：输入框里的字
+        GUIStyle chatInk, chatOne, chatTyped;   // 话；只写一行、写不下就截掉的话；输入框里的字
         int chatCaret = -1;            // 光标该在第几个字后面（写进了物品名字、按回车接着打：最后；按了 Tab：原来的地方）；-1 不用挪
 
         /// <summary>正在聊天框里打字（或者刚打完）：键盘不归人物、不归宇宙和休闲街。</summary>
@@ -60,6 +60,7 @@ namespace StarStaker.P0c
             if (chatInk == null || chatInk.font != ink.font)
             {
                 chatInk = new GUIStyle(ink) { richText = false, wordWrap = true };   // 玩家打的字照原样写，不认 <b> 这类记号
+                chatOne = new GUIStyle(chatInk) { wordWrap = false, clipping = TextClipping.Clip };
                 chatTyped = new GUIStyle(GUI.skin.textField);
                 chatTyped.normal.textColor = chatTyped.hover.textColor = chatTyped.focused.textColor = chatTyped.active.textColor = Color.white;   // 自带的没在打字时是灰底灰字（第四十九次查看）
             }
@@ -118,7 +119,7 @@ namespace StarStaker.P0c
         string ChatTitle(ChatTab t)
         {
             if (t.Name.Length > 0) return t.Name;
-            return t.Key == ChatLog.World ? T("World", "世界") : t.Key.StartsWith(ChatLog.PartyPrefix, StringComparison.Ordinal) ? T("Party", "小队") : T("Galaxy", "星系");
+            return t.Key == ChatLog.World ? T("World", "世界") : ChatLog.IsParty(t.Key) ? T("Party", "小队") : T("Galaxy", "星系");
         }
 
         /// <summary>收着：一条，写最近的一句；有没看过的话亮一个点。点一下打开。</summary>
@@ -128,9 +129,7 @@ namespace StarStaker.P0c
             string last = end != null ? "[" + ChatTitle(chatLog.Find(end.Channel)) + "] " + end.Nickname + T(": ", "：") + ChatItems.Show(end.Text, end.Items, ChatItemName, new List<ChatSpan>()) : "";
             Panel(box);
             GUI.Label(new Rect(box.x + 8f, box.y + 4f, 44f, 20f), T("CHAT", "聊天"), inkBold);
-            bool wrap = chatInk.wordWrap; var clip = chatInk.clipping; chatInk.wordWrap = false; chatInk.clipping = TextClipping.Clip;
-            GUI.Label(new Rect(box.x + 54f, box.y + 4f, box.width - 70f, 20f), last, chatInk);
-            chatInk.wordWrap = wrap; chatInk.clipping = clip;
+            GUI.Label(new Rect(box.x + 54f, box.y + 4f, box.width - 70f, 20f), last, chatOne);
             if (chatLog.AnyUnread) ChatDot(box);
             if (GUI.Button(box, GUIContent.none, GUIStyle.none)) ChatFold(true);
         }
@@ -139,8 +138,7 @@ namespace StarStaker.P0c
         {
             Panel(box);
             // 标签；“＋”加入或新建一个自建频道（到了三个就没有）；“－”收起来
-            int own = 0; foreach (var t in chatLog.Tabs) if (t.Key.StartsWith(ChatLog.OwnPrefix, StringComparison.Ordinal)) own++;
-            bool more = own < ChatLog.OwnMax;
+            bool more = chatLog.OwnCount < ChatLog.OwnMax;
             int n = chatLog.Tabs.Count;
             float x = box.x + 4f, y = box.y + 3f, room = box.width - 8f - (more ? 56f : 28f), tw = Mathf.Min(58f, room / n);
             // 标签多、挤不下时：开着的那个写全名，别的分剩下的（Unity 第四十八次查看：六个标签时七个字母的名字被切掉）
@@ -171,28 +169,27 @@ namespace StarStaker.P0c
             const float Side = 26f;
             var lines = tab.Lines; chatBack = Mathf.Clamp(chatBack, 0, Mathf.Max(0, lines.Count - 1));
             float wide = area.width - Side, y = area.height; int k = lines.Count - 1 - chatBack; string asked = null;
-            bool one = area.height < 40f, wrap = chatInk.wordWrap; var clip = chatInk.clipping;   // 背包开着、缩小了：只写最新一句的开头一行，看得到是谁说的（第五十一次查看）
-            if (one) { chatInk.wordWrap = false; chatInk.clipping = TextClipping.Clip; }
+            bool one = area.height < 40f; var style = one ? chatOne : chatInk;   // 背包开着、缩小了：只写最新一句的开头一行，看得到是谁说的（第五十一次查看）
             GUI.BeginGroup(new Rect(area.x, area.y, wide, area.height));
             for (; k >= 0 && y > 0f && !(one && y < area.height); k--)
             {
                 var line = lines[k]; string who = line.Nickname + T(": ", "："); var spans = new List<ChatSpan>();
                 var whole = new GUIContent(who + ChatItems.Show(line.Text, line.Items, ChatItemName, spans));
-                float tall = chatInk.CalcHeight(whole, wide);
+                float tall = style.CalcHeight(whole, wide);
                 y -= tall;
-                ChatItemHits(new Rect(0f, y, wide, tall), whole, who.Length, spans, line.Items);
-                GUI.Label(new Rect(0f, y, wide, tall), whole, chatInk);
-                var name = new Rect(0f, y, Mathf.Min(wide, chatInk.CalcSize(new GUIContent(who)).x), 18f);
-                bool self = PartyRules.Same(line.Nickname, me.nickname);
-                var keep = chatInk.normal.textColor; chatInk.normal.textColor = chatInk.hover.textColor = self ? ChatMine : ChatOther;   // 名字用另一种颜色，盖着写一遍；鼠标指着时也是
-                GUI.Label(new Rect(0f, y, wide, tall), who, chatInk); chatInk.normal.textColor = chatInk.hover.textColor = keep;
+                ChatItemHits(style, new Rect(0f, y, wide, tall), whole, who.Length, spans, line.Items);
+                GUI.Label(new Rect(0f, y, wide, tall), whole, style);
+                var name = new Rect(0f, y, Mathf.Min(wide, style.CalcSize(new GUIContent(who)).x), 18f);
+                bool self = IsMe(line.Nickname);
+                var keep = style.normal.textColor; style.normal.textColor = style.hover.textColor = self ? ChatMine : ChatOther;   // 名字用另一种颜色，盖着写一遍；鼠标指着时也是
+                GUI.Label(new Rect(0f, y, wide, tall), who, style); style.normal.textColor = style.hover.textColor = keep;
                 if (!self && GUI.Button(name, GUIContent.none, GUIStyle.none)) asked = line.Nickname;
             }
-            GUI.EndGroup(); chatInk.wordWrap = wrap; chatInk.clipping = clip;
+            GUI.EndGroup();
             float bx = area.xMax - Side + 2f;
             if (y < 0f || k >= 0) { if (ChatKey(new Rect(bx, area.y, 24f, 26f), "↑", Color.white)) chatBack++; }
             if (chatBack > 0 && ChatKey(new Rect(bx, area.yMax - 26f, 24f, 26f), "↓", ClayAmber)) chatBack--;
-            if (tab.Key.StartsWith(ChatLog.OwnPrefix, StringComparison.Ordinal))
+            if (ChatLog.IsOwn(tab.Key))
             {
                 bool armed = chatArmed.Armed(tab.Key);
                 if (ChatKey(new Rect(bx - (armed ? 60f : 16f), area.y + 28f, armed ? 84f : 40f, 22f), armed ? T("sure?", "再点退出") : T("leave", "退出"), armed ? ClayWarn : ClayOff) && chatArmed.Tap(tab.Key)) ChatLeave(tab.Key);

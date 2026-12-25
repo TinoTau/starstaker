@@ -5,6 +5,9 @@ namespace StarStaker.Sim.Tests
 {
     static class TestLevels
     {
+        /// <summary>关卡零件目录里叫 name 的是第几件。用的地方写 using static StarStaker.Sim.Tests.TestLevels（和 FortPieces 一样）。</summary>
+        public static int Piece(string name) { return LevelEditor.PieceNamed(name); }
+
         /// <summary>
         /// 星球、壳房间的测试关（ARC-R155 第 2 步）：三个“room 24x10”——平地（1 号）、星球（2 号）、壳（3 号），球的半径 5 米（盒子上下的半宽）。
         /// 起点在平地上；两个传送装置分别通到星球的 -X 一侧、壳底部的内壁上方。检查点在星球的 +X 一侧，终点在星球的 +Z 一侧。
@@ -13,8 +16,7 @@ namespace StarStaker.Sim.Tests
         public static LevelBlueprint CurvedRoomsTest()
         {
             var ed = new LevelEditor { Name = "curved-rooms", Side = false, Size = 96f };
-            Func<string, int> piece = name => { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new InvalidOperationException("no editor piece named " + name); };
-            Func<string, float, float, float, EditItem> at = (name, x, y, z) => ed.Place(piece(name), x, y, z);
+            Func<string, float, float, float, EditItem> at = (name, x, y, z) => ed.Place(Piece(name), x, y, z);
             const float top = 2f;
             for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) at("floor 8x2", 12f + 8f * i, top - 1f, 12f + 8f * j);
             at("room 24x10", 16f, 6f, 16f);

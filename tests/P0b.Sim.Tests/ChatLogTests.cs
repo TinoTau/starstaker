@@ -23,6 +23,8 @@ namespace StarStaker.Sim.Tests
             var log = Three();
             Assert.Equal("world", log.Open);
             Assert.Equal("闲聊", log.Find("own:1").Name);
+            Assert.Equal(1, log.OwnCount);   // 够不够再加入一个，数的是自建的
+            Assert.True(ChatLog.IsParty("party:3")); Assert.False(ChatLog.IsParty("own:party:3")); Assert.True(ChatLog.IsGalaxy("galaxy:Sol")); Assert.False(ChatLog.IsOwn("world"));
         }
 
         [Fact]

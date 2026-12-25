@@ -38,10 +38,7 @@ static partial class Program
         if (mode == "claim") { slot = ColonyZoneOf(q); CheckClaim(slot, who); civ = ColonyWorld.CivLevelOf(slot); }
         else if (mode == "pve" && q.ContainsKey("zone"))
         {
-            var mine = estates.ZonesOf(who);
-            if (mine.Count == 0) throw new ArgumentException("you have no zone yet: claim an unowned zone on a planet first");
-            slot = q["zone"].ToString() == "mine" ? mine[0].Slot : ColonyWorld.Parse(q["zone"].ToString());
-            if (!mine.Exists(z => z.Slot == slot)) throw new ArgumentException("zone " + slot + " is not yours: only its landlord opens a PvE match there");
+            slot = PickZone(q, entry, who).Slot;   // 得是自己的：和他自己连过来查的是同一段
             if (!q.ContainsKey("civ") || !int.TryParse(q["civ"].ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out civ)) civ = 1;
         }
         else throw new ArgumentException("a party can be summoned to a PvE match in your own zone (mode=pve&zone=), to claiming a zone (mode=claim), to a level (mode=level), to zone PvP (mode=pvp&zone=), dual ship or tactical squad (mode=dualship, squad)");

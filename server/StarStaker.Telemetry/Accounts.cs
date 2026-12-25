@@ -64,14 +64,9 @@ namespace StarStaker.Telemetry
             Exec("DROP TABLE accounts_old");
         }
 
-        void Exec(string sql) { using (var c = db.CreateCommand()) { c.CommandText = sql; c.ExecuteNonQuery(); } }
+        void Exec(string sql) { db.Run(sql); }
 
-        SqliteCommand Cmd(string sql, params object[] args)
-        {
-            var c = db.CreateCommand(); c.CommandText = sql;
-            for (int k = 0; k < args.Length; k++) c.Parameters.AddWithValue("$" + k, args[k] ?? DBNull.Value);
-            return c;
-        }
+        SqliteCommand Cmd(string sql, params object[] args) { return db.Cmd(sql, args); }
 
         static string When(DateTime t) { return t.ToString("o"); }
         static DateTime Parse(string t) { return DateTime.Parse(t, null, System.Globalization.DateTimeStyles.RoundtripKind); }

@@ -97,8 +97,7 @@ namespace StarStaker.Sim
         public static LevelBlueprint RoomsTest()
         {
             var ed = new LevelEditor { Name = "rooms-test", Side = false, Size = 96f };
-            Func<string, int> piece = name => { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new InvalidOperationException("no editor piece named " + name); };
-            Func<string, float, float, float, EditItem> at = (name, x, y, z) => ed.Place(piece(name), x, y, z);
+            Func<string, float, float, float, EditItem> at = (name, x, y, z) => ed.Place(LevelEditor.PieceNamed(name), x, y, z);
             const float top = 2f;
             foreach (float cx in new[] { 16f, 60f })
                 for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) at("floor 8x2", cx - 4f + 8f * i, top - 1f, 12f + 8f * j);   // 每个房间一块 16 x 16 的地面
@@ -122,8 +121,7 @@ namespace StarStaker.Sim
         public static LevelBlueprint CurvedMechsTest()
         {
             var ed = new LevelEditor { Name = "curved-mechs", Side = false, Size = 96f };
-            Func<string, int> piece = name => { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new InvalidOperationException("no editor piece named " + name); };
-            Func<string, float, float, float, EditItem> at = (name, x, y, z) => ed.Place(piece(name), x, y, z);
+            Func<string, float, float, float, EditItem> at = (name, x, y, z) => ed.Place(LevelEditor.PieceNamed(name), x, y, z);
             Func<string, float, float, float, EditItem> onPlanet = (name, ax, ay, az) =>
             {
                 float n = (float)Math.Sqrt(ax * ax + ay * ay + az * az);
@@ -166,8 +164,7 @@ namespace StarStaker.Sim
         public static LevelBlueprint ThreeWorlds()
         {
             var ed = new LevelEditor { Name = "three-worlds", Side = false, Size = 150f };
-            Func<string, int> piece = name => { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new InvalidOperationException("no editor piece named " + name); };
-            Func<string, Vec3, EditItem> at = (name, p) => ed.Place(piece(name), p.X, p.Y, p.Z);
+            Func<string, Vec3, EditItem> at = (name, p) => ed.Place(LevelEditor.PieceNamed(name), p.X, p.Y, p.Z);
             Vec3 planet = new Vec3(60f, 30f, 60f), shell = new Vec3(60f, 30f, 100f); const float r = 12f, top = 2f;
             Func<Vec3, float, float, float, Vec3> on = (c, x, y, z) => { var d = new Vec3(x, y, z); return c + d * (r / d.Len); };
             Action<Vec3, Vec3> gate = (from, to) => { var tp = at("teleporter", from); ed.MoveEnd(tp.Id, to.X, to.Y, to.Z); };
@@ -193,8 +190,7 @@ namespace StarStaker.Sim
         public static LevelBlueprint PlanetsTest()
         {
             var ed = new LevelEditor { Name = "planets", Side = false, Size = 180f };
-            Func<string, int> piece = name => { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new InvalidOperationException("no editor piece named " + name); };
-            Func<string, float, float, float, EditItem> at = (name, x, y, z) => ed.Place(piece(name), x, y, z);
+            Func<string, float, float, float, EditItem> at = (name, x, y, z) => ed.Place(LevelEditor.PieceNamed(name), x, y, z);
             Func<Vec3, float, float, float, float, Vec3> onSphere = (c, r, ax, ay, az) => { float n = (float)Math.Sqrt(ax * ax + ay * ay + az * az); return c + new Vec3(ax / n * r, ay / n * r, az / n * r); };
             Func<Vec3, float, RoomFloor, EditItem> sphere = (c, r, floor) =>
             {
@@ -221,10 +217,9 @@ namespace StarStaker.Sim
         {
             const float top = 4f;   // 地板顶面
             var ed = new LevelEditor { Name = "showcase", Size = 200f };
-            Func<string, int> piece = name => { for (int k = 0; k < LevelEditor.Catalogue.Length; k++) if (LevelEditor.Catalogue[k].Name == name) return k; throw new InvalidOperationException("no editor piece named '" + name + "'"); };
             // 放在地板上的件（脚底吸到地板顶面）；放在指定高度的件（y 是它的中心）
-            Func<string, float, EditItem> onFloor = (name, x) => ed.Place(piece(name), x, top + LevelEditor.Catalogue[piece(name)].HalfY);
-            Func<string, float, float, EditItem> at = (name, x, y) => ed.Place(piece(name), x, y);
+            Func<string, float, EditItem> onFloor = (name, x) => ed.Place(LevelEditor.PieceNamed(name), x, top + LevelEditor.Catalogue[LevelEditor.PieceNamed(name)].HalfY);
+            Func<string, float, float, EditItem> at = (name, x, y) => ed.Place(LevelEditor.PieceNamed(name), x, y);
             // 地板：从 6 米到 190 米，166 到 174 米留一个缺口（上面是隐形的平台）
             for (int k = 0; k <= 22; k++) if (k != 20) at("floor 8x2", 10f + 8f * k, top - 1f);
             onFloor("START", 7f);

@@ -289,7 +289,7 @@ static partial class Program
             if (path == "/telemetry" && ctx.Request.Method == "POST")
             {
                 ctx.Response.ContentType = "application/json";
-                string token = TokenOf(ctx); AccountInfo me = token != null ? accounts.Lookup(token, DateTime.UtcNow) : null;   // AccountApi.cs
+                AccountInfo me = AccountOf(ctx, DateTime.UtcNow);   // AccountApi.cs
                 long account = me != null ? me.Id : 0;
                 if (account == 0) { ctx.Response.StatusCode = 401; await ctx.Response.WriteAsync("{\"error\":\"log in first\"}"); return; }
                 System.Text.Json.JsonDocument doc = await ReadJson(ctx, 16384);

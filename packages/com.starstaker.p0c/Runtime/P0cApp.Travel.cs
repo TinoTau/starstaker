@@ -49,7 +49,7 @@ namespace StarStaker.P0c
         /// </summary>
         void FlyToMyZone(string modeKey)
         {
-            if (modeKey == "pve" && SummonFirst(PveQuery("&zone=" + (homeSlot.Valid ? homeSlot.ToString() : "mine")))) { stationLeaveOpen = false; return; }   // 有队友：先召集，人还在站里（P0cApp.Summon.cs）
+            if (modeKey == "pve" && SummonFirst(PveQuery("&zone=" + HomeZone))) { stationLeaveOpen = false; return; }   // 有队友：先召集，人还在站里（P0cApp.Summon.cs）
             FlyToZone(ZoneId.None, modeKey);
         }
 

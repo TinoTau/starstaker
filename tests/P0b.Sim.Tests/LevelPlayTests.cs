@@ -4,12 +4,12 @@ using System.Collections.Generic;
 using StarStaker.Sim.Net;
 using Xunit;
 using Player = StarStaker.Sim.Tests.InnerTests.LocalPlayer;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
     public class LevelPlayTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(LevelEditor.Catalogue, c => c.Name == name); Assert.True(k >= 0, name); return k; }
 
         /// <summary>一条 32 米的平路：起点在 3 米，检查点在 12、20 米（先放右边那个），终点在 29 米。</summary>
         static LevelEditor Road(string name = "my road")

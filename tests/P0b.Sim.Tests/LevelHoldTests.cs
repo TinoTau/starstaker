@@ -2,12 +2,20 @@
 using System;
 using System.Linq;
 using Xunit;
+using static StarStaker.Sim.Tests.TestLevels;
 
 namespace StarStaker.Sim.Tests
 {
     public class LevelHoldTests
     {
-        static int Piece(string name) { int k = Array.FindIndex(LevelEditor.Catalogue, c => c.Name == name); Assert.True(k >= 0, name); return k; }
+
+        // 内置的关卡、测试按名字找零件：名字写错了当场报错，不会摆成别的
+        [Fact]
+        public void APieceIsFoundByItsNameOrNotAtAll()
+        {
+            for (int k = 0; k < LevelEditor.Catalogue.Length; k++) Assert.Equal(LevelEditor.Catalogue[k].Name, LevelEditor.Catalogue[LevelEditor.PieceNamed(LevelEditor.Catalogue[k].Name)].Name);
+            Assert.Throws<InvalidOperationException>(() => LevelEditor.PieceNamed("floor 8x3"));
+        }
 
         [Fact]
         public void WhatIsHeldIsNotInTheLevelUntilItIsPutAndLandsWherePlaceWouldPutIt()
@@ -44,18 +52,18 @@ namespace StarStaker.Sim.Tests
             var e = new LevelEditor(); e.Place(Piece("floor 8x2"), 10f, 3f);
             var door = e.Place(Piece("door"), 12f, 5.75f); var plate = e.Place(Piece("plate (stays)"), 9f, 4.07f); Assert.Null(e.Connect(plate.Id, door.Id)); door.Invert = true;
             string before = e.ToBlueprint().ToText();
-            var h = e.Held(door.Id, 20f, 8f, 0f, true);
+            var h = e.HeldAgain(door.Id, new Vec3(20f, 8f, e.PlaneZ), 0f, 0f);
             Assert.Equal(before, e.ToBlueprint().ToText()); Assert.Empty(h.Inputs);   // 还没摆：原来那件没动
             Assert.Same(door, e.Put(h)); Assert.Equal(3, e.Items.Count);
             Assert.Equal(20f, door.Pos.X, 3); Assert.True(door.Invert); Assert.Equal(new[] { plate.Id }, door.Inputs.ToArray());
             // 离原来的地方很近：不会被自己吸回去
             var block = e.Place(Piece("block 1x1"), 40f, 10f);
-            Assert.Equal(40.2f, e.Held(block.Id, 40.2f, 10f, 0f, true).Pos.X, 3);
-            Assert.Null(e.Held(999, 0f, 0f, 0f, true));
-            Assert.Equal(50f, e.Put(e.Held(block.Id, 41f, 10f, 50f, true)).Roll);   // 拿起来转了角度
+            Assert.Equal(40.2f, e.HeldAgain(block.Id, new Vec3(40.2f, 10f, e.PlaneZ), 0f, 0f).Pos.X, 3);
+            Assert.Null(e.HeldAgain(999, new Vec3(0f, 0f, e.PlaneZ), 0f, 0f));
+            Assert.Equal(50f, e.Put(e.HeldAgain(block.Id, new Vec3(41f, 10f, e.PlaneZ), 50f, 0f)).Roll);   // 拿起来转了角度
             // 两头的：整件一起挪
             var p = e.Place(Piece("platform"), 30f, 10f); e.MoveEnd(p.Id, 33f, 15f);
-            e.Put(e.Held(p.Id, 31f, 12f, 0f, true)); Assert.Equal(34f, p.PosB.X, 3); Assert.Equal(17f, p.PosB.Y, 3);
+            e.Put(e.HeldAgain(p.Id, new Vec3(31f, 12f, e.PlaneZ), 0f, 0f)); Assert.Equal(34f, p.PosB.X, 3); Assert.Equal(17f, p.PosB.Y, 3);
         }
 
         [Fact]

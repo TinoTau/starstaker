@@ -32,6 +32,15 @@ namespace StarStaker.Sim.Tests
             Assert.Equal("xy", Pack("x" + M + "y", out used)); Assert.Empty(used);   // 自己打进来的记号不算
         }
 
+        // 能发的素材：仓库里的每一种，加上远征、团本材料；别的词不算（服务器照它查）
+        [Fact]
+        public void OnlyRealMaterialsCount()
+        {
+            foreach (string m in MatchRuleSet.AllMaterials) Assert.True(ChatItems.IsMaterial(m), m);
+            Assert.True(ChatItems.IsMaterial(GearForge.ExpeditionItem)); Assert.True(ChatItems.IsMaterial(GearForge.RaidItem));
+            foreach (string no in new[] { "", "gold", "material:native-crest", "NATIVE-CREST" }) Assert.False(ChatItems.IsMaterial(no), no);
+        }
+
         [Fact]
         public void TheReaderSeesNamesAndWhereTheyAre()
         {
