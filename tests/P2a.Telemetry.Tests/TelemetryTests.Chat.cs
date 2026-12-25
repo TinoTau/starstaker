@@ -109,7 +109,7 @@ namespace StarStaker.Telemetry.Tests
             }
         }
 
-        /// <summary>话里夹着的物品（STN-R171.3）：几个记号就要几件，最多三件；重开以后还在；r654 建的库（没有那一列）也打得开。</summary>
+        /// <summary>话里夹着的物品（STN-R171.3）：几个记号就要几件，最多 10 件（STN-R176）；重开以后还在；r654 建的库（没有那一列）也打得开。</summary>
         [Fact]
         public void ItemsGoWithTheMessageAndAnOldFileGetsTheColumn()
         {
@@ -127,10 +127,11 @@ namespace StarStaker.Telemetry.Tests
                     Assert.Empty(s.Lines(Ch("world"), 0, Nobody).Single().Items);
                     Assert.Null(s.Say("ann", "Ann", "world", "sell \uFFFC for \uFFFC", T0, "weapon:sword:1-1-0", "material:native-hide"));
                     Assert.Contains("do not match", s.Say("ann", "Ann", "world", "\uFFFC", T0)); Assert.Contains("do not match", s.Say("ann", "Ann", "world", "none", T0, "a"));
-                    Assert.Contains("at most 3", s.Say("ann", "Ann", "world", "\uFFFC\uFFFC\uFFFC\uFFFC", T0, "a", "b", "c", "d")); Assert.Null(s.Say("ann", "Ann", "world", "\uFFFC\uFFFC\uFFFC", T0, "a", "b", "c"));
+                    string[] ten = "a b c d e f g h i j".Split(' ');
+                    Assert.Contains("at most 10", s.Say("ann", "Ann", "world", new string('\uFFFC', 11), T0, ten.Append("k").ToArray())); Assert.Null(s.Say("ann", "Ann", "world", new string('\uFFFC', 10), T0, ten));
                 }
                 using (var s = new ChatStore(path))
-                    Assert.Equal(new[] { "", "weapon:sword:1-1-0 material:native-hide", "a b c" }, s.Lines(Ch("world"), 0, Nobody).Select(l => string.Join(" ", l.Items)));
+                    Assert.Equal(new[] { "", "weapon:sword:1-1-0 material:native-hide", "a b c d e f g h i j" }, s.Lines(Ch("world"), 0, Nobody).Select(l => string.Join(" ", l.Items)));
             }
             finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); File.Delete(path); }
         }

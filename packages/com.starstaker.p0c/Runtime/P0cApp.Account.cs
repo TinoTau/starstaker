@@ -170,7 +170,7 @@ namespace StarStaker.P0c
             string key = "starstaker_pw_hint_" + me.account + "_" + why;   // 按账号记（同一台机器上的新号也提醒一次，Unity 查看 r539）
             if (PlayerPrefs.GetInt(key, 0) == 1) return;
             PlayerPrefs.SetInt(key, 1); PlayerPrefs.Save();
-            Feed(T("Set a password (ACCOUNT key, right): without one you cannot trade", "设个密码吧（右侧“账号”键）：没密码不能交易、换设备找不回"));   // 消息栏一行写得下（Unity 查看 r537）
+            Feed(T("Set a password (ACCOUNT key, right): without one you cannot use the auction house", "设个密码吧（右侧“账号”键）：没密码不能用拍卖行、换设备找不回"));   // 消息栏一行写得下（Unity 查看 r537）
         }
     }
 }

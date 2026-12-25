@@ -61,8 +61,8 @@ namespace StarStaker.P0c
         {
             var used = new List<string>(); ChatItems.Pack(chatText, chatPickNames, chatPickItems, used);
             string name = ChatItemName(item);
-            if (used.Count >= ChatItems.Max) { ChatSay(T("at most ", "一句话最多放 ") + ChatItems.Max + T(" items in one message", " 件物品")); return; }
-            if (chatText.Length + name.Length > ChatLog.TextMax) { ChatSay(T("no room left in this message", "这句话写不下了")); return; }
+            if (used.Count >= ChatItems.Max) return;   // 放满了：再点没反应，也不穿上（STN-R176）
+            if (ChatItems.Room(chatText, chatPickNames, chatPickItems) < 1) { ChatSay(T("no room left in this message", "这句话写不下了")); return; }
             chatText += name; chatPickNames.Add(name); chatPickItems.Add(item);
             if (!touchUi) { chatWantFocus = true; chatCaret = int.MaxValue; }   // 接着就能打字；触屏不自己弹键盘
         }

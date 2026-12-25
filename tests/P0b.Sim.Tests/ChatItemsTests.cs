@@ -40,6 +40,19 @@ namespace StarStaker.Sim.Tests
             Assert.Equal(new[] { "2,3,0", "7,4,1" }, spans.Select(s => s.From + "," + s.Length + "," + s.Item));
         }
 
+        // 一句话 10 件（STN-R176）：一件只算一个字，10 个长名字放得下、还剩 110 个字；改坏了的名字按字算
+        [Fact]
+        public void TenItemsFitInAMessageAndEachTakesTheRoomOfOneCharacter()
+        {
+            Assert.Equal(10, ChatItems.Max);
+            const string name = "[项链 套装 三角雷-A 一个很长的名字]";
+            var names = Enumerable.Repeat(name, 10).ToArray(); var items = Enumerable.Repeat("a", 10).ToArray();
+            string draft = string.Concat(names); Assert.True(draft.Length > ChatLog.TextMax);
+            Assert.Equal(ChatLog.TextMax - 10, ChatItems.Room(draft, names, items));
+            Assert.Equal(ChatLog.TextMax - 10 - 2, ChatItems.Room("卖 " + draft, names, items));
+            Assert.Equal(ChatLog.TextMax - 9 - (name.Length - 1), ChatItems.Room(draft.Substring(0, draft.Length - 1), names, items));
+        }
+
         [Fact]
         public void AMaterialIsToldFromAPieceOfGear()
         {

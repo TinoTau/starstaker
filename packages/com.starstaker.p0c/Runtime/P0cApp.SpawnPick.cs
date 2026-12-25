@@ -37,7 +37,7 @@ namespace StarStaker.P0c
         /// </summary>
         void SpawnPick(float w, float h)
         {
-            if (!SpawnPickShown) return;
+            if (!SpawnPickShown || gearOpen) return;   // 装备界面开着时不画（同 ZonePvpButtons）
             var g = core.Growth; var t = core.Terrain;
             bool rooms = SpawnsAreCommandRooms, dead = !core.Alive;
             int goes = rooms && t.CommandRoomOpen ? t.CommandToSpawn(g.SpawnChoice < 0 ? 0 : g.SpawnChoice) : g.SpawnChoice;

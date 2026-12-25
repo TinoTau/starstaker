@@ -96,7 +96,7 @@ namespace StarStaker.P0c
         /// <summary>
         /// 互动键这一下画不画、接不接：跟前有东西可用，而且没开着面板（开着面板时键压在面板的按钮上，Unity 查看 r532；关面板用面板自己的关、Esc 或 G）。抬着没粘地的建筑时也不画：键压在“粘到地上”那一排上（Unity 第三十次查看），先放下再上船。
         /// </summary>
-        bool InteractKeyShown { get { return InteractIcon.Length > 0 && !AnyPanelOpen && !LooseCarrying; } }
+        bool InteractKeyShown { get { return InteractIcon.Length > 0 && !AnyPanelOpen && !LooseCarrying && !Trading; } }
         bool AnyPanelOpen { get { return StationPanelOpen || gearOpen || accountPanel || friendsPanel || stationLeaveOpen || parkingOpen || zoneShipOpen || zonePveOpen || zonePvpOpen || zoneDeskHere || mapOpen; } }
 
         /// <summary>

@@ -46,6 +46,7 @@ namespace StarStaker.P0c
                 if (!parkingKey && interact && (InCommandRoom || AtClaimShip)) depositTap = true;   // 指挥室里站在储物箱旁是存素材，站在传送门上是传送（ARC-R375）
                 if (InStation) StationKeys(kb, interact);   // 空间站：走到功能物件跟前用交互键（P0cApp.Station.cs）
                 if (CameByShip && !parkingKey) ZoneShipKeys(kb, interact);   // 产区里：船边按 G 回空间站，指挥室里按 G 开 PvE（STN-R35、R37）
+                if (!InStation && gearOpen && EscPressed(kb)) gearOpen = false;   // 对局里、产区里也能按 Esc 关背包（空间站里的在 StationKeys）
                 if (BagPressed(kb)) gearOpen = !gearOpen;   // 背包键：键盘 C、手柄 +（TPL-R171；装备、背包与仓库，GearUi.cs）
             }
             if (kb != null)

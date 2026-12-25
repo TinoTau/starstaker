@@ -165,7 +165,7 @@ namespace StarStaker.P0c
             if (StationPanelOpen) { StationThings()[stationPanel].Panel(w, h); return false; }
             if (gearOpen && gearFromStorage && use != StationUse.Storage) gearOpen = false;   // 从储物箱打开的装备界面：走开就关
             if (!gearOpen) gearFromStorage = false;
-            string tip = thing != null && thing.Tip != null && !stationLeaveOpen && !gearOpen && !accountPanel && !Assembling ? thing.Tip() : "";   // 装备界面开着时不画提示条（原来压在背包下面的字上）；拼着的时候也不画（压在零件库上，屏幕上有“不拼了”）
+            string tip = thing != null && thing.Tip != null && !stationLeaveOpen && !gearOpen && !accountPanel && !Assembling && !Trading ? thing.Tip() : "";   // 装备界面开着时不画提示条（原来压在背包下面的字上）；拼着的时候也不画（压在零件库上，屏幕上有“不拼了”）
             var r = TipRect(440f, h);
             if (tip.Length > 0 && ClayButton(r, tip)) StationInteract();   // 提示条点一下等于按 G
             return false;

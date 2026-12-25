@@ -81,7 +81,7 @@ namespace StarStaker.P0c
             TransitStep();   // 进出建筑的通道（ARC-R215）：连接中也要走，镜头在这里摆
             if (phase == Phase.Menu || phase == Phase.Lost) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; DrawIdle(); return; }
             if (localMatch != null) { localMatch.Pump(clockMs); PlaytestWatch(); }   // 本机试玩：房间就开在这个进程里，按真实时间往前走
-            if (localMatch != null && Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame && !ChatTyping) { LocalLeave(); return; }   // 试玩里按 Esc 回来的地方
+            if (localMatch != null && Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame && !ChatTyping && !gearOpen) { LocalLeave(); return; }   // 试玩里按 Esc 回来的地方
 
             var st = NetStatus;
             if (st == NetSocket.State.Closed)

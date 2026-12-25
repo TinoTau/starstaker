@@ -17,6 +17,9 @@ namespace StarStaker.P0c
         int[] tradeHave; long tradeCoins;   // 开窗口时仓库和钱包里有多少（加到头就不让再加）
         readonly byte[] tradeBuf = new byte[4096];
 
+        /// <summary>交易窗口开着：跟前物件的提示条、功能键不画，免得压在窗口上。</summary>
+        bool Trading { get { return core != null && core.TradeState == Proto.TradeOpen; } }
+
         string TradeName(int entity) { return core.NameOf(entity) ?? T("that player", "那名玩家"); }
         string TradeGearLabel(string item) { string top, bottom; ItemLabel(core.Rules, OnlyItem(item), out top, out bottom); return top + " " + bottom; }
         string TradeSaid(string note) { return note == "traded" ? T("traded", "成交了") : ServerSays(note); }
@@ -62,10 +65,11 @@ namespace StarStaker.P0c
             bool said = core.TradeNote.Length > 0 && Time.unscaledTime < tradeNoteUntil;
             if (core.TradeState == Proto.TradeNone)
             {
-                if (said) { var note = new Rect(16f, h - 306f, 420f, 34f); Panel(note); GUI.Label(new Rect(note.x + 8f, note.y + 6f, note.width - 16f, 22f), T("trade: ", "交易：") + TradeSaid(core.TradeNote), ink); }
-                if (InStationCage || Assembling) return;   // 在拼装台上拼着：那个位置是拼装的按钮
+                if (said) { var note = new Rect(16f, (ChatShown ? Mathf.Min(h - 266f, chatRect.y - 46f) : h - 266f) - 40f, 420f, 34f); Panel(note); GUI.Label(new Rect(note.x + 8f, note.y + 6f, note.width - 16f, 22f), T("trade: ", "交易：") + TradeSaid(core.TradeNote), ink); }
+                if (InStationCage || Assembling) return;
+                float ty = ChatShown ? Mathf.Min(h - 266f, chatRect.y - 46f) : h - 266f;   // 窗口窄时聊天框往上挪了：按钮放到它上面   // 在拼装台上拼着：那个位置是拼装的按钮
                 int near = TradeNearest();
-                if (near >= 0 && ClayButton(new Rect(16f, h - 266f, 220f, 40f), T("TRADE with ", "和 ") + TradeName(near) + T("", " 交易"), ClayCool)) NetSend(tradeBuf, core.WriteTradeAsk(tradeBuf, near));
+                if (near >= 0 && ClayButton(new Rect(16f, ty, 220f, 40f), T("TRADE with ", "和 ") + TradeName(near) + T("", " 交易"), ClayCool)) NetSend(tradeBuf, core.WriteTradeAsk(tradeBuf, near));
                 return;
             }
             if (core.TradeState == Proto.TradeAsked || core.TradeState == Proto.TradeAsking)
@@ -88,7 +92,7 @@ namespace StarStaker.P0c
         void TradeWindow(float w, float h, bool said)
         {
             int rows = tradeDraft.Materials.Length;
-            var box = new Rect(w * 0.5f - 350f, Mathf.Max(12f, h * 0.5f - 340f), 700f, 540f);   // 九种素材加六件装备要这么高；靠上，不压到护盾条
+            var box = new Rect(w * 0.5f - 350f, Mathf.Max(44f, h * 0.5f - 340f), 700f, 540f);   // 九种素材加六件装备要这么高；靠上，不压到护盾条
             Panel(box);
             GUI.Label(new Rect(box.x, box.y + 8f, box.width, 24f), T("trade with ", "和 ") + TradeName(core.TradePartner) + T("", " 交易") + T("   (no tax)", "（不抽税）"), inkCentre);
             float lx = box.x + 14f, rx = box.x + 364f, y = box.y + 40f, half = 322f;

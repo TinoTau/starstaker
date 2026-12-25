@@ -279,6 +279,7 @@ namespace StarStaker.P0c
         /// <summary>对局里的两个按钮：投运兵舱到脚下；守方从车间出兵。决战以后没有（运兵舱作废）。</summary>
         void ZonePvpButtons(float w, float h)
         {
+            if (gearOpen) return;   // 装备界面开着：盖在它底下的按钮会先接走点击（第五十一次查看：点武器格按到了复活点、花掉了肉鸽元素）
             var pv = core.Pve;
             SpawnPick(w, h);
             SquadItemButtons();

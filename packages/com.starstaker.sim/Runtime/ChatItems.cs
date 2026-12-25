@@ -10,7 +10,7 @@ namespace StarStaker.Sim
 {
     public static class ChatItems
     {
-        public const int Max = 3;           // 占位：一句话最多几件
+        public const int Max = 10;          // 一句话最多几件（STN-R176）
         public const char Mark = '\uFFFC';
         const string MaterialPrefix = "material:";
 
@@ -33,6 +33,9 @@ namespace StarStaker.Sim
             }
             return sb.ToString();
         }
+
+        /// <summary>输入框里还能打几个字：一件物品不论名字多长只算一个字（发出去就是一个记号），所以放满了物品也有地方说话。负的是超了。</summary>
+        public static int Room(string draft, IReadOnlyList<string> names, IReadOnlyList<string> items) { return ChatLog.TextMax - Pack(draft, names, items, new List<string>()).Length; }
 
         /// <summary>收到的话写成给人看的：记号换成 nameOf 写的名字；spans 里是每件的名字占了哪一段（从第几个字起、几个字、第几件）。</summary>
         public static string Show(string text, IReadOnlyList<string> items, Func<string, string> nameOf, List<ChatSpan> spans)

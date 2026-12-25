@@ -70,10 +70,15 @@ namespace StarStaker.P0c
             bool press = e.type == EventType.MouseDown && e.button == 0, mine = press && OnChatGui(e.mousePosition);
             if (press && Cursor.lockState == CursorLockMode.Locked) return;   // 指针藏着：这一下不是点界面
             if (mine) guiPressAt = Time.unscaledTime;   // 点在聊天框上：不出手（P0cApp.Input.cs MouseFires）
-            else if (press && chatFocused && !ChatBagOpen && !(BagKeyDrawn && GearRect.Contains(new Vector2(e.mousePosition.x * s, Screen.height - e.mousePosition.y * s)))) ChatBlur();   // 点别处：不打字了。开着背包、银行时不算：点里面的东西是写进话里（ChatTook）；点背包键也不算：正要去背包里挑东西
+            else if (press && chatFocused)
+            {
+                // 开着背包、银行时点别处，或者点背包键（正要去里面挑东西）：还在打字（点里面的东西是写进话里，ChatTook）。点到空格子、面板空白时 Unity 会把光标收走，记下来放回去（第五十一次查看）
+                if (ChatBagOpen || (BagKeyDrawn && GearRect.Contains(new Vector2(e.mousePosition.x * s, Screen.height - e.mousePosition.y * s)))) ChatKeepCaret();
+                else ChatBlur();   // 点场地：不打字了
+            }
             if (chatOpen) ChatOpenGui(box); else ChatFoldedGui(box);
             ChatOverGui(box);
-            if (e.type == EventType.Repaint) chatFocused = chatOpen && GUIUtility.keyboardControl != 0 && GUI.GetNameOfFocusedControl() == ChatField;
+            if (e.type == EventType.Repaint) chatFocused = chatOpen && (chatCaret >= 0 || (GUIUtility.keyboardControl != 0 && GUI.GetNameOfFocusedControl() == ChatField));   // chatCaret：正要把光标放回去，还算在打字
             if (mine && e.type == EventType.MouseDown) e.Use();   // 空着的地方也不漏给底下
         }
 
@@ -83,7 +88,7 @@ namespace StarStaker.P0c
             if (e.type != EventType.KeyDown) return;
             if (e.keyCode == KeyCode.Tab || e.character == '\t' || e.character == '\x19') 
             {
-                if (chatFocused && chatCaret < 0 && Input.compositionString.Length == 0) { chatCaret = ChatEditor().cursorIndex; chatWantFocus = true; }   // 正在打字：编辑器里 Tab 会挪动光标，记下来放回去（第五十次查看）
+                if (chatFocused && Input.compositionString.Length == 0) ChatKeepCaret();   // 正在打字：编辑器里 Tab 会挪动光标，记下来放回去（第五十次查看）
                 e.Use(); return;
             }   // Tab 是看计分的：不吃掉的话，Unity 自带的“Tab 换输入框”会把光标放进来，后面按的键全变成打字（第四十九次查看）
             bool enter = e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter;
@@ -154,8 +159,9 @@ namespace StarStaker.P0c
             var area = new Rect(box.x + 8f, y + ChatRow + 3f, box.width - 16f, box.height - ChatRow - ChatInput - 12f);
             if (chatAsk) GUI.Label(area, T("type a channel name: you join it, or make it if nobody has. Up to 3 channels of your own.", "写一个频道名：有这个频道就加入，没有就新建。自建频道最多加入 3 个。"), chatInk);
             else ChatLines(area);
-            if (chatSaid.Length > 0 && Time.unscaledTime < chatSaidUntil) { var r = new Rect(area.x, area.yMax - 22f, area.width, 22f); Panel(r, ClayWarn); FitLabel(r, chatSaid, inkCentre); }
             ChatInputRow(new Rect(box.x + 6f, box.yMax - ChatInput - 3f, box.width - 12f, ChatInput));
+            // 画在输入框后面：画在前面时，它一出现输入框的控件编号就变了，光标跟着没了（第五十一次查看：第 4 件被拒以后打不了字）
+            if (chatSaid.Length > 0 && Time.unscaledTime < chatSaidUntil) { var r = new Rect(area.x, area.yMax - 22f, area.width, 22f); Panel(r, ClayWarn); FitLabel(r, chatSaid, inkCentre); }
         }
 
         /// <summary>话：最新的在最下面，一句能折几行。右边一窄条是往上翻、往下翻；自建的频道多一个“退出”（点两下）。</summary>
@@ -165,8 +171,10 @@ namespace StarStaker.P0c
             const float Side = 26f;
             var lines = tab.Lines; chatBack = Mathf.Clamp(chatBack, 0, Mathf.Max(0, lines.Count - 1));
             float wide = area.width - Side, y = area.height; int k = lines.Count - 1 - chatBack; string asked = null;
+            bool one = area.height < 40f, wrap = chatInk.wordWrap; var clip = chatInk.clipping;   // 背包开着、缩小了：只写最新一句的开头一行，看得到是谁说的（第五十一次查看）
+            if (one) { chatInk.wordWrap = false; chatInk.clipping = TextClipping.Clip; }
             GUI.BeginGroup(new Rect(area.x, area.y, wide, area.height));
-            for (; k >= 0 && y > 0f; k--)
+            for (; k >= 0 && y > 0f && !(one && y < area.height); k--)
             {
                 var line = lines[k]; string who = line.Nickname + T(": ", "："); var spans = new List<ChatSpan>();
                 var whole = new GUIContent(who + ChatItems.Show(line.Text, line.Items, ChatItemName, spans));
@@ -180,7 +188,7 @@ namespace StarStaker.P0c
                 GUI.Label(new Rect(0f, y, wide, tall), who, chatInk); chatInk.normal.textColor = chatInk.hover.textColor = keep;
                 if (!self && GUI.Button(name, GUIContent.none, GUIStyle.none)) asked = line.Nickname;
             }
-            GUI.EndGroup();
+            GUI.EndGroup(); chatInk.wordWrap = wrap; chatInk.clipping = clip;
             float bx = area.xMax - Side + 2f;
             if (y < 0f || k >= 0) { if (ChatKey(new Rect(bx, area.y, 24f, 26f), "↑", Color.white)) chatBack++; }
             if (chatBack > 0 && ChatKey(new Rect(bx, area.yMax - 26f, 24f, 26f), "↓", ClayAmber)) chatBack--;
@@ -193,6 +201,8 @@ namespace StarStaker.P0c
         }
         static readonly Color ChatOther = new Color(0.1f, 0.35f, 0.65f), ChatMine = new Color(0.15f, 0.45f, 0.2f);
 
+        /// <summary>这一下按键、点击可能把光标弄丢：记下光标在哪，下一次画的时候放回去。</summary>
+        void ChatKeepCaret() { if (chatCaret < 0) chatCaret = GUIUtility.keyboardControl != 0 ? ChatEditor().cursorIndex : int.MaxValue; chatWantFocus = true; }
         static TextEditor ChatEditor() { return (TextEditor)GUIUtility.QueryStateObject(typeof(TextEditor), GUIUtility.keyboardControl); }
 
         /// <summary>
@@ -216,7 +226,7 @@ namespace StarStaker.P0c
             Fill(field, new Color(0.3f, 0.27f, 0.25f));
             GUI.SetNextControlName(ChatField);
             if (chatAsk) chatName = GUI.TextField(field, chatName, ChatLog.NameMax, chatTyped);
-            else chatText = GUI.TextField(field, chatText, ChatLog.TextMax, chatTyped);
+            else chatText = GUI.TextField(field, chatText, chatText.Length + Mathf.Max(0, ChatItems.Room(chatText, chatPickNames, chatPickItems)), chatTyped);
             if (!chatWantFocus && Event.current.type == EventType.Repaint) ChatCaret(field, chatAsk ? chatName : chatText);
             if (!chatFocused && (chatAsk ? chatName : chatText).Length == 0)
                 GUI.Label(new Rect(field.x + 6f, field.y + 3f, field.width - 8f, 20f), chatAsk ? T("channel name", "频道名") : ChatBagOpen ? T("tap here, then an item", "点这里，再点物品") : touchUi || InSpace || InLeisure ? T("tap here to talk", "点这里说话") : T("Enter: talk", "回车说话"), small);

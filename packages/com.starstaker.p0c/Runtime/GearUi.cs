@@ -200,7 +200,7 @@ namespace StarStaker.P0c
             SyncGear();
             int hz = rules.TickHz;
             float x0 = w * 0.5f - 490f, y0 = 60f;
-            string detail = "";
+            string detail = ""; bool plain = false;   // plain：指着的不是一件东西（副武器、肉鸽元素），点了写不进聊天
             bool hover;
 
             // ---------------- 左：身上（暗黑式的人形装备栏）----------------
@@ -231,7 +231,7 @@ namespace StarStaker.P0c
             var sr = new Rect(body.x + 204f, body.y + 114f, 80f, 72f);
             if (Cell(sr, T("secondary", "副武器"), pending.Secondary < 0 ? T("none", "无") : SecondaryTitle(pending.Secondary), ClayCool, out hover))
                 pending.Secondary = pending.Secondary >= (int)SecondaryKind.Station ? -1 : pending.Secondary + 1;
-            if (hover) detail = T("secondary weapon: click to pick the next one. Set effects only count for the secondary you carry.", "副武器：点一下换下一种。套装效果只对当前带的副武器生效。");
+            if (hover) { plain = true; detail = T("secondary weapon: click to pick the next one. Set effects only count for the secondary you carry.", "副武器：点一下换下一种。套装效果只对当前带的副武器生效。"); }
 
             // 六种属性合计
             int[] total = rules.Equip.Totals(pending);
@@ -286,6 +286,7 @@ namespace StarStaker.P0c
                 if (!g.Carry[d]) continue;
                 var r = bagCell(cellIndex++);
                 Cell(r, RogTitle(d), T("key ", "键 ") + (d + 1), Color.Lerp(Color.white, RogColors[d], 0.5f), out hover);
+                if (hover) plain = true;
                 if (hover) detail = Cn ? "肉鸽元素（" + RogTitle(d) + "）：按 " + (d + 1) + " 用在主武器上，" + (d + 4) + " 用在副武器上，" + (d + 7) + " 丢在脚下给队友" : "roguelike element (" + RogTitle(d) + "): key " + (d + 1) + " uses it on the main weapon, " + (d + 4) + " on the secondary, " + (d + 7) + " drops it for a teammate";
             }
             // 背包里的材料：谁捡归谁，每种占一格（EQP-65）。右键：整堆扔在脚下
@@ -366,10 +367,10 @@ namespace StarStaker.P0c
             GUI.Label(new Rect(box.x + 170f, box.y + 431f, 230f, 20f), shown.Count + T(" items", " 件"), ink);
 
             // 底部一条：鼠标指着的那一件的说明
-            detail = ChatTip(detail);
+            if (!plain) detail = ChatTip(detail);
             var dr = new Rect(x0, y0 + 538f, 980f, 30f);
             Panel(dr);
-            GUI.Label(new Rect(dr.x + 12f, dr.y + 5f, dr.width - 24f, 20f), detail.Length > 0 ? detail : T("C closes this.  Click an item in the box to put it on, click a slot to take it off, then APPLY (where gear can be changed). Right-click an item in the box to take it into the pack; click an item in the pack, then use the buttons under it.", "按 C 关闭。点仓库里的穿上、点身上的脱下，再按“换上”。储物箱旁右键仓库里的拿进背包；点背包里的选中再用下面的按钮。"), ink);
+            GUI.Label(new Rect(dr.x + 12f, dr.y + 5f, dr.width - 24f, 20f), detail.Length > 0 ? detail : T("C closes this.  Click an item in the box to put it on, click a slot to take it off, then APPLY (where gear can be changed). Right-click an item in the box to take it into the pack; click an item in the pack, then use the buttons under it. To show an item in chat: click the chat box first, then the item.", "按 C 关闭。点仓库里的穿上、点身上的脱下，再按“换上”。储物箱旁右键仓库里的拿进背包；点背包里的选中再用下面的按钮。想发到聊天：先点左下的聊天框，再点物品。"), ink);
         }
 
         // ---- 触屏：装备按钮（屏幕坐标，原点左下；副武器、血瓶的键在 P0cApp.CombatKeys.cs）----
